@@ -267,32 +267,41 @@ def date_key(value):
     return stamp is not None, stamp
 
 
+def collection_groups(topics):
+    """Group independent documents for browsing without changing their versions."""
+    groups = {}
+    for topic in topics:
+        project, collection = topic.get("project", ""), topic.get("collection", "")
+        key = (project, collection, None) if collection else (project, None, topic["id"])
+        group = groups.setdefault(key, {"project": project, "title": collection or topic["title"],
+                                        "rows": [], "updated": topic["updated"]})
+        group["rows"].append(topic)
+        group["updated"] = max((group["updated"], topic["updated"]), key=date_key)
+    return sorted(groups.values(), key=lambda group: date_key(group["updated"]), reverse=True)
+
+
 def static_topics(topics):
     """Keep projects and collections progressively browsable without JavaScript."""
     projects = {}
-    for topic in topics:
-        project = topic.get("project", "")
-        collection = topic.get("collection", "")
-        projects.setdefault(project, {}).setdefault(collection, []).append(topic)
+    for group in collection_groups(topics):
+        projects.setdefault(group["project"], []).append(group)
 
     def group_key(name, count):
         # UTF-16 ordering matches JavaScript's stable name tie break.
         return not name, -count, name.encode("utf-16-be")
 
-    project_counts = {project: sum(len(rows) for rows in groups.values())
-                      for project, groups in projects.items()}
     sections = []
-    for project in sorted(projects, key=lambda value: group_key(value, project_counts[value])):
-        collections = projects[project]
+    for project in sorted(projects, key=lambda value: group_key(value, len(projects[value]))):
+        groups = projects[project]
         sections.append(
-            f'<details class="static-project"><summary><span>{escape(project or "待归属")}</span>'
-            f'<span>{len(collections)} 个专题 · {project_counts[project]} 篇文档</span></summary>'
+            f'<details class="static-project"><summary><span>{escape(project or "其他专题")}</span>'
+            f'<span>{len(groups)} 个专题</span></summary>'
         )
-        for collection in sorted(collections, key=lambda value: group_key(value, len(collections[value]))):
-            rows = collections[collection]
+        for group in groups:
+            rows = group["rows"]
             sections.append(
-                f'<details class="static-collection"><summary><span>{escape(collection or "待归档")}</span>'
-                f'<span>{len(rows)} 篇文档</span></summary><ul class="static-list">'
+                f'<details class="static-collection"><summary><span>{escape(group["title"])}</span></summary>'
+                f'<p class="doc-meta">{len(rows)} 份资料</p><ul class="static-list">'
             )
             for topic in rows:
                 title = escape(topic["title"])
@@ -303,8 +312,8 @@ def static_topics(topics):
                     f'<li><a href="{escape(version["href"])}">{escape(version["label"])}</a></li>'
                     for version in topic["versions"]
                 )
-                history = (f'<details class="static-history"><summary>{len(topic["versions"])} 个版本</summary>'
-                           f'<ul>{links}</ul></details>') if len(topic["versions"]) > 1 else ""
+                history = (f'<details class="static-history"><summary>历史版本</summary>'
+                           f'<p>{len(topic["versions"])} 个版本</p><ul>{links}</ul></details>') if len(topic["versions"]) > 1 else ""
                 sections.append(
                     f'<li><h4 class="static-doc-title"><a href="{escape(latest["href"])}">{title}</a></h4>{details}'
                     f'<p class="doc-meta">{escape(topic["category"])} · {escape(latest["path"])}/</p>'
@@ -330,4 +339,4 @@ def render_homepage(site_root: Path, *, adopt: bool = False, catalog: dict | Non
     topics = archive_topics(site_root, catalog)
     data = json.dumps(topics, ensure_ascii=True, sort_keys=True, separators=(",", ":")).replace("<", r"\u003c")
     template = Template(Path(__file__).with_name("navigation.html").read_text(encoding="utf-8"))
-    return template.substitute(marker=HOME_MARKER, count=len(topics), cards=static_topics(topics), data=data).encode("utf-8")
+    return template.substitute(marker=HOME_MARKER, count=len(collection_groups(topics)), cards=static_topics(topics), data=data).encode("utf-8")

@@ -247,7 +247,7 @@ class PublishTests(unittest.TestCase):
         )
         self.command("publish", "--timeout", "3", destination="reports/rook-v2 & notes")
         homepage = self.published("public/index.html").decode("utf-8")
-        self.assertIn("2 篇文档", homepage)
+        self.assertIn("2 个专题", homepage)
         self.assertEqual(homepage.count('class="static-doc-title"'), 2)
         self.assertEqual(homepage.count(">Rook &lt;iframe&gt; &amp; 工作台</a>"), 2)
         self.assertIn('href="./reports/rook-v1/"', homepage)
@@ -257,6 +257,31 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn("多余正文标题", homepage)
         self.assertIn("说明 &lt;script&gt; &amp; &quot;版本二&quot;", homepage)
         self.assertEqual(first_report, self.published("public/reports/rook-v1/index.html"))
+
+    def test_topic_browsing_counts_collections_without_merging_documents_or_versions(self):
+        self.command("push", "--topic", "design", "--project", "Rook", "--collection", "恢复",
+                     destination="reports/design-v1")
+        self.command("push", "--topic", "design", destination="reports/design-v2")
+        self.command("push", "--project", "Rook", "--collection", "恢复", destination="reports/review")
+        self.command("push", "--project", "Other", "--collection", "恢复", destination="reports/other")
+        self.command("push", "--project", "Rook", destination="reports/unfiled-a")
+        self.command("push", "--project", "Rook", destination="reports/unfiled-b")
+
+        homepage = self.published("public/index.html")
+        html = homepage.decode("utf-8")
+        topics = archive_data(homepage)
+        self.assertEqual(len(topics), 5)
+        self.assertEqual(sum(len(topic["versions"]) for topic in topics), 6)
+        self.assertIn("<p>4 个专题</p>", html)
+        self.assertIn("Rook</span><span>3 个专题</span>", html)
+        self.assertIn("Other</span><span>1 个专题</span>", html)
+        self.assertEqual(html.count('class="static-collection"'), 4)
+        self.assertEqual(html.count('class="static-doc-title"'), 5)
+        self.assertEqual(html.count('class="static-history"'), 1)
+        self.assertIn('href="./reports/design-v2/"', html)
+        self.assertIn('href="./reports/design-v1/"', html)
+        self.assertIn('href="./reports/unfiled-a/"', html)
+        self.assertIn('href="./reports/unfiled-b/"', html)
 
     def test_explicit_topic_preserves_versions_and_replaces_only_the_selected_path(self):
         first_path = "reports/rook-v1"
