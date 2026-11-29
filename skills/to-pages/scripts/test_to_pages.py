@@ -134,8 +134,11 @@ class PublishTests(unittest.TestCase):
         (static / "index.html").write_bytes(html)
         (static / "image.png").write_bytes(image)
         (static / "details.htm").write_bytes(b"<h1>Details</h1>")
-        plan = self.command("plan", *self.reviewed(static), source=static)
+        plan = self.command("plan", "--project", "Rook", "--collection", "Chat", *self.reviewed(static), source=static)
         self.assertEqual(plan[0]["status"], "planned")
+        self.assertEqual(plan[0]["publication"]["action"], "new_topic")
+        self.assertEqual(plan[0]["publication"]["project"], "Rook")
+        self.assertEqual(plan[0]["publication"]["collection"], "Chat")
         self.assertCountEqual(plan[0]["changed_files"], [
             "public/index.html", "public/reports/example/index.html",
             "public/reports/example/details.htm", "public/reports/example/image.png", str(CATALOG_PATH),
@@ -244,8 +247,9 @@ class PublishTests(unittest.TestCase):
         )
         self.command("publish", "--timeout", "3", destination="reports/rook-v2 & notes")
         homepage = self.published("public/index.html").decode("utf-8")
-        self.assertIn("2 个主题", homepage)
-        self.assertEqual(homepage.count("<h2>Rook &lt;iframe&gt; &amp; 工作台</h2>"), 2)
+        self.assertIn("2 篇文档", homepage)
+        self.assertEqual(homepage.count('class="static-doc-title"'), 2)
+        self.assertEqual(homepage.count(">Rook &lt;iframe&gt; &amp; 工作台</a>"), 2)
         self.assertIn('href="./reports/rook-v1/"', homepage)
         self.assertIn('href="./reports/rook-v2%20%26%20notes/"', homepage)
         self.assertIn("reports/rook-v2 &amp; notes/", homepage)
@@ -259,15 +263,18 @@ class PublishTests(unittest.TestCase):
         second_path = "reports/rook-v2"
         started = datetime.now(timezone.utc)
         self.command("push", "--topic", "rook", "--title", "Rook", "--category", "技术方案",
-                     "--project", "发布", "--summary", "首版", destination=first_path)
+                     "--project", "发布", "--collection", "工作台", "--summary", "首版", destination=first_path)
         self.source.write_text("<title>Version two</title>")
-        self.command("push", "--topic", "rook", "--summary", "新增搜索", destination=second_path)
+        appended = self.command("push", "--topic", "rook", "--summary", "新增搜索", destination=second_path)[0]
+        self.assertEqual(appended["publication"]["action"], "new_version")
+        self.assertEqual(appended["publication"]["collection"], "工作台")
         old_report = self.published(f"public/{second_path}/index.html")
         baseline = self.command("catalog")[0]
         first, second = baseline["topics"][0]["versions"]
         self.assertEqual(baseline["topics"][0]["id"], "rook")
         self.assertEqual(baseline["topics"][0]["category"], "技术方案")
         self.assertEqual(baseline["topics"][0]["project"], "发布")
+        self.assertEqual(baseline["topics"][0]["collection"], "工作台")
         self.assertEqual([(v["label"], v["path"]) for v in (first, second)],
                          [("v1", first_path), ("v2", second_path)])
         self.assertEqual(first["summary"], "首版")
@@ -282,6 +289,8 @@ class PublishTests(unittest.TestCase):
 
         self.source.write_text("<title>Amended first version</title>")
         replaced = self.command("push", "--replace", "--summary", "修订首版", destination=first_path)[0]
+        self.assertEqual(replaced["publication"]["action"], "replace")
+        self.assertEqual(replaced["publication"]["collection"], "工作台")
         recorded = self.command("catalog")[0]
         edited, kept = recorded["topics"][0]["versions"]
         self.assertEqual(kept, second)
@@ -293,6 +302,7 @@ class PublishTests(unittest.TestCase):
 
         repeated = self.command("push", destination=first_path)[0]
         self.assertEqual(repeated["status"], "unchanged")
+        self.assertEqual(repeated["publication"]["action"], "unchanged")
         self.assertEqual(repeated["commit"], replaced["commit"])
         self.assertEqual(self.command("catalog")[0], recorded)
         archive = archive_data(self.published("public/index.html"))
@@ -305,12 +315,100 @@ class PublishTests(unittest.TestCase):
         self.command("push")
         original = self.command("catalog")[0]["topics"][0]["versions"][0]
         old_body = self.published("public/reports/example/index.html")
-        self.command("push", "--title", "New title", "--category", "使用文档", "--summary", "New summary")
+        before = run_git("--git-dir", self.remote, "rev-parse", "main")
+        planned = self.command("plan", "--collection", "会话恢复")[0]
+        self.assertEqual(planned["publication"]["action"], "update_metadata")
+        self.assertEqual(planned["publication"]["collection"], "会话恢复")
+        self.assertEqual(run_git("--git-dir", self.remote, "rev-parse", "main"), before)
+        updated = self.command("push", "--title", "New title", "--category", "使用文档",
+                               "--collection", "会话恢复", "--summary", "New summary")[0]
+        self.assertEqual(updated["publication"]["action"], "update_metadata")
         topic = self.command("catalog")[0]["topics"][0]
         self.assertEqual(topic["title"], "New title")
         self.assertEqual(topic["category"], "使用文档")
+        self.assertEqual(topic["collection"], "会话恢复")
         self.assertEqual(topic["versions"], [{**original, "summary": "New summary"}])
         self.assertEqual(self.published("public/reports/example/index.html"), old_body)
+        cleared = self.command("push", "--collection", "")[0]
+        self.assertEqual(cleared["publication"]["action"], "update_metadata")
+        cleared_topic = self.command("catalog")[0]["topics"][0]
+        self.assertEqual(cleared_topic["collection"], "")
+        self.assertEqual(cleared_topic["versions"], topic["versions"])
+
+    def test_new_documents_reuse_project_and_collection_spelling(self):
+        first = self.command("push", "--project", " Rook ", "--collection", " Session ")[0]
+        second = self.command("push", "--project", "rook", "--collection", "session",
+                              destination="reports/another")[0]
+        self.assertEqual(first["publication"]["action"], "new_topic")
+        self.assertEqual(second["publication"]["action"], "new_topic")
+        topics = self.command("catalog")[0]["topics"]
+        self.assertEqual([topic["project"] for topic in topics], ["Rook", "Rook"])
+        self.assertEqual([topic["collection"] for topic in topics], ["Session", "Session"])
+        self.command("push", "--project", " DaVinci ", "--collection", "SESSION", destination="reports/third")
+        third = self.command("catalog")[0]["topics"][2]
+        self.assertEqual(third["project"], "DaVinci")
+        self.assertEqual(third["collection"], "SESSION")
+        moved = self.command("push", "--project", "davinci")[0]["publication"]
+        self.assertEqual((moved["project"], moved["collection"]), ("DaVinci", "SESSION"))
+        self.assertEqual(moved["action"], "update_metadata")
+
+    def test_legacy_schema_migration_is_read_only_until_written(self):
+        self.command("push", "--topic", "session", "--project", "Rook", "--summary", "Original")
+        self.source.write_text("<title>Session second version</title>")
+        self.command("push", "--topic", "session", destination="reports/session-v2")
+        self.command("push", "--project", "Rook", destination="reports/another")
+        checkout = self.root / "legacy-catalog"
+        run_git("clone", "--branch", "main", self.remote, checkout)
+        path = checkout / CATALOG_PATH
+        legacy = json.loads(path.read_bytes())
+        legacy["schema"] = 1
+        for topic in legacy["topics"]:
+            topic.pop("collection")
+        legacy["topics"][0]["project"] = " Rook "
+        legacy["topics"][1]["project"] = "rook"
+        path.write_text(json.dumps(legacy, ensure_ascii=False), encoding="utf-8")
+        self.commit_checkout(checkout)
+        before = run_git("--git-dir", self.remote, "rev-parse", "main")
+        body = self.published(CATALOG_PATH)
+        original_versions = [topic["versions"] for topic in legacy["topics"]]
+
+        migrated = self.command("catalog")[0]
+        self.assertEqual(migrated["schema"], 2)
+        self.assertEqual([topic["project"] for topic in migrated["topics"]], ["Rook", "Rook"])
+        self.assertEqual([topic["collection"] for topic in migrated["topics"]], ["", ""])
+        self.assertEqual([topic["versions"] for topic in migrated["topics"]], original_versions)
+        for old, new in zip(legacy["topics"], migrated["topics"]):
+            for field in ("id", "title", "description", "category"):
+                self.assertEqual(old[field], new[field])
+        self.assertEqual(self.published(CATALOG_PATH), body)
+        plan = self.command("index", "plan")[0]
+        self.assertIn(str(CATALOG_PATH), plan["changed_files"])
+        self.assertNotIn("publication", plan)
+        self.assertEqual(run_git("--git-dir", self.remote, "rev-parse", "main"), before)
+
+        self.command("index", "push")
+        self.assertEqual(json.loads(self.published(CATALOG_PATH)), migrated)
+        repeated = self.command("index", "push")[0]
+        self.assertEqual(repeated["status"], "unchanged")
+
+    def test_schema_two_requires_a_text_collection(self):
+        self.command("push")
+        checkout = self.root / "invalid-collection"
+        run_git("clone", "--branch", "main", self.remote, checkout)
+        path = checkout / CATALOG_PATH
+        baseline = json.loads(path.read_bytes())
+        self.assertEqual(baseline["schema"], 2)
+        for collection in (None, [], {}):
+            invalid = json.loads(json.dumps(baseline))
+            invalid["topics"][0]["collection"] = collection
+            path.write_text(json.dumps(invalid))
+            with self.subTest(collection=collection), self.assertRaisesRegex(pages.PagesError, "Invalid catalog collection"):
+                load_catalog(checkout, "public")
+        invalid = json.loads(json.dumps(baseline))
+        invalid["topics"][0].pop("collection")
+        path.write_text(json.dumps(invalid))
+        with self.assertRaisesRegex(pages.PagesError, "Invalid catalog topic fields"):
+            load_catalog(checkout, "public")
 
     def test_conflicting_topic_or_label_does_not_mutate_remote(self):
         initial = self.command("push", "--topic", "rook", "--version", "draft")[0]["commit"]
@@ -422,7 +520,7 @@ class PublishTests(unittest.TestCase):
         self.commit_checkout(checkout)
 
         before = run_git("--git-dir", self.remote, "rev-parse", "main")
-        self.assertEqual(self.command("catalog"), [{"schema": 1, "output_dir": "public", "topics": []}])
+        self.assertEqual(self.command("catalog"), [{"schema": 2, "output_dir": "public", "topics": []}])
         plan = self.command("index", "plan")[0]
         self.assertCountEqual(plan["changed_files"], ["public/index.html", str(CATALOG_PATH)])
         self.assertEqual(run_git("--git-dir", self.remote, "rev-parse", "main"), before)
@@ -700,7 +798,7 @@ class NavigationTests(unittest.TestCase):
             homepage = render_homepage(root)
 
             self.assertIsNotNone(homepage)
-            self.assertIn(b'<a href="./new-report/"><h2>New report</h2>', homepage)
+            self.assertIn(b'<a href="./new-report/">New report</a>', homepage)
             self.assertNotIn(b"Old catalog", homepage)
 
     def test_catalog_ignores_hidden_and_linked_entries_and_can_adopt_a_custom_home(self):
@@ -723,11 +821,11 @@ class NavigationTests(unittest.TestCase):
             self.assertIsNone(render_homepage(root))
             adopted = render_homepage(root, adopt=True)
             self.assertIn(b'href="./visible/"', adopted)
-            self.assertIn(b"<h2>Visible</h2>", adopted)
+            self.assertIn(b'>Visible</a>', adopted)
             self.assertNotIn(b"Hidden", adopted)
             self.assertNotIn(b"Outside", adopted)
             self.assertNotIn(b"Custom home", adopted)
-            self.assertEqual(adopted.count(b"<h2>"), 1)
+            self.assertEqual(adopted.count(b'class="static-doc-title"'), 1)
             self.assertEqual(index.read_bytes(), b"<!doctype html><title>Custom home</title>")
             index.write_bytes(adopted)
             self.assertEqual(render_homepage(root), adopted)

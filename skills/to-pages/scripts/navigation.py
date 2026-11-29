@@ -241,7 +241,7 @@ def archive_topics(site_root: Path, catalog: dict | None) -> list[dict]:
         topic_id = available_topic_id(path, known_ids)
         known_ids.add(topic_id)
         topics.append({"id": topic_id, "title": title, "description": description, "category": UNCATEGORIZED,
-                       "project": "", "versions": [{"path": path, "label": "v1", "published_at": None,
+                       "project": "", "collection": "", "versions": [{"path": path, "label": "v1", "published_at": None,
                                                     "updated_at": None, "summary": ""}]})
 
     archive = []
@@ -255,7 +255,8 @@ def archive_topics(site_root: Path, catalog: dict | None) -> list[dict]:
                              "label": version["label"], "date": version["published_at"], "summary": version["summary"]})
         updated = max((version["updated_at"] or version["published_at"]
                        for version in topic["versions"]), key=date_key)
-        archive.append({**topic, "updated": updated, "versions": versions})
+        archive.append({**topic, "collection": topic.get("collection", ""),
+                        "updated": updated, "versions": versions})
     archive.sort(key=lambda topic: (topic["id"], topic["versions"][0]["path"]))
     archive.sort(key=lambda topic: date_key(topic["updated"]), reverse=True)
     return archive
@@ -267,22 +268,48 @@ def date_key(value):
 
 
 def static_topics(topics):
-    cards = []
+    """Keep the complete project directory usable without JavaScript."""
+    projects = {}
     for topic in topics:
-        title = escape(topic["title"])
-        latest = topic["versions"][0]
-        description = escape(topic["description"])
-        details = f'<p class="doc-description">{description}</p>' if description else ""
-        links = "".join(
-            f'<li><a href="{escape(version["href"])}">{escape(version["label"])}</a></li>'
-            for version in topic["versions"]
-        )
-        history = f"<ul>{links}</ul>" if len(topic["versions"]) > 1 else ""
-        cards.append(
-            f'<li><a href="{escape(latest["href"])}"><h2>{title}</h2></a>{details}'
-            f'<p class="project">{escape(topic["category"])} · {escape(latest["path"])}/</p>{history}</li>'
-        )
-    return "\n".join(cards)
+        project = topic.get("project", "")
+        collection = topic.get("collection", "")
+        projects.setdefault(project, {}).setdefault(collection, []).append(topic)
+
+    def group_key(name, count):
+        # UTF-16 ordering matches JavaScript's stable name tie break.
+        return not name, -count, name.encode("utf-16-be")
+
+    project_counts = {project: sum(len(rows) for rows in groups.values())
+                      for project, groups in projects.items()}
+    sections = []
+    for project in sorted(projects, key=lambda value: group_key(value, project_counts[value])):
+        collections = projects[project]
+        sections.append(f'<section class="static-project"><h2>{escape(project or "待归属")}</h2>')
+        for collection in sorted(collections, key=lambda value: group_key(value, len(collections[value]))):
+            rows = collections[collection]
+            sections.append(
+                f'<section class="static-collection"><h3>{escape(collection or "待归档")} '
+                f'<span>{len(rows)} 篇</span></h3><ul class="static-list">'
+            )
+            for topic in rows:
+                title = escape(topic["title"])
+                latest = topic["versions"][0]
+                description = escape(topic["description"])
+                details = f'<p class="doc-description">{description}</p>' if description else ""
+                links = "".join(
+                    f'<li><a href="{escape(version["href"])}">{escape(version["label"])}</a></li>'
+                    for version in topic["versions"]
+                )
+                history = (f'<details class="static-history"><summary>{len(topic["versions"])} 个版本</summary>'
+                           f'<ul>{links}</ul></details>') if len(topic["versions"]) > 1 else ""
+                sections.append(
+                    f'<li><h4 class="static-doc-title"><a href="{escape(latest["href"])}">{title}</a></h4>{details}'
+                    f'<p class="doc-meta">{escape(topic["category"])} · {escape(latest["path"])}/</p>'
+                    f'{history}</li>'
+                )
+            sections.append("</ul></section>")
+        sections.append("</section>")
+    return "\n".join(sections)
 
 
 def render_homepage(site_root: Path, *, adopt: bool = False, catalog: dict | None = None) -> bytes | None:
