@@ -127,7 +127,7 @@ node "<skill-dir>/scripts/diagram.mjs" doctor
 node "<skill-dir>/scripts/diagram.mjs" render ./chart.mmd --out ./prepared-chart
 ```
 
-输出目录包含查看页、原始 Mermaid、跟随系统明暗偏好的 SVG 和来源校验记录。确认其中的所有内容都允许公开后，可把该目录作为静态报告发布。需要精细布局的架构变化图、事件建模图等，可按需使用独立的 [Diagram Design 展示图工作流](references/diagram-design.md)，不改变现有 Mermaid/Pele 渲染和 TLC 检查。生成图表的详细流程、pstack statechart 安装与 TLC 说明见 [图表制作与交付](references/diagrams.md)。日常静态发布使用 Python 和 Git。
+输出目录包含查看页、原始 Mermaid、跟随系统明暗偏好的 SVG 和来源校验记录。确认其中的所有内容都允许公开后，可把该目录作为静态报告发布。需要精细布局的架构变化图、事件建模图等，可按需使用自包含的 [工程展示图工作流](references/diagram-design.md)（内置 12 类图型、模板和检查工具，无需安装 diagram-design），不改变现有 Mermaid/Pele 渲染和 TLC 检查。生成图表的详细流程、pstack statechart 安装与 TLC 说明见 [图表制作与交付](references/diagrams.md)。日常静态发布使用 Python 和 Git。展示图独立安装验收：`python3 <skill-dir>/scripts/test_editorial.py -v`。
 
 ## 发布报告
 
