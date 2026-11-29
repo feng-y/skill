@@ -1019,7 +1019,7 @@ def _diagram_css_leaf(rule: _CssRule, root_id: str, names: dict[str, str], origi
     return "\n      ".join(kept)
 
 
-def _diagram_css_rules(rules: list[_CssRule], root_id: str, names: dict[str, str], original_root_id: str = "", system_fonts: bool = False) -> str:
+def _diagram_css_rules(rules: list[_CssRule], root_id: str, names: dict[str, str], original_root_id: str = "", system_fonts: bool = True) -> str:
     # Determine empty groups bottom-up, then emit without recursive string copies.
     nodes = list(_css_rule_nodes(rules))
     ordinary: dict[_CssRule, bool] = {}
@@ -1069,7 +1069,7 @@ def _html_css_rules(html: str) -> list[_CssRule]:
     return rules
 
 
-def diagram_css_from_html(html: str, root_id: str, original_root_id: str = "", system_fonts: bool = False) -> str:
+def diagram_css_from_html(html: str, root_id: str, original_root_id: str = "", system_fonts: bool = True) -> str:
     """Carry scoped diagram CSS while retaining its existing media conditions."""
     rules = _html_css_rules(html)
     return _diagram_css_rules(rules, root_id, _keyframe_names(rules, root_id), original_root_id, system_fonts)
@@ -1096,7 +1096,7 @@ def leading_accessibility_end(svg: str, pos: int) -> int:
         pos = close.end()
 
 
-def merge_style_into_defs(svg: str, style_css: str, system_fonts: bool = False) -> str:
+def merge_style_into_defs(svg: str, style_css: str, system_fonts: bool = True) -> str:
     """Ensure one <defs> and place a <style> with fonts + diagram CSS first.
 
     With system_fonts the Google Fonts @import is left out, so the SVG makes no
@@ -1536,7 +1536,7 @@ def assert_export_gate(svg: str) -> None:
         )
 
 
-def export_svg_document(html: str, source_path: Path, system_fonts: bool = False) -> str:
+def export_svg_document(html: str, source_path: Path, system_fonts: bool = True) -> str:
     """Transform source HTML into a standalone SVG document string."""
     slug = slug_for(source_path)
     root_id = f"{slug}-root"
@@ -1584,7 +1584,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--system-fonts",
         action="store_true",
-        help="omit the Google Fonts @import so the SVG makes no network request",
+        default=True,
+        help="compatibility flag; system fonts are always used by to-pages CLI",
     )
     args = parser.parse_args(argv)
 

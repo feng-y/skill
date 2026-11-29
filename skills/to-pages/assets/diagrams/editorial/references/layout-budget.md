@@ -2,7 +2,7 @@
 
 > 来源：diagram-design 795eec4（MIT）。本地仅支持静态展示图，使用 [style-guide.md](style-guide.md) 和 [output-spec.md](output-spec.md)。其它图型、动画、图标库和未收录的扩展不属于执行依赖；选择本地已有图型，检查命令以 to-pages 工作流为准。
 
-Routed from SKILL.md §7 and §8. SKILL.md keeps the grid rule in one line, the universal complexity limits, and the split rule. This file holds the full grid table, every per-type budget row, the page layout, and the summary card pattern.
+本文件提供网格、复杂度预算和页面布局参考；只选择本地已收录的图型。
 
 ## Layout & Spacing
 
@@ -19,7 +19,7 @@ Routed from SKILL.md §7 and §8. SKILL.md keeps the grid rule in one line, the 
 
 ### Complexity budget (per diagram)
 
-These are the per-type limits. The universal rows in SKILL.md §7 (9 nodes, 12 arrows or transitions, 2 coral elements, 2 annotation callouts, and the motion limits) apply to every type on top of these, and a semantic pattern's own budget in [semantic-patterns.md](semantic-patterns.md) can only tighten them. One type is the exception: SBGN replaces the 9 nodes and 12 arrows rows with its own ceiling below, because a process square is a reaction marker rather than a node and every reaction needs its consumption and production arcs. Its other universal rows still apply, and no other type may exceed 9 nodes or 12 arrows by analogy.
+These are the per-type limits. The static editorial budget (9 nodes, 12 arrows or transitions, 2 accent elements, 2 annotation callouts) apply to every type on top of these, and a semantic pattern's own budget in [semantic-patterns.md](semantic-patterns.md) can only tighten them. One type is the exception: SBGN replaces the 9 nodes and 12 arrows rows with its own ceiling below, because a process square is a reaction marker rather than a node and every reaction needs its consumption and production arcs. Its other universal rows still apply, and no other type may exceed 9 nodes or 12 arrows by analogy.
 
 | Limit | Rule |
 |---|---|

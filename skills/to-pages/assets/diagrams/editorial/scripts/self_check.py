@@ -5,14 +5,12 @@ Ships inside the skill so an installed agent can verify its own output:
 
     python3 <skill-dir>/scripts/self_check.py my-diagram.html
 
-Checks the accessible-SVG contract, the single-file safety rules (no remote
-assets beyond the approved Google Fonts stylesheet, no executable attributes,
-no scripts other than the one canonical motion controller), document
+Checks the accessible-SVG contract, the static single-file safety rules (no remote assets, no executable attributes,
+no scripts or motion markup), document
 completeness (a truncated or mojibake file is rejected rather than passed),
 painted content
 staying inside each SVG's viewBox, text inside a visible box staying within
-the style-guide width budget, and — when motion markup is present — the
-structural motion contract. This is a distilled
+the style-guide width budget, and the static-only contract. This is a distilled
 subset of the repository gates (`lint-skin.py`, `verify-motion.py`), which
 remain the authority for contributions to the repository itself.
 """

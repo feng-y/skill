@@ -2,9 +2,9 @@
 
 > 来源：diagram-design 795eec4（MIT）。本地仅支持静态展示图，使用 [style-guide.md](style-guide.md) 和 [output-spec.md](output-spec.md)。其它图型、动画、图标库和未收录的扩展不属于执行依赖；选择本地已有图型，检查命令以 to-pages 工作流为准。
 
-Routed from SKILL.md §6. SKILL.md keeps the six connector rules as one line each, the arrow roles, and a one-line node box summary. This file holds the markup and the long form of every rule. The copied template already carries the background rect, the commented dotted-paper pattern, and all three arrow markers, so load this file when you need exact markup or a rule's edge cases.
+本文件由 to-pages 工程展示图工作流按需加载，定义通用连接线、节点和 SVG 标记的布局语法。
 
-Type-specialized primitives (lifeline, activation bar, region) live in the relevant type reference linked in SKILL.md §3.
+Type-specialized primitives (lifeline, activation bar, region) live in the relevant type reference listed in the local workflow.
 
 Snippets here and in every type reference name colors and fonts by role, never by value: `{ink}`, `{muted}`, `{paper}`, `{accent}`, `{link}`, `{soft}` for colors, `{ink @ 0.10}` for a role at an opacity, and `{title}`, `{node-name}`, `{sublabel}`, `{eyebrow}`, `{arrow-label}`, `{callout}` for font families. Resolve each against the active skin in [`style-guide.md`](style-guide.md) before emitting: `{ink @ 0.10}` becomes the `ink` color as `rgba(r,g,b,0.10)`, and `{sublabel}` becomes that role's full family stack. Uppercase names (`X`, `FILL`, `STROKE`) are geometry and per-node values you compute.
 
@@ -57,7 +57,7 @@ The geometry source gate excludes shapes inside definition-only containers (`def
 
 ## Mandatory connector rules
 
-These six rules are **non-negotiable**. Run the pre-output checklist (SKILL.md §9) to verify before producing any diagram.
+These six rules are **non-negotiable**. Run the local self_check.py and verify_geometry.py plus the visual inspection to verify before producing any diagram.
 
 1. **Rounded right-angle (orthogonal) connectors are mandatory.** Never use diagonal `<line>` or straight slanted paths between nodes that don't share an x or y axis. Every bend must be a quarter-arc with `r=8` (or `r=6` minimum for tight layouts). See `references/type-architecture.md` for the elbow-path formula. Reserve plain straight `<line>` only for connections whose endpoints share the same x or y coordinate. Diagonal connectors are an automatic fail. A connector also leaves and enters each box perpendicular to the edge it touches, at a port on the straight part of that edge at least 8px from a corner. A horizontal segment that starts on a top or bottom edge, or a vertical one that starts on a side edge, runs along the border behind the node fill and reads as an arrow coming out of the corner. From the installed skill directory, `python3 scripts/verify_geometry.py <file>` reports diagonal connectors, border-riding segments, and corner ports.
 
@@ -136,7 +136,6 @@ Expand SVG `viewBox` height by ~60px.
 
 ## Accessible SVG contract
 
-SKILL.md §12 lists these six points one line each; this is the long form.
 
 Every diagram is an accessible figure by default:
 
@@ -145,4 +144,4 @@ Every diagram is an accessible figure by default:
 3. The IDs are prefixed per diagram and variant: `<slug>-title` / `<slug>-desc`, where the slug matches the file (`loop`, `loop-dark`, `loop-full`). Bare `title` / `desc` IDs are banned — two inline diagrams would otherwise share one ID, and the second could be announced with the first's name. Each naming ID must also be unique across the whole document, including non-SVG elements; the packaged `scripts/self_check.py` rejects these collisions.
 4. `<title>` is the short name of the subject — roughly the page `<h1>`, and about 60 characters or fewer.
 5. `<desc>` is one sentence stating what the diagram shows in terms a reader needs without the image. Describe the content, not the geometry: “Org chart showing a command center routing work to specialist agents and escalation owners,” not “A box at the top with five boxes below it.” A shape-by-shape narration is worse than no useful description.
-6. Decorative-only SVG, such as the specimen glyphs in `assets/icons.html`, carries `aria-hidden="true"` instead.
+6. Decorative-only SVG, carries `aria-hidden="true"` instead.
