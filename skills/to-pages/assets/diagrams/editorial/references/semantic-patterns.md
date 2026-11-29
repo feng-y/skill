@@ -2,7 +2,7 @@
 
 > 来源：diagram-design 795eec4（MIT）。本地仅支持静态展示图，使用 [style-guide.md](style-guide.md) 和 [output-spec.md](output-spec.md)。其它图型、动画、图标库和未收录的扩展不属于执行依赖；选择本地已有图型，检查命令以 to-pages 工作流为准。
 
-Semantic patterns describe **what a system does**; the 52 visual types describe **how information is arranged**. Choose a pattern first when behavior, state, enforcement, or risk is load-bearing, then use its nearest visual type as the layout grammar. If no pattern matches, choose a visual type directly.
+Semantic patterns describe **what a system does**; the 12 bundled visual types describe **how information is arranged**. Choose a pattern first when behavior, state, enforcement, or risk is load-bearing, then use its nearest visual type as the layout grammar. If no pattern matches, choose a visual type directly.
 
 Use one primary pattern per figure. A second pattern may supply at most one supporting primitive; if both need full treatment, split overview and detail. Labels and outcomes must remain complete in a static frame.
 
@@ -152,5 +152,5 @@ Use one primary pattern per figure. A second pattern may supply at most one supp
 
 - The semantic pattern may specialize status, boundary, queue, or propagation primitives; the selected type still owns page axis, connector grammar, spacing, and type-specific limits.
 - Apply the stricter of the pattern budget and visual-type budget. Semantic cells/statuses are not permission to exceed the nine-node overview target.
-- Use stable text for states and outcomes. Color, motion, and position reinforce meaning but never carry it alone.
+- Use stable text for states and outcomes. Color and position reinforce meaning but never carry it alone.
 - 本地子集只支持静态图；不依赖动画。

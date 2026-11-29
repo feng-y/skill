@@ -23,7 +23,7 @@
 
 ## 生成与检查
 
-1. 把 `<skill-dir>` 替换为当前 to-pages 安装目录。复制 [基础模板](../assets/diagrams/editorial/assets/template.html) 或匹配的示例到工作目录，按实际源文编辑 HTML/inline SVG；不要修改内置模板。默认静态，使用系统字体与已有项目配色，避免远程资源或脚本。尽量减少重复节点和连线，主路径少量强调；SVG 独立滚动，不让手机页面整体横向溢出。
+1. 把 `<skill-dir>` 替换为当前 to-pages 安装目录。复制 [基础模板](../assets/diagrams/editorial/assets/template.html) 或匹配的示例到工作目录，按实际源文编辑 HTML/inline SVG；不要修改内置模板。默认静态，使用系统字体与已有项目配色，将 CSS 内联到 `<style>`，避免远程资源、外置样式表或脚本。尽量减少重复节点和连线，主路径少量强调；SVG 独立滚动，不让手机页面整体横向溢出。
 2. 对独立图表运行本地检查（在嵌入报告或加入导航脚本之前）：
 
 ```bash

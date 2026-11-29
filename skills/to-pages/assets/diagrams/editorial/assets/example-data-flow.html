@@ -32,8 +32,15 @@
     .legend-text { fill: var(--muted); font: 400 7px var(--sans); }
   </style>
 <style>
-/* to-pages: keep the drawing readable on narrow screens. */
-.frame{min-width:0;max-width:100%} svg{min-width:728px} @media print{svg{min-width:0!important}}
+/* to-pages: scroll the diagram locally without widening the page. */
+.frame { min-width: 0; }
+.diagram-container, .canvas { width: 100%; max-width: 100%; overflow-x: auto; }
+.diagram-container:focus-visible, .canvas:focus-visible { outline: 2px solid #4f5d75; outline-offset: 4px; }
+svg { min-width: 728px; }
+@media print {
+  .diagram-container, .canvas { overflow: visible; }
+  svg { min-width: 0 !important; }
+}
 </style>
 </head>
 <body>
@@ -41,6 +48,7 @@
     <p class="eyebrow">Data flow · Diagram Design</p>
     <h1>Role-scoped analytics pipeline</h1>
 
+    <div class="diagram-container" role="region" aria-label="Diagram; scroll horizontally on narrow screens" tabindex="0">
     <svg viewBox="0 0 728 356" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="data-flow-title data-flow-desc">
       <title id="data-flow-title">Role-scoped analytics data flow</title>
       <desc id="data-flow-desc">A Data Engineer ingests and stores commerce data, a Data Scientist transforms and analyzes it, and an Analyst publishes a dashboard.</desc>
@@ -141,6 +149,7 @@
       <line x1="324" y1="333" x2="348" y2="333" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arr-accent)"/><text x="356" y="336" class="legend-text">Focal handoff</text>
       <line x1="460" y1="333" x2="484" y2="333" stroke="#2e5aa8" marker-end="url(#arr-link)"/><text x="492" y="336" class="legend-text">Published output</text>
     </svg>
+    </div>
   </main>
 </body>
 </html>
