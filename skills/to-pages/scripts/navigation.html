@@ -274,7 +274,9 @@ dialog::backdrop { background: #18251c40; }
   }
 
   const allGroups = groupTopics(topics);
+  const searchTexts = new Map(topics.map(topic => [topic, matchingText(topic)]));
   const projectCounts = new Map();
+  const projectButtons = new Map();
   for (const group of allGroups) {
     projectCounts.set(group.project, (projectCounts.get(group.project) || 0) + 1);
   }
@@ -333,6 +335,9 @@ dialog::backdrop { background: #18251c40; }
   let state = readState();
   documentFilters.open = Boolean(state.category || state.month);
   let editingSearch = false;
+  let composingSearch = false;
+  let renderedResultsKey = null;
+  let renderedBreadcrumbKey = null;
 
   function writeURL(replace) {
     const url = new URL(location.href);
@@ -351,8 +356,16 @@ dialog::backdrop { background: #18251c40; }
     else history.pushState(null, "", url);
   }
 
-  function changeFilters(filters, focusContent = true) {
+  function finishSearchEditing() {
+    if (composingSearch) {
+      composingSearch = false;
+      search.value = state.query;
+    }
     editingSearch = false;
+  }
+
+  function changeFilters(filters, focusContent = true) {
+    finishSearchEditing();
     state = { ...state, ...filters, page: 1 };
     render();
     writeURL(false);
@@ -407,21 +420,16 @@ dialog::backdrop { background: #18251c40; }
       ...topic.versions.map(version => version.summary)].filter(Boolean).join(" ").toLowerCase();
   }
 
-  function matches(topic) {
-    const query = state.query.toLowerCase().trim();
+  function matches(topic, query) {
     return (state.project === null || projectOf(topic) === state.project)
       && (state.collection === null || collectionOf(topic) === state.collection)
       && (state.topic === null || topic.id === state.topic)
       && (!state.category || topic.category === state.category)
       && (!state.month || monthOf(topic) === state.month)
-      && (!query || matchingText(topic).includes(query));
+      && (!query || searchTexts.get(topic).includes(query));
   }
 
-  function renderProjectNavigation() {
-    const active = document.activeElement;
-    const wasFocused = active && projectNavigation.contains(active);
-    const focusProject = wasFocused ? active.dataset.projectIndex : null;
-    projectNavigation.replaceChildren();
+  function buildProjectNavigation() {
     [null, ...projectNames].forEach((project, index) => {
       const button = action(undefined, "project-button", () => {
         navigateDirectory(project);
@@ -431,10 +439,17 @@ dialog::backdrop { background: #18251c40; }
       button.setAttribute("aria-pressed", String(project === state.project));
       button.append(element("span", "", project === null ? "全部专题" : project || "其他专题"),
         element("span", "", (project === null ? allGroups.length : projectCounts.get(project)) + " 个专题"));
+      projectButtons.set(project, button);
       projectNavigation.append(button);
-      if (focusProject === String(index)) button.focus({ preventScroll: true });
     });
     document.querySelector(".sidebar-total").textContent = allGroups.length + " 个专题";
+  }
+
+  function renderProjectNavigation() {
+    for (const [project, button] of projectButtons) {
+      const pressed = String(project === state.project);
+      if (button.getAttribute("aria-pressed") !== pressed) button.setAttribute("aria-pressed", pressed);
+    }
   }
 
   function fillOptions(select, values, allLabel, selected, label) {
@@ -454,6 +469,7 @@ dialog::backdrop { background: #18251c40; }
 
   function pageButton(page, label, name, disabled = false) {
     const button = action(label, "", () => {
+      finishSearchEditing();
       if (state.page === page) return;
       state.page = page;
       render();
@@ -558,6 +574,9 @@ dialog::backdrop { background: #18251c40; }
   }
 
   function renderBreadcrumbs() {
+    const key = JSON.stringify([state.project, detailState(), state.collection, state.topic]);
+    if (key === renderedBreadcrumbKey) return;
+    renderedBreadcrumbKey = key;
     breadcrumbs.replaceChildren();
     breadcrumbs.hidden = state.project === null && !detailState();
     if (breadcrumbs.hidden) return;
@@ -586,13 +605,14 @@ dialog::backdrop { background: #18251c40; }
   }
 
   function render() {
-    const results = topics.filter(topic => matches(topic));
+    const query = state.query.toLowerCase().trim();
+    const results = topics.filter(topic => matches(topic, query));
     const detail = detailState();
     const entries = detail ? results : groupTopics(results);
     const pages = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
     state.page = Math.min(state.page, pages);
     const scope = state.project === null ? "全部项目" : state.project || "其他专题";
-    const heading = detail ? detailTitle() : state.query.trim() ? "搜索结果" : state.view === "recent" ? "最近更新"
+    const heading = detail ? detailTitle() : query ? "搜索结果" : state.view === "recent" ? "最近更新"
       : state.category || state.month ? "筛选结果" : state.project !== null ? scope : "专题资料库";
     document.getElementById("project-title").textContent = heading;
     document.getElementById("project-meta").textContent = detail ? scope
@@ -608,13 +628,18 @@ dialog::backdrop { background: #18251c40; }
     document.querySelectorAll("[data-view]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.view === state.view)));
     renderProjectNavigation();
     renderBreadcrumbs();
+    const clearable = Boolean(query || state.category || state.month);
+    const resultsKey = JSON.stringify([state.project, state.collection, state.topic, state.category, state.month,
+      state.view, state.page, !entries.length && clearable, results.map(topic => topic.id)]);
+    if (resultsKey === renderedResultsKey) return;
+    renderedResultsKey = resultsKey;
     archive.replaceChildren();
     renderPagination(entries.length, pages, detail);
     if (!entries.length) {
       resultsLabel.textContent = detail ? "没有匹配的资料" : "没有匹配的专题";
       const empty = element("div", "empty");
       empty.append(element("p", "", topics.length ? "当前范围没有符合条件的内容" : "暂无专题"));
-      if (state.query.trim() || state.category || state.month) empty.append(action("清除筛选", "", () => {
+      if (clearable) empty.append(action("清除筛选", "", () => {
         changeFilters({ category: null, month: null, query: "" });
       }));
       archive.append(empty);
@@ -638,15 +663,32 @@ dialog::backdrop { background: #18251c40; }
     if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
   });
   search.value = state.query;
-  search.addEventListener("input", () => {
+  function updateSearch() {
+    if (search.value === state.query) return;
     state.query = search.value;
     state.page = 1;
     render();
     writeURL(editingSearch);
     editingSearch = true;
+  }
+  search.addEventListener("input", event => {
+    if (composingSearch || event.isComposing) return;
+    updateSearch();
   });
-  search.addEventListener("blur", () => { editingSearch = false; });
+  search.addEventListener("compositionstart", () => {
+    composingSearch = true;
+  });
+  search.addEventListener("compositionend", () => {
+    if (!composingSearch) return;
+    composingSearch = false;
+    updateSearch();
+    if (document.activeElement !== search) finishSearchEditing();
+  });
+  search.addEventListener("blur", () => {
+    if (!composingSearch) finishSearchEditing();
+  });
   window.addEventListener("popstate", () => {
+    composingSearch = false;
     if (dialog.open) dialog.close();
     editingSearch = false;
     state = readState();
@@ -654,6 +696,7 @@ dialog::backdrop { background: #18251c40; }
     render();
     writeURL(true);
   });
+  buildProjectNavigation();
   render();
   writeURL(true);
   document.getElementById("static-archive").hidden = true;
