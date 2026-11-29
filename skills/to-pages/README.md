@@ -185,12 +185,13 @@ python3 <skill-dir>/scripts/to_pages.py verify /path/report.html --path reports/
 
 ## 主题与版本
 
-`catalog` 只读查询目标分支的已登记主题、分类、报告路径和版本。发布前可用它确认已有主题的 ID。
+目录里的 `topic` 表示一份文档，`versions` 表示这份文档的历次版本。多个相关文档用同一项目和专题聚合，例如会话方案、恢复设计和审查记录仍是不同的文档，不能把它们伪装成同一文档的版本。`catalog` 只读查询目标分支的文档 ID、项目、专题、文档类型、报告路径和版本；发布前优先复用已有归属。
 
 ```bash
 python3 <skill-dir>/scripts/to_pages.py catalog
 python3 <skill-dir>/scripts/to_pages.py publish /path/rook.html --path reports/rook \
-  --topic rook --title "Rook 部署方案" --category "技术方案" --project Rook --summary "首次发布"
+  --topic rook --title "Rook 部署方案" --category "技术方案" --project Rook \
+  --collection "Runtime 与执行" --summary "首次发布"
 python3 <skill-dir>/scripts/to_pages.py publish /path/rook-updated.html --path reports/rook-v2 \
   --topic rook --summary "补充回滚步骤"
 ```
@@ -201,15 +202,21 @@ python3 <skill-dir>/scripts/to_pages.py publish /path/rook-updated.html --path r
 | --- | --- |
 | `--topic` | 稳定的主题 ID。同一主题用相同 ID 与不同报告路径。省略时，已有路径沿用登记的 ID，新路径创建独立主题。 |
 | `--title` | 主题标题。新主题默认取报告的 `<title>`、首个 `<h1>` 或路径。主题描述取首次登记时的 HTML 描述或与标题不同的首个 `<h1>`。 |
-| `--category`、`--project` | 主题分类和项目。新主题缺少分类时使用「未分类」，已有主题沿用已登记字段。 |
+| `--category` | 文档类型，例如「技术方案」「设计原型」「分析报告」「使用文档」。新文档未提供时使用「未分类」，已有文档沿用原值。 |
+| `--project` | 项目归属，优先复用目录已有写法；仅大小写不同的已有名称视为同一项目。未提供的新文档在首页显示为「待归属」。 |
+| `--collection` | 项目内的业务专题，例如「Chat 与会话恢复」。已有文档及其新版本继承原专题；显式传入空字符串可清空归属，首页显示为「待归档」。 |
 | `--version` | 主题内唯一的版本标签。新路径默认分配下一个 `vN`；既有路径沿用标签。 |
 | `--summary` | 当前版本的变更说明。 |
+
+`plan`、`push`、`publish` 的 `publication` 输出显示本次文档 ID、项目、专题、类型和版本，以及新增文档、新增版本、替换、仅更新元数据或未变更的操作。项目与专题名称去除首尾空格，并优先复用已有大小写写法；脚本不根据标题猜测归属，也不合并不同文档。
 
 同一主题的两个版本各有自己的 URL。加 `--replace` 会更新所选路径的报告和资源。需要继续打开旧正文时，用新路径发布新版本。旧路径和已使用的版本标签不能改派。仅改元数据时保留报告日期。重复提交相同发布内容和元数据时沿用已有提交。
 
 ## 导航首页
 
-受管理的首页按主题最新更新时间归档，月份和时间使用 UTC，每页 20 个主题。点单版本标题直接打开报告。多版本标题和版本数按钮都会打开版本选择，按发布时间排列，同一时间优先显示后登记的版本。在地址中保留月份、分类、搜索和页码。禁用 JavaScript 时仍可通过静态链接打开报告。
+受管理的首页以「项目 → 专题 → 文档」组织。左侧选择项目，右侧展开专题；项目未登记的文档集中到「待归属」，专题未登记的文档集中到项目内的「待归档」。分类保留为文档类型筛选，月份降为辅助筛选，另有「最近更新」视图。目录中的分组只组织入口，不移动报告路径，也不把同专题的不同文档合并为版本。
+
+标题打开最新登记版本，版本按钮展开历史，按发布时间排列，同一时间优先显示后登记的版本。项目、专题、视图、类型、月份、搜索和页码随 URL 保留，兼容旧首页的月份、分类和搜索链接。日期口径保持 UTC。禁用 JavaScript 时仍可按项目和专题查找全部文档及版本。
 
 首页缺失时，脚本创建带 `<!-- to-pages:managed-index -->` 标记的首页。后续发布更新带标记的首页，自定义首页保留。可以在不发布报告的情况下初始化或重建目录和受管理的首页。
 
@@ -224,7 +231,9 @@ python3 <skill-dir>/scripts/to_pages.py index publish
 
 `.to-pages/catalog.json` 位于仓库根目录。静态目录用 `public` 等子目录时，目录文件留在静态资源外。静态目录用 `.` 时，文件和资源同处仓库根目录，可能被公开托管。目录的标题、描述、分类、项目、摘要等都是公开内容；凭证保存在各机器的配置或环境变量中。
 
-格式为 `schema: 1`，包含 `output_dir` 和 `topics`。主题字段为 `id`、`title`、`description`、`category`、`project` 和 `versions`。每个版本有 `label`、`path`、`published_at`、`updated_at`、`digest` 和 `summary`。路径相对静态目录，填写报告目录，省略末尾斜线和 `index.html`。日期用 ISO 8601 UTC 时间或 `null`。以该版本首次与最后一次已证实的发布为准；只有可靠历史证据时才为旧版本补日期。目录记录的主题描述、分类和版本归属也需有证据，未核实的旧报告可继续由首页发现。
+写入格式为 `schema: 2`，包含 `output_dir` 和 `topics`。主题字段为 `id`、`title`、`description`、`category`、`project`、`collection` 和 `versions`。`collection` 是项目内的专题名称，空字符串表示尚未归档。每个版本仍有 `label`、`path`、`published_at`、`updated_at`、`digest` 和 `summary`。路径相对静态目录，填写报告目录，省略末尾斜线和 `index.html`。日期用 ISO 8601 UTC 时间或 `null`。以该版本首次与最后一次已证实的发布为准；只有可靠历史证据时才为旧版本补日期。目录记录的描述、归属和版本关联也需有证据，未核实的旧报告可继续由首页发现。
+
+读取 `schema: 1` 时，在内存中补充空的 `collection` 并升级为 schema 2；`catalog` 查询本身不修改远端。下一次发布或 `index` 重建会写回新格式。旧版脚本不能写 schema 2，迁移站点前先升级实际发布环境中的 `to-pages`。迁移不改文档 ID、版本标签、报告路径、摘要、时间或 digest；项目和专题归属需要根据现有材料整理，不能由相似标题自动推断版本关系。
 
 在站点检出目录里迁移时，将 `scripts/` 加入 Python 导入路径，调用 `catalog.load_catalog(repo, output_dir)` 读取已有记录，按可靠历史补日期和关联。用 `catalog.content_digest(files)` 计算已发布文件集合的内容摘要，`files` 为 report-relative 文件名到实际发布字节的映射（摘要为这些文件名及逐文件 SHA-256 的 SHA-256）。`catalog.write_catalog(repo, catalog)` 校验实际报告路径并写入目录。调用 `navigation.render_homepage(repo / output_dir, catalog=catalog)` 生成首页字节；返回 `None` 表示当前是自定义首页。检查各版本的实际链接和 Git diff，再将目录和首页一同提交。
 

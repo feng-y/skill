@@ -29,6 +29,7 @@ METADATA_OPTIONS = {
     "title": "Topic title",
     "category": "Topic category",
     "project": "Topic project",
+    "collection": "Collection within the project; omitted values inherit the recorded collection",
     "version": "Version label",
     "summary": "Version change summary",
 }
@@ -323,13 +324,14 @@ def main():
     with checkout(config) as (repo, env):
         catalog = load_catalog(repo, config["output_dir"])
         changes = []
+        publication = None
         if not index_only:
             title, description = report_details(files["index.html"], destination)
             scan_text(title, "report title")
             scan_text(description, "report description")
             changes = stage(config, repo, env, destination, files, args.replace, catalog=catalog)
-            update_catalog(catalog, destination, files, changed=bool(changes), title=title,
-                           description=description, metadata=metadata)
+            publication = update_catalog(catalog, destination, files, changed=bool(changes), title=title,
+                                         description=description, metadata=metadata)
         if write_catalog(repo, catalog):
             git(config, repo, env, "add", "--", CATALOG_PATH.as_posix())
             changes.append(CATALOG_PATH.as_posix())
@@ -347,7 +349,8 @@ def main():
                 changes.append(name)
         if action == "plan":
             emit({"status": "planned", "repo": config["repo"], "branch": config["branch"],
-                  "changed_files": changes, "url": public_url(config, url_path)})
+                  "changed_files": changes, "url": public_url(config, url_path),
+                  **({"publication": publication} if publication is not None else {})})
             return
         if changes:
             git(config, repo, env, "-c", "user.name=to-pages", "-c", "user.email=to-pages@users.noreply.github.com",
@@ -358,7 +361,8 @@ def main():
             sha = git(config, repo, env, "rev-parse", "HEAD")
         emit({"status": "pushed" if changes else "unchanged", "commit": sha,
               "commit_url": "https://github.com/" + config["repo"] + "/commit/" + sha,
-              "url": public_url(config, url_path)})
+              "url": public_url(config, url_path),
+              **({"publication": publication} if publication is not None else {})})
     if action == "publish" and (files or homepage is not None):
         emit(verify(config, destination, files, args.timeout, homepage=homepage))
 

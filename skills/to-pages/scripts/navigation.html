@@ -7,209 +7,221 @@ $marker
 <title>柠檬集 · Lemon Pages</title>
 <style>
 :root {
-  --canvas: #fbfaf7;
-  --ink: #373327;
-  --muted: #726a57;
-  --line: #e6e3db;
-  --accent: #6f684f;
-  --soft: #eeeadd;
-  font: 14px/1.55 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
-  color: var(--ink);
-  background: var(--canvas);
+  --canvas: #fff; --ink: #252b31; --muted: #68727c; --line: #e3e7e9;
+  --surface: #f6f7f8; --accent: #51632e; --selected: #edf2e3; --lemon: #eaf0ab;
+  font: 16px/1.55 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: var(--ink); background: var(--canvas);
 }
 * { box-sizing: border-box; }
-body, h1, h2, h3, p { margin: 0; }
+body, h1, h2, h3, h4, p { margin: 0; }
 [hidden] { display: none !important; }
-button, input { font: inherit; color: inherit; }
+button, input, select { font: inherit; color: inherit; }
 button { border: 0; background: none; cursor: pointer; }
 button:disabled { cursor: default; opacity: .45; }
 a { color: inherit; text-underline-offset: .2em; }
-:focus-visible { outline: 2px solid #887a49; outline-offset: 3px; }
-.topbar {
-  display: flex; align-items: center; gap: 10px; height: 72px; padding: 0 40px;
-  background: #fff; border-bottom: 1px solid var(--line); font-size: 16px; font-weight: 650;
-}
-.logo {
-  display: grid; place-items: center; width: 29px; height: 29px; border-radius: 9px;
-  color: #46502b; background: #eaf19c; font-size: 17px;
-}
-.archive { max-width: 1220px; margin: auto; padding: 45px 40px 70px; }
-.hero {
-  display: flex; justify-content: space-between; align-items: end; gap: 18px;
-  border-bottom: 1px solid #dedacf; padding-bottom: 27px; margin-bottom: 28px;
-}
-h1 { font: 600 36px/1.25 "Songti SC", STSong, Georgia, serif; letter-spacing: 2px; }
-.search {
-  display: flex; align-items: center; gap: 9px; width: min(280px, 100%); min-height: 40px;
-  padding: 0 12px; border: 1px solid #dedacf; border-radius: 7px; color: var(--muted);
-}
-.search:focus-within { outline: 2px solid #887a49; }
-.search svg { width: 16px; height: 16px; flex: none; }
-.search input { width: 100%; min-width: 0; border: 0; background: transparent; color: var(--ink); outline: 0; }
-.archive-grid { display: grid; grid-template-columns: 155px minmax(0, 1fr); gap: 45px; }
-.months { position: sticky; top: 28px; align-self: start; max-height: calc(100vh - 56px); overflow: auto; }
-.archive-content { min-width: 0; }
-.year-label { font: 25px Georgia, serif; color: #665d49; margin: 19px 0 8px; }
-.month-button {
-  display: flex; align-items: center; justify-content: space-between; gap: 7px; width: 100%;
-  min-height: 42px; padding: 8px 0; border-bottom: 1px solid var(--line);
-  color: var(--muted); text-align: left; font-size: 12px;
-}
-.month-button span:last-child { font-size: 11px; font-variant-numeric: tabular-nums; }
-.month-button[aria-pressed="true"] { color: #51432a; font-weight: 700; }
-.month-button[aria-pressed="true"]::before { content: "•"; color: #827944; }
-.month-button[aria-pressed="true"] span:last-child { margin-left: auto; }
-.filters, .result-toolbar, .pagination {
-  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
-}
-.filters { margin-bottom: 15px; }
-.pills { display: flex; flex-wrap: wrap; gap: 5px; }
-.pills button { min-height: 35px; color: var(--muted); padding: 5px 10px; border-radius: 5px; font-size: 12px; }
-.pills button[aria-pressed="true"] { background: var(--soft); color: #54462d; font-weight: 700; }
-.sort-label, .result-toolbar, .pagination { color: var(--muted); font-size: 12px; }
-.result-toolbar { margin-bottom: 24px; }
-.compact-pager, .page-buttons { display: flex; align-items: center; gap: 6px; }
-.compact-pager span { margin-right: 5px; font-variant-numeric: tabular-nums; }
-.compact-pager button, .page-buttons button {
-  min-width: 33px; min-height: 33px; padding: 3px 6px; border: 1px solid #ddd6c4;
-  border-radius: 5px; background: #fffdf8; color: #6c5d41;
-}
-.page-buttons button[aria-current] { background: #797356; color: #fff; border-color: #797356; }
-.pills button:hover, .compact-pager button:not(:disabled):hover,
-.page-buttons button:not(:disabled):not([aria-current]):hover { background: var(--soft); }
-.month-group { margin-bottom: 30px; }
-.month-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 9px; margin-bottom: 16px; }
-.month-title h2 { font: 400 24px Georgia, "Songti SC", serif; color: #4c483d; }
-.month-title small, .month-title p { font: 11px system-ui, sans-serif; color: var(--muted); }
-.archive-head, .archive-row {
-  display: grid; grid-template-columns: 62px minmax(0, 1fr) 90px 100px; gap: 15px; align-items: center;
-}
-.archive-head { padding: 10px 0; border-block: 1px solid #dfdacf; font-size: 11px; color: var(--muted); }
-.archive-row { padding: 16px 0; border-bottom: 1px solid var(--line); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.topbar { min-height: 72px; padding: 14px 32px; border-bottom: 1px solid var(--line); }
+.brand { max-width: 1360px; margin: auto; display: flex; align-items: center; gap: 11px; font-weight: 650; }
+.logo { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--lemon); color: #354219; font-size: 17px; }
+.brand-en { font-size: 14px; font-weight: 400; color: var(--muted); margin-left: 7px; }
+.layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); max-width: 1424px; min-height: calc(100vh - 72px); margin: auto; }
+.sidebar { padding: 32px 18px; background: var(--surface); border-right: 1px solid var(--line); }
+.sidebar-inner { position: sticky; top: 28px; }
+.side-label { font-size: 13px; color: var(--muted); margin: 0 13px 10px; }
+.project-navigation { display: grid; gap: 4px; }
+.project-button { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 44px; border-radius: 7px; padding: 10px 13px; text-align: left; font-size: 14px; }
+.project-button span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.project-button span:last-child { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
+.project-button[aria-pressed="true"] { background: var(--selected); font-weight: 650; }
+.project-button:hover { background: var(--selected); }
+.sidebar-total { margin: 26px 13px 0; padding-top: 19px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+.content { min-width: 0; padding: 35px 42px 48px; }
+.page-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 20px; margin-bottom: 24px; }
+.eyebrow { color: var(--muted); font-size: 13px; margin-bottom: 5px; }
+h1 { font-size: 32px; font-weight: 650; line-height: 1.3; letter-spacing: -.5px; overflow-wrap: anywhere; }
+.heading-meta { color: var(--muted); font-size: 14px; margin-top: 8px; }
+.search { display: flex; align-items: center; gap: 9px; width: min(310px, 100%); min-height: 42px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 7px; color: var(--muted); }
+.search:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.search svg { width: 17px; height: 17px; flex: none; }
+.search input { width: 100%; min-width: 0; border: 0; background: transparent; color: var(--ink); outline: 0; font-size: 14px; }
+.search input::placeholder { color: var(--muted); }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); }
+.views { display: flex; align-items: center; gap: 22px; }
+.views button { min-height: 44px; padding: 10px 0 13px; color: var(--muted); border-bottom: 2px solid transparent; font-size: 14px; }
+.views button[aria-pressed="true"] { color: var(--ink); font-weight: 650; border-bottom-color: var(--accent); }
+.filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-bottom: 7px; }
+select { max-width: 100%; min-height: 36px; border: 1px solid var(--line); border-radius: 6px; background: var(--canvas); padding: 6px 28px 6px 10px; font-size: 13px; appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m2 2 4 4 4-4' fill='none' stroke='%2368727c' stroke-width='1.5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 9px center; }
+.result-toolbar { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 12px; padding: 16px 0 12px; color: var(--muted); font-size: 13px; }
+.active-collection { display: inline-flex; align-items: center; gap: 9px; padding: 4px 9px; margin-left: 9px; border: 1px solid var(--line); border-radius: 5px; color: var(--ink); background: var(--surface); }
+.project-section + .project-section { margin-top: 29px; }
+.project-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 11px; padding: 14px 0 10px; }
+.project-heading h2 { font-size: 20px; font-weight: 650; overflow-wrap: anywhere; }
+.project-heading span { font-size: 13px; color: var(--muted); }
+.collection { border-bottom: 1px solid var(--line); }
+.collection > summary { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 12px 1px; list-style: none; cursor: pointer; font-size: 16px; font-weight: 600; }
+.collection > summary::-webkit-details-marker { display: none; }
+.collection > summary::before { content: ""; width: 7px; height: 7px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg); margin: 0 5px 0 2px; flex: none; }
+.collection[open] > summary::before { transform: rotate(45deg); margin-top: -4px; }
+.collection-title { min-width: 0; overflow-wrap: anywhere; }
+.collection-count { color: var(--muted); font-size: 13px; font-weight: 400; margin-left: auto; white-space: nowrap; }
+.collection-documents { padding: 0 0 9px 24px; }
+.archive-head, .archive-row { display: grid; grid-template-columns: minmax(0, 1fr) 86px 68px 110px; gap: 16px; align-items: baseline; }
+.archive-head { padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.archive-row { padding: 13px 0; border-bottom: 1px solid var(--line); }
+.collection-documents .archive-row:last-child { border-bottom: 0; }
 .archive-head > :last-child, .archive-row > :last-child { justify-self: end; }
-.archive-date { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); }
-.archive-date strong { font: 22px/1 Georgia, serif; color: #776d54; }
-.doc-title { padding: 0; font-weight: 650; text-align: left; text-decoration: none; overflow-wrap: anywhere; }
-.doc-title:hover, .history:hover { text-decoration: underline; }
-.doc-description, .project, .category-tag {
-  font-size: 12px; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere;
-}
-.category-tag { margin: 0; }
-.history {
-  min-height: 34px; padding: 4px 0; font-size: 12px; color: var(--muted); white-space: nowrap;
-}
-.single-version { font: 12px ui-monospace, monospace; color: var(--muted); overflow-wrap: anywhere; text-align: right; }
-.pagination { padding-top: 20px; border-top: 1px solid #dfdacf; }
-.empty { padding: 24px 0; }
-.empty button { margin-top: 8px; padding: 6px 0; text-decoration: underline; }
-.static-list { padding-left: 21px; }
-.static-list > li { margin-bottom: 18px; overflow-wrap: anywhere; }
-.static-list h2 { font-size: 16px; }
-dialog {
-  position: fixed; inset: 0 0 0 auto; margin: 0; width: min(480px, 100%); height: 100dvh;
-  max-width: 100%; max-height: 100dvh; padding: 38px 34px; border: 0; background: #fff;
-  box-shadow: -12px 0 60px #1d302026; color: var(--ink);
-}
-dialog::backdrop { background: #18251c40; backdrop-filter: blur(2px); }
-.dialog-close { float: right; min-width: 40px; min-height: 40px; border-radius: 5px; }
-.dialog-close:hover { background: var(--soft); }
-.drawer-title { margin: 15px 46px 12px 0; font-size: 23px; overflow-wrap: anywhere; }
-.drawer-description, .drawer-meta { color: var(--muted); overflow-wrap: anywhere; }
-.drawer-meta { margin: 14px 0 22px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
-.history-heading { font-size: 14px; margin: 0 0 21px; }
-.revisions { list-style: none; padding: 0; margin: 0 0 0 6px; }
-.revision { position: relative; border-left: 1px solid #e1e8d8; padding: 0 0 28px 21px; overflow-wrap: anywhere; }
+.doc-title { font-size: 16px; font-weight: 500; text-decoration: none; overflow-wrap: anywhere; }
+.doc-title:hover { text-decoration: underline; }
+.doc-context { display: block; color: var(--muted); font-size: 12px; margin-top: 4px; overflow-wrap: anywhere; }
+.category-tag, .archive-date { font-size: 13px; color: var(--muted); }
+.archive-date { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.history { padding: 1px 0; min-height: 30px; color: var(--accent); font-size: 13px; text-align: right; }
+.history:hover { text-decoration: underline; }
+.single-version { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; text-align: right; }
+.empty { padding: 40px 0; color: var(--muted); }
+.empty button { margin-top: 10px; padding: 7px 0; color: var(--accent); text-decoration: underline; }
+.pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding-top: 20px; color: var(--muted); font-size: 13px; }
+.page-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.page-buttons button { min-height: 36px; min-width: 36px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 5px; background: var(--canvas); }
+.page-buttons button[aria-current] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.page-buttons button:not(:disabled):not([aria-current]):hover { background: var(--surface); }
+.page-footer { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; margin-top: 25px; color: var(--muted); font-size: 12px; }
+.static-archive { max-width: 1160px; margin: auto; padding: 34px 28px; }
+.static-archive > p { margin: 8px 0 26px; color: var(--muted); }
+.static-project { margin-bottom: 32px; }
+.static-project > h2 { font-size: 24px; margin-bottom: 12px; }
+.static-collection { margin: 18px 0; }
+.static-collection > h3 { font-size: 17px; margin-bottom: 10px; }
+.static-collection > h3 span { font-size: 13px; color: var(--muted); font-weight: 400; }
+.static-list { padding-left: 21px; margin-top: 0; }
+.static-list > li { margin: 0 0 18px; overflow-wrap: anywhere; }
+.static-doc-title { font-size: 16px; font-weight: 500; }
+.doc-description, .doc-meta { color: var(--muted); font-size: 13px; margin-top: 4px; }
+.static-history { font-size: 14px; margin-top: 6px; }
+.static-history summary { cursor: pointer; }
+dialog { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(500px, 100%); height: 100dvh; max-width: 100%; max-height: 100dvh; padding: 30px; border: 0; background: var(--canvas); box-shadow: -12px 0 60px #1d302026; color: var(--ink); }
+dialog::backdrop { background: #18251c40; }
+.dialog-close { float: right; min-width: 44px; min-height: 44px; border-radius: 5px; font-size: 21px; }
+.dialog-close:hover { background: var(--surface); }
+.drawer-title { margin: 14px 44px 14px 0; font-size: 24px; overflow-wrap: anywhere; }
+.drawer-description, .drawer-meta { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.drawer-meta { margin: 15px 0 24px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+.history-heading { font-size: 16px; margin-bottom: 22px; }
+.revisions { list-style: none; padding: 0; margin: 0 0 0 5px; }
+.revision { position: relative; border-left: 1px solid var(--line); padding: 0 0 28px 20px; overflow-wrap: anywhere; }
 .revision:last-child { border-color: transparent; }
-.revision::before {
-  content: ""; position: absolute; width: 7px; height: 7px; border-radius: 50%;
-  background: #bccba5; left: -4px; top: 7px;
+.revision::before { content: ""; position: absolute; width: 7px; height: 7px; border-radius: 50%; background: #b7c2a6; left: -4px; top: 8px; }
+.revision:first-child::before { background: var(--accent); }
+.revision h4 { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-bottom: 4px; }
+.latest { font-size: 12px; background: var(--selected); color: var(--accent); padding: 2px 6px; border-radius: 3px; font-weight: 400; }
+.revision time, .revision-date { font-size: 13px; color: var(--muted); }
+.revision p { color: var(--muted); font-size: 14px; margin: 9px 0; white-space: pre-wrap; }
+.revision a { display: inline-block; padding: 7px 0; color: var(--accent); font-size: 14px; }
+@media (max-width: 1040px) {
+  .layout { grid-template-columns: 180px minmax(0, 1fr); }
+  .sidebar { padding: 28px 12px; }
+  .content { padding: 30px 27px 42px; }
+  .archive-head, .archive-row { grid-template-columns: minmax(0, 1fr) 76px 60px 98px; gap: 11px; }
+  .page-heading .search { width: 100%; }
 }
-.revision:first-child::before { background: #728951; }
-.revision h4 { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin: 0 0 4px; }
-.latest { font-size: 11px; background: #edf3e5; color: #506439; padding: 2px 6px; border-radius: 3px; }
-.revision time, .revision-date, .revision p { color: var(--muted); font-size: 12px; }
-.revision p { margin: 7px 0; white-space: pre-wrap; }
-.revision a { display: inline-block; padding: 7px 0; color: #4d6335; }
-@media (max-width: 900px) {
-  .archive-grid { grid-template-columns: 120px minmax(0, 1fr); gap: 28px; }
-  .archive-head, .archive-row { grid-template-columns: 45px minmax(0, 1fr) 72px 78px; gap: 10px; }
-}
-@media (max-width: 680px) {
-  .topbar { height: 62px; padding-inline: 20px; }
-  .archive { padding: 28px 20px 56px; }
-  .hero { display: block; padding-bottom: 22px; margin-bottom: 20px; }
-  h1 { font-size: 29px; }
-  .search { width: 100%; margin-top: 19px; }
-  .archive-grid { display: block; }
-  .months, .month-year { display: flex; align-items: baseline; gap: 16px; }
-  .months {
-    position: static; max-height: none; overflow-x: auto; padding: 4px 4px 8px;
-    margin: 0 -4px 18px; border-bottom: 1px solid var(--line);
-  }
-  .year-label { font-size: 17px; margin: 0; }
-  .month-button { width: auto; flex: none; border: 0; white-space: nowrap; }
-  .month-button[aria-pressed="true"]::before { content: none; }
-  .archive-head, .archive-row { grid-template-columns: 36px minmax(0, 1fr) 68px; gap: 10px; }
-  .archive-head > :nth-child(3), .archive-row > :nth-child(3) { display: none; }
-  .archive-date strong { font-size: 20px; }
-  .doc-title { font-size: 13px; }
-  .doc-description, .project, .history { font-size: 11px; }
-  .sort-label { display: none; }
+@media (max-width: 720px) {
+  .topbar { padding: 14px 20px; min-height: 62px; }
+  .layout { display: block; min-height: 0; }
+  .sidebar { border-right: 0; border-bottom: 1px solid var(--line); padding: 13px 16px; }
+  .sidebar-inner { position: static; }
+  .side-label, .sidebar-total { display: none; }
+  .project-navigation { display: flex; flex-wrap: wrap; gap: 5px; }
+  .project-button { width: auto; padding: 7px 10px; min-height: 40px; font-size: 13px; gap: 7px; }
+  .content { padding: 25px 20px 40px; }
+  h1 { font-size: 28px; }
+  .page-heading { gap: 17px; }
+  .toolbar { align-items: flex-start; }
+  .filters { width: 100%; padding-bottom: 13px; }
+  .filters select { flex: 1; min-width: 0; }
+  .collection-documents { padding-left: 0; }
+  .archive-head, .archive-row { grid-template-columns: minmax(0, 1fr) 48px 94px; gap: 10px; }
+  .archive-head > :nth-child(2), .archive-row > .category-tag { display: none; }
+  .doc-title { font-size: 15px; }
+  .history, .single-version, .archive-date { font-size: 12px; }
+  .archive-row { padding: 12px 0; }
   .pagination { justify-content: center; }
   .page-total { width: 100%; text-align: center; }
-  .page-buttons { flex-wrap: wrap; justify-content: center; }
-  dialog { padding: 28px 23px; }
+  .page-buttons { justify-content: center; }
+  dialog { padding: 24px; }
+}
+@media (max-width: 380px) {
+  .brand-en { font-size: 12px; margin-left: 3px; }
+  .content { padding-inline: 15px; }
+  .archive-head, .archive-row { grid-template-columns: minmax(0, 1fr) 43px 82px; gap: 8px; }
+  .history { max-width: 82px; }
+}
+@media print {
+  .topbar, .layout, dialog { display: none !important; }
+  #static-archive { display: block !important; }
+  .static-history:not([open]) > ul { display: block; }
 }
 </style>
 </head>
 <body>
-<header class="topbar"><span class="logo" aria-hidden="true">▤</span>Lemon Pages</header>
-<main class="archive">
-  <div class="hero">
-    <h1>柠檬集</h1>
-    <label class="search" hidden>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>
-      <input type="search" id="search" aria-label="搜索页面" placeholder="搜索标题、描述或项目">
-    </label>
-  </div>
-  <section id="static-archive">
-    <p>$count 个主题</p>
-    <ul class="static-list">
-      $cards
-    </ul>
-  </section>
-  <div class="archive-grid" hidden>
-    <nav class="months" aria-label="按月查看"></nav>
-    <section class="archive-content" aria-label="主题列表" tabindex="-1">
-      <div class="filters"><div class="pills" role="group" aria-label="内容分类"></div><span class="sort-label">最近更新优先 · UTC</span></div>
-      <div class="result-toolbar">
-        <p id="result-count" role="status"></p>
-        <nav class="compact-pager" aria-label="快速分页"></nav>
-      </div>
-      <div id="month-groups"></div>
-      <nav class="pagination" aria-label="主题分页" hidden></nav>
-    </section>
-  </div>
+<header class="topbar"><div class="brand"><span class="logo" aria-hidden="true">柠</span><span>柠檬集 <span class="brand-en">Lemon Pages</span></span></div></header>
+<main id="static-archive" class="static-archive">
+  <h1>项目资料目录</h1>
+  <p>$count 篇文档</p>
+  $cards
 </main>
-<dialog id="history-dialog" aria-labelledby="drawer-title">
-  <form method="dialog"><button class="dialog-close" aria-label="关闭版本历史" autofocus>✕</button></form>
-  <div id="drawer"></div>
-</dialog>
+<div class="layout" hidden>
+  <aside class="sidebar"><div class="sidebar-inner"><p class="side-label">项目</p><nav class="project-navigation" aria-label="选择项目"></nav><p class="sidebar-total"></p></div></aside>
+  <main class="content" tabindex="-1">
+    <div class="page-heading"><div><p class="eyebrow">项目资料</p><h1 id="project-title">全部项目</h1><p class="heading-meta" id="project-meta"></p></div><label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" id="search" aria-label="搜索文档" placeholder="搜索标题、项目、专题或摘要"></label></div>
+    <div class="toolbar"><div class="views" role="group" aria-label="目录视图"><button type="button" data-view="directory" aria-pressed="true">专题目录</button><button type="button" data-view="recent" aria-pressed="false">最近更新</button></div><div class="filters"><select id="category-filter" aria-label="文档类型"></select><select id="month-filter" aria-label="更新月份（UTC）"></select></div></div>
+    <div class="result-toolbar"><p id="result-count" role="status"></p><span id="collection-filter"></span></div>
+    <div id="directory-groups"></div>
+    <nav class="pagination" aria-label="文档分页" hidden></nav>
+    <footer class="page-footer"><span>按项目与专题整理 · 文档保留版本</span><span>更新时间以 UTC 计</span></footer>
+  </main>
+</div>
+<dialog id="history-dialog" aria-labelledby="drawer-title"><form method="dialog"><button class="dialog-close" aria-label="关闭版本历史" autofocus>×</button></form><div id="drawer"></div></dialog>
 <script id="archive-data" type="application/json">$data</script>
 <script>
 (() => {
   const PAGE_SIZE = 20;
   const topics = JSON.parse(document.getElementById("archive-data").textContent);
   const search = document.getElementById("search");
-  const months = document.querySelector(".months");
-  const pills = document.querySelector(".pills");
+  const projectNavigation = document.querySelector(".project-navigation");
+  const categoryFilter = document.getElementById("category-filter");
+  const monthFilter = document.getElementById("month-filter");
+  const collectionFilter = document.getElementById("collection-filter");
   const resultsLabel = document.getElementById("result-count");
-  const compact = document.querySelector(".compact-pager");
   const pagination = document.querySelector(".pagination");
-  const archive = document.getElementById("month-groups");
-  const content = document.querySelector(".archive-content");
+  const archive = document.getElementById("directory-groups");
+  const content = document.querySelector(".content");
   const dialog = document.getElementById("history-dialog");
   const drawer = document.getElementById("drawer");
+  const expanded = new Map();
+  const textOrder = (a, b) => a.localeCompare(b, "zh-CN", { numeric: true });
+  const projectOf = topic => topic.project || "";
+  const collectionOf = topic => topic.collection || "";
+  const monthOf = topic => topic.updated ? topic.updated.slice(0, 7) : "unknown";
+  const projectCounts = new Map();
+  const collectionCounts = new Map();
+  for (const topic of topics) {
+    const project = projectOf(topic), key = JSON.stringify([project, collectionOf(topic)]);
+    projectCounts.set(project, (projectCounts.get(project) || 0) + 1);
+    collectionCounts.set(key, (collectionCounts.get(key) || 0) + 1);
+  }
+  const nameOrder = (a, b) => a === b ? 0 : a < b ? -1 : 1;
+  const rankedOrder = (a, b, count) => Number(!a) - Number(!b) || count(b) - count(a) || nameOrder(a, b);
+  const projectOrder = (a, b) => rankedOrder(a, b, name => projectCounts.get(name) || 0);
+  const collectionOrder = project => (a, b) => rankedOrder(a, b,
+    name => collectionCounts.get(JSON.stringify([project, name])) || 0);
+  const categories = [...new Set(topics.map(topic => topic.category))].sort(textOrder);
+  const projectNames = [...projectCounts.keys()].sort(projectOrder);
+  const collectionNames = [...new Set(topics.map(collectionOf))];
+  const archiveMonths = [...new Set(topics.map(monthOf))].sort((a, b) => {
+    if (a === "unknown") return 1;
+    if (b === "unknown") return -1;
+    return b.localeCompare(a);
+  });
 
   function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -231,24 +243,18 @@ dialog::backdrop { background: #18251c40; backdrop-filter: blur(2px); }
     return anchor;
   }
 
-  function monthOf(topic) {
-    return topic.updated ? topic.updated.slice(0, 7) : "unknown";
-  }
-
-  function monthLabel(month) {
-    return month === "unknown" ? "时间未记录" : Number(month.slice(5)) + " 月";
-  }
-
-  const categories = [...new Set(topics.map(topic => topic.category))].sort();
-  const archiveMonths = [...new Set(topics.map(monthOf))];
-
   function readState() {
     const params = new URLSearchParams(location.search);
     const page = Number(params.get("page"));
+    const project = params.has("project") && projectNames.includes(params.get("project")) ? params.get("project") : null;
+    const collection = params.has("collection") && collectionNames.includes(params.get("collection")) ? params.get("collection") : null;
+    const legacyRecent = params.has("month") || (Number.isSafeInteger(page) && page > 1);
     return {
+      project, collection,
       category: categories.includes(params.get("category")) ? params.get("category") : null,
       month: archiveMonths.includes(params.get("month")) ? params.get("month") : null,
       query: params.get("q") || "",
+      view: params.get("view") === "recent" || (!params.has("view") && legacyRecent) ? "recent" : "directory",
       page: Number.isSafeInteger(page) && page > 0 ? page : 1
     };
   }
@@ -258,63 +264,72 @@ dialog::backdrop { background: #18251c40; backdrop-filter: blur(2px); }
 
   function writeURL(replace) {
     const url = new URL(location.href);
-    for (const [key, value] of Object.entries({
-      month: state.month, category: state.category, q: state.query, page: state.page > 1 ? state.page : null
-    })) {
-      if (value) url.searchParams.set(key, value);
-      else url.searchParams.delete(key);
+    const values = {
+      project: state.project, collection: state.collection, category: state.category,
+      month: state.month, q: state.query || null,
+      view: state.view === "recent" || state.month ? state.view : null,
+      page: state.view === "recent" && state.page > 1 ? state.page : null
+    };
+    for (const [key, value] of Object.entries(values)) {
+      if (value === null) url.searchParams.delete(key);
+      else url.searchParams.set(key, value);
     }
     if (url.href === location.href) return;
     if (replace) history.replaceState(null, "", url);
     else history.pushState(null, "", url);
   }
 
-  function changeFilters(filters) {
+  function changeFilters(filters, focusContent = true) {
     editingSearch = false;
     state = { ...state, ...filters, page: 1 };
     render();
     writeURL(false);
-    content.focus({ preventScroll: true });
+    if (focusContent) content.focus({ preventScroll: true });
   }
 
-  function addMonthButton(parent, month, label, count) {
-    const button = action(undefined, "month-button", () => changeFilters({ month }));
-    button.setAttribute("aria-pressed", String(month === state.month));
-    button.append(element("span", "", label), element("span", "", count));
-    parent.append(button);
+  function matchingText(topic) {
+    return [topic.title, topic.description, topic.project, topic.collection,
+      ...topic.versions.map(version => version.summary)].filter(Boolean).join(" ").toLowerCase();
   }
 
-  function renderFilters(filtered) {
-    const monthCounts = new Map();
-    for (const topic of filtered) {
-      const month = monthOf(topic);
-      monthCounts.set(month, (monthCounts.get(month) || 0) + 1);
-    }
-    const monthScroll = months.scrollLeft;
-    months.replaceChildren();
-    addMonthButton(months, null, "全部月份", filtered.length);
-    let year, yearGroup;
-    for (const month of archiveMonths) {
-      if (month === "unknown") {
-        addMonthButton(months, month, monthLabel(month), monthCounts.get(month) || 0);
-        continue;
-      }
-      if (month.slice(0, 4) !== year) {
-        year = month.slice(0, 4);
-        yearGroup = element("div", "month-year");
-        yearGroup.append(element("h2", "year-label", year));
-        months.append(yearGroup);
-      }
-      addMonthButton(yearGroup, month, monthLabel(month), monthCounts.get(month) || 0);
-    }
-    months.scrollLeft = monthScroll;
-    pills.replaceChildren();
-    for (const category of [null, ...categories]) {
-      const button = action(category ?? "全部", "", () => changeFilters({ category }));
-      button.setAttribute("aria-pressed", String(category === state.category));
-      pills.append(button);
-    }
+  function matches(topic) {
+    const query = state.query.toLowerCase().trim();
+    return (state.project === null || projectOf(topic) === state.project)
+      && (state.collection === null || collectionOf(topic) === state.collection)
+      && (!state.category || topic.category === state.category)
+      && (!state.month || monthOf(topic) === state.month)
+      && (!query || matchingText(topic).includes(query));
   }
+
+  function renderProjectNavigation() {
+    const active = document.activeElement;
+    const wasFocused = active && projectNavigation.contains(active);
+    const focusProject = wasFocused ? active.dataset.projectIndex : null;
+    projectNavigation.replaceChildren();
+    [null, ...projectNames].forEach((project, index) => {
+      const button = action(undefined, "project-button", () => changeFilters({ project, collection: null }));
+      button.dataset.projectIndex = String(index);
+      button.setAttribute("aria-pressed", String(project === state.project));
+      button.append(element("span", "", project === null ? "全部项目" : project || "待归属"),
+        element("span", "", project === null ? topics.length : projectCounts.get(project)));
+      projectNavigation.append(button);
+      if (focusProject === String(index)) button.focus({ preventScroll: true });
+    });
+    const versions = topics.reduce((count, topic) => count + topic.versions.length, 0);
+    document.querySelector(".sidebar-total").textContent = topics.length + " 篇文档 · " + versions + " 个版本";
+  }
+
+  function fillOptions(select, values, allLabel, selected, label) {
+    select.replaceChildren(new Option(allLabel, "all"));
+    for (const value of values) select.append(new Option(label(value), "value:" + value));
+    select.value = selected === null ? "all" : "value:" + selected;
+  }
+
+  fillOptions(categoryFilter, categories, "全部类型", state.category, value => value);
+  fillOptions(monthFilter, archiveMonths, "全部月份", state.month, value => value === "unknown" ? "时间未记录" : value.slice(0, 4) + " 年 " + Number(value.slice(5)) + " 月");
+  categoryFilter.addEventListener("change", () => changeFilters({ category: categoryFilter.value === "all" ? null : categoryFilter.value.slice(6) }, false));
+  monthFilter.addEventListener("change", () => changeFilters({ month: monthFilter.value === "all" ? null : monthFilter.value.slice(6) }, false));
+  document.querySelectorAll("[data-view]").forEach(button => button.addEventListener("click", () => changeFilters({ view: button.dataset.view })));
 
   function pageButton(page, label, name, disabled = false) {
     const button = action(label, "", () => {
@@ -332,135 +347,151 @@ dialog::backdrop { background: #18251c40; backdrop-filter: blur(2px); }
   }
 
   function renderPagination(total, pages) {
-    compact.replaceChildren();
     pagination.replaceChildren();
-    pagination.hidden = !total;
-    if (!total) return;
-    const previous = () => pageButton(state.page - 1, "‹", "上一页", state.page === 1);
-    const next = () => pageButton(state.page + 1, "›", "下一页", state.page === pages);
-    compact.append(element("span", "", "第 " + state.page + " / " + pages + " 页"), previous(), next());
-
+    pagination.hidden = state.view !== "recent" || pages < 2;
+    if (pagination.hidden) return;
     const numbers = pages <= 7 ? Array.from({ length: pages }, (_, index) => index + 1)
       : [1, ...[state.page - 1, state.page, state.page + 1].filter(page => page > 1 && page < pages), pages];
     const buttons = element("div", "page-buttons");
-    buttons.append(previous());
+    buttons.append(pageButton(state.page - 1, "上一页", "上一页", state.page === 1));
     let last = 0;
     for (const page of numbers) {
       if (page - last > 1) buttons.append(element("span", "", "…"));
       buttons.append(pageButton(page, page, "第 " + page + " 页"));
       last = page;
     }
-    buttons.append(next());
-    pagination.append(element("span", "page-total", "共 " + total + " 个主题 · " + pages + " 页"), buttons);
+    buttons.append(pageButton(state.page + 1, "下一页", "下一页", state.page === pages));
+    pagination.append(element("span", "page-total", "共 " + total + " 篇文档 · " + pages + " 页"), buttons);
   }
 
   function showVersions(topic) {
     const title = element("h2", "drawer-title", topic.title);
     title.id = "drawer-title";
-    const details = [topic.category, topic.project].filter(Boolean).join(" / ");
+    const details = [projectOf(topic) || "待归属", collectionOf(topic) || "待归档", topic.category].join(" / ");
     const list = element("ol", "revisions");
     topic.versions.forEach((version, index) => {
       const item = element("li", "revision");
       const label = element("h4", "", version.label);
-      if (!index) label.append(element("span", "latest", "最新版"));
-      const date = version.date
-        ? element("time", "", version.date.slice(0, 16).replace("T", " ") + " UTC")
+      if (!index) label.append(element("span", "latest", "最新发布版本"));
+      const date = version.date ? element("time", "", version.date.slice(0, 16).replace("T", " ") + " UTC")
         : element("span", "revision-date", "时间未记录");
       if (version.date) date.dateTime = version.date;
       item.append(label, date);
       if (version.summary) item.append(element("p", "", version.summary));
-      item.append(link("打开 " + version.label + " ↗", "", version));
+      item.append(link("打开 " + version.label, "", version));
       list.append(item);
     });
     drawer.replaceChildren(title);
     if (topic.description) drawer.append(element("p", "drawer-description", topic.description));
-    drawer.append(element("p", "drawer-meta", details),
-      element("h3", "history-heading", topic.versions.length + " 个版本"), list);
+    drawer.append(element("p", "drawer-meta", details), element("h3", "history-heading", topic.versions.length + " 个版本"), list);
     dialog.showModal();
   }
 
-  function reportRow(topic) {
+  function reportRow(topic, showContext = false) {
     const row = element("article", "archive-row");
-    const date = topic.updated ? element("time", "archive-date") : element("span", "archive-date", "—");
-    if (topic.updated) {
-      date.dateTime = topic.updated;
-      date.title = "UTC";
-      date.append(element("strong", "", topic.updated.slice(8, 10)), element("span", "", topic.updated.slice(11, 16)));
-    }
     const body = element("div");
-    const latest = topic.versions[0];
+    body.append(link(topic.title, "doc-title", topic.versions[0]));
+    if (showContext) body.append(element("span", "doc-context", (projectOf(topic) || "待归属") + " / " + (collectionOf(topic) || "待归档")));
+    const date = topic.updated ? element("time", "archive-date", topic.updated.slice(5, 10)) : element("span", "archive-date", "—");
+    if (topic.updated) { date.dateTime = topic.updated; date.title = topic.updated.slice(0, 16).replace("T", " ") + " UTC"; }
     const multiple = topic.versions.length > 1;
-    const title = multiple ? action(topic.title, "doc-title", () => showVersions(topic))
-      : link(topic.title, "doc-title", latest);
-    const version = multiple ? action(topic.versions.length + " 个版本", "history", () => showVersions(topic))
-      : element("span", "single-version", latest.label);
-    if (multiple) {
-      title.setAttribute("aria-haspopup", "dialog");
-      version.setAttribute("aria-haspopup", "dialog");
-      version.setAttribute("aria-label", "查看 " + topic.title + " 的版本历史");
-    }
-    body.append(title);
-    if (topic.description) body.append(element("p", "doc-description", topic.description));
-    if (topic.project) body.append(element("p", "project", topic.project));
-    row.append(date, body, element("span", "category-tag", topic.category), version);
+    const version = multiple ? action(topic.versions[0].label + " · " + topic.versions.length + " 版", "history", () => showVersions(topic))
+      : element("span", "single-version", topic.versions[0].label);
+    if (multiple) { version.setAttribute("aria-haspopup", "dialog"); version.setAttribute("aria-label", "查看 " + topic.title + " 的版本历史"); }
+    row.append(body, element("span", "category-tag", topic.category), date, version);
     return row;
   }
 
-  function render() {
-    const query = state.query.toLowerCase().trim();
-    const filtered = topics.filter(topic => (!state.category || topic.category === state.category)
-      && [topic.title, topic.description, topic.project].some(value => value.toLowerCase().includes(query)));
-    const results = state.month ? filtered.filter(topic => monthOf(topic) === state.month) : filtered;
-    const pages = Math.max(1, Math.ceil(results.length / PAGE_SIZE));
-    state.page = Math.min(state.page, pages);
-    const start = (state.page - 1) * PAGE_SIZE;
-    const end = Math.min(start + PAGE_SIZE, results.length);
+  function columns() {
+    const head = element("div", "archive-head");
+    for (const label of ["文档", "类型", "更新", "版本"]) head.append(element("span", "", label));
+    return head;
+  }
 
-    renderFilters(filtered);
-    renderPagination(results.length, pages);
-    resultsLabel.textContent = results.length
-      ? "显示 " + (start + 1) + "–" + end + "，共 " + results.length + " 个主题"
-      : "没有匹配的主题";
-    archive.replaceChildren();
-    if (!results.length) {
-      const empty = element("div", "empty");
-      empty.append(element("p", "", topics.length ? "没有符合条件的页面" : "暂无页面"));
-      if (topics.length) empty.append(action("清除筛选", "", () => {
-        search.value = "";
-        changeFilters({ category: null, month: null, query: "" });
-      }));
-      archive.append(empty);
-      return;
+  function renderDirectory(results) {
+    const projects = new Map();
+    for (const topic of results) {
+      const project = projectOf(topic), collection = collectionOf(topic);
+      if (!projects.has(project)) projects.set(project, new Map());
+      const groups = projects.get(project);
+      if (!groups.has(collection)) groups.set(collection, []);
+      groups.get(collection).push(topic);
     }
-
-    const groups = new Map();
-    const counts = new Map();
-    results.forEach((topic, index) => {
-      const month = monthOf(topic);
-      counts.set(month, (counts.get(month) || 0) + 1);
-      if (index >= start && index < end) {
-        if (!groups.has(month)) groups.set(month, []);
-        groups.get(month).push(topic);
+    for (const project of [...projects.keys()].sort(projectOrder)) {
+      const groups = projects.get(project);
+      const section = element("section", "project-section");
+      section.dataset.project = project;
+      if (state.project === null) {
+        const heading = element("div", "project-heading");
+        const count = [...groups.values()].reduce((n, rows) => n + rows.length, 0);
+        heading.append(element("h2", "", project || "待归属"), element("span", "", count + " 篇文档"));
+        section.append(heading);
       }
-    });
-    for (const [month, rows] of groups) {
-      const section = element("section", "month-group");
-      section.dataset.monthGroup = month;
-      const header = element("div", "month-title");
-      const label = element("h2", "", monthLabel(month));
-      if (start && monthOf(results[start - 1]) === month) label.append(element("small", "", " · 续"));
-      const count = counts.get(month);
-      const info = (month === "unknown" ? "" : month.slice(0, 4) + " / ") + count + " 个主题";
-      header.append(label, element("p", "", info + (rows.length < count ? " · 此页 " + rows.length + " 个" : "")));
-      const columns = element("div", "archive-head");
-      for (const name of ["更新日期", "内容主题", "内容分类", "版本"]) columns.append(element("span", "", name));
-      section.append(header, columns, ...rows.map(reportRow));
+      [...groups.keys()].sort(collectionOrder(project)).forEach((collection, index) => {
+        const rows = groups.get(collection);
+        const key = JSON.stringify([project, collection]);
+        const details = element("details", "collection");
+        details.dataset.collection = collection;
+        const forcedOpen = Boolean(state.query.trim() || state.category || state.month || state.collection !== null);
+        details.open = forcedOpen || (expanded.has(key) ? expanded.get(key) : index === 0);
+        details.addEventListener("toggle", () => { if (!forcedOpen) expanded.set(key, details.open); });
+        const summary = element("summary");
+        summary.append(element("span", "collection-title", collection || "待归档"), element("span", "collection-count", rows.length + " 篇"));
+        const body = element("div", "collection-documents");
+        body.append(columns(), ...rows.map(topic => reportRow(topic)));
+        details.append(summary, body);
+        section.append(details);
+      });
       archive.append(section);
     }
   }
 
+  function render() {
+    const results = topics.filter(topic => matches(topic));
+    const pages = Math.max(1, Math.ceil(results.length / PAGE_SIZE));
+    state.page = state.view === "recent" ? Math.min(state.page, pages) : 1;
+    const scoped = topics.filter(topic => state.project === null || projectOf(topic) === state.project);
+    document.getElementById("project-title").textContent = state.project === null ? "全部项目" : state.project || "待归属";
+    document.getElementById("project-meta").textContent = scoped.length + " 篇文档 · " + scoped.reduce((count, topic) => count + topic.versions.length, 0) + " 个版本";
+    search.placeholder = state.project === null ? "搜索标题、项目、专题或摘要" : "搜索当前项目的文档";
+    categoryFilter.value = state.category === null ? "all" : "value:" + state.category;
+    monthFilter.value = state.month === null ? "all" : "value:" + state.month;
+    document.querySelectorAll("[data-view]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.view === state.view)));
+    renderProjectNavigation();
+    collectionFilter.replaceChildren();
+    if (state.collection !== null) {
+      const button = action((state.collection || "待归档") + " ×", "active-collection", () => changeFilters({ collection: null }));
+      button.setAttribute("aria-label", "清除专题筛选：" + (state.collection || "待归档"));
+      collectionFilter.append(button);
+    }
+    archive.replaceChildren();
+    renderPagination(results.length, pages);
+    if (!results.length) {
+      resultsLabel.textContent = "没有匹配的文档";
+      const empty = element("div", "empty");
+      empty.append(element("p", "", topics.length ? "没有符合条件的文档" : "暂无文档"));
+      if (topics.length) empty.append(action("清除筛选", "", () => {
+        search.value = "";
+        changeFilters({ project: null, collection: null, category: null, month: null, query: "" });
+      }));
+      archive.append(empty);
+      return;
+    }
+    if (state.view === "recent") {
+      const start = (state.page - 1) * PAGE_SIZE, end = Math.min(start + PAGE_SIZE, results.length);
+      resultsLabel.textContent = "显示 " + (start + 1) + "–" + end + "，共 " + results.length + " 篇文档 · 最近更新优先";
+      archive.append(columns(), ...results.slice(start, end).map(topic => reportRow(topic, true)));
+    } else {
+      const groups = new Set(results.map(topic => JSON.stringify([projectOf(topic), collectionOf(topic)])));
+      resultsLabel.textContent = results.length + " 篇文档 · " + groups.size + " 个专题";
+      renderDirectory(results);
+    }
+  }
+
   dialog.addEventListener("click", event => {
-    if (event.target === dialog && event.clientX < dialog.getBoundingClientRect().left) dialog.close();
+    if (event.target !== dialog) return;
+    const rect = dialog.getBoundingClientRect();
+    if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
   });
   search.value = state.query;
   search.addEventListener("input", () => {
@@ -479,12 +510,10 @@ dialog::backdrop { background: #18251c40; backdrop-filter: blur(2px); }
     render();
     writeURL(true);
   });
-
   render();
   writeURL(true);
   document.getElementById("static-archive").hidden = true;
-  search.parentElement.hidden = false;
-  document.querySelector(".archive-grid").hidden = false;
+  document.querySelector(".layout").hidden = false;
 })();
 </script>
 </body>
