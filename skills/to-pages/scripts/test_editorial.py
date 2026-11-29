@@ -58,6 +58,56 @@ class EditorialTests(unittest.TestCase):
                 p.write_text(source.replace("</head>", extra + "</head>"), encoding="utf-8")
                 self.run_tool("self_check.py", p, expected=1)
 
+    def test_local_stylesheet_with_remote_font_rejected(self):
+        source = self.example("architecture").read_text(encoding="utf-8")
+        p = self.work / "external-css.html"
+        p.write_text(source.replace("</head>", '<link rel="stylesheet" href="remote-font.css"></head>'), encoding="utf-8")
+        (self.work / "remote-font.css").write_text('@import url("https://fonts.googleapis.com/css2?family=Geist");', encoding="utf-8")
+        self.assertIn("inline CSS in <style>", self.run_tool("self_check.py", "--offline", p, expected=1))
+
+    def test_svg_animation_and_motion_markup_rejected(self):
+        source = self.example("architecture").read_text(encoding="utf-8")
+        fragments = [
+            '<circle cx="900" cy="400" r="5"><animate attributeName="cx" values="900;910;900" dur="1s" repeatCount="indefinite"/></circle>',
+            '<circle cx="900" cy="400" r="5"><animateMotion path="M0 0 L10 0" dur="1s" repeatCount="indefinite"/></circle>',
+            '<circle cx="900" cy="400" r="5"><animateTransform attributeName="transform" type="translate" from="0 0" to="10 0" dur="1s"/></circle>',
+            '<circle cx="900" cy="400" r="5"><set attributeName="fill" to="red" begin="1s"/></circle>',
+            '<circle data-motion-item="1" cx="900" cy="400" r="5"/>',
+            '<circle data-motion-action="play" cx="900" cy="400" r="5"/>',
+            '<circle data-motion-custom="1" cx="900" cy="400" r="5"/>',
+        ]
+        for fragment in fragments:
+            with self.subTest(fragment=fragment):
+                p = self.work / "motion.html"
+                p.write_text(source.replace("</svg>", fragment + "</svg>"), encoding="utf-8")
+                self.assertIn("static diagrams", self.run_tool("self_check.py", p, expected=1))
+
+    def test_css_motion_rejected(self):
+        source = self.example("architecture").read_text(encoding="utf-8")
+        styles = [
+            '@keyframes pulse { from { opacity: 0; } to { opacity: 1; } } circle { animation: pulse 1s infinite alternate; }',
+            'circle { animation-name: pulse; animation-duration: 1s; }',
+            'circle { -webkit-animation: pulse 1s infinite; }',
+            'circle { transition: opacity 1s; } circle:hover { opacity: 0; }',
+            'circle { transition-property: opacity; transition-duration: 1s; }',
+            r'circle { \61nimation: pulse 1s infinite; }',
+        ]
+        for style in styles:
+            with self.subTest(style=style):
+                p = self.work / "css-motion.html"
+                p.write_text(source.replace("</head>", "<style>" + style + "</style></head>"), encoding="utf-8")
+                self.assertIn("CSS animation", self.run_tool("self_check.py", p, expected=1))
+        p = self.work / "inline-motion.html"
+        p.write_text(source.replace("</svg>", '<circle style="transition: opacity 1s" cx="900" cy="400" r="5"/></svg>'), encoding="utf-8")
+        self.assertIn("CSS animation", self.run_tool("self_check.py", p, expected=1))
+
+    def test_inert_motion_text_allowed(self):
+        source = self.example("architecture").read_text(encoding="utf-8")
+        extra = '<style>/* @keyframes pulse {} animation: pulse 1s */ .caption::after { content: "animation: pulse; transition: opacity"; }</style><!-- <animate/> <g data-motion-item> -->'
+        p = self.work / "inert-motion.html"
+        p.write_text(source.replace("</head>", extra + "</head>"), encoding="utf-8")
+        self.run_tool("self_check.py", p)
+
     def test_geometry_clipped_label(self):
         p = self.work / "clipped.html"
         p.write_text('<svg><rect x="40" y="40" width="60" height="12" fill="#fff"/><rect x="80" y="30" width="120" height="60" fill="#fff" stroke="#000"/></svg>', encoding="utf-8")

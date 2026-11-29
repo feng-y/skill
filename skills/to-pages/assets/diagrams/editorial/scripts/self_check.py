@@ -3,7 +3,7 @@
 
 Ships inside the skill so an installed agent can verify its own output:
 
-    python3 <skill-dir>/scripts/self_check.py my-diagram.html
+    python3 <skill-dir>/assets/diagrams/editorial/scripts/self_check.py my-diagram.html
 
 Checks the accessible-SVG contract, the static single-file safety rules (no remote assets, no executable attributes,
 no scripts or motion markup), document
@@ -39,6 +39,15 @@ CSS_IMPORT_RE = re.compile(r"@import\b", re.IGNORECASE)
 CSS_URL_RE = re.compile(r"url\(\s*([^)]+?)\s*\)", re.IGNORECASE)
 CSS_IMAGE_SET_RE = re.compile(r"(?:-webkit-)?image-set\s*\(", re.IGNORECASE)
 CSS_REMOTE_RE = re.compile(r"(?:https?:)?//", re.IGNORECASE)
+CSS_COMMENT_OR_STRING_RE = re.compile(
+    r'''/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*' ''',
+    re.DOTALL | re.VERBOSE,
+)
+CSS_MOTION_RE = re.compile(
+    r"@(?:-[a-z]+-)?keyframes\b|"
+    r"(?:^|[;{])\s*(?:-[a-z]+-)?(?:animation|transition)(?:-[\w-]+)?\s*:",
+    re.IGNORECASE,
+)
 CSS_REFERENCE_ATTRS = {
     "style",
     "fill",
@@ -196,9 +205,13 @@ class DiagramParser(HTMLParser):
             self.ids[data["id"]] += 1
         if tag in {"base", "embed", "object", "iframe"}:
             self.unsafe.append(f"<{tag}> is not allowed in a diagram file")
+        if tag in {"animate", "animatemotion", "animatetransform", "set"}:
+            self.unsafe.append(f"static diagrams do not support SVG animation <{tag}>")
         for key, value in normalized_attrs:
             if key.startswith("on"):
                 self.unsafe.append(f"executable attribute {key} on <{tag}>")
+            if key.startswith("data-motion-"):
+                self.unsafe.append(f"static diagrams do not support motion markup {key}")
             if key == "srcdoc":
                 self.unsafe.append(f"srcdoc attribute on <{tag}>")
             if key in REFERENCE_ATTRS:
@@ -481,6 +494,8 @@ def is_approved_google_fonts_stylesheet(value: str) -> bool:
 def reference_error(tag: str, rel: str, value: str) -> str | None:
     stripped = value.strip()
     lowered = stripped.casefold()
+    if tag == "link" and "stylesheet" in rel.casefold().split():
+        return "external stylesheets are not allowed; inline CSS in <style> for single-file offline checks"
     if not stripped or stripped.startswith("#"):
         return None
     if lowered.startswith("javascript:") or lowered.startswith("data:text/html"):
@@ -492,10 +507,6 @@ def reference_error(tag: str, rel: str, value: str) -> str | None:
         if lowered.startswith("data:") and not lowered.startswith("data:image/"):
             return f"non-image data URL on <{tag}>: {stripped[:80]}"
         return None
-    if tag == "link" and "stylesheet" in rel.casefold().split():
-        if is_approved_google_fonts_stylesheet(stripped):
-            return None
-        return f"remote stylesheet is not the approved Google Fonts /css2 URL: {stripped[:80]}"
     return f"remote reference on <{tag}>: {stripped[:80]}"
 
 
@@ -1008,6 +1019,12 @@ def check_text_fit(source: str, errors: list[str]) -> None:
 def check_static(parser: DiagramParser, errors: list[str]) -> None:
     if parser.scripts or parser.roots or parser.items:
         errors.append("to-pages editorial diagrams must be static; scripts and motion markup are not supported")
+    # Ignore inert comments/strings before decoding escaped property names.
+    for css in parser.styles + parser.css_attributes:
+        source = normalize_css_escapes(CSS_COMMENT_OR_STRING_RE.sub(" ", css))
+        if CSS_MOTION_RE.search(source):
+            errors.append("static diagrams do not support CSS animation, transition or keyframes")
+            break
 
 
 def verify(path: Path, offline: bool = True) -> list[str]:

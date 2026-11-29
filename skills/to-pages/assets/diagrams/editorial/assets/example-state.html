@@ -52,8 +52,15 @@
     svg { width: 100%; min-width: 900px; display: block; }
   </style>
 <style>
-/* to-pages: keep the drawing readable on narrow screens. */
-.frame{min-width:0;max-width:100%} svg{min-width:1000px} @media print{svg{min-width:0!important}}
+/* to-pages: scroll the diagram locally without widening the page. */
+.frame { min-width: 0; }
+.diagram-container, .canvas { width: 100%; max-width: 100%; overflow-x: auto; }
+.diagram-container:focus-visible, .canvas:focus-visible { outline: 2px solid #4f5d75; outline-offset: 4px; }
+svg { min-width: 1000px; }
+@media print {
+  .diagram-container, .canvas { overflow: visible; }
+  svg { min-width: 0 !important; }
+}
 </style>
 </head>
 <body>
@@ -61,6 +68,7 @@
     <p class="eyebrow">State machine · Diagram Design</p>
     <h1>Article lifecycle</h1>
 
+    <div class="diagram-container" role="region" aria-label="Diagram; scroll horizontally on narrow screens" tabindex="0">
     <svg viewBox="0 0 1000 460" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="state-title state-desc">
       <title id="state-title">Article lifecycle</title>
       <desc id="state-desc">State machine showing an article moving from Draft through In Review and Published to Archived, including rejection and revision.</desc>
@@ -145,6 +153,7 @@
         <circle cx="640" cy="440" r="8" fill="none" stroke="#2d3142" stroke-width="1"/>
         <circle cx="640" cy="440" r="5" fill="#2d3142"/>
       </svg>
+    </div>
   </div>
 </body>
 </html>

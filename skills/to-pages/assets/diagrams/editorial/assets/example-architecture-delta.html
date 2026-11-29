@@ -28,8 +28,15 @@
     @media (max-width: 700px) { body { padding: 2rem 1rem; } .scroll-hint { display: block; } }
   </style>
 <style>
-/* to-pages: keep the drawing readable on narrow screens. */
-.frame{min-width:0;max-width:100%} svg{min-width:1200px} @media print{svg{min-width:0!important}}
+/* to-pages: scroll the diagram locally without widening the page. */
+.frame { min-width: 0; }
+.diagram-container, .canvas { width: 100%; max-width: 100%; overflow-x: auto; }
+.diagram-container:focus-visible, .canvas:focus-visible { outline: 2px solid #4f5d75; outline-offset: 4px; }
+svg { min-width: 1200px; }
+@media print {
+  .diagram-container, .canvas { overflow: visible; }
+  svg { min-width: 0 !important; }
+}
 </style>
 </head>
 <body>

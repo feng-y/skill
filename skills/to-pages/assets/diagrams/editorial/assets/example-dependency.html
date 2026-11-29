@@ -52,8 +52,15 @@
     svg { width: 100%; min-width: 900px; display: block; }
   </style>
 <style>
-/* to-pages: keep the drawing readable on narrow screens. */
-.frame{min-width:0;max-width:100%} svg{min-width:1000px} @media print{svg{min-width:0!important}}
+/* to-pages: scroll the diagram locally without widening the page. */
+.frame { min-width: 0; }
+.diagram-container, .canvas { width: 100%; max-width: 100%; overflow-x: auto; }
+.diagram-container:focus-visible, .canvas:focus-visible { outline: 2px solid #4f5d75; outline-offset: 4px; }
+svg { min-width: 1000px; }
+@media print {
+  .diagram-container, .canvas { overflow: visible; }
+  svg { min-width: 0 !important; }
+}
 </style>
 </head>
 <body>
@@ -61,6 +68,7 @@
     <p class="eyebrow">Dependency · Diagram Design</p>
     <h1>TypeScript monorepo dependency graph</h1>
 
+    <div class="diagram-container" role="region" aria-label="Diagram; scroll horizontally on narrow screens" tabindex="0">
     <svg viewBox="0 0 1000 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="dependency-title dependency-desc">
       <title id="dependency-title">TypeScript monorepo dependency graph</title>
       <desc id="dependency-desc">Ranked dependency graph of a TypeScript monorepo showing shared-types as the highest fan-in package with four dependents, and one back-edge cycle from utils into shared-types.</desc>
@@ -222,6 +230,7 @@
 
       <text x="700" y="565" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif" font-style="italic">Badges show fan-in — a tree can't express convergence.</text>
     </svg>
+    </div>
   </div>
 </body>
 </html>
