@@ -268,7 +268,7 @@ def date_key(value):
 
 
 def static_topics(topics):
-    """Keep the complete project directory usable without JavaScript."""
+    """Keep projects and collections progressively browsable without JavaScript."""
     projects = {}
     for topic in topics:
         project = topic.get("project", "")
@@ -284,12 +284,15 @@ def static_topics(topics):
     sections = []
     for project in sorted(projects, key=lambda value: group_key(value, project_counts[value])):
         collections = projects[project]
-        sections.append(f'<section class="static-project"><h2>{escape(project or "待归属")}</h2>')
+        sections.append(
+            f'<details class="static-project"><summary><span>{escape(project or "待归属")}</span>'
+            f'<span>{len(collections)} 个专题 · {project_counts[project]} 篇文档</span></summary>'
+        )
         for collection in sorted(collections, key=lambda value: group_key(value, len(collections[value]))):
             rows = collections[collection]
             sections.append(
-                f'<section class="static-collection"><h3>{escape(collection or "待归档")} '
-                f'<span>{len(rows)} 篇</span></h3><ul class="static-list">'
+                f'<details class="static-collection"><summary><span>{escape(collection or "待归档")}</span>'
+                f'<span>{len(rows)} 篇文档</span></summary><ul class="static-list">'
             )
             for topic in rows:
                 title = escape(topic["title"])
@@ -307,8 +310,8 @@ def static_topics(topics):
                     f'<p class="doc-meta">{escape(topic["category"])} · {escape(latest["path"])}/</p>'
                     f'{history}</li>'
                 )
-            sections.append("</ul></section>")
-        sections.append("</section>")
+            sections.append("</ul></details>")
+        sections.append("</details>")
     return "\n".join(sections)
 
 
