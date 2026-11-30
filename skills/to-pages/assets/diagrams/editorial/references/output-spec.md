@@ -9,6 +9,6 @@
 | fit | 内容边界加合理留白，4px 对齐 | 复杂图 |
 | slide-16x9 | 0 0 1280 720 | 投影，增大字体 |
 
-模板原本示例宽度可不同，以实际 viewBox 为准。画布置于局部 `overflow-x:auto` 容器，SVG min-width 等于 viewBox 宽度，父 flex/grid item 设置 min-width:0，打印释放最小宽度。390px 时正文不能横向溢出，图内部应可滚动到最右端。不要用 CSS 隐藏溢出而丢失内容。
+新建工程图的响应式、主题与可读性以 [SVG 规范](style-guide.md) 为准。默认 `width:100%`、`height:auto`，父 flex/grid item 设置 `min-width:0`。缩放不可读时优先拆图；确需局部滚动的精细图才设置适当 min-width 和 `overflow-x:auto`，确保可滚动到最右端，打印释放最小宽度。不要通过隐藏溢出丢失内容。
 
 默认系统字体；可用本地 export_svg.py --system-fonts 导出单独 SVG，PNG 是可选预览（需要已安装 Playwright/Chromium）。详见 [工作流](../../../../references/diagram-design.md)。
