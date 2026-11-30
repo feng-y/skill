@@ -23,7 +23,7 @@
 
 ## 生成与检查
 
-1. 把 `<skill-dir>` 替换为当前 to-pages 安装目录。复制 [基础模板](../assets/diagrams/editorial/assets/template.html) 或匹配的示例到工作目录，按实际源文编辑 HTML/inline SVG；不要修改内置模板。默认静态，使用系统字体与已有项目配色，将 CSS 内联到 `<style>`，避免远程资源、外置样式表或脚本。尽量减少重复节点和连线，主路径少量强调；SVG 独立滚动，不让手机页面整体横向溢出。
+1. 把 `<skill-dir>` 替换为当前 to-pages 安装目录。直接编写 HTML/inline SVG，或按需复制 [基础模板](../assets/diagrams/editorial/assets/template.html) / 匹配示例到工作目录；不修改内置模板。新图以 [SVG 规范](../assets/diagrams/editorial/references/style-guide.md) 为准，不照搬历史示例的配色、主题或固定宽度。
 2. 对独立图表运行本地检查（在嵌入报告或加入导航脚本之前）：
 
 ```bash
@@ -36,7 +36,7 @@ python3 "$editorial/scripts/export_svg.py" ./diagram.html ./diagram.svg --system
 python3 "$editorial/scripts/export_png.py" ./diagram.html /path/to/scratch/preview.png 1
 ```
 
-自检默认拒绝远程字体、脚本和 motion markup；几何检查能发现部分箭头路由、标签遮挡和节点几何缺陷。修复失败项或退回原图。静态检查不是完整视觉检查，也不证明业务语义。检查实际 PNG 或浏览器：中文文字、箭头端点、390px 局部滚动、边界裁剪；无浏览器时注明未完成视觉检查。PNG 预览不是默认发布附件。
+自检默认拒绝远程字体、脚本和 motion markup；几何检查能发现部分箭头路由、标签遮挡和节点几何缺陷。修复失败项或退回原图。静态检查不是完整视觉检查，也不证明业务语义。按 [SVG 规范](../assets/diagrams/editorial/references/style-guide.md) 检查实际渲染；无浏览器时注明未完成视觉检查。PNG 预览不是默认发布附件。
 
 ## 已有 Mermaid 的展示重绘
 
