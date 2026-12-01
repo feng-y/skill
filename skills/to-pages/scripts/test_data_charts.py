@@ -153,7 +153,9 @@ class BrowserGallery(unittest.TestCase):
     def test_gallery_all_viewports(self):
         with tempfile.TemporaryDirectory() as tmp:
             r=self.check(report_gallery(),Path(tmp))
-            self.assertEqual(len(r["runs"]),8)
+            self.assertEqual({(run["width"], run["theme"]) for run in r["runs"]},
+                             {(w,t) for w in (320,390,402,768,1440) for t in ("light","dark")})
+            self.assertEqual(len(r["runs"]),10)
             for run in r["runs"]:
                 self.assertEqual(len(run["report"]["charts"]),7)
                 self.assertEqual(run["svg_count"],7)
