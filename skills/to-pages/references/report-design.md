@@ -7,7 +7,9 @@
 先确定读者问题、结论、影响、行动和依据；不固定报告章节，不要求每份报告都有摘要框、指标卡、表格或图。使用原生 HTML/SVG 表达语义，统一基础 CSS 不随报告重新生成。技术事实、数字、代码标识、已实现/规划状态保持原样。
 
 - 普通正文用标题、段落、列表；结论放前面，`summary` 仅用于真正需要集中呈现的结论；风险/约束用少量语义色和文字。
-- 表格按比较目的组织，优先阅读 [Tables](tables.md)；工程关系按需读取 [图表制作与交付](diagrams.md)，继续采用既有 SVG 语义与验证。
+- 表格按比较目的组织，优先阅读 [Tables](tables.md)；定量比较、趋势、分布和实验矩阵按需使用 [Data Charts](data-charts.md) 的固定渲染器；工程关系继续使用 [图表制作与交付](diagrams.md)，不混用正确性口径。
+- 表达选择：一个结论用正文或 metric，精确多维比较用表，差距/趋势/分布用数据图，结构/依赖/状态用工程图，事件顺序用 timeline，执行顺序用 steps 或 task-list，证据就近用 evidence。只有表达提供新增决策信息时才组合图表，不重复展现同一结论。
+- 跨组件组合用 report-grid / comparison（见 [组合示例](../assets/report/composition-examples.html)）；进度用真实分子/分母，未知仅用文字。按需加载图表 reference，不把样式和输入细节塞入普通发布上下文。
 - `metrics` / `metric` 仅展示真实、有单位和口径的关键数字；`details` 收纳非必需附录，关键结论不能藏在折叠内容内。
 - 长报告可加 `nav.report-toc`（本地 `#id` 链接）；桌面侧栏与正文不重叠，窄屏目录保留可见。不要复制原站点绝对锚点。
 - 基础 CSS 使用系统字体、15px 正文、880px 阅读宽度、暖底墨色、弱分隔线、Light/Dark CSS Variables；原生 SVG 内 `class="engineering"` 映射既有 Slate/Teal/Amber 语义色。主题默认随系统，也支持根节点 `data-theme="light|dark"`（显式选择优先于系统）。图表色不代替文字状态。
@@ -22,6 +24,6 @@ python3 <skill-dir>/scripts/report_check.py ./report.html --out /tmp/report-chec
 
 `fragment.html` 是 main 内部内容（如 header、section、table、svg、details），不是完整 HTML，不含 head/style/script 等页面级标签；组装器不是 HTML 安全净化器，发布仍需按原有 preflight/人工复核。不修改输入，输出 CSS 完全内联；内置组件示例同样用上述组装器渲染。无需网络资源、JS 库或外部 CSS。已有 HTML 直接使用，不需套壳。
 
-`report_check.py` 复用既有 Playwright/Chromium 生命周期，1440/768/390/320 × Light/Dark；有实际工程 SVG 时同一页面运行原有 SVG 检查，无图报告不要求 SVG。输出八张页面截图与源文件哈希绑定的 render.json，包括表格行数、宽度、实际最小字号、最大行高、最大首行顶部差、局部滚动、任务字段数量、折叠待审计数、目录和 SVG 信息。表格和任务的非空隐藏文本、逻辑单元格/字段不可见、裁切、平面背景下文字对比度低于 4.5:1 等为失败；不确定的复合绘制以及偏离默认表格视觉基线的样式进入 review。退出码同 SVG 检查（0 pass、1 fail、2 unverified、3 review）。`--chromium` 可指定本机浏览器；`--theme-attribute data-theme` 可显式设置根主题。没有 Playwright/浏览器时标记未验证，不称通过。对有工程图的独立静态片段继续使用原有自检/几何检查。
+`report_check.py` 复用既有 Playwright/Chromium 生命周期，1440/768/390/320 × Light/Dark；有实际工程 SVG 时同一页面运行原有 SVG 检查，无图报告不要求 SVG。输出八张页面截图与源文件哈希绑定的 render.json，包括表格行数、宽度、实际最小字号、最大行高、最大首行顶部差、局部滚动、任务字段数量、折叠待审计数、目录和 SVG 信息。表格和任务的非空隐藏文本、逻辑单元格/字段不可见、裁切、平面背景下文字对比度低于 4.5:1 等为失败；不确定的复合绘制以及偏离默认表格视觉基线的样式进入 review。退出码同 SVG 检查（0 pass、1 fail、2 unverified、3 review）。`--chromium` 可指定本机浏览器；`--theme-attribute data-theme` 可显式设置根主题。没有 Playwright/浏览器时标记未验证，不称通过。对有工程图的独立静态片段继续使用原有自检/几何检查；数据图表片段由 render_chart.py 确定性生成、report_check.py 核对其数据和图形完整性。
 
 自动检查能定位可测的布局缺陷，不证明文字视觉基线完全一致、源材料没有语义遗漏、复杂表头关联、复合绘制/非平面背景的准确对比度、打印或辅助技术表现；必须查看实际截图、滚动到最后列、必要时展开附录。确认文字和技术含义没有因为样式改造而丢失。检查产物不默认发布，原有脱密、版本、发布与公网核对契约不变。
