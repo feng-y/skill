@@ -36,6 +36,8 @@ body { margin:0; padding:48px 24px 72px; background:var(--ground); color:var(--i
 .report h2 { font-size:22px; margin:0 0 12px; }
 .report h3 { font-size:17px; margin:22px 0 8px; }
 .report p { margin:0 0 12px; }
+.report hr { border:0; border-block-start:1px solid var(--line); margin:12px 0 20px; }
+.report footer { margin-top:32px; padding-top:14px; border-block-start:1px solid var(--line); color:var(--muted); font-size:13px; }
 .report .subtitle,.report .muted,.report figcaption { color:var(--muted); font-size:13px; }
 .report a { color:var(--accent); text-underline-offset:3px; }
 .report :focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
@@ -67,7 +69,8 @@ body { margin:0; padding:48px 24px 72px; background:var(--ground); color:var(--i
 .report svg.engineering { display:block; width:100%; height:auto;
   --paper:var(--ground); --paper-2:var(--surface); --soft:var(--ink);
   --muted:var(--diagram-muted); --accent:var(--diagram-accent); --planned:var(--diagram-planned);
-  --rule:var(--line); --rule-solid:var(--line); --link:var(--diagram-muted); }
+  --rule:var(--line); --rule-solid:var(--line); --link:var(--diagram-muted);
+  --accent-tint:color-mix(in srgb,var(--diagram-accent) 8%,transparent); }
 .report .report-toc { margin:12px 0 24px; }
 .report .report-toc ul { display:flex; flex-wrap:wrap; gap:6px 16px; padding:0; list-style:none; margin:4px 0; }
 .report .report-toc li { margin:0; }
