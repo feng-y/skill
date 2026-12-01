@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Check rendered static inline diagrams without resizing them to their viewBox."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+CHECK = r'''minFont => {
+  const issues = [], diagrams = [];
+  const add = (severity, code, where, detail) => issues.push({severity, code, where, detail});
+  const rect = e => e.getBoundingClientRect();
+  const name = e => e.id || e.tagName + (e.textContent ? ':' + e.textContent.trim().slice(0, 40) : '');
+  const visible = e => { const b = rect(e), s = getComputedStyle(e); return b.width > 0 && b.height > 0 && s.visibility === 'visible' && s.display !== 'none'; };
+  const contains = (a,b,p=1) => a.left-p<=b.left && a.right+p>=b.right && a.top-p<=b.top && a.bottom+p>=b.bottom;
+  const overlap = (a,b) => Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))*Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top));
+  const color = s => {
+    if (s === 'transparent' || s === 'none') return [0,0,0,0];
+    const m = /^rgba?\(([^)]+)\)$/.exec(s);
+    if (!m) return null;
+    const n = m[1].split(',').map(Number);
+    return n.length>=3 && n.every(Number.isFinite) ? [n[0],n[1],n[2],n[3]??1] : null;
+  };
+  const blend = (f,b,a=1) => {
+    if (!f || !b) return null;
+    const k=f[3]*a;
+    return [0,1,2].map(i=>f[i]*k+b[i]*(1-k)).concat(1);
+  };
+  const luminance = c => c.slice(0,3).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],0);
+  const contrast = (a,b) => (Math.max(luminance(a),luminance(b))+.05)/(Math.min(luminance(a),luminance(b))+.05);
+  const ids = new Map();
+  for (const el of document.querySelectorAll('[id]')) {
+    if (ids.has(el.id)) add('error','duplicate-id',el.id,'ID is not unique in the document');
+    ids.set(el.id,el);
+  }
+  if (document.documentElement.scrollWidth > document.documentElement.clientWidth+1)
+    add('error','page-overflow','document',`${document.documentElement.scrollWidth} > ${document.documentElement.clientWidth}`);
+  const svgs = [...document.querySelectorAll('svg')].filter(s=>!s.parentElement.closest('svg') && s.getAttribute('aria-hidden')!=='true');
+  for (const [index,svg] of svgs.entries()) {
+    const where = svg.id || `svg[${index+1}]`, bounds = rect(svg);
+    if (!visible(svg)) { add('warning','hidden-svg',where,'Not visible in this viewport; not checked'); continue; }
+    const vb=svg.viewBox.baseVal;
+    if (!(vb.width>0 && vb.height>0)) add('error','viewbox',where,'Missing positive viewBox');
+    const texts=[...svg.querySelectorAll('text')].filter(t=>!t.closest('defs,marker,symbol,pattern,clipPath,mask') && visible(t));
+    const plates=[...svg.querySelectorAll('rect')].filter(t=>!t.closest('defs,marker,symbol,pattern,clipPath,mask') && visible(t));
+    let paper=[255,255,255,1];
+    const ancestors=[];
+    for(let e=svg;e;e=e.parentElement) ancestors.unshift(e);
+    for(const e of ancestors) paper=blend(color(getComputedStyle(e).backgroundColor),paper);
+    const svgResult={where, width:Math.round(bounds.width), height:Math.round(bounds.height), text_count:texts.length, colors:[]};
+    diagrams.push(svgResult);
+    for (const [i,t] of texts.entries()) {
+      const b=rect(t), s=getComputedStyle(t), matrix=t.getScreenCTM();
+      const pos=`${where}/${name(t)}`;
+      if (!contains(bounds,b)) add('error','text-clipped',pos,'Text extends beyond the SVG viewport');
+      if (matrix) {
+        const size=parseFloat(s.fontSize)*Math.min(Math.hypot(matrix.a,matrix.b),Math.hypot(matrix.c,matrix.d));
+        if(size+0.05<minFont) add('error','small-text',pos,`${size.toFixed(1)} CSS px < ${minFont}`);
+      }
+      const node=t.closest('[data-role="node"]');
+      const outline=node?.querySelector('rect');
+      if(outline && !contains(rect(outline),b,0.5)) add('error','node-text-overflow',pos,'Text outside its node rectangle');
+      for(const other of texts.slice(0,i)) {
+        const ob=rect(other), a=overlap(b,ob);
+        if(a>4 && a>0.12*Math.min(b.width*b.height,ob.width*ob.height))
+          add('error','text-overlap',pos,`Overlaps ${name(other)}`);
+      }
+      // Conservative flat-paint estimate: preceding rectangles enclosing the entire text box.
+      let bg=paper;
+      for(const plate of plates) {
+        if(!(plate.compareDocumentPosition(t)&Node.DOCUMENT_POSITION_FOLLOWING) || !contains(rect(plate),b)) continue;
+        const p=getComputedStyle(plate);
+        bg=blend(color(p.fill),bg,Number(p.fillOpacity)*Number(p.opacity));
+      }
+      const fg=blend(color(s.fill),bg,Number(s.fillOpacity)*Number(s.opacity));
+      svgResult.colors.push([s.fill,bg?.map(Math.round)]);
+      if(fg && bg) {
+        const ratio=contrast(fg,bg);
+        if(ratio<4.5) add('error','low-contrast',pos,`${ratio.toFixed(2)} < 4.5 (flat paint estimate)`);
+      } else add('warning','contrast-unknown',pos,'Paint not resolvable as flat RGB');
+    }
+    for(const e of svg.querySelectorAll('rect,circle,ellipse,path,line,polyline,polygon')) {
+      if(e.closest('defs,marker,symbol,pattern,clipPath,mask')) continue;
+      const b=rect(e), s=getComputedStyle(e);
+      if(s.visibility==='visible' && s.display!=='none' && (b.width>0 || b.height>0) && !contains(bounds,b))
+        add('error','shape-clipped',`${where}/${name(e)}`,'Shape extends beyond the SVG viewport');
+    }
+    const nodes=[...svg.querySelectorAll('[data-role="node"]')].filter(visible);
+    for(const [i,node] of nodes.entries()) {
+      const plate=node.querySelector('rect');
+      if(!plate) continue;
+      for(const other of nodes.slice(0,i)) {
+        const otherPlate=other.querySelector('rect');
+        if(otherPlate && !node.contains(other) && !other.contains(node) && overlap(rect(plate),rect(otherPlate))>4)
+          add('error','node-overlap',`${where}/${name(node)}`,`Overlaps ${name(other)}`);
+      }
+    }
+    for(const e of svg.querySelectorAll('path,line,polyline,polygon')) {
+      if(e.closest('defs,marker,symbol,pattern,clipPath,mask')) continue;
+      for(const prop of ['markerStart','markerMid','markerEnd']) {
+        const v=getComputedStyle(e)[prop];
+        if(!v || v==='none') continue;
+        const m=/#([^"')]+)["']?\)$/.exec(v), target=m&&document.getElementById(m[1]);
+        if(!target || target.localName!=='marker' || !svg.contains(target)) add('error','marker-reference',`${where}/${name(e)}`,v);
+      }
+    }
+    for(let e=svg.parentElement;e && e!==document.body;e=e.parentElement) {
+      const style=getComputedStyle(e), b=rect(e);
+      if(style.overflowX==='hidden'||style.overflowX==='clip') {
+        if(bounds.left<b.left-1 || bounds.right>b.right+1) add('error','ancestor-clipping',where,name(e));
+      } else if(['auto','scroll'].includes(style.overflowX) && e.scrollWidth>e.clientWidth+1) {
+        add('warning','local-scroll',where,'Requires horizontal scrolling; review necessity');
+      }
+      if(['hidden','clip'].includes(style.overflowY) && (bounds.top<b.top-1||bounds.bottom>b.bottom+1)) add('error','ancestor-clipping',where,name(e));
+    }
+  }
+  if(!diagrams.length) add('error','no-diagrams','document','No visible non-decorative inline SVG');
+  return {diagrams,issues};
+}'''
+
+
+def check(source, output, chromium=None, min_font=12, theme_attribute=None):
+    from playwright.sync_api import sync_playwright
+    output.mkdir(parents=True, exist_ok=True)
+    source_bytes = source.read_bytes()
+    html = source_bytes.decode("utf-8")
+    result = {"source": str(source), "sha256": hashlib.sha256(source_bytes).hexdigest(), "runs": [], "limitations": [
+        "Self-contained inline HTML only; scripts disabled, external resources blocked; host JS theme behavior not exercised.",
+        "Contrast estimates flat text/rect paint only; gradients, paths behind text, masks, transforms and group compositing require visual review.",
+        "Text/shape boxes, marked node rectangles and marker references checked; connector routing and engineering meaning still require existing geometry and source review.",
+        "Screenshots are page-sized, local scroll content may extend outside screenshot."
+    ]}
+    with sync_playwright() as p:
+        browser = p.chromium.launch(**({"executable_path": chromium} if chromium else {}))
+        try:
+            for width in (1440, 390):
+                for theme in ("light", "dark"):
+                    context = browser.new_context(viewport={"width":width,"height":900}, color_scheme=theme, java_script_enabled=False)
+                    try:
+                        context.route("**/*", lambda route: route.continue_() if route.request.url.startswith("data:") else route.abort())
+                        page = context.new_page()
+                        page.set_content(html, wait_until="load", timeout=15000)
+                        if theme_attribute:
+                            page.evaluate("([k,v])=>document.documentElement.setAttribute(k,v)", [theme_attribute,theme])
+                        page.evaluate("document.fonts.ready")
+                        run = page.evaluate(CHECK, min_font)
+                        screenshot = f"{width}-{theme}.png"
+                        page.screenshot(path=output/screenshot, full_page=True, timeout=15000)
+                        result["runs"].append({"width":width,"theme":theme,"screenshot":screenshot,**run})
+                    finally:
+                        context.close()
+        finally:
+            browser.close()
+    for a,b in zip(result["runs"][::2],result["runs"][1::2]):
+        light = {x["where"]: x for x in a["diagrams"]}
+        for y in b["diagrams"]:
+            if y["where"] in light and light[y["where"]]["colors"] == y["colors"]:
+                b["issues"].append({"severity":"warning","code":"theme-unchanged","where":y["where"],"detail":"Text/flat background unchanged across themes; inspect host/theme mapping"})
+    result["errors"] = sum(i["severity"]=="error" for r in result["runs"] for i in r["issues"])
+    result["warnings"] = sum(i["severity"]=="warning" for r in result["runs"] for i in r["issues"])
+    result["status"] = "fail" if result["errors"] else "review" if result["warnings"] else "pass"
+    (output/"render.json").write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n", encoding="utf-8")
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source",type=Path)
+    parser.add_argument("--out",required=True,type=Path)
+    parser.add_argument("--chromium",help="Optional locally installed Chromium executable")
+    parser.add_argument("--min-font",type=float,default=12)
+    parser.add_argument("--theme-attribute",help="Optional root attribute for host theme, e.g. data-theme")
+    args = parser.parse_args()
+    if not args.source.is_file() or not 0 < args.min_font <= 100:
+        parser.error("source must be a file and min-font must be in (0,100]")
+    try:
+        result = check(args.source,args.out,args.chromium,args.min_font,args.theme_attribute)
+    except Exception as exc:
+        failed = {"status":"unverified","reason":str(exc)}
+        try:
+            args.out.mkdir(parents=True, exist_ok=True)
+            (args.out/"render.json").write_text(json.dumps(failed,ensure_ascii=False)+"\n",encoding="utf-8")
+        except OSError:
+            pass
+        print(json.dumps(failed,ensure_ascii=False))
+        return 2
+    print(json.dumps({k:result[k] for k in ("status","errors","warnings")},ensure_ascii=False))
+    return 1 if result["errors"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
