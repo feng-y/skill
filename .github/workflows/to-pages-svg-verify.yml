@@ -40,6 +40,15 @@ jobs:
           cp skills/to-pages/assets/report/base.css "$out/base.css"
           python3 skills/to-pages/assets/diagrams/editorial/scripts/self_check.py --offline "$out/report.html"
           python3 skills/to-pages/assets/diagrams/editorial/scripts/verify_geometry.py "$out/report.html"
+      - name: Deterministic data chart and composition acceptance
+        run: |
+          out="$RUNNER_TEMP/report-expression-acceptance"
+          mkdir -p "$out"
+          python3 skills/to-pages/scripts/test_data_charts.py -v
+          python3 skills/to-pages/scripts/test_data_charts.py --gallery "$out/report.html"
+          python3 skills/to-pages/scripts/render_chart.py --check "$out/report.html"
+          python3 skills/to-pages/scripts/report_check.py "$out/report.html" --out "$out"
+          python3 skills/to-pages/assets/diagrams/editorial/scripts/self_check.py --offline "$out/report.html"
       - name: Verify isolated capture and resume with mock runtime
         run: |
           docker pull python:3.12-slim
@@ -48,6 +57,7 @@ jobs:
       - name: Prepare isolated paired evaluation workspaces (no model calls)
         run: |
           python3 evals/to-pages-svg/run.py --out "$RUNNER_TEMP/svg-eval-prepared" --candidate "$GITHUB_SHA" --model prepare-only --prepare-only
+          python3 evals/to-pages-svg/run.py --suite expression --out "$RUNNER_TEMP/expression-eval-prepared" --candidate "$GITHUB_SHA" --model prepare-only --prepare-only
       - name: Source-grounded multi-figure report acceptance
         run: |
           editorial=skills/to-pages/assets/diagrams/editorial
@@ -67,4 +77,6 @@ jobs:
             ${{ runner.temp }}/report-design-acceptance
             ${{ runner.temp }}/svg-report-acceptance
             ${{ runner.temp }}/svg-eval-prepared/prepared.json
+            ${{ runner.temp }}/report-expression-acceptance
+            ${{ runner.temp }}/expression-eval-prepared/prepared.json
           if-no-files-found: warn
