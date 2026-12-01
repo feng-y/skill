@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 
 WIDTH = 288
-LEFT, RIGHT, TOP, BOTTOM = 62, 270, 14, 154
+LEFT, RIGHT, TOP, BOTTOM = 70, 270, 14, 154
 KINDS = {"bar", "stacked-bar", "line", "scatter", "histogram", "heatmap", "sparkline"}
 SERIES = "ABCD"
 DASH = ("none", "6 3", "2 3", "8 3 2 3")
@@ -205,8 +205,8 @@ def x_axis(domain, x, y, left=LEFT, right=RIGHT):
     return out
 
 
-def xy_axes(xd,yd,x,y):
-    out=x_axis(xd,x,BOTTOM)
+def xy_axes(xd,yd,x,y,bottom=BOTTOM):
+    out=x_axis(xd,x,bottom)
     for value,label in ticks(yd):
         pos=y(value)
         out.extend([line(LEFT,pos,RIGHT,pos),txt(LEFT-6,pos+4,label,"end")])
@@ -214,8 +214,9 @@ def xy_axes(xd,yd,x,y):
 
 
 def compact_label(label,index,budget=20):
-    width=sum(12 if ord(c)>255 else 7 for c in label)
-    return label if width<=budget else f"#{index+1}"
+    named=f"#{index+1} {label}"
+    width=sum(12 if ord(c)>255 else 7 for c in named)
+    return named if width<=budget else f"#{index+1}"
 
 
 def table(headers, rows, numeric=()):
@@ -312,8 +313,9 @@ def xy(spec):
     ss=spec["series"]
     valid=[v for s in ss for v in s["values"] if v is not None]
     xd,yd=interval(min(xs),max(xs)),interval(min(valid),max(valid))
-    x,y=scale(xd,LEFT,RIGHT),scale(yd,BOTTOM,TOP)
-    out=xy_axes(xd,yd,x,y)
+    bottom=58 if spec["type"]=="sparkline" else BOTTOM
+    x,y=scale(xd,LEFT,RIGHT),scale(yd,bottom,TOP)
+    out=xy_axes(xd,yd,x,y,bottom)
     for j,s in enumerate(ss):
         coords=[]
         for i,(xx,yy) in enumerate(zip(xs,s["values"])):
@@ -341,7 +343,7 @@ def xy(spec):
         note+="缺失点不连线。"
     if spec["type"]=="sparkline":
         note+="单序列趋势，保留坐标范围，不与其他尺度直接比较。"
-    return BOTTOM+27,out,table([spec["x_label"]]+[s["name"] for s in ss],rows,range(1,len(ss)+1)),note
+    return bottom+27,out,table([spec["x_label"]]+[s["name"] for s in ss],rows,range(1,len(ss)+1)),note
 
 
 def histogram(spec):
@@ -385,7 +387,7 @@ def heatmap(spec):
                 opacity=.6 if lo==hi else .14+.78*(v-lo)/(hi-lo)
                 out.append(rect(left+j*cell+1,top+1,cell-2,cell-2,color(0),f' fill-opacity="{f(opacity)}"'+attrs))
     data=[[f"{i+1} · {r}"]+matrix[i] for i,r in enumerate(rows)]
-    note=f"统一数值尺度 {exact(lo)} – {exact(hi)} {spec['unit']}；颜色越深表示数值越大，虚线空框表示缺失。行列编号对应下方精确数据。"
+    note=f"统一数值尺度 {exact(lo)} – {exact(hi)} {spec['unit']}；填充强度越高表示数值越大，虚线空框表示缺失。行列编号对应下方精确数据。"
     if lo==hi:
         note+="所有已观测值相同。"
     return 28+len(rows)*cell,out,table(["行 / 列"]+[f"{i+1} · {v}" for i,v in enumerate(cols)],data,range(1,len(cols)+1)),note
