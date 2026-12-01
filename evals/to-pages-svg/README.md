@@ -51,6 +51,17 @@ python3 "$editorial/scripts/render_check.py" report.html --out scratch/check
 
 语义错误按违反的独立断言计数（0–6），逐项附对应图中证据。布局缺陷按图/元素/缺陷种类去重；记录触发的视口和主题，不重复计同一缺陷。审核所有四张截图与实际可读性，报告自动检查无法判断的缺陷。首次通过 = S1–S6 全通过、自动检查无错误、截图审阅无实质缺陷且无未验证项；返工次数 = 首份完整 HTML 后为修复图产生的实际重写轮数，以轨迹为据。
 
+## 执行入口
+
+复用仓库已有 `evals/harness/claude_cli.py`，不引入第二套运行时。使用已登录的 Claude CLI Python launcher，先确认不存在覆盖本地版本的 host Skill，并固定两组相同的精确模型 ID、launcher/runtime 版本和预算。
+
+```bash
+python3 evals/to-pages-svg/run.py --out /tmp/svg-eval --candidate main \
+  --model <exact-model-id> --launcher /path/to/launch-direct.py
+```
+
+命令固定 baseline，解析候选 ref 为 SHA，准备 3+3 隔离工作区，保留 trace、首次/最终产物及相同候选 verifier 的检查结果。默认每个 actor 最多 3 USD；可以通过 `--budget-usd` 调整。`--prepare-only` 仅检查 fixture 和 Skill 安装身份，不执行模型。若 host launcher 不可用，真实实验仍为 UNPROVEN。`acceptance-report.html` 是当前工程功能的独立回归报告，不属于 actor fixture，不用于代替或提示 Agent 结果。
+
 ## Results
 
 待独立运行后填写每对：A/B commit、首份语义错误数/布局缺陷数、最终错误数/缺陷数、首次通过（yes/no/unverified）、返工轮数、耗时、原始产物及 trace 指针。只有同条件的成对结果支持时才声明改进；若证据不足，保持 UNPROVEN。不得以 README、样例截图或工具单测替代 Agent 结果。
