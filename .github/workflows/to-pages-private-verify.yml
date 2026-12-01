@@ -1,0 +1,19 @@
+name: to-pages private verification
+on:
+  pull_request:
+    paths:
+      - 'skills/to-pages/**'
+      - '.github/workflows/to-pages-private-verify.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python3 skills/to-pages/scripts/test_private_verify.py -v
+      - run: python3 skills/to-pages/scripts/test_to_pages.py -v
+      - run: python3 skills/to-pages/scripts/test_discovery.py -v

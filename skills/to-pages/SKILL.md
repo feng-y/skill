@@ -5,7 +5,7 @@ description: 将本地 HTML 或静态目录推送到配置的 GitHub 仓库，�
 
 # to-pages
 
-将用户选定的静态报告发布到配置的 GitHub 仓库，由已连接的 Cloudflare 项目自动部署，返回核对过的公网链接。用户要求发布即授权该次发布。仅安装或修改 skill 时执行只读检查，不推送测试页面。
+将用户选定的静态报告发布到配置的 GitHub 仓库，由已连接的 Cloudflare 项目自动部署，返回原始报告链接（公开或需登录）。用户要求发布即授权该次发布。仅安装或修改 skill 时执行只读检查，不推送测试页面。
 
 首次使用、凭证缺失或 Cloudflare 尚未连接时，读取 [README.md](README.md) 中的配置说明。默认配置为当前用户的 `$HOME/.config/to-pages/config.json`。沿用实际配置的仓库、生产分支和站点地址，不从机器用户名或仓库名推断目标。
 
@@ -47,4 +47,4 @@ python3 <skill-dir>/scripts/to_pages.py push /path/report.html --path reports/to
 python3 <skill-dir>/scripts/to_pages.py verify /path/report.html --path reports/topic --timeout 300
 ```
 
-`verified` 才表示公网内容已逐个核对，`pushed` 只表示 GitHub 接收成功。Cloudflare 转换 HTML 导致字节不同时，明确说明未通过字节核对；不能称为验证成功。成功后，最终回复必须以可点击的完整公网链接收尾：发布报告返回已验证的报告链接，仅重建导航返回已验证的首页链接，不只返回状态、路径或提交号。若未完成，说明阻塞并附已推送的提交链接。
+`verified` 才表示公网内容已逐个核对，`pushed` 只表示 GitHub 接收成功。Cloudflare 转换 HTML 导致字节不同时，明确说明未通过字节核对；不能称为验证成功。最终回复必须返回可点击的完整原始链接：发布报告返回报告正式 URL，仅重建导航返回首页 URL。不自动创建分享链接。私有站点已推送但缺少管理密码时，返回原始 URL 并明确 `unverified`（私人访问未验证）；不要尝试绕开认证或改为公开站点。临时分享只能由用户登录后打开原始报告页面，点击「分享」，选择有效期并生成链接。首页不可分享。若核验失败，说明阻塞并附已推送的提交链接。
