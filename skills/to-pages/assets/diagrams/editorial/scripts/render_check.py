@@ -39,6 +39,37 @@ CHECK = r'''minFont => {
   }
   if (document.documentElement.scrollWidth > document.documentElement.clientWidth+1)
     add('error','page-overflow','document',`${document.documentElement.scrollWidth} > ${document.documentElement.clientWidth}`);
+  // Use an isolated shadow tree to normalize native path data without page CSS.
+  const probeHost=document.createElement('div');
+  probeHost.style.cssText='position:fixed;visibility:hidden;pointer-events:none;width:0;height:0;overflow:hidden';
+  const probeRoot=probeHost.attachShadow({mode:'closed'});
+  const probeSvg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  const probePath=document.createElementNS(probeSvg.namespaceURI,'path');
+  probeSvg.append(probePath); probeRoot.append(probeSvg); document.body.append(probeHost);
+  const fragment=v=>/^url\(\s*["']?(?:[^#"'()]*?)#([^"'()]+)["']?\s*\)$/.exec(v||'')?.[1];
+  const nativeStroke=e=>{
+    const stroke=(e.getAttribute('stroke')||'').trim().toLowerCase();
+    const width=e.getAttribute('stroke-width');
+    return stroke && !['none','transparent'].includes(stroke) &&
+      !(width!==null && Number(width.trim())===0);
+  };
+  const geometryTransformUncertain=e=>{
+    for(let a=e;a && a.localName!=='svg';a=a.parentElement) {
+      const raw=(a.getAttribute('transform')||'').trim();
+      const computed=getComputedStyle(a);
+      // The static checker understands only a single native translate().
+      if(raw && !/^translate\(\s*[-+.\deE]+(?:[\s,]+[-+.\deE]+)?\s*\)$/.test(raw)) return true;
+      if(computed.translate!=='none' || computed.rotate!=='none' || computed.scale!=='none') return true;
+      if(!raw && computed.transform!=='none') return true;
+      if(raw) {
+        const t=a.transform?.baseVal;
+        if(!t || t.numberOfItems!==1 || computed.transform==='none') return true;
+        const expected=t.getItem(0).matrix, actual=new DOMMatrixReadOnly(computed.transform);
+        if(['a','b','c','d','e','f'].some(k=>Math.abs(actual[k]-expected[k])>0.001)) return true;
+      }
+    }
+    return false;
+  };
   const svgs = [...document.querySelectorAll('svg')].filter(s=>!s.parentElement.closest('svg') && s.getAttribute('aria-hidden')!=='true');
   for (const [index,svg] of svgs.entries()) {
     const where = svg.id || `svg[${index+1}]`, bounds = rect(svg);
@@ -96,8 +127,19 @@ CHECK = r'''minFont => {
       if(e.closest('defs,marker,symbol,pattern,clipPath,mask')) continue;
       const b=rect(e), s=getComputedStyle(e);
       if(e.localName==='rect' && s.stroke!=='none' && parseFloat(s.strokeWidth)>0 &&
-         !e.hasAttribute('stroke'))
-        add('warning','geometry-css-stroke',where+'/'+name(e),'Static geometry does not resolve inherited or stylesheet stroke; review node routing or use stroke attribute');
+         !nativeStroke(e))
+        add('warning','geometry-css-stroke',where+'/'+name(e),'Rendered stroke is active but native stroke/width is absent or disables it; static node routing coverage is incomplete');
+      if(e.localName==='rect') {
+        const changed=['x','y','width','height'].some(k=>{
+          const native=e[k]?.baseVal?.value, computed=s.getPropertyValue(k);
+          const match=/^([-+.\deE]+)px$/.exec(computed);
+          return match ? Number.isFinite(native) && Math.abs(Number(match[1])-native)>0.01 :
+            computed!=='auto' && computed!=='0' && !e.hasAttribute(k);
+        });
+        if(changed) add('warning','geometry-css-position',where+'/'+name(e),'Rendered rect geometry differs from native attributes');
+      }
+      if((e.localName==='rect'||e.localName==='path'||e.localName==='line') && geometryTransformUncertain(e))
+        add('warning','geometry-transform',where+'/'+name(e),'Static routing does not cover this CSS or non-translate transform');
       if(s.visibility==='visible' && s.display!=='none' && (b.width>0 || b.height>0) && !contains(bounds,b))
         add('error','shape-clipped',`${where}/${name(e)}`,'Shape extends beyond the SVG viewport');
     }
@@ -116,12 +158,17 @@ CHECK = r'''minFont => {
       for(const prop of ['markerStart','markerMid','markerEnd']) {
         const v=getComputedStyle(e)[prop];
         if(!v || v==='none') continue;
-        const m=/#([^"')]+)["']?\)$/.exec(v), target=m&&document.getElementById(m[1]);
+        const id=fragment(v), target=id&&document.getElementById(id);
         const attr=prop.replace(/[A-Z]/g,x=>'-'+x.toLowerCase());
         const raw=e.getAttribute(attr);
-        if(!raw || !m || !raw.includes('#'+m[1]))
-          add('warning','geometry-css-marker',where+'/'+name(e),'Static geometry does not resolve stylesheet marker; use native attribute or review routing');
+        if(!id || fragment(raw)!==id || prop==='markerMid' || !['path','line'].includes(e.localName))
+          add('warning','geometry-css-marker',where+'/'+name(e),'Rendered marker is not covered by the static native start/end path/line checker');
         if(!target || target.localName!=='marker' || !svg.contains(target)) add('error','marker-reference',`${where}/${name(e)}`,v);
+        if(e.localName==='path') {
+          probePath.setAttribute('d',e.getAttribute('d')||'');
+          if(getComputedStyle(probePath).d!==getComputedStyle(e).d)
+            add('warning','geometry-css-path',where+'/'+name(e),'Rendered path differs from native d attribute; routing coverage is incomplete');
+        }
       }
     }
     for(let e=svg.parentElement;e && e!==document.body;e=e.parentElement) {
@@ -134,6 +181,7 @@ CHECK = r'''minFont => {
       if(['hidden','clip'].includes(style.overflowY) && (bounds.top<b.top-1||bounds.bottom>b.bottom+1)) add('error','ancestor-clipping',where,name(e));
     }
   }
+  probeHost.remove();
   if(!diagrams.length) add('error','no-diagrams','document','No visible non-decorative inline SVG');
   return {diagrams,issues};
 }'''
