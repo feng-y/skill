@@ -70,6 +70,21 @@ class MarkdownTests(unittest.TestCase):
             self.assertEqual(out["a.png"],b"test-image")
             self.assertNotIn("index.md",out)
 
+    def test_publication_preflight_checks_raw_source_before_highlighting(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"report.md"
+            path.write_text("~~~python\nendpoint = server."+"internal\n~~~",encoding="utf-8")
+            with self.assertRaisesRegex(pages.PagesError,"internal hostname"):
+                pages.source_files(path)
+            path.write_text("~~~python\na = 1\n~~~",encoding="utf-8")
+            self.assertIn("index.html",pages.source_files(path))
+        from publication_review import review_inputs
+        review_inputs({"index.html":render_document((ASSETS/"markdown-example.md").read_text(encoding="utf-8")).encode()}, ())
+
+    def test_real_existing_html_preserved(self):
+        source=ASSETS.parents[3]/"evals/to-pages-svg/acceptance-report.html"
+        self.assertEqual(pages.source_files(source)["index.html"],source.read_bytes())
+
     def test_fragment_preservation(self):
         fragment='<table><tbody><tr><th rowspan="2">Object</th><td>First</td></tr><tr><td>Second</td></tr></tbody></table>'
         self.assertIn(fragment,assemble(fragment,"Span table"))

@@ -113,7 +113,11 @@ def load_config(path):
 def markdown_bytes(data, assets=()):
     try:
         from render_markdown import render_document
-        return render_document(data.decode("utf-8"), assets=assets).encode("utf-8")
+        text = data.decode("utf-8")
+        # The syntax highlighter can split tokens across spans. Scan the original
+        # Markdown as well as the generated publication bytes.
+        scan_text(text, "Markdown source")
+        return render_document(text, assets=assets).encode("utf-8")
     except (UnicodeError, ValueError) as exc:
         raise PagesError(str(exc)) from exc
 

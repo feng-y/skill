@@ -18,6 +18,13 @@ def main():
     from markdown_it import MarkdownIt
     baseline=MarkdownIt("commonmark",{"html":False}).enable("table").render(source)
     (args.out/"plain-reference.html").write_text("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"+baseline,encoding="utf-8")
+    # A real versioned design document in the same repository, rather than
+    # copying reports from the owner's private site into public CI artifacts.
+    actual=(ASSETS.parents[1]/"references/data-charts.md").read_text(encoding="utf-8")
+    actual_html=render_document(actual)
+    actual_plain=MarkdownIt("commonmark",{"html":False}).enable("table").render(actual)
+    (args.out/"design-report.html").write_text(actual_html,encoding="utf-8")
+    (args.out/"design-reference.html").write_text("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"+actual_plain,encoding="utf-8")
     with sync_playwright() as p:
         for browser_type,width,height in [(p.chromium,1440,900),(p.webkit,402,874)]:
             browser=browser_type.launch()
@@ -48,7 +55,17 @@ def main():
                 page=browser.new_page(viewport={"width":width,"height":height},color_scheme="light",java_script_enabled=False)
                 page.goto((args.out/"plain-reference.html").resolve().as_uri())
                 page.screenshot(path=str(args.out/f"reference-{browser_type.name}-{width}.png"),full_page=True)
-                print(f"{browser_type.name} {width}x{height}: static light/dark, geometry and copy passed")
+                page.goto((args.out/"design-reference.html").resolve().as_uri())
+                headings=page.locator("h1,h2,h3,h4,h5,h6").all_text_contents()
+                rows=page.locator("table tr").count()
+                page.screenshot(path=str(args.out/f"design-reference-{browser_type.name}-{width}.png"),full_page=True)
+                page.goto((args.out/"design-report.html").resolve().as_uri())
+                assert page.locator("h1,h2,h3,h4,h5,h6").all_text_contents()==headings
+                assert page.locator("table tr").count()==rows
+                assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+                page.screenshot(path=str(args.out/f"design-report-{browser_type.name}-{width}.png"),full_page=True)
+                page.close()
+                print(f"{browser_type.name} {width}x{height}: static light/dark, geometry, copy and real design-report parity passed")
             finally:
                 browser.close()
 
