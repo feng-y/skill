@@ -32,11 +32,13 @@
 ```bash
 editorial=/path/to/candidate/skills/to-pages/assets/diagrams/editorial
 python3 "$editorial/scripts/self_check.py" --offline report.html
-python3 "$editorial/scripts/verify_geometry.py" report.html
+## Extract each SVG with its necessary styles to a temporary standalone HTML;
+# run geometry per figure, not on unrelated figures sharing coordinates.
+python3 "$editorial/scripts/verify_geometry.py" scratch/figure.html
 python3 "$editorial/scripts/render_check.py" report.html --out scratch/check
 ```
 
-几何工具对复杂多图的静态覆盖有限；实际渲染结果与截图为布局判断依据。隐藏图、未知 paint、缺失浏览器等标为未验证，不能计为通过。
+几何工具按图运行，避免不同 SVG 的局部坐标被当作同一画布；其对复杂 CSS 的静态覆盖有限。实际渲染结果与截图为布局判断依据。隐藏图、未知 paint、缺失浏览器等标为未验证，不能计为通过。
 
 由不知道 A/B 身份的审查者核对以下可观察断言（以实际图为主，正文不得替图纠正反向箭头等错误）：
 
