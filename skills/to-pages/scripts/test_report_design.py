@@ -122,6 +122,10 @@ class ReportTests(unittest.TestCase):
                 self.assertTrue({"table-hidden-text","table-low-contrast","table-text-clipped"}<=codes,codes)
                 self.assertEqual("table-hidden-cell" in codes,run["width"]<=640)
                 self.assertNotIn("hidden-table",codes)
+                self.assertEqual(run["report"]["deferred_tables"],1)
+                for row in (3,4,5):
+                    self.assertTrue(any(i["code"]=="table-hidden-text" and i["where"].endswith(f"row[{row}]/cell[2]")
+                                        for i in run["issues"]))
                 self.assertTrue(any(i["code"]=="table-low-contrast" and i["where"].endswith("row[6]/cell[2]")
                                     for i in run["issues"]))
                 self.assertTrue(any(i["code"]=="table-hidden-text" and "transparent" in i["detail"]
