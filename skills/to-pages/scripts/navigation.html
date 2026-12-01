@@ -210,6 +210,40 @@ dialog::backdrop { background: #18251c40; }
   #static-archive { display: block !important; }
   .static-project::details-content, .static-collection::details-content, .static-history::details-content { content-visibility: visible; }
 }
+
+/* Project memory is a reading index, not a large card gallery. */
+.memory-section { margin: 22px 0 28px; }
+.memory-section h2 { font-size: 18px; margin: 0 0 8px; line-height: 1.4; }
+.memory-note { color: var(--muted); font-size: 14px; margin: 0 0 12px; overflow-wrap: anywhere; }
+.memory-list { border-block-start: 1px solid var(--line); }
+.memory-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 16px; padding: 13px 0; border-bottom: 1px solid var(--line); }
+.memory-row button { text-align:left; min-width:0; padding: 0; }
+.memory-title { display:block; font-weight: 650; font-size: 16px; overflow-wrap:anywhere; }
+.memory-summary { display:block; font-size:13px; color:var(--muted); margin-top:3px; overflow-wrap:anywhere; }
+.memory-count { color:var(--muted); font-size:12px; white-space:nowrap; }
+.memory-row button:hover .memory-title { color:var(--accent); text-decoration:underline; }
+.memory-links { list-style:none; margin: 8px 0 16px; padding:0; }
+.memory-links li { padding: 8px 0; border-bottom: 1px solid var(--line); overflow-wrap:anywhere; }
+.memory-links a { font-weight:600; font-size:14px; }
+.memory-links .memory-summary { margin-bottom:3px; }
+.memory-role { display:block; color:var(--muted); font-size:12px; margin-bottom:2px; }
+.memory-archive { margin:20px 0; }
+.memory-archive > summary { cursor:pointer; min-height:44px; padding: 10px 0; font-weight:600; }
+.scope-bar { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; margin: -12px 0 14px; font-size:13px; color:var(--muted); }
+.scope-bar button { color:var(--accent); text-decoration:underline; min-height:36px; padding:4px 0; }
+.search-hit { margin: 7px 0 0; font-size:13px; color:var(--muted); overflow-wrap:anywhere; }
+.search-hit a { color:var(--accent); display:inline-block; min-height:32px; padding:5px 0; }
+.search-hit p { margin:3px 0; }
+.static-memory { margin:20px 0; }
+.static-memory summary { padding:9px 0; cursor:pointer; }
+.static-memory li { margin:6px 0; overflow-wrap:anywhere; }
+@media(max-width:720px) {
+  .memory-section { margin:18px 0 22px; }
+  .memory-row { padding:10px 0; gap:10px; }
+  .memory-title { font-size:15px; }
+  .memory-summary { font-size:13px; }
+  .scope-bar { margin-top:-8px; }
+}
 </style>
 </head>
 <body>
@@ -217,6 +251,7 @@ dialog::backdrop { background: #18251c40; }
 <main id="static-archive" class="static-archive">
   <h1>专题资料库</h1>
   <p>$count 个专题</p>
+  $memory_cards
   $cards
 </main>
 <div class="layout sidebar-collapsed" hidden>
@@ -224,6 +259,7 @@ dialog::backdrop { background: #18251c40; }
   <main class="content" tabindex="-1">
     <nav id="breadcrumbs" class="breadcrumbs" aria-label="当前位置" hidden></nav>
     <div class="page-heading"><div class="heading-copy"><p class="eyebrow" id="page-eyebrow">TOPIC LIBRARY</p><h1 id="project-title">专题资料库</h1><p class="heading-meta" id="project-meta"></p></div><label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" id="search" aria-label="搜索专题或内容" placeholder="搜索专题或内容"></label></div>
+    <div class="scope-bar" id="search-scope" hidden></div>
     <div class="toolbar"><div class="views" role="group" aria-label="目录视图"><button type="button" data-view="directory" aria-pressed="true">专题目录</button><button type="button" data-view="recent" aria-pressed="false">最近更新</button></div><details class="filter-panel" id="filter-panel"><summary><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 5h14M5 10h10M7 15h6"/></svg><span id="filter-label">筛选</span></summary><div class="filters"><label class="filter-field"><span>文档类型</span><select id="category-filter" aria-label="文档类型"></select></label><label class="filter-field"><span>更新月份（UTC）</span><select id="month-filter" aria-label="更新月份（UTC）"></select></label></div></details></div>
     <div class="result-toolbar"><p id="result-count" role="status"></p></div>
     <div id="directory-groups"></div>
@@ -233,10 +269,30 @@ dialog::backdrop { background: #18251c40; }
 </div>
 <dialog id="history-dialog" aria-labelledby="drawer-title"><form method="dialog"><button class="dialog-close" aria-label="关闭版本历史" autofocus>×</button></form><div id="drawer"></div></dialog>
 <script id="archive-data" type="application/json">$data</script>
+<script id="knowledge-data" type="application/json">$knowledge</script>
+<script id="search-data" type="application/json">$search_data</script>
 <script>
 (() => {
   const PAGE_SIZE = 10;
   const topics = JSON.parse(document.getElementById("archive-data").textContent);
+  const knowledgeConfig = JSON.parse(document.getElementById("knowledge-data").textContent);
+  const topicById = new Map(topics.map(t => [t.id,t]));
+  const memoryProjects = new Map(knowledgeConfig.projects.map(p => [p.name,p]));
+  const domains = new Map(knowledgeConfig.knowledge.map(d => [d.id,d]));
+  const scopeBar = document.getElementById("search-scope");
+  const normalize = value => String(value || "").normalize("NFKC").toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu," ").trim();
+  const streamOf = (project,id) => memoryProjects.get(project)?.streams.find(s => s.id === id);
+  const inStream = (topic,stream) => stream && (stream.topics.includes(topic.id) || stream.collections.includes(topic.collection));
+  let fullSearch = null;
+  function getFullSearch() {
+    if (fullSearch) return fullSearch;
+    const raw = JSON.parse(document.getElementById("search-data").textContent);
+    fullSearch = new Map(topics.map(t => [t, (Object.hasOwn(raw,t.id) ? raw[t.id] : []).map(s => ({
+      heading:s[0], anchor:s[1], text:s[2], nh:normalize(s[0]), nt:normalize(s[2])
+    }))]));
+    return fullSearch;
+  }
   const search = document.getElementById("search");
   const projectNavigation = document.querySelector(".project-navigation");
   const sidebar = document.getElementById("project-sidebar");
@@ -275,6 +331,7 @@ dialog::backdrop { background: #18251c40; }
 
   const allGroups = groupTopics(topics);
   const searchTexts = new Map(topics.map(topic => [topic, matchingText(topic)]));
+  let searchHits = new Map();
   const projectCounts = new Map();
   const projectButtons = new Map();
   for (const group of allGroups) {
@@ -324,6 +381,8 @@ dialog::backdrop { background: #18251c40; }
     const legacyRecent = params.has("month") || (Number.isSafeInteger(page) && page > 1);
     return {
       project, collection, topic: focused ? focused.id : null,
+      stream: !focused && collection === null && streamOf(project,params.get("stream")) ? params.get("stream") : null,
+      knowledge: project === null && !focused && collection === null && domains.has(params.get("knowledge")) ? params.get("knowledge") : null,
       category: categories.includes(params.get("category")) ? params.get("category") : null,
       month: archiveMonths.includes(params.get("month")) ? params.get("month") : null,
       query: params.get("q") || "",
@@ -342,7 +401,7 @@ dialog::backdrop { background: #18251c40; }
   function writeURL(replace) {
     const url = new URL(location.href);
     const values = {
-      project: state.project, collection: state.collection, topic: state.topic, category: state.category,
+      project: state.project, collection: state.collection, topic: state.topic, stream: state.stream, knowledge: state.knowledge, category: state.category,
       month: state.month, q: state.query || null,
       view: state.view === "recent" || state.month || state.page > 1 ? state.view : null,
       page: state.page > 1 ? state.page : null
@@ -365,6 +424,7 @@ dialog::backdrop { background: #18251c40; }
   }
 
   function changeFilters(filters, focusContent = true) {
+    clearTimeout(searchTimer);searchTimer=null;
     finishSearchEditing();
     state = { ...state, ...filters, page: 1 };
     render();
@@ -373,20 +433,20 @@ dialog::backdrop { background: #18251c40; }
   }
 
   function detailState() {
-    return state.view === "directory" && (state.topic !== null || (state.project !== null && Boolean(state.collection)));
+    return Boolean(normalize(state.query) || state.stream !== null || state.knowledge !== null || state.view === "recent" || state.category || state.month || state.topic !== null || state.collection !== null);
   }
 
   function detailTitle() {
-    return state.topic !== null ? topics.find(topic => topic.id === state.topic).title : state.collection;
+    return state.topic !== null ? topicById.get(state.topic).title : streamOf(state.project,state.stream)?.title || domains.get(state.knowledge)?.title || state.collection;
   }
 
   function navigateDirectory(project, collection = null) {
-    changeFilters({ project, collection, topic: null, view: "directory", query: "", category: null, month: null });
+    changeFilters({ project, collection, topic: null, stream: null, knowledge: null, view: "directory", query: "", category: null, month: null });
     window.scrollTo(0, 0);
   }
 
   function openGroup(group) {
-    changeFilters({ project: group.project, collection: group.collection || null, topic: group.topic,
+    changeFilters({ project: group.project, collection: group.collection || null, topic: group.topic, stream:null, knowledge:null,
       view: "directory", query: "", category: null, month: null });
     window.scrollTo(0, 0);
   }
@@ -416,17 +476,70 @@ dialog::backdrop { background: #18251c40; }
   });
 
   function matchingText(topic) {
-    return [topic.title, topic.description, topic.project, topic.collection,
-      ...topic.versions.map(version => version.summary)].filter(Boolean).join(" ").toLowerCase();
+    const alias = Object.hasOwn(knowledgeConfig.aliases,topic.id) ? knowledgeConfig.aliases[topic.id] : [];
+    return {title:normalize(topic.title), alias:normalize(alias.join(" ")),
+      path:normalize(topic.versions[0].path),
+      meta:normalize([topic.description,topic.project,topic.collection,topic.category,topic.versions[0].summary].filter(Boolean).join(" "))};
   }
 
-  function matches(topic, query) {
+  function matches(topic) {
     return (state.project === null || projectOf(topic) === state.project)
       && (state.collection === null || collectionOf(topic) === state.collection)
       && (state.topic === null || topic.id === state.topic)
+      && (state.stream === null || inStream(topic,streamOf(state.project,state.stream)))
+      && (state.knowledge === null || domains.get(state.knowledge).topics.includes(topic.id))
       && (!state.category || topic.category === state.category)
-      && (!state.month || monthOf(topic) === state.month)
-      && (!query || searchTexts.get(topic).includes(query));
+      && (!state.month || monthOf(topic) === state.month);
+  }
+
+  function rank(topic, query, terms, index) {
+    const m = searchTexts.get(topic), sections = index.get(topic);
+    const fields = [[m.title,12],[m.alias,12],[m.path,9],[m.meta,5]];
+    const termScore = term => {
+      let best = 0;
+      for(const [value,weight] of fields) if(value.includes(term)) best=Math.max(best,weight);
+      for(const s of sections) {
+        if(s.nh.includes(term)) best=Math.max(best,8);
+        else if(s.nt.includes(term)) best=Math.max(best,2);
+      }
+      return best;
+    };
+    const weights=terms.map(termScore);
+    if(weights.some(v=>v===0))return null;
+    let score=weights.reduce((a,b)=>a+b,0), hit=null, hitScore=-1;
+    for(const [value,weight] of fields)if(value.includes(query))score+=weight*2;
+    for(const s of sections){
+      let n=terms.reduce((a,t)=>a+(s.nh.includes(t)?5:s.nt.includes(t)?1:0),0);
+      if(s.nh.includes(query))n+=12;
+      else if(s.nt.includes(query))n+=5;
+      if(n>hitScore&&n>0){hitScore=n;hit=s;}
+    }
+    if(hitScore>0)score+=Math.min(hitScore,16);
+    return {score,hit,terms};
+  }
+
+  function excerpt(section,terms) {
+    const text=section.text || section.heading;
+    // Snippet is actual source text, not a generated summary.
+    const low=text.toLowerCase();
+    const offsets=terms.map(t=>low.indexOf(t)).filter(n=>n>=0);
+    const offset=offsets.length?Math.min(...offsets):0;
+    const start=Math.max(0,offset-55),end=Math.min(text.length,start+190);
+    return (start?"…":"")+text.slice(start,end)+(end<text.length?"…":"");
+  }
+
+  function findReports(query) {
+    const rows=topics.filter(matches);
+    searchHits=new Map();
+    if(!query)return rows;
+    const terms=[...new Set(query.split(" ").filter(Boolean))];
+    const index=getFullSearch();
+    for(const t of rows){
+      const hit=rank(t,query,terms,index);
+      if(hit)searchHits.set(t,hit);
+    }
+    // Existing latest-first order is the stable tiebreak, not the primary rank.
+    return rows.filter(t=>searchHits.has(t)).sort((a,b)=>searchHits.get(b).score-searchHits.get(a).score);
   }
 
   function buildProjectNavigation() {
@@ -464,7 +577,7 @@ dialog::backdrop { background: #18251c40; }
   monthFilter.addEventListener("change", () => changeFilters({ month: monthFilter.value === "all" ? null : monthFilter.value.slice(6) }, false));
   document.querySelectorAll("[data-view]").forEach(button => button.addEventListener("click", () => {
     if (button.dataset.view === "directory") navigateDirectory(state.project);
-    else changeFilters({ view: "recent", collection: null, topic: null });
+    else changeFilters({ view: "recent", collection: null, topic: null, stream:null, knowledge:null });
   }));
 
   function pageButton(page, label, name, disabled = false) {
@@ -532,6 +645,17 @@ dialog::backdrop { background: #18251c40; }
     const summary = topic.description || topic.versions[0].summary;
     if (summary && summary.trim() !== topic.title.trim()) body.append(element("p", "doc-summary", summary));
     if (showContext) body.append(element("span", "doc-context", [projectOf(topic), collectionOf(topic)].filter(Boolean).join(" / ")));
+    const matched=searchHits.get(topic);
+    if(matched?.hit){
+      const hit=matched.hit, box=element("div","search-hit");
+      if(hit.heading){
+        const a=link("命中章节："+hit.heading,"",topic.versions[0]);
+        if(hit.anchor)a.href=topic.versions[0].href+"#"+encodeURIComponent(hit.anchor);
+        box.append(a);
+      }
+      if(hit.text)box.append(element("p","",excerpt(hit,matched.terms)));
+      body.append(box);
+    }
     const date = topic.updated ? element("time", "archive-date", topic.updated.slice(0, 10)) : element("span", "archive-date", "—");
     if (topic.updated) { date.dateTime = topic.updated; date.title = topic.updated.slice(0, 16).replace("T", " ") + " UTC"; }
     const multiple = topic.versions.length > 1;
@@ -574,7 +698,7 @@ dialog::backdrop { background: #18251c40; }
   }
 
   function renderBreadcrumbs() {
-    const key = JSON.stringify([state.project, detailState(), state.collection, state.topic]);
+    const key = JSON.stringify([state.project, detailState(), state.collection, state.topic,state.stream,state.knowledge]);
     if (key === renderedBreadcrumbKey) return;
     renderedBreadcrumbKey = key;
     breadcrumbs.replaceChildren();
@@ -596,7 +720,7 @@ dialog::backdrop { background: #18251c40; }
         breadcrumbs.append(current);
       }
     }
-    if (detailState()) {
+    if (detailState() && detailTitle()) {
       separator();
       const current = element("span", "crumb-current", detailTitle());
       current.setAttribute("aria-current", "page");
@@ -604,21 +728,141 @@ dialog::backdrop { background: #18251c40; }
     }
   }
 
+  function memorySection(title, note) {
+    const section=element("section","memory-section");
+    section.append(element("h2","",title));
+    if(note)section.append(element("p","memory-note",note));
+    return section;
+  }
+
+  function memoryRow(title,summary,count,handler) {
+    const row=element("div","memory-row"),button=action(undefined,"",handler);
+    button.append(element("span","memory-title",title));
+    if(summary)button.append(element("span","memory-summary",summary));
+    row.append(button,element("span","memory-count",count+" 篇 ›"));
+    return row;
+  }
+
+  function openStream(project,stream) {
+    changeFilters({project,stream:stream.id,knowledge:null,collection:null,topic:null,view:"directory",query:"",category:null,month:null});
+    window.scrollTo(0,0);
+  }
+
+  function openKnowledge(domain) {
+    changeFilters({project:null,stream:null,knowledge:domain.id,collection:null,topic:null,view:"directory",query:"",category:null,month:null});
+    window.scrollTo(0,0);
+  }
+
+  function evidenceLinks(items) {
+    const list=element("ul","memory-links");
+    for(const item of items) {
+      const t=topicById.get(item.topic);
+      if(!t)continue;
+      const li=element("li","");
+      if(item.role)li.append(element("span","memory-role",item.role));
+      li.append(link(t.title,"",t.versions[0]));
+      const desc=t.description || t.versions[0].summary;
+      if(desc)li.append(element("p","memory-summary",desc));
+      li.append(element("span","memory-role",[t.versions[0].date?.slice(0,10),t.versions[0].label].filter(Boolean).join(" · ")));
+      list.append(li);
+    }
+    return list;
+  }
+
+  function homeOverview(rows) {
+    for(const [kind,title] of [["engineering","工程项目"],["knowledge","技术知识"],["personal","个人空间"],["other","其他项目与待整理"]]){
+      const section=memorySection(title),list=element("div","memory-list");
+      for(const p of knowledgeConfig.projects.filter(p=>p.kind===kind)){
+        const count=rows.filter(t=>t.project===p.name).length;
+        if(count)list.append(memoryRow(p.name,p.summary,count,()=>navigateDirectory(p.name)));
+      }
+      if(kind==="knowledge"){
+        for(const d of knowledgeConfig.knowledge){
+          const count=rows.filter(t=>d.topics.includes(t.id)).length;
+          if(count)list.append(memoryRow(d.title,d.summary,count,()=>openKnowledge(d)));
+        }
+      }
+      if(kind==="other")for(const p of projectNames.filter(p=>!memoryProjects.has(p))){
+        const count=rows.filter(t=>projectOf(t)===p).length;
+        if(count)list.append(memoryRow(p||"待归属","尚未整理为长期工作主线",count,()=>navigateDirectory(p)));
+      }
+      if(list.children.length){section.append(list);archive.append(section);}
+    }
+    const recent=memorySection("最近更新","所有项目；按文档更新时间展示，不代表重要性。");
+    const list=element("div","archive-list");
+    list.append(columns(),...rows.slice(0,PAGE_SIZE).map(t=>reportRow(t,true)));
+    recent.append(list,action("查看全部更新","history",()=>changeFilters({view:"recent",project:null,collection:null,topic:null,stream:null,knowledge:null})));
+    archive.append(recent);
+  }
+
+  function projectOverview(rows,project) {
+    const section=memorySection("长期工作主线",project.summary),list=element("div","memory-list");
+    const covered=new Set();
+    for(const s of project.streams){
+      const members=rows.filter(t=>inStream(t,s));
+      members.forEach(t=>covered.add(t.id));
+      list.append(memoryRow(s.title,s.summary,members.length,()=>openStream(project.name,s)));
+      if(s.featured.length){
+        const featured=element("div","memory-featured");
+        featured.append(evidenceLinks(s.featured.slice(0,2)));
+        list.append(featured);
+      }
+    }
+    section.append(list);
+    const unmatched=rows.filter(t=>!covered.has(t.id));
+    if(unmatched.length){
+      section.append(element("p","memory-note",unmatched.length+" 篇尚未映射到长期主线，仍可在全部资料与搜索中访问。"));
+    }
+    archive.append(section);
+    const browse=element("details","memory-archive");
+    browse.append(element("summary","","全部专题（保留原归档）"));
+    const previous=archive;
+    // Ordinary archive cards remain available, without dominating the main view.
+    const holder=element("div","");
+    for(const g of groupTopics(rows)){
+      const row=memoryRow(g.title,g.rows.slice(0,2).map(t=>t.title).join(" / "),g.rows.length,()=>openGroup(g));
+      holder.append(row);
+    }
+    browse.append(holder);archive.append(browse);
+    archive.append(action("查看项目全部资料","history",()=>changeFilters({view:"recent",stream:null,knowledge:null,collection:null,topic:null})));
+  }
+
+  function memoryDetail() {
+    const stream=streamOf(state.project,state.stream),domain=domains.get(state.knowledge);
+    if(!stream&&!domain)return;
+    const section=memorySection(stream?"主线记忆":"知识入口",(stream||domain).summary);
+    if(stream?.featured.length){
+      section.append(element("p","memory-note","关键资料（长期保留，不按更新时间淘汰）"),evidenceLinks(stream.featured));
+    }
+    if(domain)section.append(element("p","memory-note","跨项目关联，同一文档保留原有归属与版本。"));
+    section.append(element("p","memory-note","以下为资料和历史依据；最新报告不等于已验证的当前生产状态。"));
+    archive.append(section);
+  }
+
+  function renderScope(query) {
+    scopeBar.replaceChildren();
+    const scoped=state.project!==null || state.collection!==null || state.topic!==null || state.stream!==null || state.knowledge!==null || state.category || state.month;
+    scopeBar.hidden=!scoped&&!query;
+    if(scopeBar.hidden)return;
+    const text=[state.project===null?"全部项目":state.project||"待归属",detailTitle()].filter(Boolean).join(" / ");
+    scopeBar.append(element("span","","搜索范围："+text));
+    if(scoped)scopeBar.append(action("搜索全部项目","",()=>changeFilters({project:null,collection:null,topic:null,stream:null,knowledge:null,category:null,month:null,view:"directory"},false)));
+  }
+
   function render() {
-    const query = state.query.toLowerCase().trim();
-    const results = topics.filter(topic => matches(topic, query));
+    const query = normalize(state.query);
+    const results = findReports(query);
     const detail = detailState();
+    const overview = !detail && (state.project === null || memoryProjects.has(state.project));
     const entries = detail ? results : groupTopics(results);
-    const pages = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
+    const pages = overview ? 1 : Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
     state.page = Math.min(state.page, pages);
     const scope = state.project === null ? "全部项目" : state.project || "其他专题";
-    const heading = detail ? detailTitle() : query ? "搜索结果" : state.view === "recent" ? "最近更新"
-      : state.category || state.month ? "筛选结果" : state.project !== null ? scope : "专题资料库";
+    const heading = query ? "搜索结果" : state.view === "recent" ? "最近更新" : detailTitle() || (state.category || state.month ? "筛选结果" : state.project !== null ? scope : "项目与知识");
     document.getElementById("project-title").textContent = heading;
-    document.getElementById("project-meta").textContent = detail ? scope
-      : state.project === null ? "按专题查找方案、评审与进展。" : scope + " · 按专题浏览";
+    document.getElementById("project-meta").textContent = state.project===null&&!detail ? "长期项目、知识与历史资料。" : scope;
     document.getElementById("page-eyebrow").textContent = detail ? "TOPIC MATERIALS" : "TOPIC LIBRARY";
-    search.placeholder = detail ? "搜索当前专题资料" : "搜索专题或内容";
+    search.placeholder = state.project===null&&state.knowledge===null ? "搜索标题、章节、技术概念…" : "搜索当前范围…";
     search.setAttribute("aria-label", search.placeholder);
     if (search.value !== state.query) search.value = state.query;
     categoryFilter.value = state.category === null ? "all" : "value:" + state.category;
@@ -629,12 +873,19 @@ dialog::backdrop { background: #18251c40; }
     renderProjectNavigation();
     renderBreadcrumbs();
     const clearable = Boolean(query || state.category || state.month);
-    const resultsKey = JSON.stringify([state.project, state.collection, state.topic, state.category, state.month,
-      state.view, state.page, !entries.length && clearable, results.map(topic => topic.id)]);
+    const resultsKey = JSON.stringify([state.project, state.collection, state.topic, state.stream,state.knowledge,state.category, state.month,
+      state.view, state.page, query, !entries.length && clearable, results.map(topic => topic.id)]);
     if (resultsKey === renderedResultsKey) return;
     renderedResultsKey = resultsKey;
+    renderScope(query);
     archive.replaceChildren();
     renderPagination(entries.length, pages, detail);
+    if (overview && results.length){
+      resultsLabel.textContent=results.length+" 篇文档 · "+(state.project===null?"全部项目":scope);
+      if(state.project===null)homeOverview(results);else projectOverview(results,memoryProjects.get(state.project));
+      return;
+    }
+    if(!query && (state.stream!==null || state.knowledge!==null))memoryDetail();
     if (!entries.length) {
       resultsLabel.textContent = detail ? "没有匹配的资料" : "没有匹配的专题";
       const empty = element("div", "empty");
@@ -647,10 +898,10 @@ dialog::backdrop { background: #18251c40; }
     }
     const start = (state.page - 1) * PAGE_SIZE, end = Math.min(start + PAGE_SIZE, entries.length);
     resultsLabel.textContent = (pages > 1 ? "显示 " + (start + 1) + "–" + end + "，共 " : "")
-      + entries.length + (detail ? " 份资料" : " 个专题") + (state.view === "recent" ? " · 最近更新优先" : "");
+      + entries.length + (detail ? " 份资料" : " 个专题") + (query ? " · 相关度排序" : state.view === "recent" ? " · 最近更新优先" : "");
     if (detail) {
       const list = element("div", "archive-list");
-      list.append(columns(), ...entries.slice(start, end).map(topic => reportRow(topic)));
+      list.append(columns(), ...entries.slice(start, end).map(topic => reportRow(topic,true)));
       archive.append(list);
     } else {
       renderTopicCards(entries.slice(start, end));
@@ -663,7 +914,9 @@ dialog::backdrop { background: #18251c40; }
     if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
   });
   search.value = state.query;
+  let searchTimer = null;
   function updateSearch() {
+    clearTimeout(searchTimer); searchTimer=null;
     if (search.value === state.query) return;
     state.query = search.value;
     state.page = 1;
@@ -673,9 +926,11 @@ dialog::backdrop { background: #18251c40; }
   }
   search.addEventListener("input", event => {
     if (composingSearch || event.isComposing) return;
-    updateSearch();
+    clearTimeout(searchTimer);
+    searchTimer=setTimeout(updateSearch,80);
   });
   search.addEventListener("compositionstart", () => {
+    clearTimeout(searchTimer);searchTimer=null;
     composingSearch = true;
   });
   search.addEventListener("compositionend", () => {
@@ -684,10 +939,12 @@ dialog::backdrop { background: #18251c40; }
     updateSearch();
     if (document.activeElement !== search) finishSearchEditing();
   });
+  search.addEventListener("keydown", event => {if(event.key==="Enter"&&!composingSearch)updateSearch();});
   search.addEventListener("blur", () => {
-    if (!composingSearch) finishSearchEditing();
+    if (!composingSearch) {updateSearch();finishSearchEditing();}
   });
   window.addEventListener("popstate", () => {
+    clearTimeout(searchTimer);searchTimer=null;
     composingSearch = false;
     if (dialog.open) dialog.close();
     editingSearch = false;
