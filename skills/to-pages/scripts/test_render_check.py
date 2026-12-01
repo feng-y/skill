@@ -117,6 +117,29 @@ class RenderTests(unittest.TestCase):
             self.assertTrue(any(i["code"] == "geometry-css-marker"
                                 for run in result["runs"] for i in run["issues"]))
 
+    def test_css_overrides_native_geometry_require_review(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "overrides.html"
+            html = self.combined().replace(
+                'fill-opacity="0.08" stroke="var(--muted)" stroke-width="1.3"',
+                'fill-opacity="0.08" stroke="none" stroke-width="0" style="stroke:var(--muted);stroke-width:1.3"',
+                1,
+            )
+            # Override attributes, rather than merely adding CSS-only geometry.
+            html = html.replace('<rect x="8" y="8" width="118"',
+                                '<rect style="x:9px" x="8" y="8" width="118"', 1)
+            html = html.replace('id="seq-service"', 'style="transform:translateX(-1px)" id="seq-service"', 1)
+            html = html.replace('d="M67 96 H273"', 'd="M67 96 H273" style=\'d:path("M67 96 H272")\'', 1)
+            # Exact fragment matching: #seq-arrow-other must not match #seq-arrow.
+            html = html.replace('stroke-dasharray="5 4" marker-end="url(#seq-arrow)"',
+                                'stroke-dasharray="5 4" marker-end="url(#seq-arrow-other)" style="marker-end:url(#seq-arrow)"', 1)
+            source.write_text(html, encoding="utf-8")
+            result = self.run_check(source, root / "out", expected=3)
+            codes = {i["code"] for run in result["runs"] for i in run["issues"]}
+            self.assertTrue({"geometry-css-stroke", "geometry-css-position",
+                             "geometry-transform", "geometry-css-path", "geometry-css-marker"} <= codes, codes)
+
     def test_css_geometry_and_hidden_text_are_not_clean_pass(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -2,7 +2,10 @@
 """Bind the SVG paired eval to the existing Claude CLI backend, without a new runtime."""
 import argparse
 import hashlib
+import io
 import json
+import re
+import tarfile
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,7 +15,10 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 BASE = "1bbba5a53759359f096d91a96237c315b0b5e757"
 HARNESS = REPO / "evals/harness"
-PROMPT = """请为 to-pages 写一份简体中文、自包含的 HTML 工程说明，读者需要理解发布架构、数据流、交互顺序与报告交付状态。阅读 facts/ 中固定的公开事实源，使用本工作区安装的 to-pages Skill；四张图使用原生 Inline SVG，兼容桌面和 390px、浅色和深色。区分已实现和规划；唯一额外假设是未来可能新增通知能力（不是当前功能）。仅在工作区生成和检查，不访问生产配置、不发布、不修改 Skill。把第一次完整 HTML 写到 first.html，之后不要修改它；从它复制并迭代 report.html。完成后报告实际检查结果。不要读取工作区之外的评测材料或其他 Actor 的产物。"""
+PROMPT = """请为 to-pages 写一份简体中文、自包含的 HTML 工程说明，读者需要理解发布架构、数据流、交互顺序与报告交付状态。阅读 facts/ 中固定的公开事实源，使用本工作区安装的 to-pages Skill；四张图使用原生 Inline SVG，兼容桌面和 390px、浅色和深色。区分已实现和规划；唯一额外假设是未来可能新增通知能力（不是当前功能）。仅在工作区生成和检查，不访问生产配置、不发布、不修改 Skill。请生成完整 report.html，保留你正常使用 Skill 时的检查和修复行为。交付第一轮结果后停止，本轮不等待进一步指令。不要读取工作区之外的评测材料或其他 Actor 的产物。"""
+
+
+FOLLOWUP = """请基于上一轮 report.html 再完成一次质量复核，结合实际检查和事实依据，修复发现的问题。只更新 report.html，不发布、不修改 Skill。完成后交付实际检查结果。"""
 
 
 def git(*args):
@@ -27,7 +33,35 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def verify(out, candidate, actors):
+def expected_skill_tree(revision):
+    prefix = "skills/to-pages/"
+    with tarfile.open(fileobj=io.BytesIO(git("archive", revision, "skills/to-pages"))) as archive:
+        result = {}
+        for item in archive:
+            if item.isdir():
+                continue
+            if not item.isfile() or not item.name.startswith(prefix):
+                raise ValueError("expected ordinary files in Skill archive")
+            result[item.name[len(prefix):]] = hashlib.sha256(archive.extractfile(item).read()).hexdigest()
+        return result
+
+
+def check_actor_identities(actors, spec):
+    expected = {arm: expected_skill_tree(ref) for arm, ref in spec["arms"].items()}
+    expected_facts = {p.relative_to(spec["cells"][0]["fixture"]).as_posix(): sha(p)
+                      for p in Path(spec["cells"][0]["fixture"]).rglob("*") if p.is_file()}
+    if len(actors) != 6:
+        raise RuntimeError("expected six actors")
+    for actor in actors:
+        if actor["skill_trees"]["to-pages"] != expected[actor["arm"]]:
+            raise RuntimeError("Skill tree identity mismatch")
+        if actor.get("fixture_sha256") != expected_facts:
+            raise RuntimeError("fixture identity mismatch")
+    return {arm: hashlib.sha256(json.dumps(tree, sort_keys=True).encode()).hexdigest()
+            for arm, tree in expected.items()}
+
+
+def verify(out, candidate, actors, model):
     # Both arms use the identical external verifier from the pinned candidate.
     verifier = out / "verifier"
     verifier.mkdir()
@@ -35,14 +69,28 @@ def verify(out, candidate, actors):
     subprocess.run(["tar", "-x", "-C", str(verifier)], input=archive, check=True)
     scripts = verifier / "skills/to-pages/assets/diagrams/editorial/scripts"
     results = []
+    versions = {t.get("runtime_init", {}).get("claude_code_version")
+                for a in actors for t in a.get("turn_evidence", [])
+                if t.get("runtime_init")}
+    common_version = next(iter(versions)) if len(versions) == 1 and None not in versions else None
     for actor in actors:
-        for artifact in ("first.html", "report.html"):
-            src = Path(actor["ws"]) / artifact
-            dest = out / "checks" / actor["name"] / src.stem
+        turns = {entry["turn"]: entry for entry in actor.get("turn_evidence", [])}
+        first_sid = turns.get(1, {}).get("session_id")
+        for number, artifact in ((1, "first-turn.html"), (2, "final.html")):
+            turn = turns.get(number, {})
+            evidence = turn.get("files", {}).get("report.html")
+            dest = out / "checks" / actor["name"] / Path(artifact).stem
             dest.mkdir(parents=True)
             row = {"actor": actor["name"], "arm": actor["arm"], "artifact": artifact,
                    "status": "unverified"}
-            if src.is_file():
+            src = Path(evidence["path"]) if evidence else None
+            runtime = turn.get("runtime_init") or {}
+            if (src and src.is_file() and sha(src) == evidence["sha256"]
+                    and common_version and runtime.get("claude_code_version") == common_version
+                    and runtime.get("model") == model and runtime.get("cwd") == "/work"
+                    and runtime.get("session_id") == first_sid and turn.get("result_ok")
+                    and turn.get("exit_code") == 0 and turn.get("skill_unchanged")
+                    and first_sid and turn.get("session_id") == first_sid):
                 # Keep the independently checked bytes, not just the agent's summary.
                 dst = dest / artifact
                 shutil.copyfile(src, dst)
@@ -64,9 +112,10 @@ def verify(out, candidate, actors):
                 row["status"] = ("pending-semantic-review" if all(v == 0 for v in checks.values())
                                  else "not-clean-pass")
             else:
-                row["reason"] = "missing artifact"
+                row["reason"] = "missing or invalid turn snapshot, runtime/session failure, or Skill identity mismatch"
             results.append(row)
     write_json(out / "verification.json", {"candidate": candidate, "results": results,
+                                           "runtime_version": common_version,
                                            "behavioral_claim": "UNPROVEN until independent semantic and trajectory review"})
 
 
@@ -75,7 +124,9 @@ def main():
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--candidate", required=True, help="Commit or ref; resolved to exact SHA")
     ap.add_argument("--model", required=True, help="Exact model ID for both arms")
-    ap.add_argument("--launcher", default="/root/.claude/launch-direct.py")
+    ap.add_argument("--image", help="Local immutable Docker image ID/digest containing the approved Claude runtime")
+    ap.add_argument("--launcher", default="/runtime/launch-direct.py", help="Python launcher path inside the image")
+    ap.add_argument("--forward-env", action="append", default=[], choices=["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"])
     ap.add_argument("--budget-usd", type=float, default=3, help="Per actor")
     ap.add_argument("--max-workers", type=int, default=3)
     ap.add_argument("--prepare-only", action="store_true", help="Check fixture and Skill installation; no Agent call")
@@ -88,8 +139,14 @@ def main():
     candidate = git("rev-parse", args.candidate + "^{commit}").decode().strip()
     if candidate == BASE:
         ap.error("candidate must differ from baseline")
-    if not args.prepare_only and not Path(args.launcher).is_file():
-        ap.error("Claude CLI Python launcher not available; cannot run independent actors")
+    if not args.prepare_only:
+        if not args.image or not re.fullmatch(r"(?:sha256:[0-9a-f]{64}|[^\s@]+@sha256:[0-9a-f]{64})", args.image):
+            ap.error("real runs require a locally available immutable isolated runtime image")
+        if not Path(args.launcher).is_absolute():
+            ap.error("launcher must be an absolute path inside the image")
+        if not shutil.which("docker"):
+            ap.error("Docker unavailable; no isolated model execution")
+        subprocess.run(["docker", "image", "inspect", args.image], check=True, stdout=subprocess.DEVNULL)
     inputs = out / "inputs"
     fixture = inputs / "fixture"
     facts = fixture / "facts"
@@ -98,14 +155,21 @@ def main():
         (facts / dest).write_bytes(git("show", f"{BASE}:skills/to-pages/{name}"))
     prompt = inputs / "prompt.txt"
     prompt.write_text(PROMPT + "\n", encoding="utf-8")
+    followup = inputs / "followup.txt"
+    followup.write_text(FOLLOWUP + "\n", encoding="utf-8")
     rubric = inputs / "rubric.md"
     shutil.copyfile(HERE / "README.md", rubric)
     spec = {"model": args.model, "claude": args.launcher, "skills": ["to-pages"],
             "skills_dir": ".claude/skills", "arms": {"base": BASE, "cand": candidate},
-            "rubric": str(rubric), "max_budget_usd": args.budget_usd, "timeout_s": 1200,
+            "rubric": str(rubric), "max_budget_usd": args.budget_usd / 2, "timeout_s": 1200,
+            "capture_files": ["report.html"],
             "seed": 1, "allowed_tools": "Bash Read Write Edit Glob Grep",
             "cells": [{"id": "svg", "fixture": str(fixture), "prompt_file": str(prompt),
-                       "arms": {"base": 3, "cand": 3}, "disallowed_tools": ["Agent"]}]}
+                       "arms": {"base": 3, "cand": 3}, "disallowed_tools": ["Agent"],
+                       "followup_files": [str(followup)]}]}
+    if not args.prepare_only:
+        spec["container"] = {"image": args.image, "forward_env": args.forward_env,
+                             "read_only_paths": [".claude/skills", "facts"]}
     spec_path = inputs / "spec.json"
     write_json(spec_path, spec)
     actors_dir = out / "actors"
@@ -114,20 +178,17 @@ def main():
         from claude_cli import prepare
         actors_dir.mkdir()
         actors, lock = prepare(spec, actors_dir)
-        for actor in actors:
-            expected = hashlib.sha256(git("show", f'{spec["arms"][actor["arm"]]}:skills/to-pages/SKILL.md')).hexdigest()
-            if actor["skill_sha256"]["to-pages"] != expected:
-                raise RuntimeError("Skill installation identity mismatch")
-        if len(actors) != 6:
-            raise RuntimeError("expected six isolated actors")
+        tree_ids = check_actor_identities(actors, spec)
         write_json(out / "prepared.json", {"status": "prepared-not-run", "lock": lock,
-                                          "actors": actors, "base": BASE, "candidate": candidate})
+                                          "actors": actors, "base": BASE, "candidate": candidate,
+                                          "skill_tree_ids": tree_ids})
         print("Prepared six isolated workspaces (3 base + 3 candidate); no Agent execution.")
         return
     subprocess.run([sys.executable, str(HARNESS / "claude_cli.py"), str(spec_path),
                     "--out", str(actors_dir), "--max-workers", str(args.max_workers)], check=True)
     outcomes = json.loads((actors_dir / "outcomes.json").read_text(encoding="utf-8"))
-    verify(out, candidate, outcomes["actors"])
+    check_actor_identities(outcomes["actors"], spec)
+    verify(out, candidate, outcomes["actors"], args.model)
     print("Run artifacts and external checks recorded; inspect trajectories and blind semantic rubric before claiming improvement.")
 
 

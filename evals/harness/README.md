@@ -24,6 +24,8 @@ Spec shape:
 
 `{ws}` in a prompt file is replaced by the actor's workspace path. The rubric is never shown to actors. Host-installed Skills with the same names would contaminate arms, so check `~/.claude/skills` first.
 
+可选 `capture_files` 在每轮结束、下一轮 resume 前，由外部 runner 保存指定 workspace 文件及 SHA-256、Skill tree hash、Session/runtime/result 证据。可选 `container` 使用已加载的不可变 Docker image、独立 HOME/workspace、只读根文件系统及指定只读输入目录；仅显式允许的 API 环境变量按名传递，不挂载宿主 HOME、其他 actor 或 rubric。默认已有 eval 行为不变。容器模式不是断网安全边界；调用方须审查 image 和允许访问的 API，不能以 mock 代替真实 Agent 验证。
+
 Known limits:
 - nested subagent events are inside the main transcript, not separate files;
 - judging is not automated;
