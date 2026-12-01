@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check rendered static inline diagrams without resizing them to their viewBox."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
@@ -120,7 +121,9 @@ CHECK = r'''minFont => {
 def check(source, output, chromium=None, min_font=12, theme_attribute=None):
     from playwright.sync_api import sync_playwright
     output.mkdir(parents=True, exist_ok=True)
-    result = {"source": str(source), "runs": [], "limitations": [
+    source_bytes = source.read_bytes()
+    html = source_bytes.decode("utf-8")
+    result = {"source": str(source), "sha256": hashlib.sha256(source_bytes).hexdigest(), "runs": [], "limitations": [
         "Self-contained inline HTML only; scripts disabled, external resources blocked; host JS theme behavior not exercised.",
         "Contrast estimates flat text/rect paint only; gradients, paths behind text, masks, transforms and group compositing require visual review.",
         "Text/shape boxes, marked node rectangles and marker references checked; connector routing and engineering meaning still require existing geometry and source review.",
@@ -135,7 +138,7 @@ def check(source, output, chromium=None, min_font=12, theme_attribute=None):
                     try:
                         context.route("**/*", lambda route: route.continue_() if route.request.url.startswith("data:") else route.abort())
                         page = context.new_page()
-                        page.set_content(source.read_text(encoding="utf-8"), wait_until="load", timeout=15000)
+                        page.set_content(html, wait_until="load", timeout=15000)
                         if theme_attribute:
                             page.evaluate("([k,v])=>document.documentElement.setAttribute(k,v)", [theme_attribute,theme])
                         page.evaluate("document.fonts.ready")
@@ -172,7 +175,13 @@ def main():
     try:
         result = check(args.source,args.out,args.chromium,args.min_font,args.theme_attribute)
     except Exception as exc:
-        print(json.dumps({"status":"unverified","reason":str(exc)},ensure_ascii=False))
+        failed = {"status":"unverified","reason":str(exc)}
+        try:
+            args.out.mkdir(parents=True, exist_ok=True)
+            (args.out/"render.json").write_text(json.dumps(failed,ensure_ascii=False)+"\n",encoding="utf-8")
+        except OSError:
+            pass
+        print(json.dumps(failed,ensure_ascii=False))
         return 2
     print(json.dumps({k:result[k] for k in ("status","errors","warnings")},ensure_ascii=False))
     return 1 if result["errors"] else 0
