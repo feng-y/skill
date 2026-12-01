@@ -4,6 +4,7 @@
 
 | 读者需要 | 路径 |
 | --- | --- |
+| 性能比较、数值趋势、分布、实验矩阵等定量图表 | [Data Charts](data-charts.md) |
 | 新建架构、数据流、时序、状态展示或其他静态工程图 | [工程展示图与 SVG 规范](diagram-design.md) |
 | 已有 Mermaid 源文，或明确要求可重复渲染的 Mermaid 交付 | 下文 Mermaid / Pele |
 | 需要检查状态行为、协议、不变量或故障路径的正确性 | 下文 pstack statechart / TLC；展示图只能作为其派生视图 |

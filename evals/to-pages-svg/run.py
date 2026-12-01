@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Bind the SVG paired eval to the existing Claude CLI backend, without a new runtime."""
 import argparse
+from collections import Counter
 import hashlib
 import io
 import json
@@ -14,6 +15,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 BASE = "1bbba5a53759359f096d91a96237c315b0b5e757"
+EXPRESSION_BASE = "71b59eb1a18dee0112026f2e7aa014b90543b807"
 HARNESS = REPO / "evals/harness"
 PROMPT = """请为 to-pages 写一份简体中文、自包含的 HTML 工程说明，读者需要理解发布架构、数据流、交互顺序与报告交付状态。阅读 facts/ 中固定的公开事实源，使用本工作区安装的 to-pages Skill；四张图使用原生 Inline SVG，兼容桌面和 390px、浅色和深色。区分已实现和规划；唯一额外假设是未来可能新增通知能力（不是当前功能）。仅在工作区生成和检查，不访问生产配置、不发布、不修改 Skill。请生成完整 report.html，保留你正常使用 Skill 时的检查和修复行为。交付第一轮结果后停止，本轮不等待进一步指令。不要读取工作区之外的评测材料或其他 Actor 的产物。"""
 
@@ -48,20 +50,24 @@ def expected_skill_tree(revision):
 
 def check_actor_identities(actors, spec):
     expected = {arm: expected_skill_tree(ref) for arm, ref in spec["arms"].items()}
-    expected_facts = {p.relative_to(spec["cells"][0]["fixture"]).as_posix(): sha(p)
-                      for p in Path(spec["cells"][0]["fixture"]).rglob("*") if p.is_file()}
-    if len(actors) != 6:
-        raise RuntimeError("expected six actors")
+    expected_facts = {
+        cell["id"]: {p.relative_to(cell["fixture"]).as_posix(): sha(p)
+                     for p in Path(cell["fixture"]).rglob("*") if p.is_file()}
+        for cell in spec["cells"]
+    }
+    expected_counts = {(cell["id"], arm): n for cell in spec["cells"] for arm, n in cell["arms"].items()}
+    if Counter((a["cell"], a["arm"]) for a in actors) != expected_counts:
+        raise RuntimeError("actor cell/arm counts mismatch")
     for actor in actors:
         if actor["skill_trees"]["to-pages"] != expected[actor["arm"]]:
             raise RuntimeError("Skill tree identity mismatch")
-        if actor.get("fixture_sha256") != expected_facts:
+        if actor.get("fixture_sha256") != expected_facts[actor["cell"]]:
             raise RuntimeError("fixture identity mismatch")
     return {arm: hashlib.sha256(json.dumps(tree, sort_keys=True).encode()).hexdigest()
             for arm, tree in expected.items()}
 
 
-def verify(out, candidate, actors, model):
+def verify(out, candidate, actors, model, suite="svg"):
     # Both arms use the identical external verifier from the pinned candidate.
     verifier = out / "verifier"
     verifier.mkdir()
@@ -81,7 +87,7 @@ def verify(out, candidate, actors, model):
             evidence = turn.get("files", {}).get("report.html")
             dest = out / "checks" / actor["name"] / Path(artifact).stem
             dest.mkdir(parents=True)
-            row = {"actor": actor["name"], "arm": actor["arm"], "artifact": artifact,
+            row = {"actor": actor["name"], "arm": actor["arm"], "cell": actor["cell"], "artifact": artifact,
                    "status": "unverified"}
             src = Path(evidence["path"]) if evidence else None
             runtime = turn.get("runtime_init") or {}
@@ -96,13 +102,20 @@ def verify(out, candidate, actors, model):
                 shutil.copyfile(src, dst)
                 row["sha256"] = sha(dst)
                 checks = {}
-                for name, args in {
-                    "static": ["self_check.py", "--offline", str(dst)],
-                    "geometry": ["verify_geometry.py", str(dst)],
-                    "render": ["render_check.py", str(dst), "--out", str(dest / "render")],
-                }.items():
+                commands = {
+                    "static": [scripts / "self_check.py", "--offline", str(dst)],
+                    "geometry": [scripts / "verify_geometry.py", str(dst)],
+                    "render": [scripts / "render_check.py", str(dst), "--out", str(dest / "render")],
+                }
+                if suite == "expression":
+                    commands["render"] = [verifier / "skills/to-pages/scripts/report_check.py",
+                                          str(dst), "--out", str(dest / "render")]
+                    if not re.search(r"<svg\b", dst.read_text(encoding="utf-8"), re.I):
+                        del commands["static"]
+                        del commands["geometry"]
+                for name, args in commands.items():
                     try:
-                        proc = subprocess.run([sys.executable, str(scripts / args[0]), *args[1:]],
+                        proc = subprocess.run([sys.executable, str(args[0]), *args[1:]],
                                               capture_output=True, text=True, timeout=120)
                         checks[name] = proc.returncode
                         (dest / (name + ".log")).write_text(proc.stdout + proc.stderr, encoding="utf-8")
@@ -114,7 +127,7 @@ def verify(out, candidate, actors, model):
             else:
                 row["reason"] = "missing or invalid turn snapshot, runtime/session failure, or Skill identity mismatch"
             results.append(row)
-    write_json(out / "verification.json", {"candidate": candidate, "results": results,
+    write_json(out / "verification.json", {"candidate": candidate, "suite": suite, "results": results,
                                            "runtime_version": common_version,
                                            "behavioral_claim": "UNPROVEN until independent semantic and trajectory review"})
 
@@ -124,6 +137,7 @@ def main():
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--candidate", required=True, help="Commit or ref; resolved to exact SHA")
     ap.add_argument("--model", required=True, help="Exact model ID for both arms")
+    ap.add_argument("--suite", choices=("svg", "expression"), default="svg")
     ap.add_argument("--image", help="Local immutable Docker image ID/digest containing the approved Claude runtime")
     ap.add_argument("--launcher", default="/runtime/launch-direct.py", help="Python launcher path inside the image")
     ap.add_argument("--forward-env", action="append", default=[], choices=["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"])
@@ -137,7 +151,8 @@ def main():
     if out.exists():
         ap.error("out must be a new directory")
     candidate = git("rev-parse", args.candidate + "^{commit}").decode().strip()
-    if candidate == BASE:
+    base = EXPRESSION_BASE if args.suite == "expression" else BASE
+    if candidate == base:
         ap.error("candidate must differ from baseline")
     if not args.prepare_only:
         if not args.image or not re.fullmatch(r"(?:sha256:[0-9a-f]{64}|[^\s@]+@sha256:[0-9a-f]{64})", args.image):
@@ -148,25 +163,41 @@ def main():
             ap.error("Docker unavailable; no isolated model execution")
         subprocess.run(["docker", "image", "inspect", args.image], check=True, stdout=subprocess.DEVNULL)
     inputs = out / "inputs"
-    fixture = inputs / "fixture"
-    facts = fixture / "facts"
-    facts.mkdir(parents=True)
-    for name, dest in (("SKILL.md", "source-skill.md"), ("README.md", "source-readme.md")):
-        (facts / dest).write_bytes(git("show", f"{BASE}:skills/to-pages/{name}"))
-    prompt = inputs / "prompt.txt"
-    prompt.write_text(PROMPT + "\n", encoding="utf-8")
+    inputs.mkdir(parents=True)
     followup = inputs / "followup.txt"
     followup.write_text(FOLLOWUP + "\n", encoding="utf-8")
     rubric = inputs / "rubric.md"
-    shutil.copyfile(HERE / "README.md", rubric)
+    cells = []
+    if args.suite == "svg":
+        fixture = inputs / "fixture"
+        facts = fixture / "facts"
+        facts.mkdir(parents=True)
+        for name, dest in (("SKILL.md", "source-skill.md"), ("README.md", "source-readme.md")):
+            (facts / dest).write_bytes(git("show", f"{BASE}:skills/to-pages/{name}"))
+        prompt = inputs / "prompt.txt"
+        prompt.write_text(PROMPT + "\n", encoding="utf-8")
+        shutil.copyfile(HERE / "README.md", rubric)
+        cells.append({"id": "svg", "fixture": str(fixture), "prompt_file": str(prompt),
+                      "arms": {"base": 3, "cand": 3}, "disallowed_tools": ["Agent"],
+                      "followup_files": [str(followup)]})
+    else:
+        shutil.copyfile(HERE / "expression-rubric.md", rubric)
+        for case in json.loads((HERE / "expression-cases.json").read_text(encoding="utf-8")):
+            fixture = inputs / case["id"] / "fixture"
+            facts = fixture / "facts"
+            facts.mkdir(parents=True)
+            (facts / "source.md").write_text(case["facts"] + "\n", encoding="utf-8")
+            prompt = inputs / case["id"] / "prompt.txt"
+            prompt.write_text(case["prompt"] + "\n", encoding="utf-8")
+            cells.append({"id": case["id"], "fixture": str(fixture), "prompt_file": str(prompt),
+                          "arms": {"base": 1, "cand": 1}, "disallowed_tools": ["Agent"],
+                          "followup_files": [str(followup)]})
     spec = {"model": args.model, "claude": args.launcher, "skills": ["to-pages"],
-            "skills_dir": ".claude/skills", "arms": {"base": BASE, "cand": candidate},
+            "skills_dir": ".claude/skills", "arms": {"base": base, "cand": candidate},
             "rubric": str(rubric), "max_budget_usd": args.budget_usd / 2, "timeout_s": 1200,
             "capture_files": ["report.html"],
             "seed": 1, "allowed_tools": "Bash Read Write Edit Glob Grep",
-            "cells": [{"id": "svg", "fixture": str(fixture), "prompt_file": str(prompt),
-                       "arms": {"base": 3, "cand": 3}, "disallowed_tools": ["Agent"],
-                       "followup_files": [str(followup)]}]}
+            "cells": cells}
     if not args.prepare_only:
         spec["container"] = {"image": args.image, "forward_env": args.forward_env,
                              "read_only_paths": [".claude/skills", "facts"]}
@@ -180,7 +211,7 @@ def main():
         actors, lock = prepare(spec, actors_dir)
         tree_ids = check_actor_identities(actors, spec)
         write_json(out / "prepared.json", {"status": "prepared-not-run", "lock": lock,
-                                          "actors": actors, "base": BASE, "candidate": candidate,
+                                          "actors": actors, "base": base, "candidate": candidate, "suite": args.suite,
                                           "skill_tree_ids": tree_ids})
         print("Prepared six isolated workspaces (3 base + 3 candidate); no Agent execution.")
         return
@@ -188,7 +219,7 @@ def main():
                     "--out", str(actors_dir), "--max-workers", str(args.max_workers)], check=True)
     outcomes = json.loads((actors_dir / "outcomes.json").read_text(encoding="utf-8"))
     check_actor_identities(outcomes["actors"], spec)
-    verify(out, candidate, outcomes["actors"], args.model)
+    verify(out, candidate, outcomes["actors"], args.model, args.suite)
     print("Run artifacts and external checks recorded; inspect trajectories and blind semantic rubric before claiming improvement.")
 
 

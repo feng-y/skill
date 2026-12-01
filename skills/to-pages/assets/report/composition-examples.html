@@ -1,0 +1,18 @@
+<!-- Synthetic composition examples; assemble using render_report.py. -->
+<header><h1>数据表达与组合布局</h1><p class="subtitle">合成工程报告 · 不代表生产结果</p></header>
+<div class="summary"><p><strong>结论：</strong>性能对比需要共享数值尺度；实际迁移判断还必须结合业务一致性证据。</p></div>
+<section><h2>当前与目标</h2><div class="comparison">
+<section><h3>Current</h3><p>多条读取路径；重复类型分派。</p><ul><li>已有接口需要保留</li><li>按源数据核对输出</li></ul></section>
+<section><h3>Target</h3><p>统一访问接口与注册；只在实测一致后迁移。</p><ul><li>收敛类型注册</li><li>保持回放兼容</li></ul></section>
+</div></section>
+<section><h2>迁移进展</h2><div class="progress-list">
+<div class="progress-item"><div class="progress-heading"><strong>样本回放</strong><span>8 / 10</span></div><progress value="8" max="10" aria-label="样本回放：8 / 10">8 / 10</progress></div>
+<div class="progress-item"><div class="progress-heading"><strong>灰度批次</strong><span>1 / 4</span></div><progress value="1" max="4" aria-label="灰度批次：1 / 4">1 / 4</progress></div>
+</div><p>生产推广比例：尚未统计，不显示百分比。</p></section>
+<section><h2>事件与行动</h2><div class="report-grid">
+<section><h3>事件时间线</h3><ol class="timeline"><li><span class="time-label">T+0 min</span><strong>检测到尾延迟上升</strong><p>开始核对变更与观测数据。</p></li><li><span class="time-label">T+5 min</span><strong>暂停变更</strong><p>保留现场，进行新旧路径比较。</p></li><li><span class="time-label">T+12 min</span><strong>回滚验证</strong><p>确认监控恢复，再调查原因。</p></li></ol></section>
+<section><h3>后续步骤</h3><ol class="steps"><li><strong>收集样本</strong><p>固定请求、输入数据与版本。</p></li><li><strong>验证差异</strong><p>区分真实行为变化和测量噪声。</p></li><li><strong>灰度发布</strong><p>仅在验收通过后继续。</p></li></ol></section>
+</div><div class="evidence"><p><strong>已知：</strong>回放覆盖 8 / 10 个合成样本。</p><p class="source">依据：<a href="#fixture">合成验证记录</a>；尚无生产证明。</p></div><p id="fixture" class="muted">合成验证记录：用于演示组件关系。</p></section>
+<section><h2>定量分析</h2><p>以下图表均为合成数据；精确数值可展开查看。</p>
+<!-- chart-gallery -->
+</section>

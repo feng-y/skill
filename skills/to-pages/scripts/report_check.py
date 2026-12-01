@@ -6,6 +6,7 @@ from pathlib import Path
 # Share the existing browser lifecycle, screenshot capture and SVG checks.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "assets/diagrams/editorial/scripts"))
 from render_check import main
+from render_chart import source_issues
 
 REPORT = r'''() => {
   const issues=[], tables=[], tasks=[], seen=new Set();
@@ -279,6 +280,95 @@ REPORT = r'''() => {
     if(!items.length)add('error','task-fields',where,'Empty task list');
     tasks.push({where,items:items.length,fields});
   }
+  const compositions=[];
+  for(const [i,group] of [...root.querySelectorAll('.report-grid,.comparison')].entries()){
+    const where='composition['+(i+1)+']';
+    if(closedDisclosure(group))continue;
+    if(!visible(group)){add('error','composition-hidden',where,'Composition is hidden');continue;}
+    const g=bounds(group),children=[...group.children],placed=[];
+    let last=null;
+    if(!children.length)add('error','composition-empty',where,'No children');
+    for(const [j,child] of children.entries()){
+      const at=where+'/item['+(j+1)+']';
+      if(!visible(child)){add('error','composition-hidden',at,'Composition child is hidden');continue;}
+      const b=bounds(child);
+      if(b.left<g.left-2||b.right>g.right+2)add('error','composition-overflow',at,'Child exceeds available width');
+      if(last&&(b.top<last.top-2||(Math.abs(b.top-last.top)<2&&b.left<last.left-2)))
+        add('error','composition-order',at,'Visual order differs from DOM order');
+      if(g.width<624&&last&&b.top<last.bottom-2)
+        add('error','composition-narrow',at,'Narrow layout must stack without overlap');
+      for(const prev of placed){
+        if(Math.min(prev.right,b.right)-Math.max(prev.left,b.left)>2&&
+           Math.min(prev.bottom,b.bottom)-Math.max(prev.top,b.top)>2)
+          add('error','composition-overlap',at,'Composition children overlap');
+      }
+      placed.push(b);last=b;
+    }
+    compositions.push({where,items:children.length,width:Math.round(g.width)});
+  }
+  const progress=[];
+  for(const [i,item] of [...root.querySelectorAll('.progress-item')].entries()){
+    const where='progress['+(i+1)+']';
+    if(closedDisclosure(item))continue;
+    const p=item.querySelector('progress'), heading=item.querySelector('.progress-heading');
+    const value=p?.getAttribute('value'),max=p?.getAttribute('max');
+    if(!p||!heading||!heading.textContent.trim()||!visible(item)||!visible(heading)||!visible(p))
+      add('error','progress-hidden',where,'Progress and its visible heading are required');
+    if(value===null||max===null||value===undefined||max===undefined||
+       !value.trim()||!max.trim()||!Number.isFinite(Number(value))||!Number.isFinite(Number(max))||
+       Number(max)<=0||Number(value)<0||Number(value)>Number(max))
+      add('error','progress-range',where,'Progress requires observed numerator and positive denominator');
+    if(p&&!p.getAttribute('aria-label')&&!p.getAttribute('aria-labelledby')&&!p.labels?.length)
+      add('error','progress-label',where,'Progress requires a readable accessible label');
+    if(heading)checkBox(heading,textRects(heading,where,'progress'),where,'progress');
+    progress.push({where,value,max});
+  }
+  for(const [i,list] of [...root.querySelectorAll('.timeline,.steps')].entries()){
+    const where='sequence['+(i+1)+']';
+    if(closedDisclosure(list))continue;
+    if(!visible(list)||!list.children.length)add('error','sequence-hidden',where,'Sequence is hidden or empty');
+    if(list.localName!=='ol')add('error','sequence-order',where,'Use a native ordered list');
+    for(const [j,item] of [...list.children].entries()){
+      const at=where+'/item['+(j+1)+']';
+      if(item.localName!=='li'||!visible(item)||!item.textContent.trim())
+        add('error','sequence-hidden',at,'Missing or hidden sequence item');
+      if(list.classList.contains('timeline')&&!item.querySelector('time,.time-label'))
+        add('error','timeline-time',at,'Timeline needs a time or relative-time label');
+      checkBox(item,textRects(item,at,'sequence'),at,'sequence');
+    }
+  }
+  for(const [i,item] of [...root.querySelectorAll('.evidence')].entries()){
+    const where='evidence['+(i+1)+']';
+    if(closedDisclosure(item))continue;
+    if(!visible(item)||!item.querySelector('.source'))
+      add('error','evidence-source',where,'Visible evidence and source/unknown status required');
+    checkBox(item,textRects(item,where,'evidence'),where,'evidence');
+  }
+  const charts=[];
+  for(const [i,figure] of [...root.querySelectorAll('figure.report-chart')].entries()){
+    const where=figure.id||'chart['+(i+1)+']';
+    if(closedDisclosure(figure))continue;
+    const svg=figure.querySelector('svg.data-chart');
+    if(!visible(figure)||!svg||!visible(svg)||!figure.querySelector('details > summary'))
+      add('error','chart-hidden',where,'Chart or exact-value disclosure is unavailable');
+    if(!svg)continue;
+    const shapes=[...svg.querySelectorAll('rect,path,circle,line,polygon')].filter(e=>!e.closest('defs'));
+    let marks=0;
+    for(const mark of shapes){
+      const s=getComputedStyle(mark),b=bounds(mark);
+      const zeroBin=mark.getAttribute('data-count')==='0';
+      if(hiddenReason(mark)||(!zeroBin&&b.width===0&&b.height===0))
+        add('error','chart-mark-hidden',where,'A plotted mark is hidden');
+      const filled=rgba(s.fill),stroked=rgba(s.stroke);
+      const paint=(filled&&filled[3]*Number(s.fillOpacity)>0)||(stroked&&stroked[3]*Number(s.strokeOpacity)>0&&px(s.strokeWidth)>0);
+      if(!paint&&!zeroBin)add('error','chart-mark-hidden',where,'A plotted mark has no visible paint');
+      if(mark.hasAttribute('data-value')||mark.hasAttribute('data-count'))marks++;
+    }
+    for(const el of figure.querySelectorAll('h3,figcaption,.chart-legend,details > summary')){
+      if(!closedDisclosure(el))checkBox(el,textRects(el,where,'chart'),where,'chart');
+    }
+    charts.push({where,type:svg.getAttribute('data-chart-type'),marks});
+  }
   const toc=[...document.querySelectorAll('nav.report-toc,nav.toc')];
   for(const [i,nav] of toc.entries()){
     if(!visible(nav))add('error','toc-hidden','toc['+(i+1)+']','Section navigation is unavailable');
@@ -295,9 +385,9 @@ REPORT = r'''() => {
     }
   }
   const body=getComputedStyle(document.body);
-  return {tables,tasks,deferred_tables:deferredTables,deferred_tasks:deferredTasks,toc_count:toc.length,theme_paint:[body.backgroundColor,getComputedStyle(root).color],issues};
+  return {tables,tasks,charts,compositions,progress,deferred_tables:deferredTables,deferred_tasks:deferredTasks,toc_count:toc.length,theme_paint:[body.backgroundColor,getComputedStyle(root).color],issues};
 }'''
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(viewports=(1440,768,390,320), report_probe=REPORT, description=__doc__))
+    raise SystemExit(main(viewports=(1440,768,402,390,320), report_probe=REPORT, source_probe=source_issues, description=__doc__))

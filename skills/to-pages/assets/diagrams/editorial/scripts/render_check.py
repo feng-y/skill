@@ -188,12 +188,13 @@ CHECK = r'''minFont => {
 
 
 def check(source, output, chromium=None, min_font=12, theme_attribute=None, *,
-          viewports=(1440, 390), report_probe=None):
+          viewports=(1440, 390), report_probe=None, source_probe=None):
     from playwright.sync_api import sync_playwright
     output.mkdir(parents=True, exist_ok=True)
     source_bytes = source.read_bytes()
     html = source_bytes.decode("utf-8")
-    result = {"source": str(source), "sha256": hashlib.sha256(source_bytes).hexdigest(), "runs": [], "limitations": [
+    source_issues = source_probe(html) if source_probe else []
+    result = {"source": str(source), "sha256": hashlib.sha256(source_bytes).hexdigest(), "runs": [], "source_issues": source_issues, "limitations": [
         "Self-contained inline HTML only; scripts disabled, external resources blocked; host JS theme behavior not exercised.",
         "Contrast estimates flat text/rect paint only; gradients, paths behind text, masks, transforms and group compositing require visual review.",
         "Text/shape boxes, marked node rectangles and marker references checked; connector routing and engineering meaning still require existing geometry and source review.",
@@ -244,14 +245,14 @@ def check(source, output, chromium=None, min_font=12, theme_attribute=None, *,
         for y in b["diagrams"]:
             if y["where"] in light and light[y["where"]]["colors"] == y["colors"]:
                 b["issues"].append({"severity":"warning","code":"theme-unchanged","where":y["where"],"detail":"Text/flat background unchanged across themes; inspect host/theme mapping"})
-    result["errors"] = sum(i["severity"]=="error" for r in result["runs"] for i in r["issues"])
-    result["warnings"] = sum(i["severity"]=="warning" for r in result["runs"] for i in r["issues"])
+    result["errors"] = sum(i["severity"]=="error" for r in result["runs"] for i in r["issues"]) + sum(i["severity"]=="error" for i in source_issues)
+    result["warnings"] = sum(i["severity"]=="warning" for r in result["runs"] for i in r["issues"]) + sum(i["severity"]=="warning" for i in source_issues)
     result["status"] = "fail" if result["errors"] else "unverified" if any(i["code"]=="blocked-resources" for r in result["runs"] for i in r["issues"]) else "review" if result["warnings"] else "pass"
     (output/"render.json").write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n", encoding="utf-8")
     return result
 
 
-def main(*, viewports=(1440, 390), report_probe=None, description=None):
+def main(*, viewports=(1440, 390), report_probe=None, source_probe=None, description=None):
     parser = argparse.ArgumentParser(description=description or __doc__)
     parser.add_argument("source",type=Path)
     parser.add_argument("--out",required=True,type=Path)
@@ -263,7 +264,7 @@ def main(*, viewports=(1440, 390), report_probe=None, description=None):
         parser.error("source must be a file and min-font must be in (0,100]")
     try:
         result = check(args.source,args.out,args.chromium,args.min_font,args.theme_attribute,
-                       viewports=viewports, report_probe=report_probe)
+                       viewports=viewports, report_probe=report_probe, source_probe=source_probe)
     except Exception as exc:
         failed = {"status":"unverified","reason":str(exc)}
         try:

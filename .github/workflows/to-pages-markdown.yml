@@ -1,0 +1,28 @@
+name: to-pages Markdown rendering
+on:
+  pull_request:
+    paths:
+      - 'skills/to-pages/**'
+      - '.github/workflows/to-pages-markdown.yml'
+permissions:
+  contents: read
+jobs:
+  markdown:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install -r skills/to-pages/scripts/requirements-render.txt playwright==1.65.2
+      - run: python3 skills/to-pages/scripts/test_markdown.py -v
+      - run: python3 -m playwright install --with-deps chromium webkit
+      - run: python3 skills/to-pages/scripts/test_markdown_browser.py --out "$RUNNER_TEMP/markdown-acceptance"
+      - run: python3 skills/to-pages/scripts/report_check.py "$RUNNER_TEMP/markdown-acceptance/report.html" --out "$RUNNER_TEMP/markdown-acceptance/check"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: markdown-rendering-acceptance
+          path: ${{ runner.temp }}/markdown-acceptance
+          if-no-files-found: warn

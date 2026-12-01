@@ -1,6 +1,6 @@
 # to-pages 配置与使用
 
-把 HTML 报告或静态目录推送到 GitHub，由 Cloudflare Pages 或 Workers Builds 自动部署。脚本使用 Python 3.10+ 标准库和 Git，支持 Mac 与 Linux。
+把 Markdown、HTML 报告或静态目录推送到 GitHub，由 Cloudflare Pages 或 Workers Builds 自动部署。脚本使用 Python 3.10+ 标准库和 Git，支持 Mac 与 Linux。
 
 ## 安装
 
@@ -117,9 +117,25 @@ npx wrangler deploy --assets ./public --name lemon-pages --compatibility-date 20
 
 保存后重新构建，检查构建结果，将实际生产地址写入 `cloudflare.base_url`。
 
+## Markdown 与确定性报告渲染
+
+普通内容直接传入 UTF-8 `.md` 文件；需要本地图片时使用包含 `index.md` 与图片的独立目录（没有 `index.html` 时进入 Markdown 渲染）。preflight、plan、publish、verify 走同一个生成链路；Markdown 输入生成发布用 `index.html`，不上传入口 Markdown 源文件。单文件输入要求图片内嵌或使用目录方式。Markdown 禁用原始 HTML，复杂 rowspan/colspan 表、富组合、工程 SVG 使用原生 HTML fragment。Markdown 解析不会生成新的事实或改变数据。
+
+首次在当前 Python 环境安装固定版本依赖（原有完整 HTML 路径仍只用标准库）：
+
+```bash
+python3 -m pip install -r <skill-dir>/scripts/requirements-render.txt
+python3 <skill-dir>/scripts/render_report.py report.md --out report.html
+python3 <skill-dir>/scripts/to_pages.py publish report.md --path reports/topic
+```
+
+支持标准 Markdown/GFM 表格、标题、引用、代码高亮、复制（浏览器增强）、`$...$` 与 `$$...$$` 原生 MathML、深色模式和 `report-chart` JSON fence（见 [Data Charts](references/data-charts.md)）。公式、图表和语法高亮生成阶段完成，不依赖 CDN 或脚本；分享禁用脚本时仅复制按钮不可用，代码和数学正文仍可读。已有完整 HTML 不自动套壳。Markdown 不自动猜测图表、指标或技术结论；Agent 按真实内容选择适合的组件。
+
+预览包含本地图片的目录：运行 `to_pages.py preflight /path/to/report-dir` 进行渲染和资产复核；要生成本地预览，使用 `render_report.py /path/to/report-dir/index.md --assets-dir /path/to/report-dir --out /path/to/report-dir/preview.html`，不要把预览文件保留在准备发布的目录中。
+
 ## 生成图表
 
-已有 HTML 或 SVG 可直接用于发布。新生成的技术报告使用 [报告设计与组装](references/report-design.md) 和 [Editorial Tables](references/tables.md)：固定 CSS、原生 HTML 片段、确定性组装与整页浏览器验收；不重写已有报告。图表助手使用 Node.js 20+，首次 `setup` 需要 npm。
+已有 HTML 或 SVG 可直接用于发布。新生成的技术报告使用 [报告设计与组装](references/report-design.md) 和 [Editorial Tables](references/tables.md)：固定 CSS、原生 HTML 片段、确定性组装与整页浏览器验收；不重写已有报告。定量数据图表使用 [Data Charts](references/data-charts.md)（Python 标准库离线生成七类原生 SVG），组合布局复用报告 CSS。Mermaid 图表助手使用 Node.js 20+，首次 `setup` 需要 npm。
 
 ```bash
 node "<skill-dir>/scripts/diagram.mjs" setup
