@@ -183,11 +183,12 @@ CHECK = r'''minFont => {
   }
   probeHost.remove();
   if(!diagrams.length) add('error','no-diagrams','document','No visible non-decorative inline SVG');
-  return {diagrams,issues};
+  return {diagrams,issues,svg_count:svgs.length};
 }'''
 
 
-def check(source, output, chromium=None, min_font=12, theme_attribute=None):
+def check(source, output, chromium=None, min_font=12, theme_attribute=None, *,
+          viewports=(1440, 390), report_probe=None):
     from playwright.sync_api import sync_playwright
     output.mkdir(parents=True, exist_ok=True)
     source_bytes = source.read_bytes()
@@ -196,12 +197,13 @@ def check(source, output, chromium=None, min_font=12, theme_attribute=None):
         "Self-contained inline HTML only; scripts disabled, external resources blocked; host JS theme behavior not exercised.",
         "Contrast estimates flat text/rect paint only; gradients, paths behind text, masks, transforms and group compositing require visual review.",
         "Text/shape boxes, marked node rectangles and marker references checked; connector routing and engineering meaning still require existing geometry and source review.",
-        "Screenshots are page-sized, local scroll content may extend outside screenshot."
+        "Screenshots are page-sized, local scroll content may extend outside screenshot.",
+        "Report probes inspect visible table text and structural layout; closed details and print/assistive-device behavior require separate review."
     ]}
     with sync_playwright() as p:
         browser = p.chromium.launch(**({"executable_path": chromium} if chromium else {}))
         try:
-            for width in (1440, 390):
+            for width in viewports:
                 for theme in ("light", "dark"):
                     context = browser.new_context(viewport={"width":width,"height":900}, color_scheme=theme, java_script_enabled=False)
                     try:
@@ -220,6 +222,12 @@ def check(source, output, chromium=None, min_font=12, theme_attribute=None):
                             page.evaluate("([k,v])=>document.documentElement.setAttribute(k,v)", [theme_attribute,theme])
                         page.evaluate("document.fonts.ready")
                         run = page.evaluate(CHECK, min_font)
+                        if report_probe is not None:
+                            if run["svg_count"] == 0:
+                                run["issues"] = [i for i in run["issues"] if i["code"] != "no-diagrams"]
+                            report = page.evaluate(report_probe)
+                            run["issues"].extend(report.pop("issues"))
+                            run["report"] = report
                         if blocked:
                             run["issues"].append({"severity":"warning","code":"blocked-resources","where":"document","detail":f"{len(blocked)} external resource request(s) blocked; cannot establish complete rendering"})
                         screenshot = f"{width}-{theme}.png"
@@ -230,6 +238,8 @@ def check(source, output, chromium=None, min_font=12, theme_attribute=None):
         finally:
             browser.close()
     for a,b in zip(result["runs"][::2],result["runs"][1::2]):
+        if report_probe is not None and a["report"]["theme_paint"] == b["report"]["theme_paint"]:
+            b["issues"].append({"severity":"warning","code":"report-theme-unchanged","where":"document","detail":"Report foreground and background did not change across themes"})
         light = {x["where"]: x for x in a["diagrams"]}
         for y in b["diagrams"]:
             if y["where"] in light and light[y["where"]]["colors"] == y["colors"]:
@@ -241,8 +251,8 @@ def check(source, output, chromium=None, min_font=12, theme_attribute=None):
     return result
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(*, viewports=(1440, 390), report_probe=None, description=None):
+    parser = argparse.ArgumentParser(description=description or __doc__)
     parser.add_argument("source",type=Path)
     parser.add_argument("--out",required=True,type=Path)
     parser.add_argument("--chromium",help="Optional locally installed Chromium executable")
@@ -252,7 +262,8 @@ def main():
     if not args.source.is_file() or not 0 < args.min_font <= 100:
         parser.error("source must be a file and min-font must be in (0,100]")
     try:
-        result = check(args.source,args.out,args.chromium,args.min_font,args.theme_attribute)
+        result = check(args.source,args.out,args.chromium,args.min_font,args.theme_attribute,
+                       viewports=viewports, report_probe=report_probe)
     except Exception as exc:
         failed = {"status":"unverified","reason":str(exc)}
         try:

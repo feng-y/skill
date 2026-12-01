@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Assemble a new static report from a trusted, native HTML fragment."""
+import argparse
+from html import escape
+from html.parser import HTMLParser
+from pathlib import Path
+from string import Template
+
+ASSETS = Path(__file__).resolve().parent.parent / "assets/report"
+
+
+class FragmentCheck(HTMLParser):
+    """Prevent accidentally wrapping a complete page or replacing the design CSS."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.errors = []
+        self.svg_depth = 0
+
+    def handle_decl(self, decl):
+        if decl.lower().startswith("doctype"):
+            self.errors.append("expected body fragment, not a complete HTML document")
+
+    def handle_starttag(self, tag, attrs):
+        if tag in {"html", "head", "body", "main", "style", "link", "script", "base", "meta", "title"}:
+            # SVG title is allowed inside SVG; see depth tracking below.
+            if tag != "title" or not self.svg_depth:
+                self.errors.append("unsupported fragment tag: " + tag)
+        if tag == "svg":
+            self.svg_depth += 1
+
+    def handle_endtag(self, tag):
+        if tag == "svg" and self.svg_depth:
+            self.svg_depth -= 1
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        self.handle_endtag(tag)
+
+
+def assemble(fragment: str, title: str) -> str:
+    parser = FragmentCheck()
+    parser.feed(fragment)
+    parser.close()
+    if parser.errors:
+        raise ValueError("; ".join(dict.fromkeys(parser.errors)))
+    return Template((ASSETS / "template.html").read_text(encoding="utf-8")).substitute(
+        title=escape(title), css=(ASSETS / "base.css").read_text(encoding="utf-8"), body=fragment
+    )
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("fragment", type=Path)
+    ap.add_argument("--title", required=True)
+    ap.add_argument("--out", required=True, type=Path)
+    args = ap.parse_args()
+    if args.fragment.resolve() == args.out.resolve():
+        ap.error("input and output must differ")
+    try:
+        result = assemble(args.fragment.read_text(encoding="utf-8"), args.title)
+    except (ValueError, OSError) as exc:
+        ap.error(str(exc))
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(result, encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

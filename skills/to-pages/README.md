@@ -119,7 +119,7 @@ npx wrangler deploy --assets ./public --name lemon-pages --compatibility-date 20
 
 ## 生成图表
 
-已有 HTML 或 SVG 可直接用于发布。图表助手使用 Node.js 20+，首次 `setup` 需要 npm。
+已有 HTML 或 SVG 可直接用于发布。新生成的技术报告使用 [报告设计与组装](references/report-design.md) 和 [Editorial Tables](references/tables.md)：固定 CSS、原生 HTML 片段、确定性组装与整页浏览器验收；不重写已有报告。图表助手使用 Node.js 20+，首次 `setup` 需要 npm。
 
 ```bash
 node "<skill-dir>/scripts/diagram.mjs" setup
