@@ -1,0 +1,227 @@
+[
+  {
+    "unit": "ms",
+    "source": "合成示例；仅用于验证图表坐标与布局，不代表生产实测。",
+    "id": "demo-bar",
+    "type": "bar",
+    "title": "基线与目标对比",
+    "categories": [
+      "短请求",
+      "长请求",
+      "特殊请求"
+    ],
+    "series": [
+      {
+        "name": "Baseline",
+        "values": [
+          12.5,
+          18,
+          0
+        ]
+      },
+      {
+        "name": "Optimized",
+        "values": [
+          8.2,
+          11,
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "unit": "ms",
+    "source": "合成示例；仅用于验证图表坐标与布局，不代表生产实测。",
+    "id": "demo-line",
+    "type": "line",
+    "title": "延迟趋势",
+    "x": [
+      0,
+      1,
+      4,
+      10
+    ],
+    "x_label": "距开始时间（min）",
+    "series": [
+      {
+        "name": "Baseline",
+        "values": [
+          12.5,
+          12.8,
+          null,
+          12.6
+        ]
+      },
+      {
+        "name": "Optimized",
+        "values": [
+          8.2,
+          8.4,
+          8.1,
+          8.3
+        ]
+      }
+    ]
+  },
+  {
+    "unit": "ms（相对基线）",
+    "source": "合成示例；仅用于验证图表坐标与布局，不代表生产实测。",
+    "id": "demo-stack",
+    "type": "stacked-bar",
+    "title": "阶段耗时变化",
+    "categories": [
+      "处理路径 A",
+      "处理路径 B"
+    ],
+    "series": [
+      {
+        "name": "Read",
+        "values": [
+          -2,
+          -3
+        ]
+      },
+      {
+        "name": "Compute",
+        "values": [
+          1,
+          2
+        ]
+      },
+      {
+        "name": "Queue",
+        "values": [
+          -1,
+          1
+        ]
+      }
+    ]
+  },
+  {
+    "unit": "ms",
+    "source": "合成示例；仅用于验证图表坐标与布局，不代表生产实测。",
+    "id": "demo-hist",
+    "type": "histogram",
+    "title": "延迟分布",
+    "edges": [
+      0,
+      1,
+      3,
+      4,
+      8
+    ],
+    "samples": [
+      0,
+      0.5,
+      1,
+      1.5,
+      2.3,
+      3,
+      4,
+      5,
+      7,
+      8
+    ]
+  },
+  {
+    "unit": "ms",
+    "source": "合成示例；仅用于验证图表坐标与布局，不代表生产实测。",
+    "id": "demo-scatter",
+    "type": "scatter",
+    "title": "并发与延迟",
+    "x": [
+      1,
+      1,
+      2,
+      4,
+      8,
+      12
+    ],
+    "x_label": "并发数",
+    "series": [
+      {
+        "name": "A",
+        "values": [
+          2,
+          2.5,
+          3,
+          4,
+          7,
+          11
+        ]
+      },
+      {
+        "name": "B",
+        "values": [
+          1.8,
+          2.2,
+          2.8,
+          3.6,
+          6.5,
+          10
+        ]
+      }
+    ]
+  },
+  {
+    "unit": "ms",
+    "source": "合成示例；仅用于验证图表坐标与布局，不代表生产实测。",
+    "id": "demo-heat",
+    "type": "heatmap",
+    "title": "实验矩阵",
+    "rows": [
+      "配置 A",
+      "配置 B",
+      "配置 C"
+    ],
+    "columns": [
+      "低负载",
+      "中负载",
+      "高负载"
+    ],
+    "values": [
+      [
+        2,
+        4,
+        8
+      ],
+      [
+        1,
+        3,
+        7
+      ],
+      [
+        0,
+        null,
+        6
+      ]
+    ]
+  },
+  {
+    "unit": "ms",
+    "source": "合成示例；仅用于验证图表坐标与布局，不代表生产实测。",
+    "id": "demo-spark",
+    "type": "sparkline",
+    "title": "短期变化",
+    "x": [
+      0,
+      1,
+      2,
+      5,
+      6
+    ],
+    "x_label": "距开始时间（min）",
+    "series": [
+      {
+        "name": "P99",
+        "values": [
+          12,
+          10,
+          8,
+          9,
+          8
+        ]
+      }
+    ]
+  }
+]
