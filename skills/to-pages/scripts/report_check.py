@@ -8,31 +8,162 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "assets/diagrams
 from render_check import main
 
 REPORT = r'''() => {
-  const issues=[], tables=[];
-  const add=(severity,code,where,detail)=>issues.push({severity,code,where,detail});
+  const issues=[], tables=[], tasks=[], seen=new Set();
+  const add=(severity,code,where,detail)=>{
+    const key=JSON.stringify([severity,code,where,detail]);
+    if(!seen.has(key)){seen.add(key);issues.push({severity,code,where,detail});}
+  };
   const root=document.querySelector('main.report') || document.querySelector('main') || document.body;
   const canonical=root.classList.contains('report');
   const bounds=e=>e.getBoundingClientRect();
-  const visible=e=>{const r=bounds(e),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.visibility==='visible'&&s.display!=='none'};
   const px=v=>Number.parseFloat(v)||0;
-  const textRects=cell=>{
-    const walker=document.createTreeWalker(cell,NodeFilter.SHOW_TEXT);
-    const found=[];
+  // Closed disclosure content is deliberately deferred, not silently lost.
+  const closedDisclosure=e=>{
+    for(let a=e;a;a=a.parentElement){
+      if(a.matches('details:not([open])')){
+        const summary=[...a.children].find(x=>x.localName==='summary');
+        if(!summary||!summary.contains(e)) return true;
+      }
+    }
+    return false;
+  };
+  const hiddenReason=e=>{
+    if(getComputedStyle(e).visibility!=='visible')return 'visibility';
+    for(let a=e;a;a=a.parentElement){
+      const s=getComputedStyle(a);
+      if(s.display==='none'||s.contentVisibility==='hidden')return 'display/content-visibility';
+      if(Number(s.opacity)===0)return 'opacity:0';
+    }
+    return null;
+  };
+  const visible=e=>{const r=bounds(e);return r.width>0&&r.height>0&&!hiddenReason(e)};
+  const rgba=v=>{
+    if(v==='transparent')return [0,0,0,0];
+    const m=/^rgba?\(([^)]+)\)$/.exec(v);
+    if(!m)return null;
+    const a=m[1].split(',').map(Number);
+    return (a.length===3||a.length===4)&&a.every(Number.isFinite)?[a[0],a[1],a[2],a[3]??1]:null;
+  };
+  const blend=(fg,bg)=>{
+    if(!fg)return null;
+    if(fg[3]===1)return [fg[0],fg[1],fg[2]];
+    if(!bg)return null;
+    return fg.slice(0,3).map((v,i)=>v*fg[3]+bg[i]*(1-fg[3]));
+  };
+  const luminance=a=>a.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4)
+    .reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],0);
+  const checkPaint=(el,where,kind)=>{
+    const chain=[];
+    for(let a=el;a;a=a.parentElement)chain.unshift(a);
+    // Only claim contrast for flat, normally composited backgrounds.
+    let bg=[255,255,255], uncertain=false;
+    for(const a of chain){
+      const s=getComputedStyle(a);
+      if(s.backgroundImage!=='none'||s.mixBlendMode!=='normal'||s.filter!=='none'||
+         s.backdropFilter!=='none'||s.maskImage!=='none'||s.clipPath!=='none'||
+         s.backgroundClip==='text'||s.textShadow!=='none'||Number(s.opacity)!==1)
+        uncertain=true;
+      bg=blend(rgba(s.backgroundColor),bg);
+    }
+    const s=getComputedStyle(el);
+    const fill=rgba(s.webkitTextFillColor||s.color);
+    if(fill&&fill[3]===0){
+      add('error',kind+'-hidden-text',where,'Text fill is transparent');
+      return;
+    }
+    const fg=blend(fill,bg);
+    if(uncertain||!fg||!bg){
+      add('warning',kind+'-paint-unverified',where,'Non-flat paint, opacity or clipping requires visual review');
+      return;
+    }
+    const l1=luminance(fg),l2=luminance(bg);
+    const ratio=(Math.max(l1,l2)+.05)/(Math.min(l1,l2)+.05);
+    if(ratio<4.5)
+      add('error',kind+'-low-contrast',where,'Flat text/background contrast '+ratio.toFixed(2)+' < 4.5');
+  };
+  const textRects=(scope,where,kind)=>{
+    const walker=document.createTreeWalker(scope,NodeFilter.SHOW_TEXT);
+    const found=[],painted=new Set();
     for(let n=walker.nextNode();n;n=walker.nextNode()){
-      if(!n.textContent.trim() || !n.parentElement || !visible(n.parentElement)) continue;
-      const start=n.textContent.search(/\S/), end=n.textContent.trimEnd().length;
-      const range=document.createRange(); range.setStart(n,start); range.setEnd(n,end);
-      for(const r of range.getClientRects()){
-        if(r.width>0&&r.height>0)found.push({rect:r,font:px(getComputedStyle(n.parentElement).fontSize)});
+      const el=n.parentElement;
+      if(!n.textContent.trim()||!el||el.closest('style,script,template')||closedDisclosure(el))continue;
+      const reason=hiddenReason(el);
+      if(reason){add('error',kind+'-hidden-text',where,'Nonempty text is hidden: '+reason);continue;}
+      const start=n.textContent.search(/\S/),end=n.textContent.trimEnd().length;
+      const range=document.createRange();range.setStart(n,start);range.setEnd(n,end);
+      const rects=[...range.getClientRects()].filter(r=>r.width>0&&r.height>0);
+      if(!rects.length){add('error',kind+'-hidden-text',where,'Nonempty text has no rendered box');continue;}
+      const s=getComputedStyle(el),font=px(s.fontSize);
+      if(!painted.has(el)){
+        painted.add(el);checkPaint(el,where,kind);
+        if(canonical&&kind==='table'){
+          const ratio=px(s.lineHeight)/font;
+          if(!(ratio>=1.4&&ratio<=1.65)||font>15.5)
+            add('warning','table-style-density',where,'Text size/line-height differs from editorial baseline');
+        }
+      }
+      for(const r of rects){
+        if(font<13)add('error',kind+'-small-text',where,'Rendered text is '+font+' CSS px (minimum 13)');
+        // A descendant may clip text even when the containing cell still fits.
+        for(let a=el;a&&a!==root;a=a.parentElement){
+          const style=getComputedStyle(a);
+          if(style.display==='inline'||style.display==='contents')continue;
+          const b=bounds(a);
+          const allowedScroll=kind==='table'&&a.matches('.table-wrap.scroll')&&
+            ['auto','scroll'].includes(style.overflowX);
+          const clipX=!allowedScroll&&['hidden','clip','scroll','auto'].includes(style.overflowX);
+          const clipY=!allowedScroll&&['hidden','clip','scroll','auto'].includes(style.overflowY);
+          if((clipX&&(r.left<b.left-2||r.right>b.right+2))||
+             (clipY&&(r.top<b.top-2||r.bottom>b.bottom+2)))
+            add('error',kind+'-text-clipped',where,'A text run is clipped by an ancestor');
+          if(style.textOverflow==='ellipsis'||(style.webkitLineClamp!=='none'&&px(style.webkitLineClamp)>0))
+            add('error',kind+'-ellipsis',where,'Text truncation policy hides engineering content');
+          if(style.transform!=='none')
+            add('warning',kind+'-transform-unverified',where,'Transformed text size/geometry needs visual review');
+        }
+        found.push({rect:r,font});
       }
     }
     return found;
   };
+  const firstTop=r=>r.length?Math.min(...r.map(x=>x.rect.top)):null;
+  const checkBox=(scope,rects,where,kind)=>{
+    const cr=bounds(scope),s=getComputedStyle(scope);
+    const left=cr.left+px(s.paddingLeft)+px(s.borderLeftWidth);
+    const right=cr.right-px(s.paddingRight)-px(s.borderRightWidth);
+    const top=cr.top+px(s.paddingTop)+px(s.borderTopWidth);
+    const bottom=cr.bottom-px(s.paddingBottom)-px(s.borderBottomWidth);
+    for(const {rect:r} of rects)
+      if(r.left<left-2||r.right>right+2||r.top<top-2||r.bottom>bottom+2)
+        add('error',kind+'-text-overflow',where,'A text run exceeds the content box');
+  };
+  const editorialPaint=(el,where)=>{
+    const s=getComputedStyle(el),bg=rgba(s.backgroundColor);
+    if(!bg||bg[3]>0||s.backgroundImage!=='none'||px(s.borderTopLeftRadius)>0||
+       px(s.borderTopRightRadius)>0||px(s.borderBottomLeftRadius)>0||px(s.borderBottomRightRadius)>0||
+       px(s.borderLeftWidth)>0||px(s.borderRightWidth)>0)
+      add('warning','table-style-chrome',where,'Background, rounding or vertical border overrides editorial styling');
+  };
   for(const [index,table] of [...root.querySelectorAll('table')].entries()){
     const where='table['+(index+1)+']';
+    if(closedDisclosure(table))continue;
     if(!visible(table)){
-      if(!table.closest('details:not([open])')) add('warning','hidden-table',where,'Table is not visible in this viewport');
+      add('error','hidden-table',where,'Table is not visible in this viewport');
       continue;
+    }
+    if(canonical){
+      editorialPaint(table,where);
+      if(getComputedStyle(table).borderCollapse!=='collapse')
+        add('warning','table-style-chrome',where,'Expected collapsed editorial borders');
+      for(const layer of table.querySelectorAll('thead,tbody,tfoot,tr,col,colgroup')){
+        if(layer.closest('table')!==table)continue;
+        const s=getComputedStyle(layer),bg=rgba(s.backgroundColor);
+        if(!bg||bg[3]>0||s.backgroundImage!=='none')
+          add('warning','table-style-chrome',where,'Row or column background overrides editorial styling');
+        if(['col','colgroup'].includes(layer.localName)&&
+           (s.visibility==='collapse'||s.display==='none'))
+          add('error','table-hidden-cell',where,'A column is hidden or collapsed');
+      }
     }
     const b=bounds(table), rows=[...table.rows], wrap=table.closest('.table-wrap');
     const needsScroll=wrap && wrap.scrollWidth>wrap.clientWidth+1;
@@ -63,23 +194,23 @@ REPORT = r'''() => {
       const firstTops=[];
       maxRowHeight=Math.max(maxRowHeight,bounds(row).height);
       for(const [ci,cell] of [...row.cells].entries()){
-        if(!visible(cell))continue;
         const at=where+'/row['+(ri+1)+']/cell['+(ci+1)+']';
-        const cr=bounds(cell), s=getComputedStyle(cell), rects=textRects(cell);
+        if(!visible(cell)){
+          add('error','table-hidden-cell',at,'A logical cell is hidden or collapsed');
+          continue;
+        }
+        const s=getComputedStyle(cell),rects=textRects(cell,at,'table');
+        if(canonical){
+          editorialPaint(cell,at);
+          if([s.paddingTop,s.paddingBottom].some(v=>px(v)<6||px(v)>12))
+            add('warning','table-style-density',at,'Vertical padding differs from editorial baseline');
+        }
         if(canonical && s.verticalAlign!=='top')
           add('error','table-cell-align',at,'Canonical editorial cells must align at top');
         if(!rects.length)continue;
-        const left=cr.left+px(s.paddingLeft)+px(s.borderLeftWidth);
-        const right=cr.right-px(s.paddingRight)-px(s.borderRightWidth);
-        const top=cr.top+px(s.paddingTop)+px(s.borderTopWidth);
-        const bottom=cr.bottom-px(s.paddingBottom)-px(s.borderBottomWidth);
-        for(const {rect:r,font} of rects){
-          smallest=smallest===null?font:Math.min(smallest,font);
-          if(font<13) add('error','table-small-text',at,'Rendered text is '+font+' CSS px (minimum 13)');
-          if(r.left<left-2 || r.right>right+2 || r.top<top-2 || r.bottom>bottom+2)
-            add('error','table-text-overflow',at,'A text run exceeds the cell content box');
-        }
-        const first=Math.min(...rects.map(r=>r.rect.top));
+        checkBox(cell,rects,at,'table');
+        for(const {font} of rects)smallest=smallest===null?font:Math.min(smallest,font);
+        const first=firstTop(rects);
         if(cell.rowSpan===1) firstTops.push(first);
         const lines=new Set(rects.map(r=>Math.round(r.rect.top/3)));
         maxLines=Math.max(maxLines,lines.size);
@@ -98,6 +229,44 @@ REPORT = r'''() => {
       scroll:!!needsScroll,min_font:smallest,max_lines:maxLines,max_row_height:Math.round(maxRowHeight),
       max_first_line_spread:Math.round(maxBaselineSpread*10)/10});
   }
+  for(const [i,list] of [...root.querySelectorAll('.task-list')].entries()){
+    const where='task-list['+(i+1)+']';
+    if(closedDisclosure(list))continue;
+    if(!visible(list)){add('error','task-hidden',where,'Task list is hidden');continue;}
+    const items=[...list.children];
+    let fields=0;
+    for(const [j,item] of items.entries()){
+      const at=where+'/task['+(j+1)+']';
+      if(!visible(item)){add('error','task-hidden',at,'Task is hidden');continue;}
+      const title=item.querySelector(':scope > h3'),dl=item.querySelector(':scope > dl');
+      if(!title||!title.textContent.trim()||!dl){
+        add('error','task-fields',at,'Expected a task heading and definition list');continue;
+      }
+      if(!visible(title)||!visible(dl))add('error','task-hidden',at,'Task heading or fields are hidden');
+      checkBox(title,textRects(title,at+'/title','task'),at+'/title','task');
+      const parts=[...dl.children];
+      if(!parts.length||parts.length%2!==0)
+        add('error','task-fields',at,'Expected nonempty dt/dd pairs');
+      for(let k=0;k<parts.length;k+=2){
+        const dt=parts[k],dd=parts[k+1],pos=at+'/field['+(k/2+1)+']';
+        if(dt.localName!=='dt'||dd?.localName!=='dd'||!dt.textContent.trim()||!dd.textContent.trim()){
+          add('error','task-fields',pos,'Missing field label or value');continue;
+        }
+        fields++;
+        if(!visible(dt)||!visible(dd)){add('error','task-hidden',pos,'Field label or value is hidden');continue;}
+        const a=textRects(dt,pos+'/label','task'),b=textRects(dd,pos+'/value','task');
+        checkBox(dt,a,pos+'/label','task');checkBox(dd,b,pos+'/value','task');
+        const l=bounds(dt),r=bounds(dd);
+        if(r.left<l.right-1||firstTop(a)===null||firstTop(b)===null||
+           Math.abs(firstTop(a)-firstTop(b))>6)
+          add('error','task-field-alignment',pos,'Label and value do not share a readable field row');
+        if(r.right>bounds(list).right+2||l.left<bounds(list).left-2)
+          add('error','task-field-overflow',pos,'Field exceeds task-list width');
+      }
+    }
+    if(!items.length)add('error','task-fields',where,'Empty task list');
+    tasks.push({where,items:items.length,fields});
+  }
   const toc=[...document.querySelectorAll('nav.report-toc,nav.toc')];
   for(const [i,nav] of toc.entries()){
     if(!visible(nav))add('error','toc-hidden','toc['+(i+1)+']','Section navigation is unavailable');
@@ -114,7 +283,7 @@ REPORT = r'''() => {
     }
   }
   const body=getComputedStyle(document.body);
-  return {tables,toc_count:toc.length,theme_paint:[body.backgroundColor,getComputedStyle(root).color],issues};
+  return {tables,tasks,toc_count:toc.length,theme_paint:[body.backgroundColor,getComputedStyle(root).color],issues};
 }'''
 
 
