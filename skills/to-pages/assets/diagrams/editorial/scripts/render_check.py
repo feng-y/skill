@@ -215,7 +215,7 @@ def main():
         print(json.dumps(failed,ensure_ascii=False))
         return 2
     print(json.dumps({k:result[k] for k in ("status","errors","warnings")},ensure_ascii=False))
-    return 1 if result["errors"] else 2 if result["status"] == "unverified" else 0
+    return {"pass": 0, "fail": 1, "unverified": 2, "review": 3}[result["status"]]
 
 
 if __name__ == "__main__":
