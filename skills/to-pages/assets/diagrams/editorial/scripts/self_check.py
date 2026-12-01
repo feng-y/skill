@@ -6,7 +6,8 @@ Ships inside the skill so an installed agent can verify its own output:
     python3 <skill-dir>/assets/diagrams/editorial/scripts/self_check.py my-diagram.html
 
 Checks the accessible-SVG contract, the static single-file safety rules (no remote assets, no executable attributes,
-no scripts or motion markup), document
+no scripts or motion markup in diagrams; --report admits only the bundled
+report-level copy-code helper), document
 completeness (a truncated or mojibake file is rejected rather than passed),
 painted content
 staying inside each SVG's viewBox, text inside a visible box staying within
@@ -241,6 +242,8 @@ class DiagramParser(HTMLParser):
                 "attr_names": [name for name, _value in normalized_attrs],
                 "body": [],
                 "closed": False,
+                "parents": tuple(self._element_stack),
+                "inside_svg": self._svg_depth > 0,
             }
             self.scripts.append(self._current_script)
         if tag == "style":
@@ -1016,9 +1019,32 @@ def check_text_fit(source: str, errors: list[str]) -> None:
                 )
 
 
-def check_static(parser: DiagramParser, errors: list[str]) -> None:
-    if parser.scripts or parser.roots or parser.items:
-        errors.append("to-pages editorial diagrams must be static; scripts and motion markup are not supported")
+def approved_report_script(parser: DiagramParser) -> bool:
+    """Only the exact bundled copy helper, in the HTML body outside all diagrams."""
+    if len(parser.scripts) != 1:
+        return False
+    script = parser.scripts[0]
+    if (
+        script["attrs"] != {"data-to-pages-report-script": "copy-code-v1"}
+        or script["attr_names"] != ["data-to-pages-report-script"]
+        or script["parents"] != ("html", "body")
+        or script["inside_svg"]
+        or not script["closed"]
+    ):
+        return False
+    helper = Path(__file__).resolve().parents[3] / "report" / "copy-code.js"
+    try:
+        expected = helper.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return False
+    return "".join(script["body"]) == expected
+
+
+def check_static(parser: DiagramParser, errors: list[str], *, report: bool = False) -> None:
+    scripts_allowed = report and approved_report_script(parser)
+    if (parser.scripts and not scripts_allowed) or parser.roots or parser.items:
+        errors.append("to-pages editorial diagrams must be static; scripts and motion markup are not supported"
+                      " (report mode permits only the exact bundled HTML copy-code helper)")
     # Ignore inert comments/strings before decoding escaped property names.
     for css in parser.styles + parser.css_attributes:
         source = normalize_css_escapes(CSS_COMMENT_OR_STRING_RE.sub(" ", css))
@@ -1027,7 +1053,7 @@ def check_static(parser: DiagramParser, errors: list[str]) -> None:
             break
 
 
-def verify(path: Path, offline: bool = True) -> list[str]:
+def verify(path: Path, offline: bool = True, *, report: bool = False) -> list[str]:
     source = path.read_text(encoding="utf-8")
     parser = parsed_document(source)
     errors: list[str] = []
@@ -1045,7 +1071,7 @@ def verify(path: Path, offline: bool = True) -> list[str]:
     check_svgs(parser, errors)
     check_viewbox(source, errors)
     check_text_fit(source, errors)
-    check_static(parser, errors)
+    check_static(parser, errors, report=report)
     return errors
 
 
@@ -1057,11 +1083,15 @@ def main() -> int:
         action="store_true",
         help="compatibility flag; offline checks are always enabled in to-pages",
     )
+    argument_parser.add_argument(
+        "--report", action="store_true",
+        help="check a complete report; permit only the exact bundled copy-code helper outside SVG",
+    )
     args = argument_parser.parse_args()
     failed = False
     for path in args.files:
         try:
-            errors = verify(path, offline=True)
+            errors = verify(path, offline=True, report=args.report)
         except (OSError, UnicodeError) as exc:
             errors = [str(exc)]
         if errors:

@@ -38,7 +38,7 @@ jobs:
           python3 skills/to-pages/scripts/render_report.py skills/to-pages/assets/report/examples.html --title '工程报告排版验收' --out "$out/report.html"
           python3 skills/to-pages/scripts/report_check.py "$out/report.html" --out "$out"
           cp skills/to-pages/assets/report/base.css "$out/base.css"
-          python3 skills/to-pages/assets/diagrams/editorial/scripts/self_check.py --offline "$out/report.html"
+          python3 skills/to-pages/assets/diagrams/editorial/scripts/self_check.py --offline --report "$out/report.html"
           python3 skills/to-pages/assets/diagrams/editorial/scripts/verify_geometry.py "$out/report.html"
       - name: Deterministic data chart and composition acceptance
         run: |
@@ -48,7 +48,7 @@ jobs:
           python3 skills/to-pages/scripts/test_data_charts.py --gallery "$out/report.html"
           python3 skills/to-pages/scripts/render_chart.py --check "$out/report.html"
           python3 skills/to-pages/scripts/report_check.py "$out/report.html" --out "$out"
-          python3 skills/to-pages/assets/diagrams/editorial/scripts/self_check.py --offline "$out/report.html"
+          python3 skills/to-pages/assets/diagrams/editorial/scripts/self_check.py --offline --report "$out/report.html"
       - name: Verify isolated capture and resume with mock runtime
         run: |
           docker pull python:3.12-slim

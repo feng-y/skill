@@ -29,3 +29,5 @@ python3 <skill-dir>/scripts/report_check.py ./report.html --out /tmp/report-chec
 自动检查能定位可测的布局缺陷，不证明文字视觉基线完全一致、源材料没有语义遗漏、复杂表头关联、复合绘制/非平面背景的准确对比度、打印或辅助技术表现；必须查看实际截图、滚动到最后列、必要时展开附录。确认文字和技术含义没有因为样式改造而丢失。检查产物不默认发布，原有脱密、版本、发布与公网核对契约不变。
 
 普通报告可直接使用 Markdown 输入；支持本地图片、原生 MathML、静态代码高亮、宽表滚动和 report-chart JSON fence。复杂结构继续使用原生 HTML fragment；不得将跨行表格强行降级成 Markdown，也不要从非定量事实虚构指标。代码复制为增强，分享静态版仍应保留代码、MathML、表格与 SVG。iPhone 尺寸 402px 纳入整页检查。
+
+整页报告包含代码复制时，运行 `python3 <skill-dir>/assets/diagrams/editorial/scripts/self_check.py --offline --report report.html`。该模式仅允许由组装器注入、内容与内置 `copy-code.js` 完全一致、位于 HTML body 直属层级且在 SVG 外的单个复制辅助脚本；任意脚本、SVG 内脚本、外部资源、事件属性及动画仍拒绝。独立工程图检查不使用 `--report`，仍禁止所有脚本。

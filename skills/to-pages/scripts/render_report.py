@@ -48,7 +48,8 @@ def assemble(fragment: str, title: str, *, extra_css: str = "") -> str:
         title=escape(title), css=(ASSETS / "base.css").read_text(encoding="utf-8") + ("\n"+extra_css if extra_css else ""), body=fragment
     )
     if "<pre" in fragment.lower() and "<code" in fragment.lower():
-        result = result.replace("</body>", "<script>"+(ASSETS / "copy-code.js").read_text(encoding="utf-8")+"</script>\n</body>")
+        script = '<script data-to-pages-report-script="copy-code-v1">'+(ASSETS / "copy-code.js").read_text(encoding="utf-8")+"</script>"
+        result = result.removesuffix("</body>\n</html>\n") + script + "\n</body>\n</html>\n"
     return result
 
 

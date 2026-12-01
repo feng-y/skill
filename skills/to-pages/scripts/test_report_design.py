@@ -48,6 +48,41 @@ class ReportTests(unittest.TestCase):
                                 capture_output=True,text=True)
             self.assertNotEqual(proc.returncode,0)
 
+    def test_report_copy_helper_does_not_relax_static_diagrams(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            report=root/"report.html"
+            self.assemble(ASSETS/"examples.html",report)
+            source=report.read_text(encoding="utf-8")
+            helper=(ASSETS/"copy-code.js").read_text(encoding="utf-8")
+            script='<script data-to-pages-report-script="copy-code-v1">'+helper+"</script>"
+            self.assertEqual(source.count(script),1)
+            checker=ASSETS.parent/"diagrams/editorial/scripts/self_check.py"
+            def verify(text, report_mode, expected):
+                report.write_text(text,encoding="utf-8")
+                args=[sys.executable,str(checker),"--offline"]
+                if report_mode:
+                    args.append("--report")
+                proc=subprocess.run(args+[str(report)],capture_output=True,text=True,timeout=30)
+                self.assertEqual(proc.returncode,expected,proc.stdout+proc.stderr)
+                if expected:
+                    self.assertIn("static",proc.stdout)
+            verify(source,True,0)
+            verify(source,False,1)
+            verify(source.replace(script,""),False,0)
+            for invalid in [
+                source.replace(script,script.replace("已复制","altered")),
+                source.replace(script,script+script),
+                source.replace(script,script.replace("<script ","<script src=\"helper.js\" ")),
+                source.replace(script,script.replace('data-to-pages-report-script="copy-code-v1"','data-to-pages-report-script="copy-code-v1" data-to-pages-report-script="copy-code-v1"')),
+                source.replace(script,"<script>alert(1)</script>"),
+                source.replace(script,"").replace("</svg>",script+"</svg>",1),
+                source.replace(script,"").replace("</main>",script+"</main>",1),
+                source.replace("</svg>",'<circle data-motion-item="1" cx="1" cy="1" r="1"/></svg>',1),
+            ]:
+                with self.subTest(case=invalid[-140:]):
+                    verify(invalid,True,1)
+
     def test_examples_in_all_viewports(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
