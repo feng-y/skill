@@ -9,6 +9,7 @@ from render_check import main
 
 REPORT = r'''() => {
   const issues=[], tables=[], tasks=[], seen=new Set();
+  let deferredTables=0,deferredTasks=0;
   const add=(severity,code,where,detail)=>{
     const key=JSON.stringify([severity,code,where,detail]);
     if(!seen.has(key)){seen.add(key);issues.push({severity,code,where,detail});}
@@ -57,6 +58,12 @@ REPORT = r'''() => {
     for(let a=el;a;a=a.parentElement)chain.unshift(a);
     // Only claim contrast for flat, normally composited backgrounds.
     let bg=[255,255,255], uncertain=false;
+    const table=el.closest('table');
+    // Columns are painted under cells but are not cell ancestors.
+    if(table&&[...table.querySelectorAll('col,colgroup')].some(col=>{
+      const s=getComputedStyle(col),c=rgba(s.backgroundColor);
+      return !c||c[3]>0||s.backgroundImage!=='none';
+    }))uncertain=true;
     for(const a of chain){
       const s=getComputedStyle(a);
       if(s.backgroundImage!=='none'||s.mixBlendMode!=='normal'||s.filter!=='none'||
@@ -105,7 +112,7 @@ REPORT = r'''() => {
       for(const r of rects){
         if(font<13)add('error',kind+'-small-text',where,'Rendered text is '+font+' CSS px (minimum 13)');
         // A descendant may clip text even when the containing cell still fits.
-        for(let a=el;a&&a!==root;a=a.parentElement){
+        for(let a=el;a&&a!==document.body&&a!==document.documentElement;a=a.parentElement){
           const style=getComputedStyle(a);
           if(style.display==='inline'||style.display==='contents')continue;
           const b=bounds(a);
@@ -146,7 +153,7 @@ REPORT = r'''() => {
   };
   for(const [index,table] of [...root.querySelectorAll('table')].entries()){
     const where='table['+(index+1)+']';
-    if(closedDisclosure(table))continue;
+    if(closedDisclosure(table)){deferredTables++;continue;}
     if(!visible(table)){
       add('error','hidden-table',where,'Table is not visible in this viewport');
       continue;
@@ -164,6 +171,11 @@ REPORT = r'''() => {
            (s.visibility==='collapse'||s.display==='none'))
           add('error','table-hidden-cell',where,'A column is hidden or collapsed');
       }
+    }
+    const caption=table.caption;
+    if(caption&&!closedDisclosure(caption)){
+      if(!visible(caption))add('error','table-hidden-text',where+'/caption','Table caption is hidden');
+      else checkBox(caption,textRects(caption,where+'/caption','table'),where+'/caption','table');
     }
     const b=bounds(table), rows=[...table.rows], wrap=table.closest('.table-wrap');
     const needsScroll=wrap && wrap.scrollWidth>wrap.clientWidth+1;
@@ -231,7 +243,7 @@ REPORT = r'''() => {
   }
   for(const [i,list] of [...root.querySelectorAll('.task-list')].entries()){
     const where='task-list['+(i+1)+']';
-    if(closedDisclosure(list))continue;
+    if(closedDisclosure(list)){deferredTasks++;continue;}
     if(!visible(list)){add('error','task-hidden',where,'Task list is hidden');continue;}
     const items=[...list.children];
     let fields=0;
@@ -283,7 +295,7 @@ REPORT = r'''() => {
     }
   }
   const body=getComputedStyle(document.body);
-  return {tables,tasks,toc_count:toc.length,theme_paint:[body.backgroundColor,getComputedStyle(root).color],issues};
+  return {tables,tasks,deferred_tables:deferredTables,deferred_tasks:deferredTasks,toc_count:toc.length,theme_paint:[body.backgroundColor,getComputedStyle(root).color],issues};
 }'''
 
 
