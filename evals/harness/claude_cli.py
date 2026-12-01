@@ -110,9 +110,12 @@ def prepare(spec, out):
     return actors, lock
 
 
-def session_id(transcript):
+def session_id(transcript, offset=0):
     sid = None
-    for line in open(transcript):
+    with open(transcript, "rb") as stream:
+        stream.seek(offset)
+        lines = stream.readlines()
+    for line in lines:
         try:
             ev = json.loads(line)
         except json.JSONDecodeError:
@@ -178,6 +181,13 @@ def container_command(actor, spec, out, tmp):
         if not os.environ.get(key):
             raise ValueError(f"required container environment variable missing: {key}")
         cmd.extend(["--env", key])
+    for relative in isolation.get("read_only_paths", []):
+        rel = Path(relative)
+        source = ws / rel
+        if rel.is_absolute() or ".." in rel.parts or not source.is_dir() or not source.resolve().is_relative_to(ws):
+            raise ValueError(f"invalid read-only workspace directory: {relative}")
+        cmd.extend(["--mount", f"type=bind,source={source.resolve()},target=/work/{rel.as_posix()},readonly"])
+    cmd.extend(["--env", "PYTHONDONTWRITEBYTECODE=1"])
     return cmd + ["--entrypoint", "python3", image]
 
 
@@ -209,9 +219,10 @@ def run_actor(actor, spec, out):
         turn = cmd[:]
         turn[turn.index("-p") + 1] = followup
         turn += ["--resume", sid]
+        offset = transcript.stat().st_size
         with open(transcript, "a") as fh:
             proc = subprocess.run(turn, cwd=actor["ws"], env=env, stdout=fh, stderr=subprocess.PIPE, text=True, timeout=spec.get("timeout_s", 1200))
-        sid = session_id(transcript)
+        sid = session_id(transcript, offset)
         capture_turn(actor, spec, out, number, proc, sid)
         if spec.get("capture_files") and sid != prior_sid:
             actor["resume_identity_mismatch"] = True
