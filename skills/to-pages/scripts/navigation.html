@@ -217,7 +217,7 @@ dialog::backdrop { background: #18251c40; }
 .memory-note { color: var(--muted); font-size: 14px; margin: 0 0 12px; overflow-wrap: anywhere; }
 .memory-list { border-block-start: 1px solid var(--line); }
 .memory-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 16px; padding: 13px 0; border-bottom: 1px solid var(--line); }
-.memory-row button { text-align:left; min-width:0; padding: 0; }
+.memory-row button { text-align:left; min-width:0; min-height:44px; padding: 0; }
 .memory-title { display:block; font-weight: 650; font-size: 16px; overflow-wrap:anywhere; }
 .memory-summary { display:block; font-size:13px; color:var(--muted); margin-top:3px; overflow-wrap:anywhere; }
 .memory-count { color:var(--muted); font-size:12px; white-space:nowrap; }
@@ -230,7 +230,7 @@ dialog::backdrop { background: #18251c40; }
 .memory-archive { margin:20px 0; }
 .memory-archive > summary { cursor:pointer; min-height:44px; padding: 10px 0; font-weight:600; }
 .scope-bar { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; margin: -12px 0 14px; font-size:13px; color:var(--muted); }
-.scope-bar button { color:var(--accent); text-decoration:underline; min-height:36px; padding:4px 0; }
+.scope-bar button { color:var(--accent); text-decoration:underline; min-height:44px; padding:4px 0; }
 .search-hit { margin: 7px 0 0; font-size:13px; color:var(--muted); overflow-wrap:anywhere; }
 .search-hit a { color:var(--accent); display:inline-block; min-height:32px; padding:5px 0; }
 .search-hit p { margin:3px 0; }
@@ -260,7 +260,7 @@ dialog::backdrop { background: #18251c40; }
     <nav id="breadcrumbs" class="breadcrumbs" aria-label="当前位置" hidden></nav>
     <div class="page-heading"><div class="heading-copy"><p class="eyebrow" id="page-eyebrow">TOPIC LIBRARY</p><h1 id="project-title">专题资料库</h1><p class="heading-meta" id="project-meta"></p></div><label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" id="search" aria-label="搜索专题或内容" placeholder="搜索专题或内容"></label></div>
     <div class="scope-bar" id="search-scope" hidden></div>
-    <div class="toolbar"><div class="views" role="group" aria-label="目录视图"><button type="button" data-view="directory" aria-pressed="true">专题目录</button><button type="button" data-view="recent" aria-pressed="false">最近更新</button></div><details class="filter-panel" id="filter-panel"><summary><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 5h14M5 10h10M7 15h6"/></svg><span id="filter-label">筛选</span></summary><div class="filters"><label class="filter-field"><span>文档类型</span><select id="category-filter" aria-label="文档类型"></select></label><label class="filter-field"><span>更新月份（UTC）</span><select id="month-filter" aria-label="更新月份（UTC）"></select></label></div></details></div>
+    <div class="toolbar"><div class="views" role="group" aria-label="目录视图"><button type="button" data-view="directory" aria-pressed="true">项目与知识</button><button type="button" data-view="recent" aria-pressed="false">最近更新</button></div><details class="filter-panel" id="filter-panel"><summary><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 5h14M5 10h10M7 15h6"/></svg><span id="filter-label">筛选</span></summary><div class="filters"><label class="filter-field"><span>文档类型</span><select id="category-filter" aria-label="文档类型"></select></label><label class="filter-field"><span>更新月份（UTC）</span><select id="month-filter" aria-label="更新月份（UTC）"></select></label></div></details></div>
     <div class="result-toolbar"><p id="result-count" role="status"></p></div>
     <div id="directory-groups"></div>
     <nav class="pagination" aria-label="专题分页" hidden></nav>
@@ -550,12 +550,12 @@ dialog::backdrop { background: #18251c40; }
       });
       button.dataset.projectIndex = String(index);
       button.setAttribute("aria-pressed", String(project === state.project));
-      button.append(element("span", "", project === null ? "全部专题" : project || "其他专题"),
+      button.append(element("span", "", project === null ? "全部项目" : project || "待归属"),
         element("span", "", (project === null ? allGroups.length : projectCounts.get(project)) + " 个专题"));
       projectButtons.set(project, button);
       projectNavigation.append(button);
     });
-    document.querySelector(".sidebar-total").textContent = allGroups.length + " 个专题";
+    document.querySelector(".sidebar-total").textContent = topics.length + " 篇文档";
   }
 
   function renderProjectNavigation() {
@@ -649,7 +649,7 @@ dialog::backdrop { background: #18251c40; }
     if(matched?.hit){
       const hit=matched.hit, box=element("div","search-hit");
       if(hit.heading){
-        const a=link("命中章节："+hit.heading,"",topic.versions[0]);
+        const a=link("命中章节："+hit.heading+(hit.anchor?"":"（打开原文）"),"",topic.versions[0]);
         if(hit.anchor)a.href=topic.versions[0].href+"#"+encodeURIComponent(hit.anchor);
         box.append(a);
       }
@@ -704,7 +704,7 @@ dialog::backdrop { background: #18251c40; }
     breadcrumbs.replaceChildren();
     breadcrumbs.hidden = state.project === null && !detailState();
     if (breadcrumbs.hidden) return;
-    breadcrumbs.append(action("全部专题", "", () => navigateDirectory(null)));
+    breadcrumbs.append(action("首页", "", () => navigateDirectory(null)));
     const separator = () => {
       const span = element("span", "crumb-separator", "/");
       span.setAttribute("aria-hidden", "true");
@@ -797,16 +797,12 @@ dialog::backdrop { background: #18251c40; }
 
   function projectOverview(rows,project) {
     const section=memorySection("长期工作主线",project.summary),list=element("div","memory-list");
-    const covered=new Set();
+    const covered=new Set(),featured=[];
     for(const s of project.streams){
       const members=rows.filter(t=>inStream(t,s));
       members.forEach(t=>covered.add(t.id));
       list.append(memoryRow(s.title,s.summary,members.length,()=>openStream(project.name,s)));
-      if(s.featured.length){
-        const featured=element("div","memory-featured");
-        featured.append(evidenceLinks(s.featured.slice(0,2)));
-        list.append(featured);
-      }
+      if(s.featured.length)featured.push({...s.featured[0],role:s.title+" · "+s.featured[0].role});
     }
     section.append(list);
     const unmatched=rows.filter(t=>!covered.has(t.id));
@@ -814,9 +810,12 @@ dialog::backdrop { background: #18251c40; }
       section.append(element("p","memory-note",unmatched.length+" 篇尚未映射到长期主线，仍可在全部资料与搜索中访问。"));
     }
     archive.append(section);
+    if(featured.length){
+      const refs=memorySection("关键历史资料","每条主线保留关键设计依据，不被最近更新覆盖；进入主线查看更多。");
+      refs.append(evidenceLinks(featured));archive.append(refs);
+    }
     const browse=element("details","memory-archive");
     browse.append(element("summary","","全部专题（保留原归档）"));
-    const previous=archive;
     // Ordinary archive cards remain available, without dominating the main view.
     const holder=element("div","");
     for(const g of groupTopics(rows)){
@@ -857,11 +856,11 @@ dialog::backdrop { background: #18251c40; }
     const entries = detail ? results : groupTopics(results);
     const pages = overview ? 1 : Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
     state.page = Math.min(state.page, pages);
-    const scope = state.project === null ? "全部项目" : state.project || "其他专题";
+    const scope = state.project === null ? "全部项目" : state.project || "待归属";
     const heading = query ? "搜索结果" : state.view === "recent" ? "最近更新" : detailTitle() || (state.category || state.month ? "筛选结果" : state.project !== null ? scope : "项目与知识");
     document.getElementById("project-title").textContent = heading;
     document.getElementById("project-meta").textContent = state.project===null&&!detail ? "长期项目、知识与历史资料。" : scope;
-    document.getElementById("page-eyebrow").textContent = detail ? "TOPIC MATERIALS" : "TOPIC LIBRARY";
+    document.getElementById("page-eyebrow").textContent = query ? "REPORT SEARCH" : state.stream ? "WORKSTREAM" : state.knowledge ? "KNOWLEDGE" : detail ? "REPORTS" : state.project !== null ? "PROJECT" : "KNOWLEDGE LIBRARY";
     search.placeholder = state.project===null&&state.knowledge===null ? "搜索标题、章节、技术概念…" : "搜索当前范围…";
     search.setAttribute("aria-label", search.placeholder);
     if (search.value !== state.query) search.value = state.query;
