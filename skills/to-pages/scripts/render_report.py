@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble a new static report from a trusted, native HTML fragment."""
+"""Render Markdown or assemble a trusted, native HTML fragment."""
 import argparse
 from html import escape
 from html.parser import HTMLParser
@@ -56,6 +56,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("fragment", type=Path)
     ap.add_argument("--title")
+    ap.add_argument("--assets-dir", type=Path, help="Explicit directory of relative image assets for Markdown preview")
     ap.add_argument("--out", required=True, type=Path)
     args = ap.parse_args()
     if args.fragment.resolve() == args.out.resolve():
@@ -64,7 +65,13 @@ def main():
         source = args.fragment.read_text(encoding="utf-8")
         if args.fragment.suffix.lower() == ".md":
             from render_markdown import render_document
-            result = render_document(source, args.title)
+            assets = ()
+            if args.assets_dir is not None:
+                root = args.assets_dir.resolve()
+                if not root.is_dir() or root != args.fragment.resolve().parent:
+                    raise ValueError("--assets-dir must be the Markdown file parent")
+                assets = [p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file() and not p.is_symlink() and not any(q.is_symlink() for q in p.parents if q != root)]
+            result = render_document(source, args.title, assets=assets)
         else:
             if not args.title:
                 ap.error("--title is required for HTML fragments")

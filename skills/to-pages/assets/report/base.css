@@ -172,7 +172,7 @@ body { margin:0; padding:48px 24px 72px; background:var(--ground); color:var(--i
 }
 
 /* Native Markdown and code/math components; no external CSS/JS at runtime. */
-.report h2 { margin-top:28px; }
+.report > h2 { margin-top:28px; }
 .report h4,.report h5,.report h6 { margin:18px 0 8px; line-height:1.4; font-weight:650; }
 .report blockquote { border-inline-start:2px solid var(--line); margin:16px 0; padding:2px 14px; color:var(--muted); }
 .report blockquote > :last-child { margin-bottom:0; }

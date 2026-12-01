@@ -24,7 +24,7 @@ python3 <skill-dir>/scripts/report_check.py ./report.html --out /tmp/report-chec
 
 `fragment.html` 是 main 内部内容（如 header、section、table、svg、details），不是完整 HTML，不含 head/style/script 等页面级标签；组装器不是 HTML 安全净化器，发布仍需按原有 preflight/人工复核。不修改输入，输出 CSS 完全内联；内置组件示例同样用上述组装器渲染。无需网络资源、JS 库或外部 CSS。已有 HTML 直接使用，不需套壳。
 
-`report_check.py` 复用既有 Playwright/Chromium 生命周期，1440/768/390/320 × Light/Dark；有实际工程 SVG 时同一页面运行原有 SVG 检查，无图报告不要求 SVG。输出八张页面截图与源文件哈希绑定的 render.json，包括表格行数、宽度、实际最小字号、最大行高、最大首行顶部差、局部滚动、任务字段数量、折叠待审计数、目录和 SVG 信息。表格和任务的非空隐藏文本、逻辑单元格/字段不可见、裁切、平面背景下文字对比度低于 4.5:1 等为失败；不确定的复合绘制以及偏离默认表格视觉基线的样式进入 review。退出码同 SVG 检查（0 pass、1 fail、2 unverified、3 review）。`--chromium` 可指定本机浏览器；`--theme-attribute data-theme` 可显式设置根主题。没有 Playwright/浏览器时标记未验证，不称通过。对有工程图的独立静态片段继续使用原有自检/几何检查；数据图表片段由 render_chart.py 确定性生成、report_check.py 核对其数据和图形完整性。
+`report_check.py` 复用既有 Playwright/Chromium 生命周期，1440/768/402/390/320 × Light/Dark；有实际工程 SVG 时同一页面运行原有 SVG 检查，无图报告不要求 SVG。输出十张页面截图与源文件哈希绑定的 render.json，包括表格行数、宽度、实际最小字号、最大行高、最大首行顶部差、局部滚动、任务字段数量、折叠待审计数、目录和 SVG 信息。表格和任务的非空隐藏文本、逻辑单元格/字段不可见、裁切、平面背景下文字对比度低于 4.5:1 等为失败；不确定的复合绘制以及偏离默认表格视觉基线的样式进入 review。退出码同 SVG 检查（0 pass、1 fail、2 unverified、3 review）。`--chromium` 可指定本机浏览器；`--theme-attribute data-theme` 可显式设置根主题。没有 Playwright/浏览器时标记未验证，不称通过。对有工程图的独立静态片段继续使用原有自检/几何检查；数据图表片段由 render_chart.py 确定性生成、report_check.py 核对其数据和图形完整性。
 
 自动检查能定位可测的布局缺陷，不证明文字视觉基线完全一致、源材料没有语义遗漏、复杂表头关联、复合绘制/非平面背景的准确对比度、打印或辅助技术表现；必须查看实际截图、滚动到最后列、必要时展开附录。确认文字和技术含义没有因为样式改造而丢失。检查产物不默认发布，原有脱密、版本、发布与公网核对契约不变。
 

@@ -26,7 +26,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(proc.returncode,expected,proc.stdout+proc.stderr)
         result=json.loads((out/"render.json").read_text())
         self.assertEqual({(r["width"],r["theme"]) for r in result["runs"]},
-                         {(w,t) for w in (320,390,768,1440) for t in ("light","dark")})
+                         {(w,t) for w in (320,390,402,768,1440) for t in ("light","dark")})
         return result
 
     def test_assembly_deterministic_and_source_preserved(self):

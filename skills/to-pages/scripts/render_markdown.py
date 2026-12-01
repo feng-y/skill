@@ -129,10 +129,9 @@ def render_fragment(source, title=None, assets=()):
                 first_h1=tokens[i+1].content.strip()
         if t.type=="th_open":
             t.attrSet("scope","col")
-            if t.attrGet("style")=="text-align:right":
+        if t.type=="td_open" and t.attrGet("style")=="text-align:right" and i+1<len(tokens):
+            if re.fullmatch(r"[+-]?\d[\d,.]*(?:\s?[%a-zA-Zμ]+)?",tokens[i+1].content.strip()):
                 t.attrSet("class","num")
-        if t.type=="td_open" and t.attrGet("style")=="text-align:right":
-            t.attrSet("class","num")
         for child in t.children or []:
             if child.type=="image":
                 validate_image(child.attrGet("src") or "",assets)

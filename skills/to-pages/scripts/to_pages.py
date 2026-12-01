@@ -143,8 +143,6 @@ def source_files(source):
                 raise PagesError("Static directory must contain index.html or index.md")
             markdown = files.pop("index.md")
             files["index.html"] = markdown_bytes(markdown, assets=files)
-        elif "index.md" in files:
-            raise PagesError("Report directory must choose index.html or index.md, not both")
     else:
         raise PagesError("Source does not exist")
     if any(len(data) > MAX_FILE_BYTES for data in files.values()):
