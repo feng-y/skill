@@ -157,6 +157,26 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(self.published("public/reports/example/image.png"), image)
         self.assertEqual((static / "index.html").read_bytes(), html)
 
+    def test_verification_auth_denial_fails_without_retry(self):
+        for private in (False, True):
+            for status in (401, 403):
+                with self.subTest(private=private, status=status):
+                    config = {"base_url": "https://owner.example", "private_site": private,
+                              "private_password": "synthetic-owner-password" if private else None}
+                    denied = pages.HTTPError("https://owner.example/reports/example/index.html",
+                                             status, "denied", {}, None)
+                    with patch.object(pages, "public_url", side_effect=lambda cfg, p: cfg["base_url"]+"/"+p), \
+                         patch.object(pages, "urlopen", side_effect=denied) as public_open, \
+                         patch.object(pages, "build_opener") as build, \
+                         patch.object(pages.time, "sleep", side_effect=AssertionError("must not retry")):
+                        private_open = build.return_value.open
+                        private_open.side_effect = denied
+                        with self.assertRaisesRegex(pages.PagesError, f"verification denied: .* HTTP {status}"):
+                            pages.verify(config, "reports/example", {"index.html": b"report"}, 300,
+                                         homepage=b"homepage")
+                        self.assertEqual(private_open.call_count if private else public_open.call_count, 1)
+                        self.assertEqual(public_open.call_count if private else private_open.call_count, 0)
+
     def test_private_publish_cli_emits_two_verified_links_and_only_publish_creates_share(self):
         # Run the actual CLI entry point, real local Git push, catalog generation,
         # and byte verification. Isolate the HTTPS transport with a synthetic
