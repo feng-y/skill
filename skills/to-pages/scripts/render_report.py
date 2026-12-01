@@ -15,6 +15,7 @@ class FragmentCheck(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=False)
         self.errors = []
+        self.svg_depth = 0
 
     def handle_decl(self, decl):
         if decl.lower().startswith("doctype"):
@@ -35,8 +36,6 @@ class FragmentCheck(HTMLParser):
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
         self.handle_endtag(tag)
-
-    svg_depth = 0
 
 
 def assemble(fragment: str, title: str) -> str:
