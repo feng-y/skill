@@ -41,7 +41,7 @@ npx skills@latest add feng-y/skill --skill to-pages
 - `unknowns-first` — factual map-versus-territory specialist. 只关闭会改变下一步判断的 repo/runtime/data/source fact，不接管 Intent、Beacon、Architecture、engineering proof 或 agent behavioral eval judgment。
 - `wake` — Human-invoked review of the trail left by past work. Wake 指工作留下的航迹： 读真实 session transcript（Claude Code / Codex）与项目 feedback log，找出被纠正或吃亏的具体时刻，先对照当时生效的 contract 归因，再把改进候选分流到目标 repo（最强可成立修复）或本 Skill system 的 ledger；Human 逐条选中前不改任何东西。
 
-- [`to-pages`](skills/to-pages/) — 将 HTML 或静态目录发布到配置的 GitHub / Cloudflare 站点，核对公网内容；配置方法见独立的 [README](skills/to-pages/README.md)。
+- [`to-pages`](skills/to-pages/) — 默认生成高质量本地 HTML / 静态报告，显式要求发布时才推送到配置的 GitHub / Cloudflare 站点并核对远端内容；使用方法见独立的 [README](skills/to-pages/README.md)。
 
 ## Invocation model
 

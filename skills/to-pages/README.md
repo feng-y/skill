@@ -1,6 +1,6 @@
 # to-pages 配置与使用
 
-把 Markdown、HTML 报告或静态目录推送到 GitHub，由 Cloudflare Pages 或 Workers Builds 自动部署。脚本使用 Python 3.10+ 标准库和 Git，支持 Mac 与 Linux。
+to-pages 支持两个独立阶段：默认生成本地 HTML 或静态目录；明确要求发布到 Pages 时，才将选定的发布副本推送到 GitHub，由 Cloudflare Pages 或 Workers Builds 自动部署。内部上传由其他 Skill 负责。脚本支持 Mac 与 Linux；Pages 发布使用 Python 3.10+ 标准库和 Git。
 
 ## 安装
 
@@ -11,6 +11,38 @@ npx skills@latest add feng-y/skill --skill to-pages
 ```
 
 下文的 `<skill-dir>` 指安装后的 `to-pages` 目录。常见路径为 `$HOME/.codex/skills/to-pages` 或 `$HOME/.agents/skills/to-pages`，也可以在本仓库使用 `skills/to-pages`。
+
+## 阶段一：Markdown 与确定性报告渲染（默认）
+
+本地生成不需要 GitHub/Cloudflare 配置或凭证，也不做发布脱密。普通内容直接用 UTF-8 `.md` 文件生成 HTML；需要本地图片时使用独立目录，保留图片相对路径和 `index.html` 入口。单文件输入要求图片内嵌或使用目录方式。Markdown 禁用原始 HTML，复杂 rowspan/colspan 表、富组合、工程 SVG 使用原生 HTML fragment。Markdown 解析不会生成新的事实或改变数据。
+
+首次在当前 Python 环境安装固定版本依赖（原有完整 HTML 路径仍只用标准库）：
+
+```bash
+python3 -m pip install -r <skill-dir>/scripts/requirements-render.txt
+python3 <skill-dir>/scripts/render_report.py report.md --out report.html
+python3 <skill-dir>/scripts/report_check.py report.html --out /tmp/report-check
+```
+
+支持标准 Markdown/GFM 表格、标题、引用、代码高亮、复制（浏览器增强）、`$...$` 与 `$$...$$` 原生 MathML、深色模式和 `report-chart` JSON fence（见 [Data Charts](references/data-charts.md)）。公式、图表和语法高亮生成阶段完成，不依赖 CDN 或脚本；分享禁用脚本时仅复制按钮不可用，代码和数学正文仍可读。已有完整 HTML 不自动套壳。Markdown 不自动猜测图表、指标或技术结论；Agent 按真实内容选择适合的组件。
+
+生成含本地图片的报告：在独立目录中准备 `index.md` 与必要图片，运行 `render_report.py /path/to/report-dir/index.md --assets-dir /path/to/report-dir --out /path/to/report-dir/index.html`。交付 `index.html` 及完整必要资源；源 Markdown、检查截图及其他中间产物单独保留，不自动纳入后续发布。
+
+## 生成图表
+
+已有 HTML 或 SVG 可直接复用。新生成的技术报告使用 [报告设计与组装](references/report-design.md) 和 [Editorial Tables](references/tables.md)：固定 CSS、原生 HTML 片段、确定性组装与整页浏览器验收；不重写已有报告。定量数据图表使用 [Data Charts](references/data-charts.md)（Python 标准库离线生成七类原生 SVG），组合布局复用报告 CSS。Mermaid 图表助手使用 Node.js 20+，首次 `setup` 需要 npm。
+
+```bash
+node "<skill-dir>/scripts/diagram.mjs" setup
+node "<skill-dir>/scripts/diagram.mjs" doctor
+node "<skill-dir>/scripts/diagram.mjs" render ./chart.mmd --out ./prepared-chart
+```
+
+输出目录包含查看页、原始 Mermaid、跟随系统明暗偏好的 SVG 和来源校验记录。确认其中的所有内容都允许公开后，可把该目录作为静态报告发布。新建工程图默认使用自包含的 [工程展示图工作流](references/diagram-design.md)（原生 Inline SVG、12 类图型参考、统一模板与检查工具，无需安装 diagram-design），不改变已有 Mermaid/Pele 渲染和 TLC 检查。生成图表的详细流程、pstack statechart 安装与 TLC 说明见 [图表制作与交付](references/diagrams.md)。日常静态发布使用 Python 和 Git。展示图独立安装验收：`python3 <skill-dir>/scripts/test_editorial.py -v`；实际渲染验收：`python3 <skill-dir>/scripts/test_render_check.py -v`（需 Playwright/Chromium）。
+
+## 阶段二：Pages 发布（显式授权）
+
+以下配置和发布操作不属于本地生成。已有可用 HTML 可独立发布；如用户同时要求生成和发布，先完成本地 HTML，再制作并核对独立发布副本。显式 CLI `publish`/`plan`/`verify` 的 Markdown 兼容能力不变：仍可接受 `.md` 或含 `index.md` 的目录，并生成用于发布的 HTML，不上传入口 Markdown 源文件。
 
 ## 创建配置
 
@@ -116,34 +148,6 @@ npx wrangler deploy --assets ./public --name lemon-pages --compatibility-date 20
 其他项目需替换 Worker 名称和静态目录。兼容日期应使用 Cloudflare 支持的日期。`--assets` 指定站点目录；未提供兼容日期时 Wrangler 会拒绝上传。也可在仓库自己的 Wrangler 配置中声明这些设置。
 
 保存后重新构建，检查构建结果，将实际生产地址写入 `cloudflare.base_url`。
-
-## Markdown 与确定性报告渲染
-
-普通内容直接传入 UTF-8 `.md` 文件；需要本地图片时使用包含 `index.md` 与图片的独立目录（没有 `index.html` 时进入 Markdown 渲染）。preflight、plan、publish、verify 走同一个生成链路；Markdown 输入生成发布用 `index.html`，不上传入口 Markdown 源文件。单文件输入要求图片内嵌或使用目录方式。Markdown 禁用原始 HTML，复杂 rowspan/colspan 表、富组合、工程 SVG 使用原生 HTML fragment。Markdown 解析不会生成新的事实或改变数据。
-
-首次在当前 Python 环境安装固定版本依赖（原有完整 HTML 路径仍只用标准库）：
-
-```bash
-python3 -m pip install -r <skill-dir>/scripts/requirements-render.txt
-python3 <skill-dir>/scripts/render_report.py report.md --out report.html
-python3 <skill-dir>/scripts/to_pages.py publish report.md --path reports/topic
-```
-
-支持标准 Markdown/GFM 表格、标题、引用、代码高亮、复制（浏览器增强）、`$...$` 与 `$$...$$` 原生 MathML、深色模式和 `report-chart` JSON fence（见 [Data Charts](references/data-charts.md)）。公式、图表和语法高亮生成阶段完成，不依赖 CDN 或脚本；分享禁用脚本时仅复制按钮不可用，代码和数学正文仍可读。已有完整 HTML 不自动套壳。Markdown 不自动猜测图表、指标或技术结论；Agent 按真实内容选择适合的组件。
-
-预览包含本地图片的目录：运行 `to_pages.py preflight /path/to/report-dir` 进行渲染和资产复核；要生成本地预览，使用 `render_report.py /path/to/report-dir/index.md --assets-dir /path/to/report-dir --out /path/to/report-dir/preview.html`，不要把预览文件保留在准备发布的目录中。
-
-## 生成图表
-
-已有 HTML 或 SVG 可直接用于发布。新生成的技术报告使用 [报告设计与组装](references/report-design.md) 和 [Editorial Tables](references/tables.md)：固定 CSS、原生 HTML 片段、确定性组装与整页浏览器验收；不重写已有报告。定量数据图表使用 [Data Charts](references/data-charts.md)（Python 标准库离线生成七类原生 SVG），组合布局复用报告 CSS。Mermaid 图表助手使用 Node.js 20+，首次 `setup` 需要 npm。
-
-```bash
-node "<skill-dir>/scripts/diagram.mjs" setup
-node "<skill-dir>/scripts/diagram.mjs" doctor
-node "<skill-dir>/scripts/diagram.mjs" render ./chart.mmd --out ./prepared-chart
-```
-
-输出目录包含查看页、原始 Mermaid、跟随系统明暗偏好的 SVG 和来源校验记录。确认其中的所有内容都允许公开后，可把该目录作为静态报告发布。新建工程图默认使用自包含的 [工程展示图工作流](references/diagram-design.md)（原生 Inline SVG、12 类图型参考、统一模板与检查工具，无需安装 diagram-design），不改变已有 Mermaid/Pele 渲染和 TLC 检查。生成图表的详细流程、pstack statechart 安装与 TLC 说明见 [图表制作与交付](references/diagrams.md)。日常静态发布使用 Python 和 Git。展示图独立安装验收：`python3 <skill-dir>/scripts/test_editorial.py -v`；实际渲染验收：`python3 <skill-dir>/scripts/test_render_check.py -v`（需 Playwright/Chromium）。
 
 ## 发布报告
 
