@@ -1,0 +1,81 @@
+"""Browser acceptance for the canonical SVG examples and material failure modes.
+
+Run: python3 scripts/test_render_check.py -v (requires Playwright/Chromium).
+Set TO_PAGES_CHROMIUM to a locally installed Chromium executable if needed.
+"""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+EDITORIAL = Path(__file__).resolve().parent.parent / "assets/diagrams/editorial"
+EXAMPLES = ["template", "example-architecture", "example-data-flow", "example-sequence", "example-state"]
+
+
+class RenderTests(unittest.TestCase):
+    def run_check(self, source, out, expected=0):
+        command = [sys.executable, str(EDITORIAL / "scripts/render_check.py"), str(source), "--out", str(out)]
+        if os.environ.get("TO_PAGES_CHROMIUM"):
+            command += ["--chromium", os.environ["TO_PAGES_CHROMIUM"]]
+        proc = subprocess.run(command, capture_output=True, text=True, timeout=90)
+        self.assertEqual(proc.returncode, expected, proc.stdout + proc.stderr)
+        result = json.loads((out / "render.json").read_text(encoding="utf-8"))
+        self.assertEqual({(r["width"], r["theme"]) for r in result["runs"]}, {(1440,"light"),(1440,"dark"),(390,"light"),(390,"dark")})
+        for r in result["runs"]:
+            self.assertTrue((out / r["screenshot"]).is_file())
+        return result
+
+    def combined(self):
+        first = (EDITORIAL / "assets/example-architecture.html").read_text(encoding="utf-8")
+        second = (EDITORIAL / "assets/example-sequence.html").read_text(encoding="utf-8")
+        svg = re.search(r"<svg\b.*?</svg>", second, re.S).group()
+        return first.replace("</main>", svg + "\n</main>")
+
+    def test_canonical_examples(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in EXAMPLES:
+                with self.subTest(name=name):
+                    result = self.run_check(EDITORIAL / "assets" / (name + ".html"), Path(tmp) / name)
+                    self.assertEqual(result["status"], "pass", result)
+                    self.assertTrue(all(len(run["diagrams"]) == 1 for run in result["runs"]))
+
+    def test_all_diagrams_in_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "combined.html"
+            source.write_text(self.combined(), encoding="utf-8")
+            result = self.run_check(source, root / "out")
+            self.assertEqual(result["status"], "pass", result)
+            self.assertTrue(all(len(run["diagrams"]) == 2 for run in result["runs"]))
+
+    def test_material_defects_in_second_diagram(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "bad.html"
+            bad = self.combined().replace('id="seq-arrow"', 'id="arch-arrow"')
+            bad = bad.replace('font-size="14" text-anchor="middle">提交请求', 'font-size="4" text-anchor="middle">提交请求')
+            bad = bad.replace('</svg>\n</main>', '''<g data-role="node"><rect x="15" y="12" width="90" height="35" fill="none" stroke="currentColor"/></g>
+<text x="170" y="135" text-anchor="middle" font-size="14" fill="#fff">重叠文字</text>
+<text x="335" y="260" font-size="14" fill="currentColor">越界文字</text>
+<rect x="335" y="10" width="25" height="20" fill="currentColor"/>
+</svg>\n</main>''')
+            source.write_text(bad, encoding="utf-8")
+            result = self.run_check(source, root / "out", expected=1)
+            codes = {i["code"] for r in result["runs"] for i in r["issues"] if i["severity"] == "error"}
+            self.assertTrue({"duplicate-id", "marker-reference", "small-text", "low-contrast", "text-overlap", "text-clipped", "shape-clipped", "node-overlap"} <= codes, codes)
+
+    def test_page_overflow(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "wide.html"
+            source.write_text(self.combined().replace("svg.engineering {", "svg.engineering { min-width:1000px;"), encoding="utf-8")
+            result = self.run_check(source, root / "out", expected=1)
+            self.assertTrue(any(i["code"] == "page-overflow" for r in result["runs"] if r["width"] == 390 for i in r["issues"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
