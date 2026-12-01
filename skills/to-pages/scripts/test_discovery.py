@@ -57,8 +57,17 @@ def verify_real_site(repo, output):
                         page.locator(".layout").wait_for(state="visible")
                         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),name
                         if name=="home":
+                            directory=page.locator(".home-directory")
+                            assert directory.evaluate("el => !el.open")
+                            rows=page.locator(".home-recent .archive-row")
+                            assert 0 < rows.count() <= 10
+                            assert rows.first.is_visible()
+                            directory.locator("summary").click()
                             for title in ("Rook","DaVinci","Magpie","Inference","Lemon Pages","Lemon","pstack","Agent & Harness"):
-                                assert page.locator(".content").get_by_text(title,exact=True).first.is_visible(),title
+                                assert directory.get_by_text(title,exact=True).first.is_visible(),title
+                            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
+                            directory.locator("summary").click()
+                            assert directory.evaluate("el => !el.open")
                         if name=="rook":
                             for title in ("SuperAgent · 持续执行","智能体与 Bot","Agent Runtime","UI / UX","Harness 与知识能力","Bug Fix 与工程质量"):
                                 assert page.locator(".content").get_by_text(title,exact=True).first.is_visible(),title
