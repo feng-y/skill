@@ -50,10 +50,10 @@ def verify_real_site(repo, output):
                         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),name
                         if name=="home":
                             for title in ("Rook","DaVinci","Magpie","Inference","Lemon Pages","Lemon","pstack","Agent & Harness"):
-                                assert page.get_by_text(title,exact=True).first.is_visible(),title
+                                assert page.locator(".content").get_by_text(title,exact=True).first.is_visible(),title
                         if name=="rook":
                             for title in ("SuperAgent · 持续执行","智能体与 Bot","Agent Runtime","UI / UX","Harness 与知识能力","Bug Fix 与工程质量"):
-                                assert page.get_by_text(title,exact=True).first.is_visible(),title
+                                assert page.locator(".content").get_by_text(title,exact=True).first.is_visible(),title
                         if name=="superagent":
                             assert page.locator(".memory-links a[href='"+target+"']").first.is_visible()
                         page.screenshot(path=output/f"{name}-{width}.png",full_page=True)
