@@ -55,13 +55,13 @@ def check_actor_identities(actors, spec):
     for actor in actors:
         if actor["skill_trees"]["to-pages"] != expected[actor["arm"]]:
             raise RuntimeError("Skill tree identity mismatch")
-        if actor.get("pre") is not None and actor["pre"] != expected_facts:
+        if actor.get("fixture_sha256") != expected_facts:
             raise RuntimeError("fixture identity mismatch")
     return {arm: hashlib.sha256(json.dumps(tree, sort_keys=True).encode()).hexdigest()
             for arm, tree in expected.items()}
 
 
-def verify(out, candidate, actors):
+def verify(out, candidate, actors, model):
     # Both arms use the identical external verifier from the pinned candidate.
     verifier = out / "verifier"
     verifier.mkdir()
@@ -69,6 +69,10 @@ def verify(out, candidate, actors):
     subprocess.run(["tar", "-x", "-C", str(verifier)], input=archive, check=True)
     scripts = verifier / "skills/to-pages/assets/diagrams/editorial/scripts"
     results = []
+    versions = {t.get("runtime_init", {}).get("claude_code_version")
+                for a in actors for t in a.get("turn_evidence", [])
+                if t.get("runtime_init")}
+    common_version = next(iter(versions)) if len(versions) == 1 and None not in versions else None
     for actor in actors:
         turns = {entry["turn"]: entry for entry in actor.get("turn_evidence", [])}
         first_sid = turns.get(1, {}).get("session_id")
@@ -80,7 +84,11 @@ def verify(out, candidate, actors):
             row = {"actor": actor["name"], "arm": actor["arm"], "artifact": artifact,
                    "status": "unverified"}
             src = Path(evidence["path"]) if evidence else None
+            runtime = turn.get("runtime_init") or {}
             if (src and src.is_file() and sha(src) == evidence["sha256"]
+                    and common_version and runtime.get("claude_code_version") == common_version
+                    and runtime.get("model") == model and runtime.get("cwd") == "/work"
+                    and runtime.get("session_id") == first_sid and turn.get("result_ok")
                     and turn.get("exit_code") == 0 and turn.get("skill_unchanged")
                     and first_sid and turn.get("session_id") == first_sid):
                 # Keep the independently checked bytes, not just the agent's summary.
@@ -107,6 +115,7 @@ def verify(out, candidate, actors):
                 row["reason"] = "missing or invalid turn snapshot, runtime/session failure, or Skill identity mismatch"
             results.append(row)
     write_json(out / "verification.json", {"candidate": candidate, "results": results,
+                                           "runtime_version": common_version,
                                            "behavioral_claim": "UNPROVEN until independent semantic and trajectory review"})
 
 
@@ -179,7 +188,7 @@ def main():
                     "--out", str(actors_dir), "--max-workers", str(args.max_workers)], check=True)
     outcomes = json.loads((actors_dir / "outcomes.json").read_text(encoding="utf-8"))
     check_actor_identities(outcomes["actors"], spec)
-    verify(out, candidate, outcomes["actors"])
+    verify(out, candidate, outcomes["actors"], args.model)
     print("Run artifacts and external checks recorded; inspect trajectories and blind semantic rubric before claiming improvement.")
 
 
