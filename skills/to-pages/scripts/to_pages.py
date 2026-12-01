@@ -78,6 +78,9 @@ def load_config(path):
         if base_url and (url.scheme != "https" or not url.hostname or url.username
                          or url.password or url.query or url.fragment or url.port not in (None, 443)):
             raise PagesError("cloudflare.base_url must be an HTTPS site URL without credentials or query")
+        private_site = cloudflare.get("private", False)
+        if not isinstance(private_site, bool):
+            raise PagesError("cloudflare.private must be a boolean")
         password_sources = [k for k in ("private_password_env", "private_password_file") if k in cloudflare]
         if len(password_sources) > 1 or "private_password" in cloudflare:
             raise PagesError("Choose one private_password_env or private_password_file; no plaintext configuration")
@@ -89,16 +92,18 @@ def load_config(path):
                 name = cloudflare["private_password_env"]
                 if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
                     raise PagesError("Invalid private password environment variable name")
-                private_password = os.environ.get(name)
+                private_password = os.environ.get(name) or None
             else:
                 password_path = Path(cloudflare["private_password_file"]).expanduser()
                 if not password_path.is_absolute():
                     password_path = path.parent / password_path
-                private_file(password_path)
-                private_password = password_path.read_text(encoding="utf-8").rstrip("\r\n")
-            if not isinstance(private_password, str) or not 16 <= len(private_password) <= 512:
+                if password_path.exists():
+                    private_file(password_path)
+                    private_password = password_path.read_text(encoding="utf-8").rstrip("\r\n") or None
+            if private_password is not None and (not isinstance(private_password, str) or not 16 <= len(private_password) <= 512):
                 raise PagesError("Private site password missing or malformed")
         return {"repo": repo, "branch": branch, "token": token,
+                "private_site": private_site or bool(password_sources),
                 "private_password": private_password, "base_url": base_url,
                 "output_dir": relative_path(cloudflare.get("output_dir", "public"), allow_root=True)}
     except (KeyError, TypeError, ValueError, AttributeError, OSError) as exc:
@@ -257,6 +262,10 @@ def verify(config, destination, files, timeout, *, homepage=None):
     url_path = destination + "/" if destination else ""
     if homepage is not None:
         checks["index.html"] = homepage
+    if config.get("private_site") and not config.get("private_password"):
+        return {"status": "unverified", "reason": "private_owner_password_unavailable",
+                "access": "private-owner", "url": public_url(config, url_path),
+                "files_verified": 0}
     deadline = time.monotonic() + timeout
     private = bool(config.get("private_password"))
     opener = build_opener(NoPrivateRedirect()) if private else None
@@ -329,7 +338,8 @@ def main():
         emit({"status": "repository_read_ok", "login": user["login"], "repo": repo["full_name"],
               "private": repo["private"], "repository_role_push": repo.get("permissions", {}).get("push"),
               "token_write_verified": False, "branch": config["branch"],
-              "base_url": config["base_url"] or None, "output_dir": config["output_dir"]})
+              "base_url": config["base_url"] or None, "output_dir": config["output_dir"],
+              "private_site": config["private_site"], "private_verification_configured": bool(config["private_password"])})
         return
     if args.command == "catalog":
         with checkout(config) as (repo, _):
