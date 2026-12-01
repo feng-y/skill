@@ -2,6 +2,7 @@
 """Publish static reports through GitHub to a Git-connected Cloudflare site."""
 
 import argparse
+import base64
 from contextlib import contextmanager
 import json
 import os
@@ -14,7 +15,7 @@ import tempfile
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import Request, urlopen, build_opener, HTTPRedirectHandler
 
 from catalog import (
     CATALOG_PATH, PagesError, directory_path, exact_entry, load_catalog, relative_path, update_catalog, write_catalog,
@@ -77,8 +78,28 @@ def load_config(path):
         if base_url and (url.scheme != "https" or not url.hostname or url.username
                          or url.password or url.query or url.fragment or url.port not in (None, 443)):
             raise PagesError("cloudflare.base_url must be an HTTPS site URL without credentials or query")
+        password_sources = [k for k in ("private_password_env", "private_password_file") if k in cloudflare]
+        if len(password_sources) > 1 or "private_password" in cloudflare:
+            raise PagesError("Choose one private_password_env or private_password_file; no plaintext configuration")
+        private_password = None
+        if password_sources:
+            if not base_url or url.path not in ("", "/"):
+                raise PagesError("Private Worker verification requires the HTTPS owner origin as base_url")
+            if "private_password_env" in cloudflare:
+                name = cloudflare["private_password_env"]
+                if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+                    raise PagesError("Invalid private password environment variable name")
+                private_password = os.environ.get(name)
+            else:
+                password_path = Path(cloudflare["private_password_file"]).expanduser()
+                if not password_path.is_absolute():
+                    password_path = path.parent / password_path
+                private_file(password_path)
+                private_password = password_path.read_text(encoding="utf-8").rstrip("\r\n")
+            if not isinstance(private_password, str) or not 16 <= len(private_password) <= 512:
+                raise PagesError("Private site password missing or malformed")
         return {"repo": repo, "branch": branch, "token": token,
-                "base_url": base_url,
+                "private_password": private_password, "base_url": base_url,
                 "output_dir": relative_path(cloudflare.get("output_dir", "public"), allow_root=True)}
     except (KeyError, TypeError, ValueError, AttributeError, OSError) as exc:
         raise PagesError("Cannot read configuration; check JSON fields and credential file access") from exc
@@ -213,12 +234,32 @@ def public_url(config, path):
     return config["base_url"] + "/" + quote(path, safe="/")
 
 
+class NoPrivateRedirect(HTTPRedirectHandler):
+    """Never send a site credential through a redirect, including same-origin hops."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def private_verification_request(config, url):
+    base, target = urlsplit(config["base_url"]), urlsplit(url)
+    if (target.scheme != "https" or target.hostname != base.hostname
+            or target.port not in (None, 443) or target.username or target.password
+            or target.query or target.fragment):
+        raise PagesError("Private verification target must be the configured HTTPS owner origin")
+    credential = base64.b64encode(("lemon:" + config["private_password"]).encode("utf-8")).decode("ascii")
+    req = Request(url, headers={"Cache-Control": "no-cache", "User-Agent": "to-pages-verify"})
+    req.add_unredirected_header("Authorization", "Basic " + credential)
+    return req
+
+
 def verify(config, destination, files, timeout, *, homepage=None):
     checks = {destination + "/" + name: data for name, data in files.items()}
     url_path = destination + "/" if destination else ""
     if homepage is not None:
         checks["index.html"] = homepage
     deadline = time.monotonic() + timeout
+    private = bool(config.get("private_password"))
+    opener = build_opener(NoPrivateRedirect()) if private else None
     failures = ["verification deadline reached"]
     while time.monotonic() < deadline:
         failures = []
@@ -229,19 +270,25 @@ def verify(config, destination, files, timeout, *, homepage=None):
                 break
             url = public_url(config, "" if name == "index.html" else name)
             try:
-                request = Request(url, headers={"Cache-Control": "no-cache", "User-Agent": "to-pages-verify"})
-                with urlopen(request, timeout=min(20, remaining)) as response:
+                if private:
+                    request = private_verification_request(config, url)
+                    open_url = opener.open
+                else:
+                    request = Request(url, headers={"Cache-Control": "no-cache", "User-Agent": "to-pages-verify"})
+                    open_url = urlopen
+                with open_url(request, timeout=min(20, remaining)) as response:
                     actual = response.read(len(data) + 1)
                 if actual != data:
                     failures.append(name + " content differs")
             except (URLError, TimeoutError, OSError) as exc:
                 failures.append(name + " unavailable" + (" HTTP " + str(exc.code) if isinstance(exc, HTTPError) else ""))
         if not failures:
-            return {"status": "verified", "url": public_url(config, url_path), "files_verified": len(checks)}
+            return {"status": "verified", "url": public_url(config, url_path), "files_verified": len(checks),
+                    **({"access": "private-owner"} if private else {})}
         remaining = deadline - time.monotonic()
         if remaining > 0:
             time.sleep(min(5, remaining))
-    raise PagesError("Public content not verified: " + "; ".join(failures[:5]))
+    raise PagesError(("Private content not verified: " if private else "Public content not verified: ") + "; ".join(failures[:5]))
 
 
 def emit(value):
