@@ -35,7 +35,15 @@ def verify_real_site(repo, output):
     queries=["常驻智能体","Building always-on agents","building-always-on-agents","always on agents","常驻 Agent",
              "Durable Inbox","事件循环","Session Queue","SuperAgent 记忆"]
     target="./reports/building-always-on-agents/"
-    evidence={"bytes":len(home),"queries":[],"views":[]}
+    evidence={"bytes":len(home),"queries":[],"other_queries":[],"views":[]}
+    other_queries=[
+        ("DaVinci 系统分层","./reports/davinci-system-layering/"),
+        ("模型迭代端到端 AI-native 建设","./reports/model-engineering-ai-native/"),
+        ("AD Caster 接入 Inference","./reports/inference-ad-caster/"),
+        ("pstack 技能解读","./reports/pstack-skills/"),
+        ("变脸爸爸","./reports/lemon-essay-changing-face-dad-20261129/"),
+        ("页面导航交互原型","./reports/navigation-ui-prototype/")
+    ]
     try:
         with sync_playwright() as p:
             browser=p.chromium.launch()
@@ -54,6 +62,10 @@ def verify_real_site(repo, output):
                         if name=="rook":
                             for title in ("SuperAgent · 持续执行","智能体与 Bot","Agent Runtime","UI / UX","Harness 与知识能力","Bug Fix 与工程质量"):
                                 assert page.locator(".content").get_by_text(title,exact=True).first.is_visible(),title
+                            # Workstreams must precede the evidence list, not be buried between references.
+                            rows=page.locator(".memory-section").first.locator(".memory-row")
+                            assert rows.count()==6
+                            assert rows.last.bounding_box()["y"]<page.locator(".memory-links").first.bounding_box()["y"]
                         if name=="superagent":
                             assert page.locator(".memory-links a[href='"+target+"']").first.is_visible()
                         page.screenshot(path=output/f"{name}-{width}.png",full_page=True)
@@ -79,6 +91,24 @@ def verify_real_site(repo, output):
                     assert page.evaluate("new URL(location.href).searchParams.get('q')")== "Durable Inbox"
                     assert page.evaluate("!new URL(location.href).searchParams.has('project')")
                     assert page.locator(".archive-row .doc-title[href='"+target+"']").first.is_visible()
+                    for query,expected in other_queries:
+                        page.locator("#search").fill(query)
+                        page.locator("#search").press("Enter")
+                        page.wait_for_function("q => new URL(location.href).searchParams.get('q')===q",arg=query)
+                        urls=page.locator(".archive-row .doc-title").evaluate_all("nodes=>nodes.map(n=>n.getAttribute('href'))")
+                        rank=urls.index(expected)+1 if expected in urls else 0
+                        evidence["other_queries"].append({"query":query,"width":width,"rank":rank})
+                        assert 1<=rank<=3,(query,width,urls)
+                    # Existing project/collection links and document pagination continue to work.
+                    page.goto(base+"?"+urlencode({"project":"Rook","collection":"Bot 交办与持续执行"}))
+                    page.locator(".layout").wait_for(state="visible")
+                    assert page.locator(".archive-row .doc-title[href='"+target+"']").first.is_visible()
+                    page.goto(base+"?project=Rook&view=recent")
+                    page.locator(".layout").wait_for(state="visible")
+                    assert page.locator(".archive-row").count()==10
+                    page.get_by_role("button",name="下一页").click()
+                    assert page.evaluate("new URL(location.href).searchParams.get('page')")== "2"
+                    assert page.locator(".archive-row").count()==10
                     page.close()
                 static=browser.new_page(java_script_enabled=False,viewport={"width":390,"height":900})
                 static.goto(base)
