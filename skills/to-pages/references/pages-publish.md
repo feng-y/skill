@@ -42,4 +42,4 @@ python3 <skill-dir>/scripts/to_pages.py push /path/report.html --path reports/to
 python3 <skill-dir>/scripts/to_pages.py verify /path/report.html --path reports/topic --timeout 300
 ```
 
-`verified` 才表示公网内容已逐个核对，`pushed` 只表示 GitHub 接收成功。Cloudflare 转换 HTML 导致字节不同时，明确说明未通过字节核对；不能称为验证成功。最终回复必须返回可点击的完整原始链接：发布报告返回报告正式 URL，仅重建导航返回首页 URL。不自动创建分享链接。私有站点已推送但缺少管理密码时，返回原始 URL 并明确 `unverified`（私人访问未验证）；不要尝试绕开认证或改为公开站点。临时分享只能由用户登录后打开原始报告页面，点击「分享」，选择有效期并生成链接。首页不可分享。若核验失败，说明阻塞并附已推送的提交链接。
+`verified` 才表示公网内容已逐个核对，`pushed` 只表示 GitHub 接收成功。Cloudflare 转换 HTML 导致字节不同时，明确说明未通过字节核对；不能称为验证成功。最终回复必须返回可点击的完整原始链接：发布报告返回报告正式 URL，仅重建导航返回首页 URL。私有站点 `publish` 单篇报告时，在原文核验成功后通过受限发布接口创建一条 24 小时分享链接并匿名核验其静态正文。最终输出两个链接：原始 URL（需要密码）以及 `share_url`（无需密码、仅该报告、24 小时有效）和 `share_expires_at`。`share_status: verified` 才表示免密码正文核对成功；资源及浏览器表现不由该正文核对证明。明确只需私有链接时加 `--no-share`。私有站点缺少管理密码、发布失败或分享核验失败时返回实际已获得的链接并报告对应未验证状态，不能编造链接或改为公开站点；不要自动重复创建。`index publish`、`verify`、`push`、`plan` 和本地渲染不创建分享，首页不可分享。用户仍可从原报告页面手动创建其他有效期链接或撤销分享。若核验失败，说明阻塞并附已推送的提交链接。

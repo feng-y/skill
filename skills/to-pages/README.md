@@ -307,7 +307,7 @@ python3 <skill-dir>/scripts/to_pages.py index publish
 
 保留原 github 配置。未配置或未加载密码时，推送仍可完成，核验输出 `status: unverified`、`reason: private_owner_password_unavailable`、`files_verified: 0` 和原始 URL；不会发起匿名内容读取。配置密码时，核验仅向配置的 HTTPS owner origin 发送 Basic 认证，拒绝所有重定向，并比较原始字节。不要打印密码或凭证头。
 
-to-pages 永远只返回原始报告地址（或重建首页的原始地址）；浏览器未登录时要求密码，正确后返回该地址。临时分享只从已认证的单篇报告页面点击「分享」创建，不提供 CLI share 命令，不自动生成分享链接。首页、目录及聚合页面不可分享。
+私有站点的单篇报告 `publish` 默认返回原始报告地址（访问需密码）与 24 小时临时分享链接。只有原文 byte verification 成功，才通过 owner origin 的受限发布接口创建分享，再匿名核对分享正文。结果包含 `url`、`share_url`、`share_status`、`share_expires_at`（UTC）；分享失败以非零退出并明确 `share_reason`，不会将未核验分享称为已验证。使用 `--no-share` 可只发布私有链接。需配置现有 owner password 环境变量或文件；不新增凭证。首页、目录及聚合页面不可分享；首页重建、公开站点、`verify` 和本地生成不创建分享。用户仍可在已认证页面手动创建及撤销分享。
 
 ## 验证与排错
 

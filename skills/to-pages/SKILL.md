@@ -27,6 +27,6 @@ HTML fragment 使用 `render_report.py fragment.html --title "标题" --out repo
 
 ## 阶段二：Pages 发布（按请求）
 
-只在用户要求本 Skill 发布时，读取并执行 [Pages 发布流程](references/pages-publish.md)。使用已生成的本地 HTML 或静态目录，保留原始报告；站点配置、脱密副本、catalog 归档、导航、推送、版本及远端字节核对均属于这一阶段。发布完成返回原始正式链接及核验状态，不自动创建临时分享链接。
+只在用户要求本 Skill 发布时，读取并执行 [Pages 发布流程](references/pages-publish.md)。使用已生成的本地 HTML 或静态目录，保留原始报告；站点配置、脱密副本、catalog 归档、导航、推送、版本及远端字节核对均属于这一阶段。私有站点的单篇报告发布默认在原文核验成功后创建并核验 24 小时临时分享链接，返回原始密码保护链接和免密码单篇分享链接及到期时间；仅需私有链接时使用 `--no-share`。本地生成、公开站点发布、首页重建及只读核验均不自动分享。
 
 用户只要求查询、预检、plan 或 verify 时只完成该操作，不上传。既有 CLI 继续兼容 Markdown 直接 publish 等显式发布调用；正常 Skill 工作流先交付本地 HTML，再发布该产物，不把渲染命令替换成 publish。
