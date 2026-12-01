@@ -40,7 +40,7 @@ python3 "$editorial/scripts/render_check.py" ./report.html --out /path/to/scratc
 python3 "$editorial/scripts/export_png.py" ./diagram.html /path/to/scratch/preview.png 1
 ```
 
-自检默认拒绝远程字体、脚本和 motion markup；几何检查能发现部分箭头路由、标签遮挡和节点几何缺陷。修复失败项或退回原图。静态检查不是完整视觉检查，也不证明业务语义。按 [SVG 规范](../assets/diagrams/editorial/references/style-guide.md) 核对最终实际渲染。`render_check.py` 在 1440px / 390px、Light / Dark 下检查真实缩放后的字号（默认最小 12 CSS px）、文字重叠、标记节点内文字、裁切、平面色对比度、整页溢出和 marker/ID；输出四张页面截图及 `render.json` 的具体问题。`--chromium` 指定本机 Chromium，`--theme-attribute data-theme` 可显式适配宿主根元素主题。检查器禁用页面脚本、阻止外部资源，仅用于自包含静态 HTML；它不能证明任意 CSS/复杂图形的几何和对比度，也不能证明业务语义。`fail` 修复后重跑，`review` 逐项核对警告，`unverified` 不视为通过；截图实际审阅仍必要。无浏览器时明确未完成视觉检查。检查结果及 PNG 不默认发布。
+自检默认拒绝远程字体、脚本和 motion markup；几何检查能发现部分箭头路由、标签遮挡和节点几何缺陷。修复失败项或退回原图。静态检查不是完整视觉检查，也不证明业务语义。按 [SVG 规范](../assets/diagrams/editorial/references/style-guide.md) 核对最终实际渲染。`render_check.py` 在 1440px / 390px、Light / Dark 下检查真实缩放后的字号（默认最小 12 CSS px）、文字重叠、标记节点内文字、裁切、平面色对比度、整页溢出和 marker/ID；输出四张页面截图及 `render.json` 的具体问题。`--chromium` 指定本机 Chromium，`--theme-attribute data-theme` 可显式适配宿主根元素主题。检查器禁用页面脚本、阻止外部资源，仅用于自包含静态 HTML；它不能证明任意 CSS/复杂图形的几何和对比度，也不能证明业务语义。退出状态：`pass`=0；`fail`=1（修复后重跑）；`unverified`=2（检查不完整）；`review`=3（逐项核对警告，不是自动通过）；截图实际审阅仍必要。无浏览器时明确未完成视觉检查。检查结果及 PNG 不默认发布。
 
 ## 已有 Mermaid 的展示重绘
 
