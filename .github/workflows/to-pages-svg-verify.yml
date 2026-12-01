@@ -27,6 +27,19 @@ jobs:
           python3 -m playwright install --with-deps chromium
       - name: Render regression
         run: python3 skills/to-pages/scripts/test_render_check.py -v
+      - name: Report design and publication compatibility
+        run: |
+          python3 skills/to-pages/scripts/test_report_design.py -v
+          python3 skills/to-pages/scripts/test_to_pages.py -v
+      - name: Report design acceptance
+        run: |
+          out="$RUNNER_TEMP/report-design-acceptance"
+          mkdir -p "$out"
+          python3 skills/to-pages/scripts/render_report.py skills/to-pages/assets/report/examples.html --title '工程报告排版验收' --out "$out/report.html"
+          python3 skills/to-pages/scripts/report_check.py "$out/report.html" --out "$out"
+          cp skills/to-pages/assets/report/base.css "$out/base.css"
+          python3 skills/to-pages/assets/diagrams/editorial/scripts/self_check.py --offline "$out/report.html"
+          python3 skills/to-pages/assets/diagrams/editorial/scripts/verify_geometry.py "$out/report.html"
       - name: Verify isolated capture and resume with mock runtime
         run: |
           docker pull python:3.12-slim
@@ -51,6 +64,7 @@ jobs:
         with:
           name: svg-report-acceptance
           path: |
+            ${{ runner.temp }}/report-design-acceptance
             ${{ runner.temp }}/svg-report-acceptance
             ${{ runner.temp }}/svg-eval-prepared/prepared.json
           if-no-files-found: warn
