@@ -11,6 +11,11 @@ CHECK = r'''minFont => {
   const rect = e => e.getBoundingClientRect();
   const name = e => e.id || e.tagName + (e.textContent ? ':' + e.textContent.trim().slice(0, 40) : '');
   const visible = e => { const b = rect(e), s = getComputedStyle(e); return b.width > 0 && b.height > 0 && s.visibility === 'visible' && s.display !== 'none'; };
+  const cumulativeOpacity = e => {
+    let opacity=1;
+    for(let a=e;a;a=a.parentElement) opacity*=Number(getComputedStyle(a).opacity);
+    return opacity;
+  };
   const contains = (a,b,p=1) => a.left-p<=b.left && a.right+p>=b.right && a.top-p<=b.top && a.bottom+p>=b.bottom;
   const overlap = (a,b) => Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))*Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top));
   const color = s => {
@@ -40,7 +45,13 @@ CHECK = r'''minFont => {
     if (!visible(svg)) { add('warning','hidden-svg',where,'Not visible in this viewport; not checked'); continue; }
     const vb=svg.viewBox.baseVal;
     if (!(vb.width>0 && vb.height>0)) add('error','viewbox',where,'Missing positive viewBox');
-    const texts=[...svg.querySelectorAll('text')].filter(t=>!t.closest('defs,marker,symbol,pattern,clipPath,mask') && visible(t));
+    const allTexts=[...svg.querySelectorAll('text')].filter(t=>!t.closest('defs,marker,symbol,pattern,clipPath,mask') && t.textContent.trim());
+    const texts=allTexts.filter(visible);
+    for(const t of allTexts) {
+      if(!visible(t) || cumulativeOpacity(t)===0)
+        add('error','invisible-text',where+'/'+name(t),'Nonempty text is hidden or fully transparent');
+    }
+    if (!texts.length) add('warning','no-visible-text',where,'No visible labels; check whether this is an engineering diagram');
     const plates=[...svg.querySelectorAll('rect')].filter(t=>!t.closest('defs,marker,symbol,pattern,clipPath,mask') && visible(t));
     let paper=[255,255,255,1];
     const ancestors=[];
@@ -71,7 +82,10 @@ CHECK = r'''minFont => {
         const p=getComputedStyle(plate);
         bg=blend(color(p.fill),bg,Number(p.fillOpacity)*Number(p.opacity));
       }
-      const fg=blend(color(s.fill),bg,Number(s.fillOpacity)*Number(s.opacity));
+      const alpha=cumulativeOpacity(t);
+      if(alpha>0 && alpha<Number(s.opacity))
+        add('warning','group-opacity',pos,'Ancestor opacity changes contrast; review rendered text');
+      const fg=blend(color(s.fill),bg,Number(s.fillOpacity)*alpha);
       svgResult.colors.push([s.fill,bg?.map(Math.round)]);
       if(fg && bg) {
         const ratio=contrast(fg,bg);
@@ -81,6 +95,9 @@ CHECK = r'''minFont => {
     for(const e of svg.querySelectorAll('rect,circle,ellipse,path,line,polyline,polygon')) {
       if(e.closest('defs,marker,symbol,pattern,clipPath,mask')) continue;
       const b=rect(e), s=getComputedStyle(e);
+      if(e.localName==='rect' && s.stroke!=='none' && parseFloat(s.strokeWidth)>0 &&
+         !e.hasAttribute('stroke'))
+        add('warning','geometry-css-stroke',where+'/'+name(e),'Static geometry does not resolve inherited or stylesheet stroke; review node routing or use stroke attribute');
       if(s.visibility==='visible' && s.display!=='none' && (b.width>0 || b.height>0) && !contains(bounds,b))
         add('error','shape-clipped',`${where}/${name(e)}`,'Shape extends beyond the SVG viewport');
     }
@@ -100,6 +117,10 @@ CHECK = r'''minFont => {
         const v=getComputedStyle(e)[prop];
         if(!v || v==='none') continue;
         const m=/#([^"')]+)["']?\)$/.exec(v), target=m&&document.getElementById(m[1]);
+        const attr=prop.replace(/[A-Z]/g,x=>'-'+x.toLowerCase());
+        const raw=e.getAttribute(attr);
+        if(!raw || !m || !raw.includes('#'+m[1]))
+          add('warning','geometry-css-marker',where+'/'+name(e),'Static geometry does not resolve stylesheet marker; use native attribute or review routing');
         if(!target || target.localName!=='marker' || !svg.contains(target)) add('error','marker-reference',`${where}/${name(e)}`,v);
       }
     }
@@ -136,13 +157,23 @@ def check(source, output, chromium=None, min_font=12, theme_attribute=None):
                 for theme in ("light", "dark"):
                     context = browser.new_context(viewport={"width":width,"height":900}, color_scheme=theme, java_script_enabled=False)
                     try:
-                        context.route("**/*", lambda route: route.continue_() if route.request.url.startswith("data:") else route.abort())
+                        blocked = set()
+                        def route_request(route):
+                            url = route.request.url
+                            if url.startswith("data:"):
+                                route.continue_()
+                            else:
+                                blocked.add(url)
+                                route.abort()
+                        context.route("**/*", route_request)
                         page = context.new_page()
                         page.set_content(html, wait_until="load", timeout=15000)
                         if theme_attribute:
                             page.evaluate("([k,v])=>document.documentElement.setAttribute(k,v)", [theme_attribute,theme])
                         page.evaluate("document.fonts.ready")
                         run = page.evaluate(CHECK, min_font)
+                        if blocked:
+                            run["issues"].append({"severity":"warning","code":"blocked-resources","where":"document","detail":f"{len(blocked)} external resource request(s) blocked; cannot establish complete rendering"})
                         screenshot = f"{width}-{theme}.png"
                         page.screenshot(path=output/screenshot, full_page=True, timeout=15000)
                         result["runs"].append({"width":width,"theme":theme,"screenshot":screenshot,**run})
@@ -157,7 +188,7 @@ def check(source, output, chromium=None, min_font=12, theme_attribute=None):
                 b["issues"].append({"severity":"warning","code":"theme-unchanged","where":y["where"],"detail":"Text/flat background unchanged across themes; inspect host/theme mapping"})
     result["errors"] = sum(i["severity"]=="error" for r in result["runs"] for i in r["issues"])
     result["warnings"] = sum(i["severity"]=="warning" for r in result["runs"] for i in r["issues"])
-    result["status"] = "fail" if result["errors"] else "review" if result["warnings"] else "pass"
+    result["status"] = "fail" if result["errors"] else "unverified" if any(i["code"]=="blocked-resources" for r in result["runs"] for i in r["issues"]) else "review" if result["warnings"] else "pass"
     (output/"render.json").write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n", encoding="utf-8")
     return result
 
@@ -184,7 +215,7 @@ def main():
         print(json.dumps(failed,ensure_ascii=False))
         return 2
     print(json.dumps({k:result[k] for k in ("status","errors","warnings")},ensure_ascii=False))
-    return 1 if result["errors"] else 0
+    return {"pass": 0, "fail": 1, "unverified": 2, "review": 3}[result["status"]]
 
 
 if __name__ == "__main__":

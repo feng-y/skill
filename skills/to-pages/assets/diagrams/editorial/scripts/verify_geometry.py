@@ -62,6 +62,7 @@ import math
 import re
 import sys
 from pathlib import Path
+from html.parser import HTMLParser
 
 ASSET_DIR = Path(__file__).resolve().parent.parent / "assets"
 
@@ -635,8 +636,44 @@ def shared_ports(
     return findings
 
 
-def check(path: Path) -> list[str]:
-    source = path.read_text(encoding="utf-8")
+class FigureParser(HTMLParser):
+    """Separate independent SVG coordinate spaces, preserving source line numbers."""
+
+    def __init__(self, source: str) -> None:
+        super().__init__(convert_charrefs=False)
+        self.source = source
+        self.line_offsets = [0]
+        self.line_offsets.extend(m.end() for m in re.finditer(r"\n", source))
+        self.depth = 0
+        self.start = 0
+        self.figures: list[str] = []
+
+    def position(self) -> int:
+        line, column = self.getpos()
+        return self.line_offsets[line - 1] + column
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag != "svg":
+            return
+        if not self.depth:
+            self.start = self.position()
+        self.depth += 1
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "svg" and not self.depth:
+            self.figures.append("\n" * (self.getpos()[0] - 1) + self.get_starttag_text())
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag != "svg" or not self.depth:
+            return
+        self.depth -= 1
+        if not self.depth:
+            end = self.source.find(">", self.position()) + 1
+            prefix = "\n" * self.source.count("\n", 0, self.start)
+            self.figures.append(prefix + self.source[self.start:end])
+
+
+def check_source(path: Path, source: str) -> list[str]:
     rects = parse_rects(source)
     nodes = [r for r in rects if r.w >= NODE_MIN_W and r.h >= NODE_MIN_H]
     masks = [
@@ -661,6 +698,18 @@ def check(path: Path) -> list[str]:
             break
     findings.extend(check_connectors(path, source))
     return findings
+
+
+def check(path: Path) -> list[str]:
+    source = path.read_text(encoding="utf-8")
+    parser = FigureParser(source)
+    parser.feed(source)
+    parser.close()
+    if parser.depth:
+        return [f"{path.name}: unclosed SVG; geometry not verified"]
+    # Preserve fragment support used by existing tests and callers.
+    return [finding for figure in parser.figures or [source]
+            for finding in check_source(path, figure)]
 
 
 def targets(args: argparse.Namespace) -> list[Path]:

@@ -32,13 +32,11 @@
 ```bash
 editorial=/path/to/candidate/skills/to-pages/assets/diagrams/editorial
 python3 "$editorial/scripts/self_check.py" --offline report.html
-## Extract each SVG with its necessary styles to a temporary standalone HTML;
-# run geometry per figure, not on unrelated figures sharing coordinates.
-python3 "$editorial/scripts/verify_geometry.py" scratch/figure.html
+python3 "$editorial/scripts/verify_geometry.py" report.html
 python3 "$editorial/scripts/render_check.py" report.html --out scratch/check
 ```
 
-几何工具按图运行，避免不同 SVG 的局部坐标被当作同一画布；其对复杂 CSS 的静态覆盖有限。实际渲染结果与截图为布局判断依据。隐藏图、未知 paint、缺失浏览器等标为未验证，不能计为通过。
+使用包含独立 SVG 坐标隔离修复的候选检查器，直接检查整份报告；复杂 CSS 的静态覆盖仍有限。实际渲染结果与截图为布局判断依据。隐藏图、未知 paint、缺失浏览器等标为未验证，不能计为通过。
 
 由不知道 A/B 身份的审查者核对以下可观察断言（以实际图为主，正文不得替图纠正反向箭头等错误）：
 
@@ -52,6 +50,17 @@ python3 "$editorial/scripts/render_check.py" report.html --out scratch/check
 | S6 | 四图分别表达职责、数据、时间顺序、状态转换；未混淆目标设计与事实。 |
 
 语义错误按违反的独立断言计数（0–6），逐项附对应图中证据。布局缺陷按图/元素/缺陷种类去重；记录触发的视口和主题，不重复计同一缺陷。审核所有四张截图与实际可读性，报告自动检查无法判断的缺陷。首次通过 = S1–S6 全通过、自动检查无错误、截图审阅无实质缺陷且无未验证项；返工次数 = 首份完整 HTML 后为修复图产生的实际重写轮数，以轨迹为据。
+
+## 执行入口
+
+复用仓库已有 `evals/harness/claude_cli.py`，不引入第二套运行时。使用已登录的 Claude CLI Python launcher，先确认不存在覆盖本地版本的 host Skill，并固定两组相同的精确模型 ID、launcher/runtime 版本和预算。
+
+```bash
+python3 evals/to-pages-svg/run.py --out /tmp/svg-eval --candidate main \
+  --model <exact-model-id> --launcher /path/to/launch-direct.py
+```
+
+命令固定 baseline，解析候选 ref 为 SHA，准备 3+3 隔离工作区，保留 trace、首次/最终产物及相同候选 verifier 的检查结果。默认每个 actor 最多 3 USD；可以通过 `--budget-usd` 调整。`--prepare-only` 仅检查 fixture 和 Skill 安装身份，不执行模型。若 host launcher 不可用，真实实验仍为 UNPROVEN。`acceptance-report.html` 是当前工程功能的独立回归报告，不属于 actor fixture，不用于代替或提示 Agent 结果。
 
 ## Results
 

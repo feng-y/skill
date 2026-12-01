@@ -1,0 +1,50 @@
+name: to-pages SVG verification
+on:
+  pull_request:
+    paths:
+      - 'skills/to-pages/**'
+      - 'evals/to-pages-svg/**'
+      - '.github/workflows/to-pages-svg-verify.yml'
+permissions:
+  contents: read
+jobs:
+  editorial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Static and export regression
+        run: python3 skills/to-pages/scripts/test_editorial.py -v
+      - name: Install browser test dependencies
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install --with-deps chromium
+      - name: Render regression
+        run: python3 skills/to-pages/scripts/test_render_check.py -v
+      - name: Prepare isolated paired evaluation workspaces (no model calls)
+        run: |
+          python3 evals/to-pages-svg/run.py --out "$RUNNER_TEMP/svg-eval-prepared" --candidate "$GITHUB_SHA" --model prepare-only --prepare-only
+      - name: Source-grounded multi-figure report acceptance
+        run: |
+          editorial=skills/to-pages/assets/diagrams/editorial
+          report=evals/to-pages-svg/acceptance-report.html
+          out="$RUNNER_TEMP/svg-report-acceptance"
+          mkdir -p "$out"
+          cp "$report" "$out/report.html"
+          python3 "$editorial/scripts/self_check.py" --offline "$report"
+          python3 "$editorial/scripts/verify_geometry.py" "$report"
+          python3 "$editorial/scripts/render_check.py" "$report" --out "$out"
+      - name: Preserve acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: svg-report-acceptance
+          path: |
+            ${{ runner.temp }}/svg-report-acceptance
+            ${{ runner.temp }}/svg-eval-prepared/prepared.json
+          if-no-files-found: warn
