@@ -4,6 +4,12 @@ This file records **breaking semantic migrations** in the Skill system: Skill re
 
 It is not the runtime contract and not a commit-by-commit release log. Current semantics live in `AGENTS.md`, each `SKILL.md`, and focused evals. This file answers one historical question: **when a surface disappeared, where did its responsibility go, or was it intentionally retired?**
 
+## 2026-12-02 — Return private and temporary share links on publication
+
+- **Old workflow → current owner:** manual-only temporary share creation → existing manual UI plus a restricted machine publication operation in the private Pages Worker. Explicit private report publish returns the original protected URL and one verified 24-hour capability by default; `--no-share` opts out.
+- **Preserved:** local-first rendering, no sharing during local generation or read-only verification, exact original-byte verification, independent per-report authorization, expiry and revocation. Public site and homepage workflows remain unchanged.
+- **Evidence boundary:** script and Worker tests verify creation and byte checks; production deployment and authenticated end-to-end publication require actual configured credentials.
+
 ## 2026-12-01 — Make to-pages local-first
 
 Change: `feat/to-pages-local-first`.

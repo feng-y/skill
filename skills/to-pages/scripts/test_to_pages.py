@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
+import hashlib
+import time
 import json
 import os
 from pathlib import Path
@@ -15,7 +17,7 @@ import tempfile
 import threading
 import unittest
 from unittest.mock import patch
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urlsplit, parse_qs
 
 import to_pages as pages
 from catalog import CATALOG_PATH, content_digest, load_catalog, parse_timestamp
@@ -154,6 +156,92 @@ class PublishTests(unittest.TestCase):
         self.assertIn(b'href="/collection/"', self.published("public/reports/example/details.htm"))
         self.assertEqual(self.published("public/reports/example/image.png"), image)
         self.assertEqual((static / "index.html").read_bytes(), html)
+
+    def test_private_publish_cli_emits_two_verified_links_and_only_publish_creates_share(self):
+        # Run the actual CLI entry point, real local Git push, catalog generation,
+        # and byte verification. Isolate the HTTPS transport with a synthetic
+        # owner/share server contract; never use production credentials or URLs.
+        self.config.write_text(json.dumps({"github": {"repo": "test/reports", "branch": "main"},
+            "cloudflare": {"base_url": "https://owner.example", "output_dir": "public",
+                           "private": True, "private_password_env": "TEST_PRIVATE_PASSWORD"}}))
+        source = self.source.read_bytes()
+        body = b"<!doctype html><title>Static share of synthetic report</title>"
+        link = "https://share.example/s/" + "a"*32 + "." + "b"*64 + "/"
+        owner = "https://owner.example"
+        created = []
+        anonymous = []
+        test = self
+
+        class Response(io.BytesIO):
+            def __init__(self, data, status=200):
+                super().__init__(data)
+                self.status = status
+
+        class Opener:
+            def open(self, req, timeout):
+                target = urlsplit(req.full_url)
+                if target.hostname == "share.example":
+                    test.assertEqual(req.full_url, link)
+                    test.assertEqual(req.get_method(), "GET")
+                    test.assertNotIn("Authorization", req.unredirected_hdrs)
+                    test.assertNotIn("Authorization", req.headers)
+                    anonymous.append(req.full_url)
+                    return Response(body)
+                test.assertEqual(target.hostname, "owner.example")
+                test.assertIn("Authorization", req.unredirected_hdrs)
+                if target.path == "/__lp/publish-share":
+                    test.assertEqual(req.get_method(), "POST")
+                    test.assertEqual(req.get_header("X-to-pages-publish"), "1")
+                    form = parse_qs(req.data.decode("ascii"))
+                    test.assertEqual(form["path"], ["reports/example"])
+                    raw = test.published("public/reports/example/index.html")
+                    expected = hashlib.sha256(raw).hexdigest()
+                    test.assertEqual(form["source_sha256"], [expected])
+                    created.append(form)
+                    receipt = {"url": link, "expires_at": int(time.time()*1000)+86400000,
+                               "source_sha256": expected, "content_sha256": hashlib.sha256(body).hexdigest(),
+                               "content_bytes": len(body)}
+                    return Response(json.dumps(receipt).encode(), 201)
+                test.assertEqual(req.get_method(), "GET")
+                name = target.path.lstrip("/") or "index.html"
+                if name.endswith("/"):
+                    name += "index.html"
+                return Response(test.published("public/" + name))
+
+        # Restore canonical HTTPS URLs instead of the public-test HTTP bridge.
+        with patch.object(pages, "public_url", side_effect=lambda cfg, p: owner+"/"+p), \
+             patch.object(pages, "build_opener", return_value=Opener()), \
+             patch.dict(os.environ, {"TEST_PRIVATE_PASSWORD": "synthetic-owner-password"}):
+            plan = self.command("plan")
+            self.assertEqual(plan[0]["status"], "planned")
+            self.assertEqual(created, [])
+            result = self.command("publish", "--timeout", "3")
+            self.assertEqual(result[0]["status"], "pushed")
+            delivery = result[-1]
+            self.assertEqual(delivery["status"], "verified")
+            self.assertEqual(delivery["access"], "private-owner")
+            self.assertEqual(delivery["url"], owner+"/reports/example/")
+            self.assertEqual(delivery["share_status"], "verified")
+            self.assertEqual(delivery["share_url"], link)
+            self.assertEqual(delivery["share_ttl_hours"], 24)
+            self.assertTrue(delivery["share_expires_at"])
+            self.assertEqual(len(created), 1)
+            self.assertEqual(len(anonymous), 1)
+            # Emit the actual CLI receipt, not a manually assembled example.
+            # All URLs, credentials and report bytes in this test are synthetic.
+            print("SYNTHETIC_PRIVATE_PUBLISH_RECEIPT " + json.dumps(delivery, ensure_ascii=False))
+            verified = self.command("verify", "--timeout", "3")
+            self.assertEqual(verified[-1]["status"], "verified")
+            self.assertNotIn("share_url", verified[-1])
+            private_only = self.command("publish", "--no-share", "--timeout", "3")
+            self.assertEqual(private_only[-1]["status"], "verified")
+            self.assertNotIn("share_url", private_only[-1])
+            rebuilt = self.command("index", "publish", "--timeout", "3")
+            self.assertEqual(rebuilt[-1]["status"], "verified")
+            self.assertNotIn("share_url", rebuilt[-1])
+            self.assertEqual(len(created), 1)
+            self.assertEqual(len(anonymous), 1)
+        self.assertEqual(self.source.read_bytes(), source)
 
     def test_raw_screenshot_blocks_both_write_entrypoints_before_checkout(self):
         static = self.root / "static"

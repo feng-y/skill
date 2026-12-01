@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import base64
 import io
+import hashlib
+import time
 import json
 import os
 from pathlib import Path
@@ -47,6 +49,50 @@ class PrivateVerifyTests(unittest.TestCase):
                                   "files_verified": 0})
         public.assert_not_called()
         private.assert_not_called()
+
+    def test_publish_share_verifies_exact_version_and_never_forwards_password(self):
+        source = b"owner report bytes"
+        body = b"static share body"
+        link = "https://share.example/s/" + "a"*32 + "." + "b"*64 + "/"
+        receipt = {"url": link, "expires_at": int(time.time()*1000)+86400000,
+                   "source_sha256": hashlib.sha256(source).hexdigest(),
+                   "content_sha256": hashlib.sha256(body).hexdigest(), "content_bytes": len(body)}
+        calls = []
+        class Response(io.BytesIO):
+            def __init__(self, data, status):
+                super().__init__(data)
+                self.status = status
+        class Opener:
+            def open(self, req, timeout):
+                calls.append(req)
+                if len(calls) == 1:
+                    return Response(json.dumps(receipt).encode(), 201)
+                return Response(body, 200)
+        with patch.object(p, "build_opener", return_value=Opener()) as build:
+            result = p.publish_share(self.config, "reports/a", source)
+        self.assertEqual(result["share_url"], link)
+        self.assertEqual(result["share_status"], "verified")
+        self.assertEqual(result["share_ttl_hours"], 24)
+        self.assertEqual(calls[0].get_method(), "POST")
+        self.assertEqual(calls[0].full_url, "https://owner.example/__lp/publish-share")
+        self.assertIn("Authorization", calls[0].unredirected_hdrs)
+        self.assertIn(hashlib.sha256(source).hexdigest().encode(), calls[0].data)
+        self.assertEqual(calls[1].full_url, link)
+        self.assertEqual(calls[1].get_method(), "GET")
+        self.assertNotIn("Authorization", calls[1].unredirected_hdrs)
+        self.assertNotIn("Authorization", calls[1].headers)
+        self.assertTrue(all(isinstance(call.args[0], p.NoPrivateRedirect) for call in build.call_args_list))
+
+    def test_publish_share_failure_is_not_a_verified_link(self):
+        with patch.object(p, "build_opener") as build:
+            build.return_value.open.side_effect = HTTPError("https://owner.example/__lp/publish-share", 409, "error", {}, None)
+            result = p.publish_share(self.config, "reports/a", b"content")
+            self.assertEqual(result, {"share_status": "unverified", "share_reason": "share_creation_http_409"})
+            self.assertEqual(build.return_value.open.call_count, 1)
+        with patch.object(p, "build_opener") as build:
+            result = p.publish_share({**self.config, "private_password": None}, "reports/a", b"content")
+            self.assertEqual(result["share_reason"], "private_owner_password_unavailable")
+            build.assert_not_called()
 
     def test_password_source_is_optional_and_not_exposed(self):
         with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {"GITHUB_TOKEN": "fake-token", "LEMON_PASSWORD": "synthetic-test-password"}):

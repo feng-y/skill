@@ -3,6 +3,8 @@
 
 import argparse
 import base64
+import hashlib
+from datetime import datetime, timezone
 from contextlib import contextmanager
 import json
 import os
@@ -14,7 +16,7 @@ import sys
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlsplit, urlencode
 from urllib.request import Request, urlopen, build_opener, HTTPRedirectHandler
 
 from catalog import (
@@ -318,6 +320,67 @@ def verify(config, destination, files, timeout, *, homepage=None):
     raise PagesError(("Private content not verified: " if private else "Public content not verified: ") + "; ".join(failures[:5]))
 
 
+def publish_share(config, destination, source):
+    """Create exactly one 24h capability, then verify its unauthenticated bytes."""
+    if not config.get("private_password"):
+        return {"share_status": "unverified", "share_reason": "private_owner_password_unavailable"}
+    expected = hashlib.sha256(source).hexdigest()
+    owner = config["base_url"]
+    request = private_verification_request(config, owner + "/__lp/publish-share")
+    request.data = urlencode({"path": destination, "source_sha256": expected}).encode("ascii")
+    request.add_header("Content-Type", "application/x-www-form-urlencoded")
+    request.add_header("X-To-Pages-Publish", "1")
+    opener = build_opener(NoPrivateRedirect())
+    # Never retry the state-changing request automatically: a lost response
+    # might mean a share was already created.
+    try:
+        with opener.open(request, timeout=20) as response:
+            if response.status != 201:
+                return {"share_status": "unverified", "share_reason": "share_creation_unconfirmed"}
+            result = json.loads(response.read(65536))
+    except HTTPError as exc:
+        return {"share_status": "unverified", "share_reason": "share_creation_http_" + str(exc.code)}
+    except (URLError, TimeoutError, OSError, ValueError, UnicodeError):
+        return {"share_status": "unverified", "share_reason": "share_creation_unconfirmed"}
+    try:
+        link = result["url"]
+        target = urlsplit(link)
+        expires = result["expires_at"]
+        size = result["content_bytes"]
+        digest = result["content_sha256"]
+        if (target.scheme != "https" or not target.hostname
+                or target.hostname == urlsplit(owner).hostname
+                or target.port not in (None, 443) or target.username or target.password
+                or target.query or target.fragment
+                or not re.fullmatch(r"/s/[0-9a-f]{32}\.[0-9a-f]{64}/", target.path)
+                or result["source_sha256"] != expected
+                or type(expires) is not int
+                or not 86280 <= expires / 1000 - time.time() <= 86520
+                or type(size) is not int or not 0 < size <= MAX_FILE_BYTES
+                or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+            raise ValueError("invalid share receipt")
+        expires_iso = datetime.fromtimestamp(expires / 1000, timezone.utc).isoformat()
+    except (KeyError, TypeError, ValueError, OverflowError, AttributeError, OSError):
+        return {"share_status": "unverified", "share_reason": "invalid_share_receipt"}
+    # The capability is intentionally the output. No owner authentication
+    # or cookies are sent to this distinct origin, nor are redirects followed.
+    output = {"share_status": "unverified", "share_url": link,
+              "share_expires_at": expires_iso, "share_ttl_hours": 24}
+    try:
+        with build_opener(NoPrivateRedirect()).open(
+            Request(link, headers={"Cache-Control": "no-cache", "User-Agent": "to-pages-verify"}),
+            timeout=20,
+        ) as response:
+            body = response.read(size + 1)
+            if response.status == 200 and len(body) == size and hashlib.sha256(body).hexdigest() == digest:
+                output["share_status"] = "verified"
+            else:
+                output["share_reason"] = "share_content_differs"
+    except (URLError, TimeoutError, OSError):
+        output["share_reason"] = "share_access_unverified"
+    return output
+
+
 def emit(value):
     print(json.dumps(value, ensure_ascii=False), flush=True)
 
@@ -345,6 +408,8 @@ def main():
                 sub.add_argument("--" + option, help=help_text)
         if command in ("publish", "verify"):
             sub.add_argument("--timeout", type=int, default=300)
+        if command == "publish":
+            sub.add_argument("--no-share", action="store_true", help="Publish privately without creating a 24-hour share link")
     args = parser.parse_args()
     if args.command == "preflight":
         emit({"reviewed_assets": review_inputs(source_files(args.source.expanduser()), ())})
@@ -439,7 +504,17 @@ def main():
               "url": public_url(config, url_path),
               **({"publication": publication} if publication is not None else {})})
     if action == "publish" and (files or homepage is not None):
-        emit(verify(config, destination, files, args.timeout, homepage=homepage))
+        result = verify(config, destination, files, args.timeout, homepage=homepage)
+        if not index_only and config.get("private_site") and not args.no_share:
+            if result["status"] == "verified":
+                result.update(publish_share(config, destination, files["index.html"]))
+            else:
+                result.update({"share_status": "unverified", "share_reason": "owner_content_not_verified"})
+            emit(result)
+            if result["share_status"] != "verified":
+                sys.exit(1)
+        else:
+            emit(result)
 
 
 if __name__ == "__main__":
