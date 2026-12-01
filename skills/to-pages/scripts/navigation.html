@@ -246,6 +246,11 @@ dialog::backdrop { background: #18251c40; }
 }
 /* Compact root directory and recent-topic index. Detail and search layouts stay intact. */
 .content.home-compact {max-width:1180px;padding:18px 24px 28px}
+body:has(.home-compact) .topbar {padding:8px 20px}
+body:has(.home-compact) .topbar .logo {width:30px;height:30px;font-size:17px;border-radius:5px}
+body:has(.home-compact) .topbar .brand-en {display:none}
+body:has(.home-compact) .sidebar-toggle {display:none}
+.home-compact .breadcrumbs {display:none}
 .home-compact .page-heading {align-items:center;gap:12px;margin:0 0 10px}
 .home-compact .heading-copy .eyebrow,.home-compact .heading-meta,.home-compact .page-footer {display:none}
 .home-compact h1 {font-size:20px;letter-spacing:0;line-height:1.3}
@@ -959,6 +964,7 @@ dialog::backdrop { background: #18251c40; }
     const recent = state.view === "recent" && !query && state.collection === null && state.topic === null && state.stream === null && state.knowledge === null;
     const compact = recent || (overview && state.project === null);
     content.classList.toggle("home-compact",compact);
+    if (compact && !sidebar.hidden) setProjectNavigation(false);
     recentControls.hidden = !recent;
     recentSort.value = state.recentSort;
     recentLimit.value = state.recentLimit;
