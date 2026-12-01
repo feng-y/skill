@@ -46,7 +46,13 @@ def tree_digest(root):
 
 def skill_tree_digest(root):
     """Hash all installed Skill files, including references, assets and scripts."""
-    return tree_digest(root)
+    result = {}
+    for p in sorted(Path(root).rglob("*")):
+        if p.is_symlink():
+            raise ValueError(f"Skill tree contains symlink: {p.relative_to(root)}")
+        if p.is_file():
+            result[p.relative_to(root).as_posix()] = sha256_file(p)
+    return result
 
 
 def git(*args, cwd=REPO):
@@ -105,6 +111,7 @@ def prepare(spec, out):
                     "skill_sha256": blobs, "pre": tree_digest(ws),
                     "skill_trees": {skill: skill_tree_digest(ws / skills_dir / skill) for skill in skills},
                     "skills_dir": skills_dir,
+                    "fixture_sha256": tree_digest(ws) if spec.get("capture_files") else None,
                 })
     lock = {"rubric": str(rubric), "rubric_sha256": sha256_file(rubric), "locked_at": datetime.now(timezone.utc).isoformat()}
     return actors, lock
@@ -125,7 +132,7 @@ def session_id(transcript, offset=0):
     return sid
 
 
-def capture_turn(actor, spec, out, turn, proc, sid):
+def capture_turn(actor, spec, out, turn, proc, sid, transcript, offset=0):
     """Capture a completed turn outside the actor's writable workspace."""
     files = spec.get("capture_files", [])
     if not files:
@@ -148,8 +155,23 @@ def capture_turn(actor, spec, out, turn, proc, sid):
         captured[relative] = {"path": str(target), "sha256": sha256_file(target)}
     trees = {skill: skill_tree_digest(root / actor["skills_dir"] / skill)
              for skill in actor["skill_trees"]}
+    with open(transcript, "rb") as stream:
+        stream.seek(offset)
+        init = None
+        last_result = None
+        for line in stream:
+            try:
+                event = json.loads(line)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                continue
+            if event.get("type") == "system" and event.get("subtype") == "init":
+                init = {k: event.get(k) for k in ("session_id", "model", "claude_code_version", "cwd", "skills")}
+            if event.get("type") == "result":
+                last_result = event
     entry = {"turn": turn, "exit_code": proc.returncode, "session_id": sid,
-             "files": captured, "skill_unchanged": trees == actor["skill_trees"]}
+             "files": captured, "skill_unchanged": trees == actor["skill_trees"],
+             "runtime_init": init, "result_ok": bool(last_result and last_result.get("is_error") is False),
+             "transcript_offset": offset, "transcript_end": Path(transcript).stat().st_size}
     actor.setdefault("turn_evidence", []).append(entry)
     (dest / "manifest.json").write_text(json.dumps(entry, ensure_ascii=False, indent=2) + "\n")
 
@@ -211,7 +233,7 @@ def run_actor(actor, spec, out):
     with open(transcript, "w") as fh:
         proc = subprocess.run(cmd, cwd=actor["ws"], env=env, stdout=fh, stderr=subprocess.PIPE, text=True, timeout=spec.get("timeout_s", 1200))
     sid = session_id(transcript)
-    capture_turn(actor, spec, out, 1, proc, sid)
+    capture_turn(actor, spec, out, 1, proc, sid, transcript)
     for number, followup in enumerate(actor.get("followups", []), start=2):
         if proc.returncode != 0 or not sid:
             break
@@ -223,7 +245,7 @@ def run_actor(actor, spec, out):
         with open(transcript, "a") as fh:
             proc = subprocess.run(turn, cwd=actor["ws"], env=env, stdout=fh, stderr=subprocess.PIPE, text=True, timeout=spec.get("timeout_s", 1200))
         sid = session_id(transcript, offset)
-        capture_turn(actor, spec, out, number, proc, sid)
+        capture_turn(actor, spec, out, number, proc, sid, transcript, offset)
         if spec.get("capture_files") and sid != prior_sid:
             actor["resume_identity_mismatch"] = True
             break
