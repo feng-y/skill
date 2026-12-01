@@ -77,6 +77,22 @@ CHECK = r'''minFont => {
         if(ratio<4.5) add('error','low-contrast',pos,`${ratio.toFixed(2)} < 4.5 (flat paint estimate)`);
       } else add('warning','contrast-unknown',pos,'Paint not resolvable as flat RGB');
     }
+    for(const e of svg.querySelectorAll('rect,circle,ellipse,path,line,polyline,polygon')) {
+      if(e.closest('defs,marker,symbol,pattern,clipPath,mask')) continue;
+      const b=rect(e), s=getComputedStyle(e);
+      if(s.visibility==='visible' && s.display!=='none' && (b.width>0 || b.height>0) && !contains(bounds,b))
+        add('error','shape-clipped',`${where}/${name(e)}`,'Shape extends beyond the SVG viewport');
+    }
+    const nodes=[...svg.querySelectorAll('[data-role="node"]')].filter(visible);
+    for(const [i,node] of nodes.entries()) {
+      const plate=node.querySelector('rect');
+      if(!plate) continue;
+      for(const other of nodes.slice(0,i)) {
+        const otherPlate=other.querySelector('rect');
+        if(otherPlate && !node.contains(other) && !other.contains(node) && overlap(rect(plate),rect(otherPlate))>4)
+          add('error','node-overlap',`${where}/${name(node)}`,`Overlaps ${name(other)}`);
+      }
+    }
     for(const e of svg.querySelectorAll('path,line,polyline,polygon')) {
       if(e.closest('defs,marker,symbol,pattern,clipPath,mask')) continue;
       for(const prop of ['markerStart','markerMid','markerEnd']) {
@@ -107,7 +123,7 @@ def check(source, output, chromium=None, min_font=12, theme_attribute=None):
     result = {"source": str(source), "runs": [], "limitations": [
         "Self-contained inline HTML only; scripts disabled, external resources blocked; host JS theme behavior not exercised.",
         "Contrast estimates flat text/rect paint only; gradients, paths behind text, masks, transforms and group compositing require visual review.",
-        "Text boxes, marked node rectangles and marker references checked; connector routing and engineering meaning still require existing geometry and source review.",
+        "Text/shape boxes, marked node rectangles and marker references checked; connector routing and engineering meaning still require existing geometry and source review.",
         "Screenshots are page-sized, local scroll content may extend outside screenshot."
     ]}
     with sync_playwright() as p:
