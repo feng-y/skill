@@ -10,7 +10,7 @@
 <table class="report-table fixed"><caption>迁移方案（T2、T3、T6）</caption><colgroup><col style="width:26%"><col style="width:34%"><col style="width:40%"></colgroup><thead><tr><th scope="col">对象</th><th scope="col">并入方式</th><th scope="col">影响</th></tr></thead><tbody>
 <tr><th scope="row">Feature A</th><td>注册 <code>ValueTable</code> 的 encode/decode</td><td>—</td></tr>
 <tr><th scope="row">Client B</th><td>复用已有表，算子改读 <code>ContextReader</code></td><td><p>旧成员与上下文指针移除。</p><ul><li><code>legacy_client_member</code></li><li><code>request_context_ptr</code></li><li>旧的传输实现</li></ul></td></tr>
-<tr><th scope="row">LongName / Batch / Stream</th><td>分别注册数据表，类型注册一次，保持已有输入和输出约定。</td><td><code>example::storage::VeryLongUnbrokenTechnicalIdentifierForRegression</code>、会话成员、回放字段</td></tr>
+<tr><th scope="row">LongName / Batch / Stream</th><td>分别注册数据表，类型注册一次，保持已有输入和输出约定。</td><td><code>example::<wbr>storage::<wbr>VeryLongUnbrokenTechnicalIdentifierForRegression</code>、会话成员、回放字段</td></tr>
 <tr><th scope="row">Dense D</th><td>并入 <code>ValueTable</code></td><td>移除旧读取路径</td></tr>
 </tbody></table>
 <p class="muted">多行内容保留自然行高和首行对应关系，不截断标识。</p></section>
