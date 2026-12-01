@@ -109,8 +109,8 @@ body { margin:0; padding:48px 24px 72px; background:var(--ground); color:var(--i
 .report .task-list > div { padding:12px 0; border-bottom:1px solid var(--line); }
 .report .task-list > div:last-child { border-bottom:0; }
 .report .task-list h3 { margin:0 0 6px; }
-.report .task-list dl { display:grid; grid-template-columns:minmax(64px, max-content) minmax(0,1fr); gap:4px 12px; margin:0; font-size:14px; line-height:1.5; }
-.report .task-list dt { color:var(--muted); }
+.report .task-list dl { display:grid; grid-template-columns:fit-content(32%) minmax(0,1fr); gap:4px 12px; margin:0; font-size:14px; line-height:1.5; }
+.report .task-list dt { color:var(--muted); min-width:64px; }
 .report .task-list dd { margin:0; min-width:0; }
 @media (max-width:640px) {
   body { padding:28px 16px 48px; }
