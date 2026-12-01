@@ -1,0 +1,42 @@
+name: to-pages discovery acceptance
+on:
+  pull_request:
+    paths:
+      - 'skills/to-pages/scripts/discovery.py'
+      - 'skills/to-pages/scripts/navigation.py'
+      - 'skills/to-pages/scripts/navigation.html'
+      - 'skills/to-pages/scripts/test_discovery.py'
+      - '.github/workflows/to-pages-discovery.yml'
+permissions:
+  contents: read
+jobs:
+  discovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Static discovery checks
+        run: python3 skills/to-pages/scripts/test_discovery.py -v
+      - name: Install browser
+        run: |
+          python3 -m pip install playwright==1.65.2
+          python3 -m playwright install --with-deps chromium
+      - name: Read-only public catalog fixture
+        uses: actions/checkout@v4
+        with:
+          repository: feng-y/lemon-pages
+          ref: 88962e9aab8dc0ee83908e6ece5da6ed7599e0d8
+          path: site-fixture
+          persist-credentials: false
+      - name: Actual public catalog browser acceptance
+        run: python3 skills/to-pages/scripts/test_discovery.py --site site-fixture "$RUNNER_TEMP/discovery-acceptance"
+      - name: Preserve preview and evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: discovery-acceptance
+          path: ${{ runner.temp }}/discovery-acceptance
+          if-no-files-found: warn
