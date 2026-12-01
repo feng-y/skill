@@ -1,6 +1,6 @@
 # Report Design System
 
-新生成的技术报告优先使用内置 [base.css](../assets/report/base.css)、[HTML shell](../assets/report/template.html) 与 [原生组件示例](../assets/report/examples.html)。已有可用 HTML/SVG 直接发布，不自动改写历史内容或第三方页面。
+新生成的技术报告优先使用内置 [base.css](../assets/report/base.css)、[HTML shell](../assets/report/template.html) 与 [原生组件示例](../assets/report/examples.html)。已有可用 HTML/SVG 直接复用，不自动改写历史内容或第三方页面。本地生成保留原始技术信息，不依赖 Pages 配置，也不执行发布脱密或上传。
 
 ## 内容与呈现
 

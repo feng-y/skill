@@ -4,6 +4,15 @@ This file records **breaking semantic migrations** in the Skill system: Skill re
 
 It is not the runtime contract and not a commit-by-commit release log. Current semantics live in `AGENTS.md`, each `SKILL.md`, and focused evals. This file answers one historical question: **when a surface disappeared, where did its responsibility go, or was it intentionally retired?**
 
+## 2026-12-01 — Make to-pages local-first
+
+Change: `feat/to-pages-local-first`.
+
+- **Old workflow → current owner:** to-pages' publication-oriented preparation becomes two independently invocable stages within the same Skill: local HTML production, then explicitly requested Pages publication.
+- **Preserved:** deterministic report, Markdown, data chart, editorial SVG and pstack/Pele rendering; explicit Pages publication and existing CLI commands, declassification, catalog, navigation, authentication and remote verification.
+- **Not kept:** publication as the default continuation of an HTML-generation request; dependence on publication configuration or declassification during local generation. Other upload Skills consume the local HTML independently.
+- **Evidence boundary:** contract and documentation change; no new renderer or upload adapter, no claim of measured agent behavior improvement.
+
 ## 2026-10-12 — Rename Retro to Wake
 
 Change: [PR #132](https://github.com/feng-y/skill/pull/132), on the existing `feat/retro-skill-20261011` branch.
