@@ -254,7 +254,10 @@ class PublishTests(unittest.TestCase):
         self.assertIn('href="./reports/rook-v2%20%26%20notes/"', homepage)
         self.assertIn("reports/rook-v2 &amp; notes/", homepage)
         self.assertIn("适用 版本一", homepage)
-        self.assertNotIn("多余正文标题", homepage)
+        # A secondary heading is searchable, never promoted to a document.
+        self.assertNotIn("多余正文标题", str(archive_data(homepage.encode("utf-8"))))
+        search_data = json.loads(homepage.split('<script id="search-data" type="application/json">', 1)[1].split("</script>", 1)[0])
+        self.assertIn("多余正文标题", str(search_data))
         self.assertIn("说明 &lt;script&gt; &amp; &quot;版本二&quot;", homepage)
         self.assertEqual(first_report, self.published("public/reports/rook-v1/index.html"))
 
