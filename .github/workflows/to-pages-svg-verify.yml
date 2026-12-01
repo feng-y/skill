@@ -22,7 +22,7 @@ jobs:
         run: python3 skills/to-pages/scripts/test_editorial.py -v
       - name: Install browser test dependencies
         run: |
-          python3 -m pip install playwright
+          python3 -m pip install playwright==1.65.2
           python3 -m playwright install --with-deps chromium
       - name: Render regression
         run: python3 skills/to-pages/scripts/test_render_check.py -v
