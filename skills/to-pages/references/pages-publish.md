@@ -36,7 +36,7 @@ python3 <skill-dir>/scripts/to_pages.py push /path/report.html --path reports/to
 
 脚本默认使用 token 通过 HTTPS 推送。HTTPS 传输失败时，可使用目标机器上已配置且核实为同一 GitHub 账号的 SSH 凭证完成推送，并核对远端文件。SSH 成功不能证明 token 有写权限，`doctor` 返回的仓库角色也不能证明 token 的写入范围。
 
-`publish` 会核对准备后的报告、资源和受脚本管理的导航首页，内容相同而未产生新提交时也会核对。等待超时后可用 `verify` 只读核对所选报告及其资源。
+`publish` 会核对准备后的报告、资源和受脚本管理的导航首页，内容相同而未产生新提交时也会核对。等待超时后可用 `verify` 只读核对所选报告及其资源。HTTP 401/403 表示访问被拒绝，立即停止等待和重复 verify；用 doctor 核对 private_site / private_verification_configured，按真实站点认证配置修复后再核对。不要以 GitHub Raw 或已登录浏览器的访问替代 CLI 公网字节核验。
 
 ```bash
 python3 <skill-dir>/scripts/to_pages.py verify /path/report.html --path reports/topic --timeout 300
