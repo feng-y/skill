@@ -310,6 +310,15 @@ def verify(config, destination, files, timeout, *, homepage=None):
                 if actual != data:
                     failures.append(name + " content differs")
             except (URLError, TimeoutError, OSError) as exc:
+                # Authentication/authorization errors cannot be fixed by waiting
+                # for deployment. Keep 404, stale bytes and transient errors retryable.
+                if isinstance(exc, HTTPError) and exc.code in (401, 403):
+                    access = "Private owner" if private else "Public"
+                    hint = ("check the configured owner credential and origin access policy"
+                            if private else "run doctor; for a private site configure cloudflare.private "
+                            "and private_password_env or private_password_file")
+                    raise PagesError(f"{access} verification denied: {name} HTTP {exc.code}; {hint}; "
+                                     "do not retry until access is corrected") from None
                 failures.append(name + " unavailable" + (" HTTP " + str(exc.code) if isinstance(exc, HTTPError) else ""))
         if not failures:
             return {"status": "verified", "url": public_url(config, url_path), "files_verified": len(checks),
