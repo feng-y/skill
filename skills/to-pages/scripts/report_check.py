@@ -390,4 +390,4 @@ REPORT = r'''() => {
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(viewports=(1440,768,390,320), report_probe=REPORT, source_probe=source_issues, description=__doc__))
+    raise SystemExit(main(viewports=(1440,768,402,390,320), report_probe=REPORT, source_probe=source_issues, description=__doc__))

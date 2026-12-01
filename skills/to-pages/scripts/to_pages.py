@@ -110,13 +110,24 @@ def load_config(path):
         raise PagesError("Cannot read configuration; check JSON fields and credential file access") from exc
 
 
+def markdown_bytes(data, assets=()):
+    try:
+        from render_markdown import render_document
+        return render_document(data.decode("utf-8"), assets=assets).encode("utf-8")
+    except (UnicodeError, ValueError) as exc:
+        raise PagesError(str(exc)) from exc
+
+
 def source_files(source):
     if source.is_symlink():
         raise PagesError("Source symlinks are not supported")
     if source.is_file():
-        if source.suffix.lower() not in (".html", ".htm"):
-            raise PagesError("Single-file source must be HTML")
-        files = {"index.html": source.read_bytes()}
+        if source.suffix.lower() == ".md":
+            files = {"index.html": markdown_bytes(source.read_bytes())}
+        elif source.suffix.lower() in (".html", ".htm"):
+            files = {"index.html": source.read_bytes()}
+        else:
+            raise PagesError("Single-file source must be HTML or Markdown")
     elif source.is_dir():
         files = {}
         for item in sorted(source.rglob("*")):
@@ -128,7 +139,12 @@ def source_files(source):
                     raise PagesError("Source directory contains a credential-like file")
                 files[name] = item.read_bytes()
         if "index.html" not in files:
-            raise PagesError("Static directory must contain index.html")
+            if "index.md" not in files:
+                raise PagesError("Static directory must contain index.html or index.md")
+            markdown = files.pop("index.md")
+            files["index.html"] = markdown_bytes(markdown, assets=files)
+        elif "index.md" in files:
+            raise PagesError("Report directory must choose index.html or index.md, not both")
     else:
         raise PagesError("Source does not exist")
     if any(len(data) > MAX_FILE_BYTES for data in files.values()):

@@ -1,6 +1,6 @@
 ---
 name: to-pages
-description: 将本地 HTML 或静态目录推送到配置的 GitHub 仓库，由 Cloudflare Pages 或 Workers 静态资源托管，并核对公网内容。用于 to-pages、发布静态报告到 Cloudflare、更新已发布报告。
+description: 将本地 Markdown、HTML 或静态目录推送到配置的 GitHub 仓库，由 Cloudflare Pages 或 Workers 静态资源托管，并核对公网内容。用于 to-pages、发布静态报告到 Cloudflare、更新已发布报告。
 ---
 
 # to-pages
@@ -12,7 +12,7 @@ description: 将本地 HTML 或静态目录推送到配置的 GitHub 仓库，�
 ## 准备报告
 
 - 确认源文件和目标路径。新报告使用 `reports/<slug>`。先用 `catalog` 查已有文档的主题 ID、项目、专题、路径和版本。项目按材料实际服务的工程项目归属，文中提及的参考产品或部署入口不自动成为独立项目；专题围绕一项可辨认、可继续追踪的具体工作。同一工作的方案、原型、评审和验收复用同一 `--collection`，保留各自的 `--topic`；同一文档的修订才使用原 `--topic` 和新版本路径。核对正文及相关材料，不能只按标题、文档类型或宽泛能力域归组。
-- 已有可用的 HTML 或 SVG 直接使用。新生成技术报告时读取 [报告设计与组装](references/report-design.md)，复用固定 HTML shell、CSS 和整页检查；需要表格时按需读取 [表格布局](references/tables.md)。需要生成工程图时，读取 [图表制作与交付](references/diagrams.md)，按需加载 SVG 规范和匹配图型；保留已有 Mermaid 源文及需验证的 pstack statechart 工作流。
+- 已有可用的完整 HTML 或 SVG 直接使用。普通文本、代码、公式、常规表格优先 Markdown（`.md` 或含 `index.md` 与必要图片的目录，首次安装 `scripts/requirements-render.txt`）；复杂跨行表格、工程 SVG、精细组合采用原生 HTML fragment。定量数据可在 Markdown 中使用 `report-chart` JSON fence 或直接用 [Data Charts](references/data-charts.md)，不凭空推导数据。新生成技术报告时读取 [报告设计与组装](references/report-design.md)，复用固定 HTML shell、CSS 和整页检查；需要表格时按需读取 [表格布局](references/tables.md)。需要生成工程图时，读取 [图表制作与交付](references/diagrams.md)，按需加载 SVG 规范和匹配图型；保留已有 Mermaid 源文及需验证的 pstack statechart 工作流。
 - 单个 HTML 的外部本地资源不会自动收集。包含资源时准备只含发布内容的目录，保留相对路径，并包含 `index.html`。
 - HTML 源文件使用 UTF-8。脚本为发布副本补齐编码声明和「返回导航」链接，保留源文件、资源基准地址和 CSP。回链通常指向当前域名的站点首页。若报告含有效的 `<base href>` 且脚本被禁用或被 CSP 阻止，回链使用配置的生产首页。
 - 先在原始材料之外做可公开的副本：正文、注释、JSON、截图等均替换真实人员、内部系统、工单和会话内容；优先用合成数据重拍。必须使用截图时，裁剪或实色遮盖后导出为无图层、无元数据的新图片，别把原图放进发布目录。只对最终副本执行发布前复核。

@@ -38,27 +38,37 @@ class FragmentCheck(HTMLParser):
         self.handle_endtag(tag)
 
 
-def assemble(fragment: str, title: str) -> str:
+def assemble(fragment: str, title: str, *, extra_css: str = "") -> str:
     parser = FragmentCheck()
     parser.feed(fragment)
     parser.close()
     if parser.errors:
         raise ValueError("; ".join(dict.fromkeys(parser.errors)))
-    return Template((ASSETS / "template.html").read_text(encoding="utf-8")).substitute(
-        title=escape(title), css=(ASSETS / "base.css").read_text(encoding="utf-8"), body=fragment
+    result = Template((ASSETS / "template.html").read_text(encoding="utf-8")).substitute(
+        title=escape(title), css=(ASSETS / "base.css").read_text(encoding="utf-8") + ("\n"+extra_css if extra_css else ""), body=fragment
     )
+    if "<pre" in fragment.lower() and "<code" in fragment.lower():
+        result = result.replace("</body>", "<script>"+(ASSETS / "copy-code.js").read_text(encoding="utf-8")+"</script>\n</body>")
+    return result
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("fragment", type=Path)
-    ap.add_argument("--title", required=True)
+    ap.add_argument("--title")
     ap.add_argument("--out", required=True, type=Path)
     args = ap.parse_args()
     if args.fragment.resolve() == args.out.resolve():
         ap.error("input and output must differ")
     try:
-        result = assemble(args.fragment.read_text(encoding="utf-8"), args.title)
+        source = args.fragment.read_text(encoding="utf-8")
+        if args.fragment.suffix.lower() == ".md":
+            from render_markdown import render_document
+            result = render_document(source, args.title)
+        else:
+            if not args.title:
+                ap.error("--title is required for HTML fragments")
+            result = assemble(source, args.title)
     except (ValueError, OSError) as exc:
         ap.error(str(exc))
     args.out.parent.mkdir(parents=True, exist_ok=True)
