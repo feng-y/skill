@@ -109,7 +109,8 @@ def prepare(spec, out):
                     "env": cell.get("env", {}),
                     "followups": [Path(f).read_text().replace("{ws}", str(ws)) for f in cell.get("followup_files", [])],
                     "skill_sha256": blobs, "pre": tree_digest(ws),
-                    "skill_trees": {skill: skill_tree_digest(ws / skills_dir / skill) for skill in skills},
+                    "skill_trees": ({skill: skill_tree_digest(ws / skills_dir / skill) for skill in skills}
+                                    if spec.get("capture_files") else {}),
                     "skills_dir": skills_dir,
                     "fixture_sha256": tree_digest(ws) if spec.get("capture_files") else None,
                 })
