@@ -14,6 +14,9 @@ from catalog import (
 )
 
 
+from discovery import load_knowledge, search_index, safe_json, static_knowledge
+
+
 BACK_START = "<!-- to-pages:back-link:start -->"
 BACK_END = "<!-- to-pages:back-link:end -->"
 HOME_MARKER = "<!-- to-pages:managed-index -->"
@@ -338,5 +341,9 @@ def render_homepage(site_root: Path, *, adopt: bool = False, catalog: dict | Non
 
     topics = archive_topics(site_root, catalog)
     data = json.dumps(topics, ensure_ascii=True, sort_keys=True, separators=(",", ":")).replace("<", r"\u003c")
+    knowledge = load_knowledge(site_root, catalog, topics)
+    indexed = search_index(site_root, topics)
     template = Template(Path(__file__).with_name("navigation.html").read_text(encoding="utf-8"))
-    return template.substitute(marker=HOME_MARKER, count=len(collection_groups(topics)), cards=static_topics(topics), data=data).encode("utf-8")
+    return template.substitute(marker=HOME_MARKER, count=len(collection_groups(topics)), cards=static_topics(topics), data=data,
+                               knowledge=safe_json(knowledge), search_data=safe_json(indexed),
+                               memory_cards=static_knowledge(knowledge, topics)).encode("utf-8")
