@@ -270,6 +270,25 @@ python3 <skill-dir>/scripts/to_pages.py index publish
 
 在站点检出目录里迁移时，将 `scripts/` 加入 Python 导入路径，调用 `catalog.load_catalog(repo, output_dir)` 读取已有记录，按可靠历史补日期和关联。用 `catalog.content_digest(files)` 计算已发布文件集合的内容摘要，`files` 为 report-relative 文件名到实际发布字节的映射（摘要为这些文件名及逐文件 SHA-256 的 SHA-256）。`catalog.write_catalog(repo, catalog)` 校验实际报告路径并写入目录。调用 `navigation.render_homepage(repo / output_dir, catalog=catalog)` 生成首页字节；返回 `None` 表示当前是自定义首页。检查各版本的实际链接和 Git diff，再将目录和首页一同提交。
 
+## 私有站点（Lemon Pages）
+
+`cloudflare.private: true` 明确声明生产站点需要密码。可选地设置 `cloudflare.private_password_env`（环境变量名）或 `cloudflare.private_password_file`（本机 chmod 600 文件）；二者互斥，不允许在配置 JSON 中明文填写密码。示例：
+
+```json
+{
+  "cloudflare": {
+    "base_url": "https://pages.lemonyhn.top",
+    "output_dir": "public",
+    "private": true,
+    "private_password_env": "LEMON_PAGES_PASSWORD"
+  }
+}
+```
+
+保留原 github 配置。未配置或未加载密码时，推送仍可完成，核验输出 `status: unverified`、`reason: private_owner_password_unavailable`、`files_verified: 0` 和原始 URL；不会发起匿名内容读取。配置密码时，核验仅向配置的 HTTPS owner origin 发送 Basic 认证，拒绝所有重定向，并比较原始字节。不要打印密码或凭证头。
+
+to-pages 永远只返回原始报告地址（或重建首页的原始地址）；浏览器未登录时要求密码，正确后返回该地址。临时分享只从已认证的单篇报告页面点击「分享」创建，不提供 CLI share 命令，不自动生成分享链接。首页、目录及聚合页面不可分享。
+
 ## 验证与排错
 
 运行脚本测试，不访问真实 GitHub 或 Cloudflare，也不会发布测试页面：
