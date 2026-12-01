@@ -68,6 +68,30 @@ class RenderTests(unittest.TestCase):
             codes = {i["code"] for r in result["runs"] for i in r["issues"] if i["severity"] == "error"}
             self.assertTrue({"duplicate-id", "marker-reference", "small-text", "low-contrast", "text-overlap", "text-clipped", "shape-clipped", "node-overlap"} <= codes, codes)
 
+    def test_css_geometry_and_hidden_text_are_not_clean_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "css.html"
+            html = self.combined().replace(
+                'marker-end="url(#seq-arrow)"',
+                'style="marker-end:url(#seq-arrow)"',
+            ).replace('<g id="seq-client"', '<g opacity="0" id="seq-client"')
+            source.write_text(html, encoding="utf-8")
+            result = self.run_check(source, root / "out", expected=1)
+            codes = {i["code"] for run in result["runs"] for i in run["issues"]}
+            self.assertIn("geometry-css-marker", codes)
+            self.assertIn("invisible-text", codes)
+
+    def test_blocked_external_resources_not_verified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "external.html"
+            html = self.combined().replace("</main>", '<img src="https://example.invalid/asset.png"></main>')
+            source.write_text(html, encoding="utf-8")
+            result = self.run_check(source, root / "out", expected=2)
+            self.assertEqual(result["status"], "unverified")
+            self.assertTrue(any(i["code"] == "blocked-resources" for run in result["runs"] for i in run["issues"]))
+
     def test_page_overflow(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
