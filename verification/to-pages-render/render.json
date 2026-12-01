@@ -1,0 +1,1787 @@
+{
+  "source": "/var/folders/9d/y6ctryrd00dbtnzpp04j8q6w0000gn/T/tds-e545ad072f86/6b972c17b693/verify/markdown-example.html",
+  "sha256": "bb9652a76b67931a41fba160e2e4ae2f391dc15636a99b952c010a0ccbcb1aee",
+  "runs": [
+    {
+      "width": 1440,
+      "theme": "light",
+      "screenshot": "1440-light.png",
+      "diagrams": [
+        {
+          "where": "markdown-bar-plot",
+          "width": 520,
+          "height": 379,
+          "text_count": 13,
+          "colors": [
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ]
+          ]
+        }
+      ],
+      "issues": [],
+      "svg_count": 1,
+      "report": {
+        "tables": [
+          {
+            "where": "table[1]",
+            "rows": 4,
+            "width": 880,
+            "available": 880,
+            "scroll": false,
+            "min_font": 14,
+            "max_lines": 1,
+            "max_row_height": 40,
+            "max_first_line_spread": 0
+          },
+          {
+            "where": "table[2]",
+            "rows": 4,
+            "width": 880,
+            "available": 880,
+            "scroll": false,
+            "min_font": 14,
+            "max_lines": 1,
+            "max_row_height": 40,
+            "max_first_line_spread": 0
+          }
+        ],
+        "tasks": [],
+        "charts": [
+          {
+            "where": "markdown-bar",
+            "type": "bar",
+            "marks": 5
+          }
+        ],
+        "compositions": [],
+        "progress": [],
+        "deferred_tables": 1,
+        "deferred_tasks": 0,
+        "toc_count": 0,
+        "theme_paint": [
+          "rgb(250, 248, 244)",
+          "rgb(27, 28, 26)"
+        ]
+      }
+    },
+    {
+      "width": 1440,
+      "theme": "dark",
+      "screenshot": "1440-dark.png",
+      "diagrams": [
+        {
+          "where": "markdown-bar-plot",
+          "width": 520,
+          "height": 379,
+          "text_count": 13,
+          "colors": [
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ]
+          ]
+        }
+      ],
+      "issues": [],
+      "svg_count": 1,
+      "report": {
+        "tables": [
+          {
+            "where": "table[1]",
+            "rows": 4,
+            "width": 880,
+            "available": 880,
+            "scroll": false,
+            "min_font": 14,
+            "max_lines": 1,
+            "max_row_height": 40,
+            "max_first_line_spread": 0
+          },
+          {
+            "where": "table[2]",
+            "rows": 4,
+            "width": 880,
+            "available": 880,
+            "scroll": false,
+            "min_font": 14,
+            "max_lines": 1,
+            "max_row_height": 40,
+            "max_first_line_spread": 0
+          }
+        ],
+        "tasks": [],
+        "charts": [
+          {
+            "where": "markdown-bar",
+            "type": "bar",
+            "marks": 5
+          }
+        ],
+        "compositions": [],
+        "progress": [],
+        "deferred_tables": 1,
+        "deferred_tasks": 0,
+        "toc_count": 0,
+        "theme_paint": [
+          "rgb(20, 22, 20)",
+          "rgb(230, 232, 228)"
+        ]
+      }
+    },
+    {
+      "width": 768,
+      "theme": "light",
+      "screenshot": "768-light.png",
+      "diagrams": [
+        {
+          "where": "markdown-bar-plot",
+          "width": 520,
+          "height": 379,
+          "text_count": 13,
+          "colors": [
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ]
+          ]
+        }
+      ],
+      "issues": [],
+      "svg_count": 1,
+      "report": {
+        "tables": [
+          {
+            "where": "table[1]",
+            "rows": 4,
+            "width": 720,
+            "available": 720,
+            "scroll": false,
+            "min_font": 14,
+            "max_lines": 1,
+            "max_row_height": 40,
+            "max_first_line_spread": 0
+          },
+          {
+            "where": "table[2]",
+            "rows": 4,
+            "width": 720,
+            "available": 720,
+            "scroll": false,
+            "min_font": 14,
+            "max_lines": 1,
+            "max_row_height": 40,
+            "max_first_line_spread": 0
+          }
+        ],
+        "tasks": [],
+        "charts": [
+          {
+            "where": "markdown-bar",
+            "type": "bar",
+            "marks": 5
+          }
+        ],
+        "compositions": [],
+        "progress": [],
+        "deferred_tables": 1,
+        "deferred_tasks": 0,
+        "toc_count": 0,
+        "theme_paint": [
+          "rgb(250, 248, 244)",
+          "rgb(27, 28, 26)"
+        ]
+      }
+    },
+    {
+      "width": 768,
+      "theme": "dark",
+      "screenshot": "768-dark.png",
+      "diagrams": [
+        {
+          "where": "markdown-bar-plot",
+          "width": 520,
+          "height": 379,
+          "text_count": 13,
+          "colors": [
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ]
+          ]
+        }
+      ],
+      "issues": [],
+      "svg_count": 1,
+      "report": {
+        "tables": [
+          {
+            "where": "table[1]",
+            "rows": 4,
+            "width": 720,
+            "available": 720,
+            "scroll": false,
+            "min_font": 14,
+            "max_lines": 1,
+            "max_row_height": 40,
+            "max_first_line_spread": 0
+          },
+          {
+            "where": "table[2]",
+            "rows": 4,
+            "width": 720,
+            "available": 720,
+            "scroll": false,
+            "min_font": 14,
+            "max_lines": 1,
+            "max_row_height": 40,
+            "max_first_line_spread": 0
+          }
+        ],
+        "tasks": [],
+        "charts": [
+          {
+            "where": "markdown-bar",
+            "type": "bar",
+            "marks": 5
+          }
+        ],
+        "compositions": [],
+        "progress": [],
+        "deferred_tables": 1,
+        "deferred_tasks": 0,
+        "toc_count": 0,
+        "theme_paint": [
+          "rgb(20, 22, 20)",
+          "rgb(230, 232, 228)"
+        ]
+      }
+    },
+    {
+      "width": 402,
+      "theme": "light",
+      "screenshot": "402-light.png",
+      "diagrams": [
+        {
+          "where": "markdown-bar-plot",
+          "width": 370,
+          "height": 270,
+          "text_count": 13,
+          "colors": [
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ]
+          ]
+        }
+      ],
+      "issues": [],
+      "svg_count": 1,
+      "report": {
+        "tables": [
+          {
+            "where": "table[1]",
+            "rows": 4,
+            "width": 370,
+            "available": 370,
+            "scroll": false,
+            "min_font": 14,
+            "max_lines": 1,
+            "max_row_height": 38,
+            "max_first_line_spread": 0
+          },
+          {
+            "where": "table[2]",
+            "rows": 4,
+            "width": 560,
+            "available": 370,
+            "scroll": true,
+            "min_font": 14,
+            "max_lines": 1,
+            "max_row_height": 38,
+            "max_first_line_spread": 0
+          }
+        ],
+        "tasks": [],
+        "charts": [
+          {
+            "where": "markdown-bar",
+            "type": "bar",
+            "marks": 5
+          }
+        ],
+        "compositions": [],
+        "progress": [],
+        "deferred_tables": 1,
+        "deferred_tasks": 0,
+        "toc_count": 0,
+        "theme_paint": [
+          "rgb(250, 248, 244)",
+          "rgb(27, 28, 26)"
+        ]
+      }
+    },
+    {
+      "width": 402,
+      "theme": "dark",
+      "screenshot": "402-dark.png",
+      "diagrams": [
+        {
+          "where": "markdown-bar-plot",
+          "width": 370,
+          "height": 270,
+          "text_count": 13,
+          "colors": [
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ]
+          ]
+        }
+      ],
+      "issues": [],
+      "svg_count": 1,
+      "report": {
+        "tables": [
+          {
+            "where": "table[1]",
+            "rows": 4,
+            "width": 370,
+            "available": 370,
+            "scroll": false,
+            "min_font": 14,
+            "max_lines": 1,
+            "max_row_height": 38,
+            "max_first_line_spread": 0
+          },
+          {
+            "where": "table[2]",
+            "rows": 4,
+            "width": 560,
+            "available": 370,
+            "scroll": true,
+            "min_font": 14,
+            "max_lines": 1,
+            "max_row_height": 38,
+            "max_first_line_spread": 0
+          }
+        ],
+        "tasks": [],
+        "charts": [
+          {
+            "where": "markdown-bar",
+            "type": "bar",
+            "marks": 5
+          }
+        ],
+        "compositions": [],
+        "progress": [],
+        "deferred_tables": 1,
+        "deferred_tasks": 0,
+        "toc_count": 0,
+        "theme_paint": [
+          "rgb(20, 22, 20)",
+          "rgb(230, 232, 228)"
+        ]
+      }
+    },
+    {
+      "width": 390,
+      "theme": "light",
+      "screenshot": "390-light.png",
+      "diagrams": [
+        {
+          "where": "markdown-bar-plot",
+          "width": 358,
+          "height": 261,
+          "text_count": 13,
+          "colors": [
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ]
+          ]
+        }
+      ],
+      "issues": [],
+      "svg_count": 1,
+      "report": {
+        "tables": [
+          {
+            "where": "table[1]",
+            "rows": 4,
+            "width": 358,
+            "available": 358,
+            "scroll": false,
+            "min_font": 14,
+            "max_lines": 1,
+            "max_row_height": 38,
+            "max_first_line_spread": 0
+          },
+          {
+            "where": "table[2]",
+            "rows": 4,
+            "width": 560,
+            "available": 358,
+            "scroll": true,
+            "min_font": 14,
+            "max_lines": 1,
+            "max_row_height": 38,
+            "max_first_line_spread": 0
+          }
+        ],
+        "tasks": [],
+        "charts": [
+          {
+            "where": "markdown-bar",
+            "type": "bar",
+            "marks": 5
+          }
+        ],
+        "compositions": [],
+        "progress": [],
+        "deferred_tables": 1,
+        "deferred_tasks": 0,
+        "toc_count": 0,
+        "theme_paint": [
+          "rgb(250, 248, 244)",
+          "rgb(27, 28, 26)"
+        ]
+      }
+    },
+    {
+      "width": 390,
+      "theme": "dark",
+      "screenshot": "390-dark.png",
+      "diagrams": [
+        {
+          "where": "markdown-bar-plot",
+          "width": 358,
+          "height": 261,
+          "text_count": 13,
+          "colors": [
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ]
+          ]
+        }
+      ],
+      "issues": [],
+      "svg_count": 1,
+      "report": {
+        "tables": [
+          {
+            "where": "table[1]",
+            "rows": 4,
+            "width": 358,
+            "available": 358,
+            "scroll": false,
+            "min_font": 14,
+            "max_lines": 1,
+            "max_row_height": 38,
+            "max_first_line_spread": 0
+          },
+          {
+            "where": "table[2]",
+            "rows": 4,
+            "width": 560,
+            "available": 358,
+            "scroll": true,
+            "min_font": 14,
+            "max_lines": 1,
+            "max_row_height": 38,
+            "max_first_line_spread": 0
+          }
+        ],
+        "tasks": [],
+        "charts": [
+          {
+            "where": "markdown-bar",
+            "type": "bar",
+            "marks": 5
+          }
+        ],
+        "compositions": [],
+        "progress": [],
+        "deferred_tables": 1,
+        "deferred_tasks": 0,
+        "toc_count": 0,
+        "theme_paint": [
+          "rgb(20, 22, 20)",
+          "rgb(230, 232, 228)"
+        ]
+      }
+    },
+    {
+      "width": 320,
+      "theme": "light",
+      "screenshot": "320-light.png",
+      "diagrams": [
+        {
+          "where": "markdown-bar-plot",
+          "width": 288,
+          "height": 210,
+          "text_count": 13,
+          "colors": [
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ],
+            [
+              "rgb(27, 28, 26)",
+              [
+                250,
+                248,
+                244,
+                1
+              ]
+            ]
+          ]
+        }
+      ],
+      "issues": [],
+      "svg_count": 1,
+      "report": {
+        "tables": [
+          {
+            "where": "table[1]",
+            "rows": 4,
+            "width": 288,
+            "available": 288,
+            "scroll": false,
+            "min_font": 14,
+            "max_lines": 2,
+            "max_row_height": 59,
+            "max_first_line_spread": 0
+          },
+          {
+            "where": "table[2]",
+            "rows": 4,
+            "width": 560,
+            "available": 288,
+            "scroll": true,
+            "min_font": 14,
+            "max_lines": 1,
+            "max_row_height": 38,
+            "max_first_line_spread": 0
+          }
+        ],
+        "tasks": [],
+        "charts": [
+          {
+            "where": "markdown-bar",
+            "type": "bar",
+            "marks": 5
+          }
+        ],
+        "compositions": [],
+        "progress": [],
+        "deferred_tables": 1,
+        "deferred_tasks": 0,
+        "toc_count": 0,
+        "theme_paint": [
+          "rgb(250, 248, 244)",
+          "rgb(27, 28, 26)"
+        ]
+      }
+    },
+    {
+      "width": 320,
+      "theme": "dark",
+      "screenshot": "320-dark.png",
+      "diagrams": [
+        {
+          "where": "markdown-bar-plot",
+          "width": 288,
+          "height": 210,
+          "text_count": 13,
+          "colors": [
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ],
+            [
+              "rgb(230, 232, 228)",
+              [
+                20,
+                22,
+                20,
+                1
+              ]
+            ]
+          ]
+        }
+      ],
+      "issues": [],
+      "svg_count": 1,
+      "report": {
+        "tables": [
+          {
+            "where": "table[1]",
+            "rows": 4,
+            "width": 288,
+            "available": 288,
+            "scroll": false,
+            "min_font": 14,
+            "max_lines": 2,
+            "max_row_height": 59,
+            "max_first_line_spread": 0
+          },
+          {
+            "where": "table[2]",
+            "rows": 4,
+            "width": 560,
+            "available": 288,
+            "scroll": true,
+            "min_font": 14,
+            "max_lines": 1,
+            "max_row_height": 38,
+            "max_first_line_spread": 0
+          }
+        ],
+        "tasks": [],
+        "charts": [
+          {
+            "where": "markdown-bar",
+            "type": "bar",
+            "marks": 5
+          }
+        ],
+        "compositions": [],
+        "progress": [],
+        "deferred_tables": 1,
+        "deferred_tasks": 0,
+        "toc_count": 0,
+        "theme_paint": [
+          "rgb(20, 22, 20)",
+          "rgb(230, 232, 228)"
+        ]
+      }
+    }
+  ],
+  "source_issues": [],
+  "limitations": [
+    "Self-contained inline HTML only; scripts disabled, external resources blocked; host JS theme behavior not exercised.",
+    "Contrast estimates flat text/rect paint only; gradients, paths behind text, masks, transforms and group compositing require visual review.",
+    "Text/shape boxes, marked node rectangles and marker references checked; connector routing and engineering meaning still require existing geometry and source review.",
+    "Screenshots are page-sized, local scroll content may extend outside screenshot.",
+    "Report probes inspect visible table text and structural layout; closed details and print/assistive-device behavior require separate review."
+  ],
+  "errors": 0,
+  "warnings": 0,
+  "status": "pass"
+}
