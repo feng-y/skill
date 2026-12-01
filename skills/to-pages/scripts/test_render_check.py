@@ -68,6 +68,55 @@ class RenderTests(unittest.TestCase):
             codes = {i["code"] for r in result["runs"] for i in r["issues"] if i["severity"] == "error"}
             self.assertTrue({"duplicate-id", "marker-reference", "small-text", "low-contrast", "text-overlap", "text-clipped", "shape-clipped", "node-overlap"} <= codes, codes)
 
+    def test_export_preserves_theme_paint(self):
+        # Compare actual computed paint, not only XML well-formedness.
+        from playwright.sync_api import sync_playwright
+        with tempfile.TemporaryDirectory() as tmp:
+            source = EDITORIAL / "assets/example-architecture.html"
+            exported = Path(tmp) / "architecture.svg"
+            proc = subprocess.run(
+                [sys.executable, str(EDITORIAL / "scripts/export_svg.py"), str(source),
+                 str(exported), "--system-fonts"], capture_output=True, text=True, timeout=30)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            launch = {}
+            if os.environ.get("TO_PAGES_CHROMIUM"):
+                launch["executable_path"] = os.environ["TO_PAGES_CHROMIUM"]
+            paint = """() => Array.from(document.querySelectorAll('svg text, svg rect, svg marker path, svg > path'),
+                          el => [el.localName, getComputedStyle(el).fill, getComputedStyle(el).stroke,
+                                 getComputedStyle(el).fillOpacity])"""
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(**launch)
+                try:
+                    paints = {}
+                    for theme in ("light", "dark"):
+                        context = browser.new_context(color_scheme=theme, java_script_enabled=False)
+                        try:
+                            page = context.new_page()
+                            page.goto(source.as_uri(), wait_until="load")
+                            original = page.evaluate(paint)
+                            self.assertTrue(original)
+                            page.goto(exported.as_uri(), wait_until="load")
+                            standalone = page.evaluate(paint)
+                            self.assertEqual(standalone, original, theme)
+                            paints[theme] = standalone
+                        finally:
+                            context.close()
+                    self.assertNotEqual(paints["light"], paints["dark"])
+                finally:
+                    browser.close()
+
+    def test_css_geometry_only_requires_review(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "css-only.html"
+            source.write_text(self.combined().replace(
+                'marker-end="url(#seq-arrow)"', 'style="marker-end:url(#seq-arrow)"'),
+                encoding="utf-8")
+            result = self.run_check(source, root / "out", expected=3)
+            self.assertEqual(result["status"], "review")
+            self.assertTrue(any(i["code"] == "geometry-css-marker"
+                                for run in result["runs"] for i in run["issues"]))
+
     def test_css_geometry_and_hidden_text_are_not_clean_pass(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
