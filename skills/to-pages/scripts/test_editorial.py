@@ -113,6 +113,17 @@ class EditorialTests(unittest.TestCase):
         p.write_text('<svg><rect x="40" y="40" width="60" height="12" fill="#fff"/><rect x="80" y="30" width="120" height="60" fill="#fff" stroke="#000"/></svg>', encoding="utf-8")
         self.assertIn("clipped", self.run_tool("verify_geometry.py", p, expected=1))
 
+    def test_geometry_independent_figures(self):
+        # Each figure is valid; their local coordinates may overlap.
+        first = '<svg><path d="M10 20 H110" marker-end="url(#a)"/></svg>'
+        second = '<svg><path d="M10 20 H110" marker-end="url(#b)"/></svg>'
+        p = self.work / "independent.html"
+        p.write_text(first + "\n" + second, encoding="utf-8")
+        self.run_tool("verify_geometry.py", p)
+        # An actual duplicate path within a single figure still fails.
+        p.write_text(first.replace("</svg>", '<path d="M10 20 H110" marker-end="url(#a)"/></svg>') + "\n" + second, encoding="utf-8")
+        self.run_tool("verify_geometry.py", p, expected=1)
+
     def test_mermaid_extraction(self):
         p = self.work / "chart.mmd"
         p.write_text("flowchart LR\n  A[Submit] -->|accepted| B[Run]\n", encoding="utf-8")
