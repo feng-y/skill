@@ -1,10 +1,12 @@
 # 工程展示图（内置）
 
-适用于需要精细布局的静态技术报告。这里选择性吸收了 Diagram Design 2.6 的绘图方法、12 类示例及检查工具；**只需要已安装的 to-pages 和 Python 3.10+，不需要安装 diagram-design、另一个 Skill、网络下载或品牌配置。** PNG 预览另需本机已有 Playwright 与 Chromium。Mermaid/Pele 和 pstack/TLC 仍按原有工作流安装与使用。
+适用于需要精细布局的静态技术报告。这里选择性吸收了 Diagram Design 2.6 的绘图方法、12 类示例及检查工具；**只需要已安装的 to-pages 和 Python 3.10+，不需要安装 diagram-design、另一个 Skill、网络下载或品牌配置。** 实际渲染检查和 PNG 预览另需本机已有 Playwright 与 Chromium。Mermaid/Pele 和 pstack/TLC 仍按原有工作流安装与使用。
 
 ## 选择图型
 
 先确定读者需要理解的关系；可用表格或已有图表达时不要重绘。需要新图时读取 [本地风格](../assets/diagrams/editorial/references/style-guide.md)、[通用 SVG primitives](../assets/diagrams/editorial/references/primitives-core.md)、[输出约定](../assets/diagrams/editorial/references/output-spec.md)，再只读取一个匹配的类型 reference；行为是重点时按需读取 [semantic patterns](../assets/diagrams/editorial/references/semantic-patterns.md)。按 [布局预算](../assets/diagrams/editorial/references/layout-budget.md) 控制密度，关键失败和恢复路径不省略。
+
+优先参考已按统一 SVG 规范更新的 architecture、data-flow、sequence、state 四类示例；其余内置示例只作为历史布局/结构参考，不直接复制视觉样式。基础模板是新图的可选起点，不要求所有图同一布局。
 
 | Type | 读者问题 | 示例 |
 | --- | --- | --- |
@@ -32,11 +34,13 @@ python3 "$editorial/scripts/self_check.py" --offline ./diagram.html
 python3 "$editorial/scripts/verify_geometry.py" ./diagram.html
 # 如需独立 SVG
 python3 "$editorial/scripts/export_svg.py" ./diagram.html ./diagram.svg --system-fonts
-# 已有 Playwright/Chromium 时可生成临时预览
+# 已有 Playwright/Chromium：检查最终自包含 HTML 的全部非装饰 SVG
+python3 "$editorial/scripts/render_check.py" ./report.html --out /path/to/scratch/render-check
+# 如需原始 viewBox 尺寸的单图 PNG（仅导出，不是响应式验证）
 python3 "$editorial/scripts/export_png.py" ./diagram.html /path/to/scratch/preview.png 1
 ```
 
-自检默认拒绝远程字体、脚本和 motion markup；几何检查能发现部分箭头路由、标签遮挡和节点几何缺陷。修复失败项或退回原图。静态检查不是完整视觉检查，也不证明业务语义。按 [SVG 规范](../assets/diagrams/editorial/references/style-guide.md) 检查实际渲染；无浏览器时注明未完成视觉检查。PNG 预览不是默认发布附件。
+自检默认拒绝远程字体、脚本和 motion markup；几何检查能发现部分箭头路由、标签遮挡和节点几何缺陷。修复失败项或退回原图。静态检查不是完整视觉检查，也不证明业务语义。按 [SVG 规范](../assets/diagrams/editorial/references/style-guide.md) 核对最终实际渲染。`render_check.py` 在 1440px / 390px、Light / Dark 下检查真实缩放后的字号（默认最小 12 CSS px）、文字重叠、标记节点内文字、裁切、平面色对比度、整页溢出和 marker/ID；输出四张页面截图及 `render.json` 的具体问题。`--chromium` 指定本机 Chromium，`--theme-attribute data-theme` 可显式适配宿主根元素主题。检查器禁用页面脚本、阻止外部资源，仅用于自包含静态 HTML；它不能证明任意 CSS/复杂图形的几何和对比度，也不能证明业务语义。`fail` 修复后重跑，`review` 逐项核对警告，`unverified` 不视为通过；截图实际审阅仍必要。无浏览器时明确未完成视觉检查。检查结果及 PNG 不默认发布。
 
 ## 已有 Mermaid 的展示重绘
 
@@ -52,4 +56,4 @@ python3 "$editorial/scripts/mermaid_extract.py" ./chart.mmd --json
 
 独立 HTML 可直接发布，也可将检查过的 inline SVG 和必要样式嵌入报告（ID 前缀须唯一）。保留源文、检查记录和实际图表版本；仅发布明确允许公开的最终文件，仍走原有 preflight、附件复核和 plan/publish。无须为了发布重绘已有可用图。
 
-独立安装验收：`python3 <skill-dir>/scripts/test_editorial.py -v`，不需要外部 Skill。来源与本地改动见 [UPSTREAM.md](../assets/diagrams/editorial/UPSTREAM.md) 及 [MIT LICENSE](../assets/diagrams/editorial/LICENSE)。上游链接仅用于追溯，不参与执行。
+独立安装验收：`python3 <skill-dir>/scripts/test_editorial.py -v`（静态工具），`python3 <skill-dir>/scripts/test_render_check.py -v`（实际浏览器，需本机 Playwright 与 Chromium；可通过 `TO_PAGES_CHROMIUM` 指定可执行文件）。不需要外部 Skill。来源与本地改动见 [UPSTREAM.md](../assets/diagrams/editorial/UPSTREAM.md) 及 [MIT LICENSE](../assets/diagrams/editorial/LICENSE)。上游链接仅用于追溯，不参与执行。
