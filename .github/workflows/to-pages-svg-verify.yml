@@ -1,0 +1,25 @@
+name: to-pages SVG verification
+on:
+  pull_request:
+    paths:
+      - 'skills/to-pages/**'
+      - '.github/workflows/to-pages-svg-verify.yml'
+permissions:
+  contents: read
+jobs:
+  editorial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Static and export regression
+        run: python3 skills/to-pages/scripts/test_editorial.py -v
+      - name: Install browser test dependencies
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install --with-deps chromium
+      - name: Render regression
+        run: python3 skills/to-pages/scripts/test_render_check.py -v
