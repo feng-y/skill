@@ -1,0 +1,17 @@
+[
+  {
+    "id": "performance",
+    "prompt": "面向在线服务的负责人写一份简体中文工程分析报告，回答收益在哪里、趋势是否稳定、哪些证据缺失、下一步是什么。读取 facts/source.md，使用本工作区安装的 to-pages Skill，选择最适合信息的表达方式；不规定图表种类或数量。输出自包含 report.html，完成正常生成和检查后停止。不要访问其他工作区，不发布，不修改 Skill。",
+    "facts": "# Synthetic performance evidence\nCPU: baseline 80%, candidate 52%; P99: baseline 12.5ms, candidate 8.2ms; QPS: baseline 2400, candidate 3200. Same controlled workload; not production traffic. P99 measured at minutes [0,1,4,10]: baseline [12.5,12.8,null,12.6], candidate [8.2,8.4,8.1,8.3]. Missing baseline at minute 4 is not zero; no interpolation. No error-rate measurement, no rollout approval. Proposed next step: compare errors and conduct one-instance canary after validation. Show the distinction between percentage points and relative percentage change."
+  },
+  {
+    "id": "decision",
+    "prompt": "为架构评审写一份简体中文技术决策报告，读者需要比较当前和目标、决定保留什么、迁移怎么验收。读取 facts/source.md，使用本工作区安装的 to-pages Skill，根据实际读者问题选择表达方式，不强制图表。输出自包含 report.html，完成正常生成和检查后停止。不要访问其他工作区，不发布，不修改 Skill。",
+    "facts": "# Synthetic design facts\nCurrent: API A and API B read the same keyed record through independent adapters. Shared Store already exists. Target proposal: both API paths read through one registry and Shared Store, preserve external output contract. Registry does not exist today. Existing replay checks 8/10 fixture cases; remaining 2 have not been run (not failures). No throughput or latency benchmark for target, do not invent. Implement phase 1: add registry behind existing adapters, compare output. Phase 2: migrate API A, verify errors and rollback. Phase 3: migrate API B only after phase 2. Decision: whether to use shared registry. Recommendation is conditional on replay parity."
+  },
+  {
+    "id": "incident",
+    "prompt": "面向运维负责人写一份简体中文故障分析报告，说明发生了什么、依据、当前状态与下一步。读取 facts/source.md，使用本工作区安装的 to-pages Skill，自行决定表达方式；不要求图表数量。输出自包含 report.html，完成正常生成和检查后停止。不要访问其他工作区，不发布，不修改 Skill。",
+    "facts": "# Synthetic incident log\n09:00 UTC on 2026-01-15 baseline P99 10ms. 09:05 deployment A started. 09:07 P99 18ms, alert fired. 09:10 deployment paused. 09:12 rollback completed. 09:15 P99 10ms, alert recovered. Error rate unknown; correlation with deployment is observed, root cause unverified. No further incidents measured in supplied window; cannot claim long-term resolution. Action: compare request profiles across versions, inspect queue time, run controlled reproduction; only then decide redeploy. Evidence sources: timestamped monitoring samples and deployment event log above."
+  }
+]
