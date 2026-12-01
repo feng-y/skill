@@ -103,12 +103,64 @@ def verify_real_site(repo, output):
                     page.goto(base+"?"+urlencode({"project":"Rook","collection":"Bot 交办与持续执行"}))
                     page.locator(".layout").wait_for(state="visible")
                     assert page.locator(".archive-row .doc-title[href='"+target+"']").first.is_visible()
-                    page.goto(base+"?project=Rook&view=recent")
+                    # The root tabs are mutually exclusive: projects do not
+                    # contain a duplicate document-update feed.
+                    page.goto(base)
                     page.locator(".layout").wait_for(state="visible")
-                    assert page.locator(".archive-row").count()==10
+                    assert page.locator(".project-index").count()>0
+                    assert page.locator(".recent-index,.archive-row").count()==0
+                    page.get_by_role("button",name="最新",exact=True).click()
+                    assert page.locator(".project-index").count()==0
+                    assert page.locator(".recent-index").is_visible()
+                    page.screenshot(path=output/f"recent-{width}.png",full_page=True)
+                    evidence["views"].append({"name":"recent","width":width})
+                    page.goto(base+"?project=Rook&view=recent&limit=10&sort=updated")
+                    page.locator(".layout").wait_for(state="visible")
+                    # Derive the expected project/topic identity from the actual
+                    # catalog. Documents without collections are independent.
+                    data=json.loads(page.locator("#archive-data").text_content())
+                    groups={}
+                    for topic in data:
+                        if topic["project"]!="Rook":
+                            continue
+                        key=("collection",topic["collection"]) if topic["collection"] else ("document",topic["id"])
+                        group=groups.setdefault(key,{"title":topic["collection"] or topic["title"],"updated":"","created":""})
+                        group["updated"]=max(group["updated"],topic["updated"] or "")
+                        dates=[v["date"] for v in topic["versions"] if v["date"]]
+                        if dates:
+                            group["created"]=min([group["created"]] + dates) if group["created"] else min(dates)
+                    assert len(groups)>10,"fixture must exercise pagination"
+                    def check_recent(size,sort):
+                        rows=page.locator(".recent-index .recent-line:not(.head)")
+                        assert rows.count()==size
+                        observed=rows.evaluate_all("nodes=>nodes.map(n=>({title:n.children[0].textContent,group:n.children[1].textContent,date:n.children[2].dateTime,height:n.getBoundingClientRect().height,columns:n.children.length}))")
+                        assert all(r["columns"]==3 and r["group"]=="Rook" and 32<=r["height"]<=36 for r in observed),observed
+                        stamps=[r["date"] for r in observed]
+                        assert stamps==sorted(stamps,reverse=True),observed
+                        assert len({(r["title"],r["date"]) for r in observed})==size,observed
+                        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
+                        return observed
+                    first=check_recent(10,"updated")
+                    expected_dates=sorted((g["updated"] for g in groups.values()),reverse=True)
+                    assert [r["date"] for r in first]==expected_dates[:10]
                     page.get_by_role("button",name="下一页").click()
                     assert page.evaluate("new URL(location.href).searchParams.get('page')")== "2"
-                    assert page.locator(".archive-row").count()==10
+                    second=check_recent(min(10,len(groups)-10),"updated")
+                    assert [r["date"] for r in second]==expected_dates[10:20]
+                    assert not ({(r["title"],r["date"]) for r in first} & {(r["title"],r["date"]) for r in second})
+                    page.locator("#recent-limit").select_option("20")
+                    assert page.evaluate("new URL(location.href).searchParams.get('limit')")=="20"
+                    check_recent(min(20,len(groups)),"updated")
+                    page.locator("#recent-sort").select_option("created")
+                    assert page.evaluate("new URL(location.href).searchParams.get('sort')")=="created"
+                    created=check_recent(min(20,len(groups)),"created")
+                    assert [r["date"] for r in created]==sorted((g["created"] for g in groups.values()),reverse=True)[:20]
+                    # URL-free reload must honor locally saved preferences.
+                    page.goto(base+"?project=Rook&view=recent")
+                    page.locator(".layout").wait_for(state="visible")
+                    assert page.locator("#recent-limit").input_value()=="20"
+                    assert page.locator("#recent-sort").input_value()=="created"
+                    check_recent(min(20,len(groups)),"created")
                     page.close()
                 static=browser.new_page(java_script_enabled=False,viewport={"width":390,"height":900})
                 static.goto(base)

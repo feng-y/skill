@@ -244,6 +244,54 @@ dialog::backdrop { background: #18251c40; }
   .memory-summary { font-size:13px; }
   .scope-bar { margin-top:-8px; }
 }
+/* Compact root directory and recent-topic index. Detail and search layouts stay intact. */
+.content.home-compact {max-width:1180px;padding:18px 24px 28px}
+body:has(.home-compact) .topbar {padding:8px 20px}
+body:has(.home-compact) .topbar .logo {width:30px;height:30px;font-size:17px;border-radius:5px}
+body:has(.home-compact) .topbar .brand-en {display:none}
+body:has(.home-compact) .sidebar-toggle {display:none}
+.home-compact .breadcrumbs {display:none}
+.home-compact .page-heading {align-items:center;gap:12px;margin:0 0 10px}
+.home-compact .heading-copy .eyebrow,.home-compact .heading-meta,.home-compact .page-footer {display:none}
+.home-compact h1 {font-size:20px;letter-spacing:0;line-height:1.3}
+.home-compact .search {min-height:36px;padding:5px 9px;border-radius:5px}
+.home-compact .toolbar {padding:0 0 7px;gap:8px}
+.home-compact .views {padding:0;border:0;background:none;gap:12px;border-radius:0}
+.home-compact .views button {min-height:34px;padding:5px 4px;border-radius:0;border-bottom:2px solid transparent}
+.home-compact .views button[aria-pressed="true"] {background:none;border-bottom-color:var(--accent)}
+.home-compact .result-toolbar {padding:8px 0;font-size:12px}
+.home-compact .filter-panel > summary {min-height:32px;padding:4px 8px}
+.recent-controls {display:flex;gap:6px;align-items:center;margin-left:auto}
+.recent-controls select {width:auto;min-height:32px;padding:4px 25px 4px 7px;font-size:12px;border-radius:4px}
+.project-index {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.project-index button {min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;text-align:left;gap:6px;padding:7px 10px;border:1px solid var(--line);border-radius:5px;background:var(--paper)}
+.project-index button:hover {border-color:var(--accent)}
+.project-index .memory-title {font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.project-index .memory-count {font-size:12px}
+.project-index .memory-summary {grid-column:1/-1;margin:0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.home-compact .memory-section {margin:10px 0 14px}
+.home-compact .memory-section h2 {font-size:13px;color:var(--muted);margin:0 0 6px;font-weight:550}
+.recent-index {background:var(--paper);border-block-start:1px solid var(--line)}
+.recent-line {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,140px) 90px;align-items:center;gap:12px;min-height:34px;padding:0 8px;border-bottom:1px solid var(--line);font-size:13px}
+.recent-line.head {font-size:12px;color:var(--muted)}
+.recent-line > * {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.recent-line .recent-title {text-align:left;padding:6px 0;font-size:14px;font-weight:550;text-decoration:none}
+.recent-title:hover {color:var(--accent);text-decoration:underline}
+.recent-line .recent-group,.recent-line time {color:var(--muted);font-size:12px}
+.recent-line > :last-child {text-align:right;font-variant-numeric:tabular-nums}
+@media(max-width:720px){
+  .content.home-compact {padding:12px 12px 20px}
+  .home-compact .page-heading {gap:8px}
+  .home-compact h1 {font-size:18px}
+  .home-compact .search {min-height:34px}
+  .project-index {grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .project-index button {padding:6px}
+  .project-index .memory-count {font-size:11px}
+  .recent-line {grid-template-columns:minmax(0,1fr) minmax(0,72px) 40px;gap:6px;padding:0 4px}
+  .recent-line .recent-title {font-size:13px}
+  .recent-line .recent-group,.recent-line time {font-size:11px}
+  .recent-controls {gap:4px}
+}
 </style>
 </head>
 <body>
@@ -260,7 +308,7 @@ dialog::backdrop { background: #18251c40; }
     <nav id="breadcrumbs" class="breadcrumbs" aria-label="当前位置" hidden></nav>
     <div class="page-heading"><div class="heading-copy"><p class="eyebrow" id="page-eyebrow">TOPIC LIBRARY</p><h1 id="project-title">专题资料库</h1><p class="heading-meta" id="project-meta"></p></div><label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input type="search" id="search" aria-label="搜索专题或内容" placeholder="搜索专题或内容"></label></div>
     <div class="scope-bar" id="search-scope" hidden></div>
-    <div class="toolbar"><div class="views" role="group" aria-label="目录视图"><button type="button" data-view="directory" aria-pressed="true">项目与知识</button><button type="button" data-view="recent" aria-pressed="false">最近更新</button></div><details class="filter-panel" id="filter-panel"><summary><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 5h14M5 10h10M7 15h6"/></svg><span id="filter-label">筛选</span></summary><div class="filters"><label class="filter-field"><span>文档类型</span><select id="category-filter" aria-label="文档类型"></select></label><label class="filter-field"><span>更新月份（UTC）</span><select id="month-filter" aria-label="更新月份（UTC）"></select></label></div></details></div>
+    <div class="toolbar"><div class="views" role="group" aria-label="目录视图"><button type="button" data-view="directory" aria-pressed="true">项目</button><button type="button" data-view="recent" aria-pressed="false">最新</button></div><div class="recent-controls" id="recent-controls" hidden><select id="recent-sort" aria-label="最新排序"><option value="updated">最近更新</option><option value="created">首次发布</option></select><select id="recent-limit" aria-label="展示数量"><option value="10">10 条</option><option value="20">20 条</option><option value="50">50 条</option><option value="100">100 条</option><option value="all">全部</option></select></div><details class="filter-panel" id="filter-panel"><summary><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 5h14M5 10h10M7 15h6"/></svg><span id="filter-label">筛选</span></summary><div class="filters"><label class="filter-field"><span>文档类型</span><select id="category-filter" aria-label="文档类型"></select></label><label class="filter-field"><span>更新月份（UTC）</span><select id="month-filter" aria-label="更新月份（UTC）"></select></label></div></details></div>
     <div class="result-toolbar"><p id="result-count" role="status"></p></div>
     <div id="directory-groups"></div>
     <nav class="pagination" aria-label="专题分页" hidden></nav>
@@ -274,6 +322,14 @@ dialog::backdrop { background: #18251c40; }
 <script>
 (() => {
   const PAGE_SIZE = 10;
+  const recentControls = document.getElementById("recent-controls");
+  const recentSort = document.getElementById("recent-sort");
+  const recentLimit = document.getElementById("recent-limit");
+  const readPreference = (key, fallback) => { try { return localStorage.getItem("to-pages:" + key) || fallback; } catch { return fallback; } };
+  const savePreference = (key, value) => { try { localStorage.setItem("to-pages:" + key, value); } catch {} };
+  const allowed = (value, values, fallback) => values.includes(value) ? value : fallback;
+  const recentSizes = ["10", "20", "50", "100", "all"];
+  const recentSorts = ["updated", "created"];
   const topics = JSON.parse(document.getElementById("archive-data").textContent);
   const knowledgeConfig = JSON.parse(document.getElementById("knowledge-data").textContent);
   const topicById = new Map(topics.map(t => [t.id,t]));
@@ -387,6 +443,8 @@ dialog::backdrop { background: #18251c40; }
       month: archiveMonths.includes(params.get("month")) ? params.get("month") : null,
       query: params.get("q") || "",
       view: params.get("view") === "recent" || (!params.has("view") && legacyRecent) ? "recent" : "directory",
+      recentLimit: allowed(params.get("limit") || readPreference("limit", "10"), recentSizes, "10"),
+      recentSort: allowed(params.get("sort") || readPreference("sort", "updated"), recentSorts, "updated"),
       page: Number.isSafeInteger(page) && page > 0 ? page : 1
     };
   }
@@ -404,6 +462,8 @@ dialog::backdrop { background: #18251c40; }
       project: state.project, collection: state.collection, topic: state.topic, stream: state.stream, knowledge: state.knowledge, category: state.category,
       month: state.month, q: state.query || null,
       view: state.view === "recent" || state.month || state.page > 1 ? state.view : null,
+      limit: state.view === "recent" ? state.recentLimit : null,
+      sort: state.view === "recent" ? state.recentSort : null,
       page: state.page > 1 ? state.page : null
     };
     for (const [key, value] of Object.entries(values)) {
@@ -577,8 +637,52 @@ dialog::backdrop { background: #18251c40; }
   monthFilter.addEventListener("change", () => changeFilters({ month: monthFilter.value === "all" ? null : monthFilter.value.slice(6) }, false));
   document.querySelectorAll("[data-view]").forEach(button => button.addEventListener("click", () => {
     if (button.dataset.view === "directory") navigateDirectory(state.project);
-    else changeFilters({ view: "recent", collection: null, topic: null, stream:null, knowledge:null });
+    else changeFilters({ view: "recent", collection: null, topic: null, stream:null, knowledge:null, query:"", category:null, month:null });
   }));
+
+  recentLimit.addEventListener("change", () => {
+    savePreference("limit", recentLimit.value);
+    changeFilters({recentLimit: recentLimit.value}, false);
+  });
+  recentSort.addEventListener("change", () => {
+    savePreference("sort", recentSort.value);
+    changeFilters({recentSort: recentSort.value}, false);
+  });
+
+  function recentGroups(rows) {
+    const groups = groupTopics(rows);
+    for (const group of groups) {
+      const dates = group.rows.flatMap(t => t.versions.map(v => v.date)).filter(Boolean).sort();
+      group.created = dates[0] || null;
+    }
+    if (state.recentSort === "created") {
+      const stamp = g => g.created ? Date.parse(g.created) : -Infinity;
+      groups.sort((a,b) => stamp(b)-stamp(a) || textOrder(a.title,b.title) || textOrder(a.key,b.key));
+    }
+    return groups;
+  }
+
+  function renderRecent(groups) {
+    const list = element("div","recent-index");
+    const head = element("div","recent-line head");
+    for (const label of ["专题","分组",state.recentSort === "created" ? "发布" : "更新"]) head.append(element("span","",label));
+    list.append(head);
+    for (const group of groups) {
+      const row = element("div","recent-line");
+      const title = group.rows.length === 1 && group.rows[0].versions.length === 1
+        ? link(group.title,"recent-title",group.rows[0].versions[0])
+        : action(group.title,"recent-title",()=>openGroup(group));
+      title.title = group.title;
+      const project = element("span","recent-group",group.project || "待归属");
+      project.title = project.textContent;
+      const date = state.recentSort === "created" ? group.created : group.updated;
+      const time = element("time","",date ? date.slice(5,10) : "—");
+      if (date) {time.dateTime=date;time.title=date.slice(0,10);}
+      row.append(title,project,time);
+      list.append(row);
+    }
+    archive.append(list);
+  }
 
   function pageButton(page, label, name, disabled = false) {
     const button = action(label, "", () => {
@@ -769,30 +873,34 @@ dialog::backdrop { background: #18251c40; }
     return list;
   }
 
+  function projectIndexButton(title,summary,count,handler){
+    const button=action(undefined,"",handler);
+    const name=element("span","memory-title",title);name.title=title;
+    button.append(name,element("span","memory-count",count+" ›"));
+    if(summary){const desc=element("span","memory-summary",summary);desc.title=summary;button.append(desc);}
+    return button;
+  }
+
   function homeOverview(rows) {
     for(const [kind,title] of [["engineering","工程项目"],["knowledge","技术知识"],["personal","个人空间"],["other","其他项目与待整理"]]){
-      const section=memorySection(title),list=element("div","memory-list");
+      const section=memorySection(title),list=element("div","project-index");
       for(const p of knowledgeConfig.projects.filter(p=>p.kind===kind)){
-        const count=rows.filter(t=>t.project===p.name).length;
-        if(count)list.append(memoryRow(p.name,p.summary,count,()=>navigateDirectory(p.name)));
+        const count=groupTopics(rows.filter(t=>t.project===p.name)).length;
+        if(count)list.append(projectIndexButton(p.name,p.summary,count,()=>navigateDirectory(p.name)));
       }
       if(kind==="knowledge"){
         for(const d of knowledgeConfig.knowledge){
-          const count=rows.filter(t=>d.topics.includes(t.id)).length;
-          if(count)list.append(memoryRow(d.title,d.summary,count,()=>openKnowledge(d)));
+          const count=groupTopics(rows.filter(t=>d.topics.includes(t.id))).length;
+          if(count)list.append(projectIndexButton(d.title,d.summary,count,()=>openKnowledge(d)));
         }
       }
       if(kind==="other")for(const p of projectNames.filter(p=>!memoryProjects.has(p))){
-        const count=rows.filter(t=>projectOf(t)===p).length;
-        if(count)list.append(memoryRow(p||"待归属","尚未整理为长期工作主线",count,()=>navigateDirectory(p)));
+        const count=groupTopics(rows.filter(t=>projectOf(t)===p)).length;
+        if(count)list.append(projectIndexButton(p||"待归属","",count,()=>navigateDirectory(p)));
       }
       if(list.children.length){section.append(list);archive.append(section);}
     }
-    const recent=memorySection("最近更新","所有项目；按文档更新时间展示，不代表重要性。");
-    const list=element("div","archive-list");
-    list.append(columns(),...rows.slice(0,PAGE_SIZE).map(t=>reportRow(t,true)));
-    recent.append(list,action("查看全部更新","history",()=>changeFilters({view:"recent",project:null,collection:null,topic:null,stream:null,knowledge:null})));
-    archive.append(recent);
+
   }
 
   function projectOverview(rows,project) {
@@ -853,8 +961,16 @@ dialog::backdrop { background: #18251c40; }
     const results = findReports(query);
     const detail = detailState();
     const overview = !detail && (state.project === null || memoryProjects.has(state.project));
-    const entries = detail ? results : groupTopics(results);
-    const pages = overview ? 1 : Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
+    const recent = state.view === "recent" && !query && state.collection === null && state.topic === null && state.stream === null && state.knowledge === null;
+    const compact = recent || (overview && state.project === null);
+    content.classList.toggle("home-compact",compact);
+    if (compact && !sidebar.hidden) setProjectNavigation(false);
+    recentControls.hidden = !recent;
+    recentSort.value = state.recentSort;
+    recentLimit.value = state.recentLimit;
+    const entries = recent ? recentGroups(results) : detail ? results : groupTopics(results);
+    const size = recent ? (state.recentLimit === "all" ? Math.max(1, entries.length) : Number(state.recentLimit)) : PAGE_SIZE;
+    const pages = overview ? 1 : Math.max(1, Math.ceil(entries.length / size));
     state.page = Math.min(state.page, pages);
     const scope = state.project === null ? "全部项目" : state.project || "待归属";
     const heading = query ? "搜索结果" : state.view === "recent" ? "最近更新" : detailTitle() || (state.category || state.month ? "筛选结果" : state.project !== null ? scope : "项目与知识");
@@ -873,14 +989,14 @@ dialog::backdrop { background: #18251c40; }
     renderBreadcrumbs();
     const clearable = Boolean(query || state.category || state.month);
     const resultsKey = JSON.stringify([state.project, state.collection, state.topic, state.stream,state.knowledge,state.category, state.month,
-      state.view, state.page, query, !entries.length && clearable, results.map(topic => topic.id)]);
+      state.view, state.page, state.recentLimit, state.recentSort, query, !entries.length && clearable, results.map(topic => topic.id)]);
     if (resultsKey === renderedResultsKey) return;
     renderedResultsKey = resultsKey;
     renderScope(query);
     archive.replaceChildren();
-    renderPagination(entries.length, pages, detail);
+    renderPagination(entries.length, pages, detail && !recent);
     if (overview && results.length){
-      resultsLabel.textContent=results.length+" 篇文档 · "+(state.project===null?"全部项目":scope);
+      resultsLabel.textContent=(state.project===null?entries.length+" 个专题 · 全部项目":results.length+" 篇文档 · "+scope);
       if(state.project===null)homeOverview(results);else projectOverview(results,memoryProjects.get(state.project));
       return;
     }
@@ -895,10 +1011,12 @@ dialog::backdrop { background: #18251c40; }
       archive.append(empty);
       return;
     }
-    const start = (state.page - 1) * PAGE_SIZE, end = Math.min(start + PAGE_SIZE, entries.length);
+    const start = (state.page - 1) * size, end = Math.min(start + size, entries.length);
     resultsLabel.textContent = (pages > 1 ? "显示 " + (start + 1) + "–" + end + "，共 " : "")
-      + entries.length + (detail ? " 份资料" : " 个专题") + (query ? " · 相关度排序" : state.view === "recent" ? " · 最近更新优先" : "");
-    if (detail) {
+      + entries.length + (detail && !recent ? " 份资料" : " 个专题") + (query ? " · 相关度排序" : recent ? (state.recentSort === "created" ? " · 首次发布" : " · 最近更新") : "");
+    if (recent) {
+      renderRecent(entries.slice(start,end));
+    } else if (detail) {
       const list = element("div", "archive-list");
       list.append(columns(), ...entries.slice(start, end).map(topic => reportRow(topic,true)));
       archive.append(list);
