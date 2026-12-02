@@ -1,0 +1,37 @@
+name: to-pages real TLC evidence
+on:
+  pull_request:
+    paths:
+      - 'skills/to-pages/scripts/statechart_check.py'
+      - 'skills/to-pages/scripts/test_statechart_check.py'
+      - '.github/workflows/to-pages-tlc.yml'
+permissions:
+  contents: read
+jobs:
+  tlc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Fetch pinned upstream and TLC
+        run: |
+          rev=103a68d9a9aa23759d00ad95b01cb78cb8f57772
+          curl -fsSL --retry 3 "https://codeload.github.com/michael-denyer/pstack-claude/tar.gz/$rev" -o "$RUNNER_TEMP/statechart.tar.gz"
+          tar -xzf "$RUNNER_TEMP/statechart.tar.gz" -C "$RUNNER_TEMP" "pstack-claude-$rev/plugins/pstack/skills/statechart"
+          curl -fsSL --retry 3 https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar -o "$RUNNER_TEMP/tla2tools.jar"
+          printf '%s  %s\n' 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88 "$RUNNER_TEMP/tla2tools.jar" | sha256sum -c -
+          echo "TLA2TOOLS=$RUNNER_TEMP/tla2tools.jar" >> "$GITHUB_ENV"
+          echo "JAVA=$JAVA_HOME/bin/java" >> "$GITHUB_ENV"
+          echo "UPSTREAM_DIR=$RUNNER_TEMP/pstack-claude-$rev/plugins/pstack/skills/statechart" >> "$GITHUB_ENV"
+      - name: Check real TLC evidence and cache invalidation
+        run: python3 skills/to-pages/scripts/test_statechart_check.py "$UPSTREAM_DIR"
