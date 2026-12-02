@@ -44,9 +44,22 @@ def check(*, markdown=False, browser=False, chromium=None):
                 missing.append("chromium_launch_failed")
                 # A missing OS library is only one possible cause. Do not
                 # prescribe privileged installation without inspecting it.
-    return {"status": "dependencies_missing" if missing else "ready",
-            "missing": missing, "install_commands": commands,
-            "requires_user_approval": bool(missing)}
+    next_action = ("request_install_approval" if commands else
+                   "diagnose_dependency_failure" if missing else "continue")
+    affected = []
+    if "markdown_render_dependencies" in missing:
+        affected.append("markdown_rendering")
+    if any(item in missing for item in ("playwright", "chromium", "chromium_launch_failed")):
+        affected.append("full_browser_visual_verification")
+    result = {"status": "dependencies_missing" if missing else "ready",
+              "missing": missing, "install_commands": commands,
+              "requires_user_approval": bool(commands),
+              "next_action": next_action, "affected_capabilities": affected}
+    if commands:
+        result["approval_prompt"] = (
+            "缺少 " + ", ".join(missing) + "；安装缺失依赖并复查后可完成 "
+            + ", ".join(affected) + "。是否同意执行 install_commands？")
+    return result
 
 
 def main():
