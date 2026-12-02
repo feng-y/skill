@@ -31,6 +31,7 @@ jobs:
           print("COMPONENTS_RUNTIME_CONTRACT",json.dumps({"version":"components-v1","sha256":hashlib.sha256(local).hexdigest(),"worker_commit":"9589e2f10b1711eef4ec65eab9b01ed1a2c1daab"}))
           PY
       - run: python3 skills/to-pages/scripts/test_markdown.py -v
+      - run: python3 skills/to-pages/scripts/test_adaptive_validation.py -v
       - run: python3 -m playwright install --with-deps chromium webkit
       - run: python3 skills/to-pages/scripts/test_markdown_browser.py --out "$RUNNER_TEMP/markdown-acceptance"
       - run: python3 skills/to-pages/scripts/test_report_components.py --out "$RUNNER_TEMP/markdown-acceptance/components"
@@ -41,7 +42,7 @@ jobs:
           root="$RUNNER_TEMP/markdown-acceptance/production"
           mkdir -p "$root"
           python3 skills/to-pages/scripts/render_report.py evals/to-pages-svg/components-report.md --out "$root/reference.html"
-          python3 skills/to-pages/scripts/render_report.py evals/to-pages-svg/components-report.md --out "$root/report.html" --check-out "$root/evidence" > "$root/receipt.json"
+          python3 skills/to-pages/scripts/render_report.py evals/to-pages-svg/components-report.md --out "$root/report.html" --check-out "$root/evidence" --check-mode full > "$root/receipt.json"
           cmp "$root/reference.html" "$root/report.html"
           python3 - "$root" <<'PY'
           import json,sys
@@ -56,6 +57,59 @@ jobs:
           assert evidence["sha256"]==receipt["sha256"]
           assert all((root/"evidence/browser"/run["screenshot"]).is_file() for run in evidence["runs"])
           print("PRODUCTION_FLOW",json.dumps({"render_bytes_equal":True,"viewport_theme_cases":10,"timings_ms":receipt["timings_ms"]}))
+          PY
+      - name: Measure default validation against previous full pipeline and focused coverage
+        run: |
+          git fetch --depth=1 origin 3967d84b5a641fdfcff4e38f0b641fa6eca1335d
+          python3 - <<'PY'
+          import json,os,statistics,subprocess,sys,time
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])/"markdown-acceptance/adaptive"
+          root.mkdir(parents=True)
+          old=root/"baseline"; old.mkdir()
+          archive=subprocess.check_output(["git","archive","3967d84b5a641fdfcff4e38f0b641fa6eca1335d","skills/to-pages"])
+          subprocess.run(["tar","-x","-C",str(old)],input=archive,check=True)
+          source=Path("evals/to-pages-svg/components-report.md").resolve()
+          candidate=Path("skills/to-pages/scripts/render_report.py").resolve()
+          baseline=old/"skills/to-pages/scripts/render_report.py"
+          receipts={}
+          reference=None
+          for i in range(3):
+              for name,script,extra in [("baseline",baseline,[]),("auto",candidate,[]),("full",candidate,["--check-mode","full"])]:
+                  case=root/f"{name}-{i}";case.mkdir()
+                  t=time.perf_counter()
+                  p=subprocess.run([sys.executable,str(script),str(source),"--out",str(case/"report.html"),"--check-out",str(case/"checks"),*extra],capture_output=True,text=True)
+                  elapsed=round((time.perf_counter()-t)*1000,2)
+                  assert p.returncode==0,(name,p.stdout,p.stderr)
+                  receipt=json.loads(p.stdout)
+                  assert receipt["status"]=="pass",receipt
+                  data=(case/"report.html").read_bytes()
+                  if reference is None:reference=data
+                  assert reference==data
+                  if name=="auto":
+                      assert receipt["verification_scope"]=="static"
+                      assert receipt["browser_verification"]=="not_required_by_policy"
+                      assert "browser" not in receipt["checks"]
+                      assert not (case/"checks/browser").exists()
+                  else:
+                      evidence=json.loads((case/"checks/browser/render.json").read_text())
+                      assert len(evidence["runs"])==10
+                      if name=="full":
+                          assert receipt["browser_dependencies"]["browser_probe"]=="installation_only"
+                  receipts.setdefault(name,[]).append({"wall_ms":elapsed,**receipt["timings_ms"]})
+          wide=root/"wide.md"
+          wide.write_text("# Wide table\n\n| A | B | C | D | E | F |\n| --- | --- | --- | --- | --- | --- |\n| one | two | three | four | five | six |\n")
+          p=subprocess.run([sys.executable,str(candidate),str(wide),"--out",str(root/"wide.html"),"--check-out",str(root/"wide-check")],capture_output=True,text=True)
+          assert p.returncode==0,(p.stdout,p.stderr)
+          focused=json.loads(p.stdout)
+          assert focused["verification_scope"]=="focused" and "wide_table" in focused["profile_reasons"]
+          assert focused["browser_cases"]==4
+          evidence=json.loads((root/"wide-check/browser/render.json").read_text())
+          assert {(r["width"],r["theme"]) for r in evidence["runs"]}=={(w,t) for w in (1440,402) for t in ("light","dark")}
+          medians={k:{"wall_ms":statistics.median(r["wall_ms"] for r in v),"dependencies_ms":statistics.median(r["dependencies"] for r in v)} for k,v in receipts.items()}
+          result={"samples":receipts,"median":medians,"html_bytes_equal":True,"full_cases":10,"focused_cases":4,"static_browser_cases":0,"speedup":round(medians["baseline"]["wall_ms"]/medians["auto"]["wall_ms"],2)}
+          (root/"benchmark.json").write_text(json.dumps(result,indent=2))
+          print("ADAPTIVE_PRODUCTION_BENCHMARK",json.dumps(result))
           PY
       - name: Verify actual source-grounded expression choice report
         run: |

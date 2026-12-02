@@ -18,20 +18,20 @@
 
 ## 生成与核对
 
-代码高亮、MathML 和 Markdown 中的定量图表按组件输入、渲染代码及依赖版本复用本地缓存；修改正文不重算未变化组件。每次仍重新解析 Markdown、检查图片和图表 ID、组装完整 HTML，图表真实性与浏览器几何检查不因缓存命中而省略。缓存保存在 `${XDG_CACHE_HOME:-$HOME/.cache}/to-pages/render-components/`，仅当前用户可读写，可删除，`TO_PAGES_NO_CACHE=1` 禁用。默认保留最多 1024 个组件、32 MiB 有效载荷；单组件超过 4 MiB 不缓存。
+代码高亮、MathML 和 Markdown 中的定量图表按组件输入、渲染代码及依赖版本复用本地缓存；修改正文不重算未变化组件。每次仍重新解析 Markdown、检查图片和图表 ID、组装完整 HTML，图表确定性数据检查不因缓存命中而省略；视觉验收按本次实际选择的范围执行。缓存保存在 `${XDG_CACHE_HOME:-$HOME/.cache}/to-pages/render-components/`，仅当前用户可读写，可删除，`TO_PAGES_NO_CACHE=1` 禁用。默认保留最多 1024 个组件、32 MiB 有效载荷；单组件超过 4 MiB 不缓存。
 
 ```bash
 python3 <skill-dir>/scripts/render_report.py ./fragment.html --title "报告标题" --out ./report.html --check-out /tmp/report-check
 ```
 
-`--check-out` 使用新的证据目录，一次完成现有依赖探测、原渲染、适用的静态/几何检查及十组浏览器检查；回执包含各阶段耗时、原 HTML SHA-256、退出状态和实际证据路径。缺依赖时不安装；已能生成的本地 HTML 仍保留，不能标记完整通过。省略该参数仍为原来的只渲染命令。复查已生成 HTML 仍使用 `report_check.py`，显式 `--reuse-evidence` 仍遵循原证据复用规则。
+`--check-out` 使用新的证据目录，一次完成所需依赖检查、原渲染、静态及按需浏览器验收。默认 `--check-mode auto` 根据实际生成的 HTML 选范围：固定 Markdown、普通表格、标准组件及确定性数据图走 `static`，不导入或启动 Playwright；自定义 HTML fragment、工程 SVG、图片、跨行列、至少六列、超过 60 个表格行（含表头）或单元格文本超过 200 字符的非图表数据表走 `focused`（1440/402 × Light/Dark 四组）。确定性图表自身的精确数据表不触发宽表规则。`--check-mode full` 保留原完整十组；`--check-mode focused` 可显式选择四组；自定义 `--chromium` 或 `--reuse-evidence` 保持完整验收。所有生成路径运行静态文档检查，有数据图时执行确定性数据完整性检查，工程图额外进行几何检查。浏览器选中时仅探测安装情况，实际验收负责启动，不重复启动。缺依赖不自动安装，已能生成的 HTML 仍保留；选中浏览器而无法执行则 unverified，不能静默降级。回执含 `verification_scope`、`profile_reasons`、`browser_verification`、阶段耗时、HTML SHA-256 和证据路径；static pass 不表示已视觉核验。省略 `--check-out` 仍为只渲染；直接 `report_check.py` 默认完整十组，可显式 `--profile focused`。证据复用仍按原规则与实际视口矩阵绑定。
 
 `fragment.html` 是 main 内部内容（如 header、section、table、svg、details），不是完整 HTML，不含 head/style/script 等页面级标签；组装器不是 HTML 安全净化器，发布仍需按原有 preflight/人工复核。不修改输入，输出 CSS 完全内联；内置组件示例同样用上述组装器渲染。无需网络资源、JS 库或外部 CSS。已有 HTML 直接使用，不需套壳。
 
 `report_check.py` 复用既有 Playwright/Chromium 生命周期，默认两个独立浏览器上下文并行执行完整 1440/768/402/390/320 × Light/Dark 矩阵；`--jobs 1` 串行对照，最多 4 并发。 默认实际执行浏览器核验。对同一 HTML 的重复交付，可显式使用 `--reuse-evidence` 复用此前完整截图和检查记录；仅当输入字节、检查器、参数、Playwright、默认 Chromium 安装、本机启动及字体环境身份匹配时命中。命中时 `render.json` 中 `evidence.mode` 为 `reused`、保留 `captured_at`，表示历史证据而非本次新运行；未验证/失败结果不缓存，证据损坏或环境无法识别则实际重检。自定义 Chromium 不复用。缓存位于 `${XDG_CACHE_HOME:-$HOME/.cache}/to-pages/render-evidence/`，最多 8 个完整证据包、128 MiB 总量、64 MiB 单包，可删除或用 `TO_PAGES_NO_CACHE=1` 禁用。跨环境或需证明本次实际浏览器运行时不使用复用参数。有实际工程 SVG 时同一页面运行原有 SVG 检查，无图报告不要求 SVG。输出十张页面截图与源文件哈希绑定的 render.json，包括表格行数、宽度、实际最小字号、最大行高、最大首行顶部差、局部滚动、任务字段数量、折叠待审计数、目录和 SVG 信息。表格和任务的非空隐藏文本、逻辑单元格/字段不可见、裁切、平面背景下文字对比度低于 4.5:1 等为失败；不确定的复合绘制以及偏离默认表格视觉基线的样式进入 review。退出码同 SVG 检查（0 pass、1 fail、2 unverified、3 review）。`--chromium` 可指定本机浏览器；`--theme-attribute data-theme` 可显式设置根主题。缺少 Playwright/浏览器时先按 SKILL.md 的依赖探针主动询问安装，用户明确拒绝、要求跳过或安装失败才标记未验证，不称通过。对有工程图的独立静态片段继续使用原有自检/几何检查；数据图表片段由 render_chart.py 确定性生成、report_check.py 核对其数据和图形完整性。
 
-自动检查能定位可测的布局缺陷，不证明文字视觉基线完全一致、源材料没有语义遗漏、复杂表头关联、复合绘制/非平面背景的准确对比度、打印或辅助技术表现；必须查看实际截图、滚动到最后列、必要时展开附录。确认文字和技术含义没有因为样式改造而丢失。检查产物不默认发布，原有脱密、版本、发布与公网核对契约不变。
+自动检查能定位可测的布局缺陷，不证明文字视觉基线完全一致、源材料没有语义遗漏、复杂表头关联、复合绘制/非平面背景的准确对比度、打印或辅助技术表现；选中浏览器核验时查看实际截图、滚动到最后列、必要时展开附录；静态路径不声称完成这些视觉操作。确认文字和技术含义没有因为样式改造而丢失。检查产物不默认发布，原有脱密、版本、发布与公网核对契约不变。
 
 普通报告可直接使用 Markdown 输入；支持本地图片、原生 MathML、静态代码高亮、宽表滚动和 report-chart JSON fence。复杂结构继续使用原生 HTML fragment；不得将跨行表格强行降级成 Markdown，也不要从非定量事实虚构指标。代码复制为增强，分享静态版仍应保留代码、MathML、表格与 SVG。iPhone 尺寸 402px 纳入整页检查。
 
-整页报告包含代码复制时，运行 `python3 <skill-dir>/assets/diagrams/editorial/scripts/self_check.py --offline --report report.html`。该模式仅允许组装器注入的内置 `copy-code.js` 和 `components-v1.js` 精确字节各一次，位于 HTML body 直属层级且在 SVG 外；任意其他脚本、SVG 内脚本、外部加载资源、事件属性及动画仍拒绝。带 `rel="noreferrer"` 的 HTTPS 报告引用链接是用户发起导航，不是外部加载资源。独立工程图检查不使用 `--report`，仍禁止所有脚本。
+整页报告包含代码复制时，运行 `python3 <skill-dir>/assets/diagrams/editorial/scripts/self_check.py --offline --report report.html`。该模式仅允许组装器注入的内置 `copy-code.js` 和 `components-v1.js` 精确字节各一次，位于 HTML body 直属层级且在 SVG 外；任意其他脚本、SVG 内脚本、外部加载资源、事件属性及动画仍拒绝。普通 HTML 中的 HTTP(S)/mailto 超链接是用户发起导航，不是外部加载资源；不豁免 SVG 引用及资源加载属性。独立工程图检查不使用 `--report`，仍禁止所有脚本。

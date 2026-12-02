@@ -1,5 +1,12 @@
 # Semantic Changelog
 
+## 2026-12-02 — to-pages adaptive report verification
+
+- Old: every integrated report generation probed and launched Chromium, then launched again for ten browser cases.
+- New: deterministic static validation for ordinary Markdown/standard components, focused desktop/mobile dual-theme checks for custom or complex output, explicit full matrix and existing direct checker/CI retained. Browser installation probe no longer launches in the integrated path; actual verification owns launch. Missing selected dependencies do not silently downgrade. Scope is disclosed in receipt; static pass is not a visual pass.
+- Preserve identical rendered bytes, static data and geometry checks, explicit full verifier, declassification and delivery. Retire mandatory ten-case browser execution for routine generated reports.
+- Change: `perf/to-pages-adaptive-validation-20261202`.
+
 ## 2026-12-02 — to-pages deferred homepage refresh
 
 - Old: report publication synchronously rebuilt the managed homepage and search index on every invocation.

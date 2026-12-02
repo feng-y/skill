@@ -186,7 +186,7 @@ class DiagramParser(HTMLParser):
         self.svgs: list[dict[str, object]] = []
         self.ids: Counter[str] = Counter()
         self.unsafe: list[str] = []
-        self.references: list[tuple[str, str, str]] = []
+        self.references: list[tuple[str, str, str, str, bool]] = []
         self._svg_depth = 0
         self._current_svg: dict[str, object] | None = None
         self._capture: str | None = None
@@ -216,7 +216,7 @@ class DiagramParser(HTMLParser):
             if key == "srcdoc":
                 self.unsafe.append(f"srcdoc attribute on <{tag}>")
             if key in REFERENCE_ATTRS:
-                self.references.append((tag, data.get("rel", ""), value))
+                self.references.append((tag, data.get("rel", ""), value, key, bool(self._svg_depth)))
             if key in CSS_REFERENCE_ATTRS:
                 self.css_attributes.append(value)
         if "data-motion-root" in data:
@@ -1064,13 +1064,16 @@ def verify(path: Path, offline: bool = True, *, report: bool = False) -> list[st
     errors.extend(parser.unsafe)
     check_document_completeness(source, errors)
     check_css_references(parser, errors)
-    for tag, rel, value in parser.references:
-        # Report evidence links are user-initiated navigation, not resources.
-        # Keep the diagram-only mode and all automatic resource loading strict.
-        if report and tag == "a" and rel == "noreferrer" and value.startswith("https://"):
-            u = urlparse(value)
-            if u.hostname and not u.username and not u.password and not re.search(r"[\\\s\x00-\x1f]", value):
-                continue
+    for tag, rel, value, attribute, inside_svg in parser.references:
+        # HTML report hyperlinks are user-initiated navigation, not resources.
+        # Never exempt a resource-loading attribute or any SVG reference.
+        if report and tag == "a" and attribute == "href" and not inside_svg:
+            u = urlparse(value.strip())
+            if not re.search(r"[\\\s\x00-\x1f]", value.strip()) and not u.username and not u.password:
+                if u.scheme in ("http", "https") and u.hostname:
+                    continue
+                if u.scheme == "mailto" and u.path and not u.netloc:
+                    continue
         finding = reference_error(tag, rel, value)
         if finding:
             errors.append(finding)

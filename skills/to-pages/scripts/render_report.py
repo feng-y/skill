@@ -71,39 +71,113 @@ def assemble(fragment: str, title: str, *, extra_css: str = "") -> str:
 
 
 class ReportFeatures(HTMLParser):
+    """Classify actual generated markup, not keywords in the input prose."""
     def __init__(self):
         super().__init__()
         self.svg = self.engineering = self.helper = False
+        self.reasons = set()
+        self.figures = []
+        self.tables = []
+        self.cell_lengths = []
 
     def handle_starttag(self,tag,attrs):
         data=dict(attrs)
+        classes=(data.get("class") or "").split()
         if tag=="svg":
             self.svg=True
-            self.engineering |= "data-chart" not in (data.get("class") or "").split()
+            self.engineering |= "data-chart" not in classes
+            if self.engineering:
+                self.reasons.add("engineering_svg")
+        if tag=="img":
+            self.reasons.add("image")
+        if tag=="figure":
+            self.figures.append("report-chart" in classes)
         if tag=="script" and data.get("data-to-pages-report-script"):
             self.helper=True
+        if tag=="table":
+            self.tables.append({"chart":any(self.figures),"rows":0,"columns":0})
+        elif self.tables:
+            table=self.tables[-1]
+            if tag=="tr":
+                table["rows"]+=1
+                table["columns"]=0
+                if not table["chart"] and table["rows"]>60:
+                    self.reasons.add("large_table")
+            elif tag in ("td","th"):
+                self.cell_lengths.append(0)
+                table["columns"]+=1
+                if not table["chart"]:
+                    if table["columns"]>=6:
+                        self.reasons.add("wide_table")
+                    if data.get("rowspan") or data.get("colspan"):
+                        self.reasons.add("spanning_table")
+
+    def handle_data(self,data):
+        if self.cell_lengths and self.tables and not self.tables[-1]["chart"]:
+            self.cell_lengths[-1]+=len(data)
+            if self.cell_lengths[-1]>200:
+                self.reasons.add("long_table_cell")
+
+    def handle_endtag(self,tag):
+        if tag=="figure" and self.figures:
+            self.figures.pop()
+        elif tag=="table" and self.tables:
+            self.tables.pop()
+        elif tag in ("td","th") and self.cell_lengths:
+            self.cell_lengths.pop()
+
+
+def validation_profile(args, features):
+    if args.check_mode=="full" or args.chromium or args.reuse_evidence:
+        return "full", ["explicit_full"]
+    if args.check_mode=="focused":
+        return "focused", ["explicit_focused"]
+    reasons=set(features.reasons)
+    if args.fragment.suffix.lower()!=".md":
+        reasons.add("custom_html")
+    return ("focused",sorted(reasons)) if reasons else ("static",["canonical_markdown"])
 
 
 def run_report_checks(args, result, receipt, started):
-    """Invoke the same existing verifiers, never substitute a cheaper check."""
+    """Use static checks for fixed templates; add actual browser evidence on demand."""
     root=Path(__file__).resolve().parent
     scripts=ASSETS.parent/"diagrams/editorial/scripts"
     out=args.check_out
     features=ReportFeatures()
     features.feed(result)
     features.close()
-    checks=[]
-    if features.svg or features.helper:
-        checks.append(("static",scripts/"self_check.py",["--offline","--report",str(args.out)]))
+    profile,reasons=validation_profile(args,features)
+    receipt["verification_scope"]=profile
+    receipt["profile_reasons"]=reasons
+    receipt["browser_verification"]="not_required_by_policy" if profile=="static" else "pending"
+    # Static document/diagram validation remains mandatory even when a browser
+    # is not selected. Deterministic chart data is also verified from the HTML.
+    checks=[("static",scripts/"self_check.py",["--offline","--report",str(args.out)])]
     if features.engineering:
         checks.append(("geometry",scripts/"verify_geometry.py",[str(args.out)]))
-    if not receipt["dependencies"]["missing"]:
-        argv=[str(args.out),"--out",str(out/"browser")]
-        if args.chromium:
-            argv+=["--chromium",args.chromium]
-        if args.reuse_evidence:
-            argv+=["--reuse-evidence"]
-        checks.append(("browser",root/"report_check.py",argv))
+    if features.svg:
+        from render_chart import verify_charts
+        t=time.monotonic()
+        count,issues=verify_charts(result)
+        receipt["timings_ms"]["chart_integrity"]=round((time.monotonic()-t)*1000)
+        log=out/"chart-integrity.json"
+        log.write_text(json.dumps({"charts":count,"issues":issues},ensure_ascii=False)+"\n",encoding="utf-8")
+        receipt["checks"]["chart_integrity"]={"exit_code":1 if issues else 0,"log":str(log)}
+    if profile!="static":
+        from check_dependencies import check
+        t=time.monotonic()
+        browser=check(browser=True,chromium=args.chromium,launch=False)
+        receipt["timings_ms"]["dependencies"]+=round((time.monotonic()-t)*1000)
+        receipt["browser_dependencies"]=browser
+        if not browser["missing"]:
+            argv=[str(args.out),"--out",str(out/"browser"),"--profile",profile]
+            if args.chromium:
+                argv+=["--chromium",args.chromium]
+            if args.reuse_evidence:
+                argv+=["--reuse-evidence"]
+            checks.append(("browser",root/"report_check.py",argv))
+        else:
+            receipt["browser_verification"]="dependencies_missing"
     for name,script,argv in checks:
         t=time.monotonic()
         proc=subprocess.run([sys.executable,str(script),*argv],capture_output=True,text=True)
@@ -115,10 +189,13 @@ def run_report_checks(args, result, receipt, started):
             evidence=out/"browser"/"render.json"
             if evidence.is_file():
                 receipt["checks"][name]["evidence"]=str(evidence)
+            receipt["browser_verification"]={0:"pass",1:"fail",2:"unverified",3:"review"}.get(proc.returncode,"failed")
+            if proc.returncode==0:
+                receipt["browser_cases"]=4 if profile=="focused" else 10
     codes=[v["exit_code"] for v in receipt["checks"].values()]
     if any(v not in (0,2,3) for v in codes):
         status,code="fail",1
-    elif receipt["dependencies"]["missing"] or 2 in codes:
+    elif receipt["dependencies"]["missing"] or receipt.get("browser_dependencies",{}).get("missing") or 2 in codes:
         status,code="unverified",2
     elif 3 in codes:
         status,code="review",3
@@ -137,11 +214,12 @@ def main():
     ap.add_argument("--assets-dir", type=Path, help="Explicit directory of relative image assets for Markdown preview")
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--check-out",type=Path,help="New local evidence directory: probe, render and run existing report checks in one command")
-    ap.add_argument("--chromium",help="Custom Chromium for integrated report checks")
+    ap.add_argument("--check-mode",choices=("auto","focused","full"),default="auto",help="Auto selects static or focused verification; full preserves all ten browser cases")
+    ap.add_argument("--chromium",help="Custom Chromium for integrated report checks (implies full)")
     ap.add_argument("--reuse-evidence",action="store_true",help="Explicitly reuse identical full browser evidence")
     args = ap.parse_args()
-    if (args.chromium or args.reuse_evidence) and not args.check_out:
-        ap.error("--chromium and --reuse-evidence require --check-out")
+    if (args.chromium or args.reuse_evidence or args.check_mode!="auto") and not args.check_out:
+        ap.error("Explicit check options require --check-out")
     started=time.monotonic()
     receipt=None
     if args.check_out:
@@ -152,7 +230,7 @@ def main():
             ap.error("--check-out must be a new evidence directory separate from source and output")
         if args.assets_dir and args.check_out.is_relative_to(args.assets_dir.resolve()):
             ap.error("Keep check evidence outside the report asset directory")
-        dependencies=check(markdown=args.fragment.suffix.lower()==".md",browser=True,chromium=args.chromium)
+        dependencies=check(markdown=args.fragment.suffix.lower()==".md")
         receipt={"dependencies":dependencies,"checks":{},"timings_ms":{"dependencies":round((time.monotonic()-started)*1000)}}
         if "markdown_render_dependencies" in dependencies["missing"]:
             receipt["status"]="dependencies_missing"
