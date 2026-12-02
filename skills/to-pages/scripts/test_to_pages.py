@@ -334,6 +334,49 @@ class PublishTests(unittest.TestCase):
             self.assertEqual(len(anonymous), 2)
         self.assertEqual(self.source.read_bytes(), source)
 
+    def test_fast_share_uses_exact_pushed_commit_without_deployment_poll(self):
+        self.config.write_text(json.dumps({"github": {"repo":"feng-y/lemon-pages","branch":"main"},
+            "cloudflare":{"base_url":"https://pages.lemonyhn.top","output_dir":"public",
+                          "private":True,"private_password_env":"TEST_PRIVATE_PASSWORD"}}))
+        test=self
+        body=b"static rich report snapshot"
+        link="https://share.lemonyhn.top/s/"+"a"*32+"."+"b"*64+"/"
+        calls=[]
+        class Response(io.BytesIO):
+            def __init__(self,data,status):
+                super().__init__(data)
+                self.status=status
+        class Opener:
+            def open(self,req,timeout):
+                calls.append(req)
+                if req.get_method()=="POST":
+                    test.assertEqual(req.full_url,"https://pages.lemonyhn.top/__lp/publish-commit-share")
+                    form=parse_qs(req.data.decode("ascii"))
+                    commit=run_git("--git-dir",test.remote,"rev-parse","main")
+                    source=test.published("public/reports/example/index.html")
+                    expected=hashlib.sha256(source).hexdigest()
+                    test.assertEqual(form,{"path":["reports/example"],"source_sha256":[expected],"commit":[commit]})
+                    receipt={"url":link,"expires_at":int(time.time()*1000)+86400000,
+                             "source_sha256":expected,"content_sha256":hashlib.sha256(body).hexdigest(),
+                             "content_bytes":len(body),"kind":"commit-snapshot","commit":commit}
+                    return Response(json.dumps(receipt).encode(),201)
+                test.assertEqual(req.full_url,link)
+                test.assertNotIn("Authorization",req.unredirected_hdrs)
+                return Response(body,200)
+        with patch.object(pages,"public_url",side_effect=lambda cfg,p:"https://pages.lemonyhn.top/"+p), \
+             patch.object(pages,"build_opener",return_value=Opener()), \
+             patch.object(pages,"verify",side_effect=AssertionError("must not verify owner assets")), \
+             patch.object(pages.time,"sleep",side_effect=AssertionError("must not poll")), \
+             patch.dict(os.environ,{"TEST_PRIVATE_PASSWORD":"synthetic-owner-password"}):
+            result=self.command("publish","--fast-share","--timeout","3")
+        self.assertEqual(result[0]["status"],"pushed")
+        delivery=result[-1]
+        self.assertEqual(delivery["share_status"],"verified")
+        self.assertEqual(delivery["share_kind"],"commit-snapshot")
+        self.assertEqual(delivery["commit"],result[0]["commit"])
+        self.assertEqual(delivery["owner_deployment"],"not_verified")
+        self.assertEqual(len(calls),2)
+
     def test_share_creation_does_not_retry_ambiguous_or_auth_failures(self):
         config = {"base_url": "https://owner.example", "private_site": True,
                   "private_password": "synthetic-owner-password"}
