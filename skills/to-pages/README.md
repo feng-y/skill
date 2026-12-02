@@ -305,9 +305,9 @@ python3 <skill-dir>/scripts/to_pages.py index publish
 }
 ```
 
-保留原 github 配置。未配置或未加载密码时，推送仍可完成，核验输出 `status: unverified`、`reason: private_owner_password_unavailable`、`files_verified: 0` 和原始 URL；不会发起匿名内容读取。配置密码时，核验仅向配置的 HTTPS owner origin 发送 Basic 认证，拒绝所有重定向，并比较原始字节。不要打印密码或凭证头。
+保留原 github 配置。默认单篇分享发布无需 Owner Password。对于显式 `verify`、`--no-share` 和 `index publish` 的原始内容核验，未配置或未加载密码时，核验输出 `status: unverified`、`reason: private_owner_password_unavailable`、`files_verified: 0` 和原始 URL；不会发起匿名内容读取。配置密码时，核验仅向配置的 HTTPS owner origin 发送 Basic 认证，拒绝所有重定向，并比较原始字节。不要打印密码或凭证头。
 
-私有站点的单篇报告 `publish` 默认交付 24 小时免密码分享链接，并同时返回原始报告地址（访问需密码）。Agent 回复将分享链接放在第一位，分享页内提供跳转至该密码保护原始报告的入口。直接通过 owner origin 的受限发布接口创建分享，由 Worker 核对已部署报告入口 SHA-256，再匿名核对分享正文。不以前置原始报告、资源或首页 GET 为条件。结果的 `verification_scope: share-body` 与 `owner_verification: not_performed` 明确区分验证范围；只有接口明确确认未创建且目标版本尚未部署时才等待重试。结果包含 `url`、`share_url`、`share_status`、`share_expires_at`（UTC）；分享失败以非零退出并明确 `share_reason`，不会将未核验分享称为已验证。使用 `--no-share` 可只发布私有链接。需配置现有 owner password 环境变量或文件；不新增凭证。首页重建、公开站点、`verify` 和本地生成不自动创建分享。用户仍可在已认证页面手动创建及撤销分享。Agent 调用 Skill 完成双链接发布时，还须实际匿名打开本次分享 URL、阅读远端正文并核对发布副本中的关键事实；在两个链接及到期时间之外返回阅读核验状态和远端关键发现。CLI 的 `share_status` 字节核对不能替代此阅读步骤，详见 [Pages 发布流程](references/pages-publish.md#agent-远端阅读双链接发布的最后一步)。
+私有站点的单篇报告 `publish` 默认交付 24 小时免密码分享链接，并同时返回原始报告地址（访问需密码）。Agent 回复将分享链接放在第一位，分享页内提供跳转至该密码保护原始报告的入口。在报告发布的同一 Git 提交中写入 `.to-pages/publish-claims.json` 的短期授权摘要（有效期两小时），随机秘密仅留在发布进程。部署后通过受限接口提交秘密，由 Worker 核对授权、报告路径和入口 SHA-256，签发单篇分享链接，再匿名核对分享正文。重复兑换同一授权不会增加分享链接，撤销后不可恢复。不以前置原始报告、资源或首页 GET 为条件。结果的 `verification_scope: share-body` 与 `owner_verification: not_performed` 明确区分验证范围；只有接口明确确认未创建且目标版本尚未部署时才等待重试。结果包含 `url`、`share_url`、`share_status`、`share_expires_at`（UTC）；分享失败以非零退出并明确 `share_reason`，不会将未核验分享称为已验证。使用 `--no-share` 可只发布私有链接。默认分享发布仅需现有 GitHub 发布凭据与 `cloudflare.private: true`，不配置 Owner Password，不向 Worker 发送 GitHub Token。显式原文核验仍使用 Owner Password。所有分享只允许对应报告及必要资源，正式首页和其他报告不开放。需要先部署支持 Git 授权摘要的 Worker，再更新发布端。首页重建、公开站点、`verify` 和本地生成不自动创建分享。用户仍可在已认证页面手动创建及撤销分享。Agent 调用 Skill 完成双链接发布时，还须实际匿名打开本次分享 URL、阅读远端正文并核对发布副本中的关键事实；在两个链接及到期时间之外返回阅读核验状态和远端关键发现。CLI 的 `share_status` 字节核对不能替代此阅读步骤，详见 [Pages 发布流程](references/pages-publish.md#agent-远端阅读双链接发布的最后一步)。
 
 ## 验证与排错
 
