@@ -24,7 +24,24 @@ def verify_real_site(repo, output):
     from threading import Thread
     from time import perf_counter
     catalog=load_catalog(repo,"public")
-    home=render_homepage(repo/"public",catalog=catalog)
+    # Measure actual site fixture, with identical output as the acceptance gate.
+    cold_stats, warm_stats = {}, {}
+    start = perf_counter()
+    home = render_homepage(repo/"public",catalog=catalog,index_stats=cold_stats)
+    cold_ms = (perf_counter()-start)*1000
+    with tempfile.TemporaryDirectory(prefix="to-pages-index-bench-") as temporary:
+        cache = Path(temporary)
+        assert render_homepage(repo/"public",catalog=catalog,index_cache=cache)==home
+        start = perf_counter()
+        warm = render_homepage(repo/"public",catalog=catalog,index_cache=cache,index_stats=warm_stats)
+        warm_ms = (perf_counter()-start)*1000
+        assert warm == home
+        assert warm_stats["parsed_documents"] == 0
+        assert warm_stats["cache_hits"] == cold_stats["parsed_documents"]
+    benchmark = {"cold_ms":round(cold_ms,2),"warm_ms":round(warm_ms,2),
+                 "speedup":round(cold_ms/max(warm_ms,0.001),2),
+                 "cold":cold_stats,"warm":warm_stats}
+    print("ACTUAL_SITE_HOMEPAGE_BENCHMARK "+json.dumps(benchmark))
     output.mkdir(parents=True,exist_ok=True)
     (output/"index.html").write_bytes(home)
     # Serve the generated homepage only; report URLs remain the actual relative paths.
@@ -35,7 +52,7 @@ def verify_real_site(repo, output):
     queries=["常驻智能体","Building always-on agents","building-always-on-agents","always on agents","常驻 Agent",
              "Durable Inbox","事件循环","Session Queue","SuperAgent 记忆"]
     target="./reports/building-always-on-agents/"
-    evidence={"bytes":len(home),"queries":[],"other_queries":[],"views":[]}
+    evidence={"bytes":len(home),"queries":[],"other_queries":[],"views":[],"homepage_benchmark":benchmark}
     other_queries=[
         ("DaVinci 系统分层","./reports/davinci-system-layering/"),
         ("模型迭代端到端 AI-native 建设","./reports/model-engineering-ai-native/"),
