@@ -16,12 +16,18 @@ class FragmentCheck(HTMLParser):
         super().__init__(convert_charrefs=False)
         self.errors = []
         self.svg_depth = 0
+        self.ids = set()
 
     def handle_decl(self, decl):
         if decl.lower().startswith("doctype"):
             self.errors.append("expected body fragment, not a complete HTML document")
 
     def handle_starttag(self, tag, attrs):
+        ids = [value for key,value in attrs if key == "id"]
+        for ident in ids:
+            if not ident or any(ch.isspace() for ch in ident) or ident in self.ids:
+                self.errors.append("invalid or duplicate document id: " + str(ident))
+            self.ids.add(ident)
         if tag in {"html", "head", "body", "main", "style", "link", "script", "base", "meta", "title"}:
             # SVG title is allowed inside SVG; see depth tracking below.
             if tag != "title" or not self.svg_depth:
