@@ -26,7 +26,7 @@
     if(zoom)zoom.addEventListener("input",()=>{
       const value=Number(zoom.value);
       if(!Number.isFinite(value)||value<100||value>300)return;
-      for(const item of nodes(root,kind==="chart"?"svg.data-chart":".tp-image img")){
+      for(const item of nodes(root,kind==="chart"?"svg.data-chart":".tp-image-content")){
         item.style.width=value+"%";item.style.maxWidth="none";
       }
     });
@@ -34,6 +34,9 @@
       const figure=root.querySelector("figure[data-chart-spec]");
       const spec=JSON.parse(figure.dataset.chartSpec);
       const svg=figure.querySelector("svg");
+      const rows=nodes(figure,"tbody tr");
+      const details=figure.querySelector("details");
+      let selectedRow=null;
       for(const mark of nodes(svg,"[data-value],[data-count]")){
         const show=()=>{
           const d=mark.dataset;
@@ -43,11 +46,14 @@
           const name=spec.series?.[series]?.name;
           const value=d.count!==undefined?"频数 "+d.count:(d.value+" "+spec.unit);
           readout.textContent=(name?name+" · ":"")+label+"： "+value;
+          if(selectedRow)selectedRow.classList.remove("tp-chart-selected");
+          selectedRow=rows[d.row!==undefined?Number(d.row):index]||null;
+          if(selectedRow)selectedRow.classList.add("tp-chart-selected");
         };
         mark.setAttribute("tabindex","0");
         mark.addEventListener("pointerenter",show);
         mark.addEventListener("focus",show);
-        mark.addEventListener("click",show);
+        mark.addEventListener("click",()=>{show();if(details)details.open=true;});
       }
       for(const input of nodes(root,"input[data-tp-series]")){
         input.addEventListener("change",()=>{
@@ -81,7 +87,9 @@
       };
       function writeCsv(){
         const rows=[Array.from(table.tHead.rows[0].cells),...Array.from(tbody.rows).filter(r=>!r.hidden).map(r=>Array.from(r.cells))];
-        csv.textContent=rows.map(cells=>cells.map(cell=>csvCell(cell.textContent)).join(",")).join("\n");
+        const value=rows.map(cells=>cells.map(cell=>csvCell(cell.textContent)).join(",")).join("\r\n");
+        csv.textContent=value;
+        return value;
       }
       search.addEventListener("input",refresh);
       for(const button of nodes(root,'button[data-tp-action="sort"]')){
@@ -97,6 +105,18 @@
       }
       root.querySelector('button[data-tp-action="csv"]').addEventListener("click",()=>{
         csv.hidden=!csv.hidden;if(!csv.hidden)writeCsv();
+      });
+      root.querySelector('button[data-tp-action="download"]').addEventListener("click",()=>{
+        // Only a direct click can create this local, generated file. No URL or
+        // filename supplied by report data is used for navigation.
+        const value=writeCsv();
+        csv.hidden=false;
+        try{
+          const url=URL.createObjectURL(new Blob(["\ufeff",value],{type:"text/csv;charset=utf-8"}));
+          const a=document.createElement("a");
+          a.href=url;a.download="report-data.csv";root.append(a);a.click();a.remove();
+          setTimeout(()=>URL.revokeObjectURL(url),1000);
+        }catch{/* selectable CSV remains available */}
       });
     }else if(kind==="calculator"){
       const inputs=nodes(root,"input[data-tp-variable]");
