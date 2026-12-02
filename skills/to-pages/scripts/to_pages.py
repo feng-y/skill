@@ -23,11 +23,13 @@ from urllib.request import Request, urlopen, build_opener, HTTPRedirectHandler
 from catalog import (
     CATALOG_PATH, PagesError, directory_path, exact_entry, load_catalog, relative_path, update_catalog, write_catalog,
 )
-from navigation import MissingBaseURL, prepare_html, render_homepage, report_details
+from navigation import MissingBaseURL, HOME_PREFIX, HOME_PREFIX_CRLF, prepare_html, render_homepage, report_details
 from publication_review import require_review, review_inputs, scan_text
 
 
 MAX_FILE_BYTES = 25 * 1024 * 1024
+HOMEPAGE_REFRESH_PATH = Path(".to-pages/homepage-refresh.json")
+DEFAULT_HOMEPAGE_REFRESH_HOURS = 6
 METADATA_OPTIONS = {
     "topic": "Stable topic id",
     "title": "Topic title",
@@ -105,7 +107,11 @@ def load_config(path):
                     private_password = password_path.read_text(encoding="utf-8").rstrip("\r\n") or None
             if private_password is not None and (not isinstance(private_password, str) or not 16 <= len(private_password) <= 512):
                 raise PagesError("Private site password missing or malformed")
+        refresh_hours = cloudflare.get("homepage_refresh_hours", DEFAULT_HOMEPAGE_REFRESH_HOURS)
+        if type(refresh_hours) is not int or not 0 <= refresh_hours <= 168:
+            raise PagesError("cloudflare.homepage_refresh_hours must be an integer from 0 to 168")
         return {"repo": repo, "branch": branch, "token": token,
+                "homepage_refresh_hours": refresh_hours,
                 "private_site": private_site or bool(password_sources),
                 "private_password": private_password, "base_url": base_url,
                 "cache_dir": None if os.environ.get("TO_PAGES_NO_CACHE") == "1" else
@@ -323,6 +329,71 @@ def stage(config, repo, env, destination, files, replace, *, catalog=None):
     for start in range(0, len(changes), 128):
         git(config, repo, env, "add", "--", *changes[start:start + 128])
     return changes
+
+
+def refresh_homepage(config, repo, env, catalog, *, force=False):
+    """Homepage is a derived view, not the canonical report registration.
+    
+    Use a repository-wide timestamp and exact homepage digest because checkout
+    is shallow, filesystem mtimes are transient, and multiple publishers may
+    use different machines. Missing or damaged metadata triggers refresh.
+    """
+    site_root = directory_path(repo, config["output_dir"])
+    index = exact_entry(site_root / "index.html")
+    interval = config.get("homepage_refresh_hours", DEFAULT_HOMEPAGE_REFRESH_HOURS) * 3600
+    marker_parent = directory_path(repo, HOMEPAGE_REFRESH_PATH.parent.as_posix())
+    marker = exact_entry(marker_parent / HOMEPAGE_REFRESH_PATH.name)
+    if marker.is_symlink() or (marker.exists() and not marker.is_file()):
+        raise PagesError("Homepage refresh metadata must be a regular file")
+    now = int(time.time())
+    existing = None
+    if index.is_symlink() or (index.exists() and not index.is_file()):
+        return None, [], {}, {"status": "custom_or_unmanaged"}
+    if index.is_file():
+        with index.open("rb") as handle:
+            if not handle.read(len(HOME_PREFIX_CRLF)).startswith((HOME_PREFIX, HOME_PREFIX_CRLF)):
+                return None, [], {}, {"status": "custom_or_unmanaged"}
+        existing = index.read_bytes()
+    if interval and not force and existing is not None and marker.is_file():
+        try:
+            if marker.stat().st_size > 4096:
+                raise ValueError("oversized marker")
+            record = json.loads(marker.read_text(encoding="utf-8"))
+            refreshed = record["refreshed_at"]
+            if (record.get("output_dir") == config["output_dir"]
+                    and record.get("sha256") == hashlib.sha256(existing).hexdigest()
+                    and type(refreshed) is int and 0 <= now - refreshed < interval):
+                return None, [], {}, {"status":"deferred", "last_refresh":refreshed,
+                                      "next_refresh_after":refreshed+interval,
+                                      "interval_hours":interval//3600}
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            pass
+    stats = {}
+    homepage = render_homepage(site_root, catalog=catalog,
+                               index_cache=config.get("cache_dir"), index_stats=stats)
+    if homepage is None:
+        return None, [], stats, {"status":"custom_or_unmanaged"}
+    if len(homepage) > MAX_FILE_BYTES:
+        raise PagesError("Generated index.html exceeds 25 MiB")
+    changes = []
+    if existing != homepage:
+        site_root.mkdir(parents=True, exist_ok=True)
+        index.write_bytes(homepage)
+        changes.append(index.relative_to(repo).as_posix())
+    # Do not touch the visible HTML when only the refresh receipt changes.
+    # 0 retains the old always-refresh behavior and no extra receipt writes.
+    if interval:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        data = (json.dumps({"output_dir":config["output_dir"], "refreshed_at":now,
+                            "sha256":hashlib.sha256(homepage).hexdigest()},
+                           sort_keys=True, separators=(",", ":"))+"\n").encode()
+        if not marker.exists() or marker.read_bytes()!=data:
+            marker.write_bytes(data)
+            changes.append(HOMEPAGE_REFRESH_PATH.as_posix())
+    if changes:
+        git(config, repo, env, "add", "--", *changes)
+    return homepage, changes, stats, {"status":"refreshed", "last_refresh":now,
+                                      "interval_hours":interval//3600}
 
 
 def public_url(config, path):
@@ -645,26 +716,15 @@ def main():
         if write_catalog(repo, catalog):
             git(config, repo, env, "add", "--", CATALOG_PATH.as_posix())
             changes.append(CATALOG_PATH.as_posix())
-        site_root = repo / config["output_dir"]
         homepage_started = time.monotonic()
-        index_stats = {}
-        homepage = render_homepage(site_root, catalog=catalog,
-                                   index_cache=config.get("cache_dir"), index_stats=index_stats)
+        homepage, home_changes, index_stats, home_status = refresh_homepage(
+            config, repo, env, catalog, force=index_only)
+        changes.extend(home_changes)
         timings["homepage_ms"] = round((time.monotonic() - homepage_started) * 1000)
-        if homepage is not None:
-            if len(homepage) > MAX_FILE_BYTES:
-                raise PagesError("Generated index.html exceeds 25 MiB")
-            index = site_root / "index.html"
-            if not index.exists() or index.read_bytes() != homepage:
-                site_root.mkdir(parents=True, exist_ok=True)
-                index.write_bytes(homepage)
-                name = str(index.relative_to(repo))
-                git(config, repo, env, "add", "--", name)
-                changes.append(name)
         if action == "plan":
             emit({"status": "planned", "repo": config["repo"], "branch": config["branch"],
                   "changed_files": changes, "url": public_url(config, url_path),
-                  "timings_ms": timings, "index_stats": index_stats,
+                  "timings_ms": timings, "index_stats": index_stats, "homepage": home_status,
                   **({"publication": publication} if publication is not None else {})})
             return
         push_started = time.monotonic()
@@ -677,7 +737,7 @@ def main():
             sha = git(config, repo, env, "rev-parse", "HEAD")
         timings["commit_push_ms"] = round((time.monotonic() - push_started) * 1000)
         emit({"status": "pushed" if changes else "unchanged", "commit": sha,
-              "timings_ms": timings, "index_stats": index_stats,
+              "timings_ms": timings, "index_stats": index_stats, "homepage": home_status,
               "commit_url": "https://github.com/" + config["repo"] + "/commit/" + sha,
               "url": public_url(config, url_path),
               **({"publication": publication} if publication is not None else {})})
