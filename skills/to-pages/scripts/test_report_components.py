@@ -7,6 +7,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 from render_markdown import render_document
 from report_components import render, evaluate
+from render_chart import render as draw_chart, verify_charts
 
 PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2MsAAAAASUVORK5CYII="
 
@@ -25,12 +26,19 @@ SPECS = [
     component("calculator",variables=[{"id":"build","label":"Build","min":0,"max":100,"step":10,"value":60},{"id":"other","label":"Other","min":5,"max":20,"step":5,"value":10}],expression={"op":"/","args":[{"op":"+","args":["build","other"]},"other"]},unit="x"),
 ]
 
-def fence(spec):
+def fence(spec, language="report-component"):
     mark=chr(96)*3
-    return mark+"report-component\n"+json.dumps(spec,ensure_ascii=False)+"\n"+mark
+    return mark+language+"\n"+json.dumps(spec,ensure_ascii=False)+"\n"+mark
+
+CHARTS = [
+    dict(id="pie-extra",type="pie",title="Mix",unit="count",source="Synthetic",categories=["A","B","C"],values=[30,20,0]),
+    dict(id="area-extra",type="area",title="Trend",unit="ms",source="Synthetic",x=[0,1,2,4,5],x_label="seconds",series=[{"name":"Latency","values":[2,-1,None,3,4]}]),
+    dict(id="box-extra",type="box",title="Distribution",unit="ms",source="Synthetic",categories=["A","B"],boxes=[[1,2,3,4,5],[2,3,4,6,8]]),
+    dict(id="waterfall-extra",type="waterfall",title="Delta",unit="ms",source="Synthetic",categories=["Build","Cache","Render"],start=5,deltas=[10,-4,2]),
+]
 
 def fixture():
-    return "# Rich report\n\n"+ "\n\n".join(fence(s) for s in SPECS)
+    return "# Rich report\n\n"+ "\n\n".join([fence(s) for s in SPECS]+[fence(s,"report-chart") for s in CHARTS])
 
 def main():
     ap=argparse.ArgumentParser()
@@ -54,6 +62,19 @@ def main():
         except ValueError: pass
         else: raise AssertionError("accepted invalid component")
     assert evaluate({"op":"*","args":[3,"n"]},{"n":2})==6
+    assert verify_charts(html)==(5,[])
+    for chart in CHARTS:
+        fragment=draw_chart(chart)
+        assert verify_charts(fragment)==(1,[])
+        assert verify_charts(fragment.replace("精确数据 / Exact values","altered"))[1]
+    for bad in [
+        dict(CHARTS[0],values=[-1,2,3]), dict(CHARTS[0],values=[0,0,0]),
+        dict(CHARTS[2],boxes=[[5,1,2,3,4],[1,2,3,4,5]]),
+        dict(CHARTS[3],deltas=[1,2]),
+    ]:
+        try: draw_chart(bad)
+        except ValueError: pass
+        else: raise AssertionError("invalid chart accepted")
     assert "&lt;script&gt;" in render(component("metrics",items=[{"label":"<script>","value":"1"}]))
     try: render_document(fixture()+"\n\n"+fence(SPECS[0]))
     except ValueError as exc: assert "Duplicate component id" in str(exc)
@@ -66,6 +87,7 @@ def main():
                     static=browser.new_page(viewport={"width":width,"height":height},color_scheme=theme,java_script_enabled=False)
                     static.set_content(html)
                     assert static.locator(".tp-component").count()==len(SPECS)
+                    assert static.locator("svg.data-chart").count()==5
                     assert static.locator(".tp-controls:visible").count()==0
                     assert static.locator("#table tbody tr:visible").count()==4
                     assert static.locator("#calculator [data-tp-result]").inner_text()=="7"
