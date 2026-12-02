@@ -22,7 +22,8 @@ const themeOrigin = {
 };
 
 const usage = 'Usage: node diagram.mjs setup|doctor\n'
-  + '       node diagram.mjs render INPUT.mmd --out OUTPUT_DIRECTORY [--title TITLE]';
+  + '       node diagram.mjs render INPUT.mmd --out OUTPUT_DIRECTORY [--title TITLE]\n'
+  + '       node diagram.mjs batch MANIFEST.json';
 
 function sha256(value) {
   return createHash('sha256').update(value).digest('hex');
@@ -201,7 +202,7 @@ async function fingerprintTree(root, dir) {
   return digest;
 }
 
-async function svgCacheKey(original, css, packageDir) {
+async function svgCacheIdentity(css, packageDir) {
   if (process.env.TO_PAGES_NO_CACHE === '1') return null;
   try {
     const dir = join(cacheRoot, 'render-svg');
@@ -209,11 +210,12 @@ async function svgCacheKey(original, css, packageDir) {
     const info = await lstat(dir);
     if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o077)) return null;
     const identity = [
-      process.versions.node, renderOptions, sha256(original), sha256(css),
+      process.versions.node, renderOptions, sha256(css),
       sha256(await readFile(fileURLToPath(import.meta.url))),
       await fingerprintTree(packageDir, dir),
     ];
-    return join(dir, sha256(JSON.stringify(identity)) + '.svg');
+    return { dir, identity };
+
   } catch {
     return null;
   }
@@ -264,17 +266,30 @@ async function writeCachedSvg(path, svg) {
   }
 }
 
-async function renderDiagram(input, output, title) {
-  const extension = extname(input);
-  if (extension.toLowerCase() !== '.mmd') throw new Error('Input must be a .mmd file.');
-  if (await pathExists(output)) throw new Error(`Output already exists: ${output}. Choose a new directory.`);
+async function renderSession() {
   const { packageDir, version } = await installedPele();
-  const [original, css, licenseText, template] = await Promise.all([
-    readFile(input),
+  const [css, licenseText, template] = await Promise.all([
     readFile(join(assets, 'statechart.css'), 'utf8'),
     readFile(join(assets, 'LICENSE.pstack'), 'utf8'),
     readFile(join(assets, 'viewer.html'), 'utf8'),
   ]);
+  const identity = await svgCacheIdentity(css, packageDir);
+  // Import Pele at most once, and only if any diagram actually needs layout.
+  let renderer;
+  return { version, css, licenseText, template, identity,
+    async render(source) {
+      if (!renderer) renderer = (await loadPele()).render;
+      return themedSvg(renderer(source, renderOptions).svg, css);
+    },
+  };
+}
+
+async function renderDiagram(input, output, title, session) {
+  const extension = extname(input);
+  if (extension.toLowerCase() !== '.mmd') throw new Error('Input must be a .mmd file.');
+  if (await pathExists(output)) throw new Error(`Output already exists: ${output}. Choose a new directory.`);
+  const original = await readFile(input);
+  const {version, css, licenseText, template, identity} = session;
   let source;
   try {
     source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(original);
@@ -282,13 +297,12 @@ async function renderDiagram(input, output, title) {
     throw new Error(`Input is not valid UTF-8: ${input}`);
   }
 
-  const key = await svgCacheKey(original, css, packageDir);
+  const key = identity ? join(identity.dir, sha256(JSON.stringify([identity.identity, sha256(original)])) + '.svg') : null;
   let svg = await readCachedSvg(key);
   const cacheHit = svg !== null;
   if (!cacheHit) {
     try {
-      const { render } = await loadPele();
-      svg = themedSvg(render(source, renderOptions).svg, css);
+      svg = await session.render(source);
     } catch (error) {
       throw new Error(`Could not render ${input}${error.code ? ` (${error.code})` : ''}: ${error.message}\n\nMermaid source:\n${source}`);
     }
@@ -320,6 +334,51 @@ async function renderDiagram(input, output, title) {
     ['index.html', viewer],
   ]);
   console.log(`Rendered ${join(output, 'index.html')} (SVG cache: ${cacheHit ? 'hit' : 'miss'})`);
+  return cacheHit;
+}
+
+async function renderBatch(manifest) {
+  const root = dirname(manifest);
+  const entries = JSON.parse(await readFile(manifest, 'utf8'));
+  if (!Array.isArray(entries) || entries.length < 1 || entries.length > 100) {
+    throw new Error('Batch manifest must contain 1-100 entries.');
+  }
+  const seen = new Set();
+  const items = [];
+  // Validate all requested paths before writing any output.
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)
+        || Object.keys(entry).some(k => !['input', 'out', 'title'].includes(k))
+        || typeof entry.input !== 'string' || !entry.input
+        || typeof entry.out !== 'string' || !entry.out
+        || (entry.title !== undefined && typeof entry.title !== 'string')) {
+      throw new Error('Invalid batch entry: expected input, out and optional title.');
+    }
+    const input = resolve(root, entry.input), output = resolve(root, entry.out);
+    if (extname(input).toLowerCase() !== '.mmd') throw new Error('Input must be a .mmd file.');
+    if (!(await lstat(input)).isFile()) throw new Error('Batch input must be a regular file.');
+    if (seen.has(output) || await pathExists(output)) throw new Error('Duplicate or existing batch output: ' + output);
+    for (const other of seen) {
+      if (output.startsWith(other + '/') || other.startsWith(output + '/')) {
+        throw new Error('Batch output directories must not overlap.');
+      }
+    }
+    seen.add(output);
+    items.push({input, output, title:entry.title});
+  }
+  const session = await renderSession();
+  let completed = 0, hits = 0;
+  try {
+    // Sequential calls within one runtime preserve Pele's deterministic
+    // layout and avoid interleaving any internal renderer state.
+    for (const item of items) {
+      if (await renderDiagram(item.input,item.output,item.title,session)) hits++;
+      completed++;
+    }
+  } catch (error) {
+    throw new Error('Batch stopped after ' + completed + '/' + items.length + ' diagrams. ' + error.message);
+  }
+  console.log(JSON.stringify({status:'rendered', diagrams:completed, cache_hits:hits, runtime_processes:1}));
 }
 
 async function main() {
@@ -340,7 +399,9 @@ async function main() {
       allowPositionals: true,
     });
     if (positionals.length !== 1 || !values.out) throw new Error(usage);
-    await renderDiagram(resolve(positionals[0]), resolve(values.out), values.title);
+    await renderDiagram(resolve(positionals[0]), resolve(values.out), values.title, await renderSession());
+  } else if (command === 'batch' && args.length === 1) {
+    await renderBatch(resolve(args[0]));
   } else {
     throw new Error(usage);
   }
