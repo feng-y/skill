@@ -80,7 +80,7 @@ class PublishTests(unittest.TestCase):
         run_git("init", "--bare", self.remote)
         self.config = self.root / "config.json"
         self.config.write_text(json.dumps({"github": {"repo": "test/reports", "branch": "main"},
-                                         "cloudflare": {"base_url": "https://reports.example/collection", "output_dir": "public"}}))
+                                         "cloudflare": {"base_url": "https://reports.example/collection", "output_dir": "public", "homepage_refresh_hours": 0}}))
         self.source = self.root / "report.html"
         self.source.write_text("<!doctype html><title>Version one</title>")
         self.stale_paths = set()
@@ -442,6 +442,64 @@ class PublishTests(unittest.TestCase):
         with self.assertRaisesRegex(pages.PagesError, "omitted reviewable asset"):
             self.command("push", "--replace", source=static)
         self.assertEqual(run_git("--git-dir", self.remote, "rev-parse", "main"), old)
+
+    def test_homepage_refresh_is_deferred_without_deferring_catalog_or_report(self):
+        cfg=json.loads(self.config.read_text())
+        del cfg["cloudflare"]["homepage_refresh_hours"]
+        self.config.write_text(json.dumps(cfg))
+        epoch=1800000000
+        with patch.object(pages.time,"time",return_value=epoch):
+            first=self.command("push",destination="reports/first")[0]
+        self.assertEqual(first["homepage"]["status"],"refreshed")
+        home=self.published("public/index.html")
+        marker=self.published(str(pages.HOMEPAGE_REFRESH_PATH))
+        self.source.write_text("<title>Second</title><p>New search term</p>")
+        with patch.object(pages.time,"time",return_value=epoch+21599), \
+             patch.object(pages,"render_homepage",side_effect=AssertionError("must not render homepage")):
+            second=self.command("publish","--timeout","3",destination="reports/second")
+        self.assertEqual(second[0]["homepage"]["status"],"deferred")
+        self.assertEqual(second[0]["index_stats"],{})
+        self.assertEqual(second[-1]["files_verified"],1)
+        self.assertEqual(self.published("public/index.html"),home)
+        self.assertEqual(self.published(str(pages.HOMEPAGE_REFRESH_PATH)),marker)
+        self.assertIn(b"reports/second",self.published(str(CATALOG_PATH)))
+        self.assertIn(b"New search term",self.published("public/reports/second/index.html"))
+        self.source.write_text("<title>Third</title>")
+        with patch.object(pages.time,"time",return_value=epoch+21600):
+            third=self.command("push",destination="reports/third")[0]
+        self.assertEqual(third["homepage"]["status"],"refreshed")
+        self.assertIn(b"New search term",self.published("public/index.html"))
+        self.assertIn(b"reports/third",self.published("public/index.html"))
+        self.source.write_text("<title>Fourth</title>")
+        with patch.object(pages.time,"time",return_value=epoch+21601):
+            self.assertEqual(self.command("push",destination="reports/fourth")[0]["homepage"]["status"],"deferred")
+            old_head=run_git("--git-dir",self.remote,"rev-parse","main")
+            planned=self.command("index","plan")[0]
+            self.assertEqual(planned["homepage"]["status"],"refreshed")
+            self.assertEqual(run_git("--git-dir",self.remote,"rev-parse","main"),old_head)
+            refreshed=self.command("index","publish","--timeout","3")
+        self.assertEqual(refreshed[0]["homepage"]["status"],"refreshed")
+        self.assertIn(b"reports/fourth",self.published("public/index.html"))
+        self.assertEqual(refreshed[-1]["files_verified"],1)
+
+    def test_missing_or_invalid_homepage_receipt_forces_refresh_and_preserves_custom_page(self):
+        cfg=json.loads(self.config.read_text())
+        cfg["cloudflare"]["homepage_refresh_hours"]=6
+        self.config.write_text(json.dumps(cfg))
+        self.command("push",destination="reports/first")
+        checkout=self.root/"receipt-edit"
+        run_git("clone","--branch","main",self.remote,checkout)
+        (checkout/pages.HOMEPAGE_REFRESH_PATH).write_text('{"refreshed_at":9999999999,"sha256":"invalid"}')
+        self.commit_checkout(checkout)
+        repaired=self.command("push",destination="reports/second")[0]
+        self.assertEqual(repaired["homepage"]["status"],"refreshed")
+        run_git("-C",checkout,"pull","--ff-only")
+        (checkout/"public/index.html").write_text("<title>Custom home</title>")
+        self.commit_checkout(checkout)
+        with patch.object(pages,"render_homepage",side_effect=AssertionError("must not overwrite custom home")):
+            custom=self.command("push",destination="reports/third")[0]
+        self.assertEqual(custom["homepage"]["status"],"custom_or_unmanaged")
+        self.assertEqual(self.published("public/index.html"),b"<title>Custom home</title>")
 
     def test_warm_publish_reuses_objects_and_search_without_changing_output(self):
         self.command("push", destination="reports/first")
