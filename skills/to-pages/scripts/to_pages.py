@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import stat
 import subprocess
 import sys
@@ -27,6 +28,8 @@ from publication_review import require_review, review_inputs, scan_text
 
 
 MAX_FILE_BYTES = 25 * 1024 * 1024
+PUBLISH_CLAIMS_PATH = Path(".to-pages/publish-claims.json")
+CLAIM_TTL_MS = 2 * 60 * 60 * 1000
 METADATA_OPTIONS = {
     "topic": "Stable topic id",
     "title": "Topic title",
@@ -329,16 +332,50 @@ def verify(config, destination, files, timeout, *, homepage=None):
     raise PagesError(("Private content not verified: " if private else "Public content not verified: ") + "; ".join(failures[:5]))
 
 
-def publish_share(config, destination, source, timeout):
-    """Create exactly one 24h capability, then verify its unauthenticated bytes."""
-    if not config.get("private_password"):
-        return {"share_status": "unverified", "share_reason": "private_owner_password_unavailable"}
+def stage_publish_claim(config, repo, env, destination, source):
+    """Commit only a hash; possession of the preimage proves publication authority."""
+    if not destination.startswith("reports/"):
+        raise PagesError("Private share publication requires a registered reports/ path")
+    path = repo / PUBLISH_CLAIMS_PATH
+    if path.parent.is_symlink() or path.is_symlink():
+        raise PagesError("Linked publication claims path")
+    now = int(time.time() * 1000)
+    try:
+        claims = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        if not isinstance(claims, dict) or any(
+            not re.fullmatch(r"[0-9a-f]{64}", key) or not isinstance(value, dict)
+            or type(value.get("expires_at")) is not int for key, value in claims.items()
+        ):
+            raise ValueError("invalid claims")
+        claims = {key: value for key, value in claims.items()
+                  if now < value["expires_at"] <= now + CLAIM_TTL_MS}
+    except (OSError, ValueError, TypeError):
+        raise PagesError("Cannot read publication claims metadata") from None
+    if len(claims) >= 1000:
+        raise PagesError("Too many active publication claims")
+    secret = secrets.token_hex(32)
+    claims[hashlib.sha256(secret.encode("ascii")).hexdigest()] = {
+        "path": destination, "source_sha256": hashlib.sha256(source).hexdigest(),
+        "expires_at": now + CLAIM_TTL_MS,
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(claims, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    git(config, repo, env, "add", "--", PUBLISH_CLAIMS_PATH.as_posix())
+    return secret
+
+
+def publish_share(config, destination, source, timeout, claim):
+    """Redeem a Git-backed claim; never send an owner password or GitHub token."""
+    if not isinstance(claim, str) or not re.fullmatch(r"[0-9a-f]{64}", claim):
+        raise PagesError("Missing publication claim")
     expected = hashlib.sha256(source).hexdigest()
     owner = config["base_url"]
-    request = private_verification_request(config, owner + "/__lp/publish-share")
-    request.data = urlencode({"path": destination, "source_sha256": expected}).encode("ascii")
+    request = Request(owner + "/__lp/publish-share-claim",
+                      headers={"Cache-Control": "no-cache", "User-Agent": "to-pages-verify"})
+    request.data = urlencode({"path": destination, "source_sha256": expected,
+                              "claim": claim}).encode("ascii")
     request.add_header("Content-Type", "application/x-www-form-urlencoded")
-    request.add_header("X-To-Pages-Publish", "1")
+    request.add_header("X-To-Pages-Publish", "2")
     opener = build_opener(NoPrivateRedirect())
     # Wait for deployment only on explicit Worker rejections that occur
     # before createShare(). Never repeat an ambiguous write or a denial of
@@ -363,7 +400,7 @@ def publish_share(config, destination, source, timeout):
             except (OSError, TimeoutError):
                 reason = b""
             if (exc.code, reason) not in (
-                    (403, b"Only an individually registered report version may be shared"),
+                    (409, b"Publication claim not deployed"),
                     (409, b"Published version differs")):
                 return {"share_status": "unverified", "share_reason": "share_creation_http_" + str(exc.code)}
             remaining = deadline - time.monotonic()
@@ -451,7 +488,8 @@ def main():
               "private": repo["private"], "repository_role_push": repo.get("permissions", {}).get("push"),
               "token_write_verified": False, "branch": config["branch"],
               "base_url": config["base_url"] or None, "output_dir": config["output_dir"],
-              "private_site": config["private_site"], "private_verification_configured": bool(config["private_password"])})
+              "private_site": config["private_site"], "private_verification_configured": bool(config["private_password"]),
+               "private_share_authorization": "git-publication-claim" if config["private_site"] else None})
         return
     if args.command == "catalog":
         with checkout(config) as (repo, _):
@@ -490,6 +528,8 @@ def main():
         emit(verify(config, destination, files, args.timeout))
         return
 
+    share_requested = action == "publish" and not index_only and config.get("private_site") and not args.no_share
+    claim = None
     with checkout(config) as (repo, env):
         catalog = load_catalog(repo, config["output_dir"])
         changes = []
@@ -521,6 +561,9 @@ def main():
                   "changed_files": changes, "url": public_url(config, url_path),
                   **({"publication": publication} if publication is not None else {})})
             return
+        if share_requested:
+            claim = stage_publish_claim(config, repo, env, destination, files["index.html"])
+            changes.append(PUBLISH_CLAIMS_PATH.as_posix())
         if changes:
             git(config, repo, env, "-c", "user.name=to-pages", "-c", "user.email=to-pages@users.noreply.github.com",
                 "commit", "-m", "Rebuild report index" if index_only else "Publish " + destination)
@@ -533,11 +576,11 @@ def main():
               "url": public_url(config, url_path),
               **({"publication": publication} if publication is not None else {})})
     if action == "publish" and (files or homepage is not None):
-        if not index_only and config.get("private_site") and not args.no_share:
+        if share_requested:
             # The Worker checks the deployed report digest before issuing
             # the capability. The deliverable is the anonymous share body,
             # not the owner homepage or an owner-authenticated GET.
-            result = publish_share(config, destination, files["index.html"], args.timeout)
+            result = publish_share(config, destination, files["index.html"], args.timeout, claim)
             result.update({"status": result["share_status"], "url": public_url(config, url_path),
                            "access": "anonymous-share", "verification_scope": "share-body",
                            "owner_verification": "not_performed"})
