@@ -122,6 +122,59 @@ class PrivateVerifyTests(unittest.TestCase):
                 self.assertEqual(build.return_value.open.call_count, 1)
                 self.assertEqual(result.get("share_created"), False if reason.startswith(b"Commit snapshot") else None)
 
+    def test_interactive_share_checks_shell_and_exact_anonymous_frame(self):
+        source, shell = b"<html><script>void 0</script></html>", b"<iframe sandbox='allow-scripts'></iframe>"
+        link = "https://share.example/s/" + "a"*32 + "." + "b"*64 + "/"
+        receipt = {"url": link, "expires_at": int(time.time()*1000)+86400000,
+                   "source_sha256": hashlib.sha256(source).hexdigest(),
+                   "content_sha256": hashlib.sha256(shell).hexdigest(),
+                   "content_bytes": len(shell), "mode": "interactive"}
+        class Response(io.BytesIO):
+            def __init__(self, data, status):
+                super().__init__(data)
+                self.status = status
+        calls = []
+        frame_body = source
+        class Opener:
+            def open(self, req, timeout):
+                calls.append(req)
+                if req.get_method() == "POST":
+                    return Response(json.dumps(receipt).encode(), 201)
+                return Response(frame_body if req.full_url.endswith("interactive.html") else shell, 200)
+        with patch.object(p, "build_opener", return_value=Opener()) as build:
+            result = p.publish_share(self.config, "reports/a", source, 3, interactive=True)
+        self.assertEqual(result["share_status"], "verified")
+        self.assertTrue(result["interactive_source_verified"])
+        self.assertEqual(result["share_kind"], "interactive")
+        self.assertEqual([r.full_url for r in calls],
+                         ["https://owner.example/__lp/publish-interactive-share", link, link+"interactive.html"])
+        for req in calls[1:]:
+            self.assertNotIn("Authorization", req.unredirected_hdrs)
+            self.assertNotIn("Authorization", req.headers)
+            self.assertNotIn("Cookie", req.headers)
+        self.assertTrue(all(isinstance(c.args[0], p.NoPrivateRedirect) for c in build.call_args_list))
+        frame_body = source + b"unexpected"
+        with patch.object(p, "build_opener", return_value=Opener()):
+            result = p.publish_share(self.config, "reports/a", source, 3, interactive=True)
+        self.assertEqual(result["share_status"], "unverified")
+        self.assertEqual(result["share_reason"], "interactive_source_differs")
+        self.assertEqual(result["share_url"], link)
+        receipt.pop("mode")
+        with patch.object(p, "build_opener", return_value=Opener()):
+            result = p.publish_share(self.config, "reports/a", source, 3, interactive=True)
+        self.assertEqual(result["share_reason"], "invalid_share_receipt")
+
+    def test_interactive_share_never_falls_back_on_old_endpoint(self):
+        with patch.object(p, "build_opener") as build, \
+             patch.object(p.time, "sleep", side_effect=AssertionError("must not retry")):
+            build.return_value.open.side_effect = HTTPError("https://owner.example/__lp/publish-interactive-share",
+                                                            403, "error", {}, io.BytesIO(b"Forbidden"))
+            result = p.publish_share(self.config, "reports/a", b"source", 3, interactive=True)
+            self.assertEqual(result["share_status"], "unverified")
+            self.assertEqual(build.return_value.open.call_count, 1)
+        with self.assertRaises(PagesError):
+            p.publish_share(self.config, "reports/a", b"source", 3, interactive=True, commit="c"*40)
+
     def test_publish_share_failure_is_not_a_verified_link(self):
         with patch.object(p, "build_opener") as build:
             build.return_value.open.side_effect = HTTPError("https://owner.example/__lp/publish-share", 409, "error", {}, None)

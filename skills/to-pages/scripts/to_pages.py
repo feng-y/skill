@@ -545,13 +545,16 @@ def write_share_readback(directory, body):
         os.close(dfd)
 
 
-def publish_share(config, destination, source, timeout, *, commit=None, readback=None):
+def publish_share(config, destination, source, timeout, *, commit=None, readback=None, interactive=False):
     """Create exactly one 24h capability, then verify its unauthenticated bytes."""
     if not config.get("private_password"):
         return {"share_status": "unverified", "share_reason": "private_owner_password_unavailable"}
     expected = hashlib.sha256(source).hexdigest()
     owner = config["base_url"]
-    endpoint = "/__lp/publish-commit-share" if commit is not None else "/__lp/publish-share"
+    if interactive and commit is not None:
+        raise PagesError("Interactive sharing is deployment-bound")
+    endpoint = ("/__lp/publish-interactive-share" if interactive else
+                "/__lp/publish-commit-share" if commit is not None else "/__lp/publish-share")
     request = private_verification_request(config, owner + endpoint)
     fields = {"path": destination, "source_sha256": expected}
     if commit is not None:
@@ -606,6 +609,7 @@ def publish_share(config, destination, source, timeout, *, commit=None, readback
                 or target.query or target.fragment
                 or not re.fullmatch(r"/s/[0-9a-f]{32}\.[0-9a-f]{64}/", target.path)
                 or result["source_sha256"] != expected
+                or (interactive and result.get("mode") != "interactive")
                 or (commit is not None and (result.get("kind") != "commit-snapshot" or result.get("commit") != commit))
                 or type(expires) is not int
                 or not 86280 <= expires / 1000 - time.time() <= 86520
@@ -626,6 +630,20 @@ def publish_share(config, destination, source, timeout, *, commit=None, readback
         ) as response:
             body = response.read(size + 1)
             if response.status == 200 and len(body) == size and hashlib.sha256(body).hexdigest() == digest:
+                if interactive:
+                    # The outer shell alone does not prove the frame is accessible.
+                    # Read back the exact anonymous source without owner credentials.
+                    output["share_kind"] = "interactive"
+                    with build_opener(NoPrivateRedirect()).open(
+                        Request(link + "interactive.html", headers={"Cache-Control": "no-cache", "User-Agent": "to-pages-verify"}),
+                        timeout=20,
+                    ) as frame:
+                        body = frame.read(len(source) + 1)
+                        if frame.status != 200 or body != source:
+                            output["share_reason"] = "interactive_source_differs"
+                            return output
+                    digest = expected
+                    output["interactive_source_verified"] = True
                 output["share_status"] = "verified"
                 if readback is not None:
                     try:
@@ -654,7 +672,9 @@ def require_publish_ready(config, *, share_only=False):
                          "use push only if an unverified GitHub delivery is explicitly intended")
 
 
-def deliver_share(config, destination, files, timeout, *, commit=None, auto=False, readback=None):
+def deliver_share(config, destination, files, timeout, *, commit=None, auto=False, readback=None, interactive=False):
+    if interactive and (commit is not None or auto):
+        raise PagesError("Interactive sharing is deployment-bound")
     start = time.monotonic()
     result = None
     attempted_fast = commit is not None
@@ -683,12 +703,13 @@ def deliver_share(config, destination, files, timeout, *, commit=None, auto=Fals
         if remaining<=0:
             result={"share_status":"unverified","share_reason":"share_timeout_before_creation"}
         else:
-            result=publish_share(config,destination,files["index.html"],remaining,readback=readback)
+            result=publish_share(config,destination,files["index.html"],remaining,readback=readback,
+                                 **({"interactive": True} if interactive else {}))
     if auto:
         result["share_mode"]="auto"
         result["fast_share_reason"]=reason
     result.update({"status": result["share_status"], "url": public_url(config, destination + "/"),
-                   "access": "anonymous-share", "verification_scope": "share-body",
+                   "access": "anonymous-share", "verification_scope": "share-body-and-interactive-source" if interactive else "share-body",
                    "owner_verification": "not_performed",
                    "share_elapsed_ms": round((time.monotonic() - start) * 1000)})
     emit(result)
@@ -734,6 +755,11 @@ def main():
             mode.add_argument("--no-share", action="store_true", help="Publish privately without creating a 24-hour share link")
             mode.add_argument("--fast-share", action="store_true",
                               help="Create an explicit 24-hour commit snapshot without waiting for asset deployment (supported site only)")
+            mode.add_argument("--interactive-share", action="store_true",
+                              help="Explicitly share reviewed offline HTML with JavaScript in a sandbox")
+        if command == "share":
+            sub.add_argument("--interactive-share", action="store_true",
+                             help="Share an already deployed reviewed offline HTML prototype interactively")
     args = parser.parse_args()
     if args.command == "preflight":
         emit({"reviewed_assets": review_inputs(source_files(args.source.expanduser()), ())})
@@ -772,6 +798,9 @@ def main():
             raise PagesError("Set cloudflare.base_url to the actual production URL before publishing or verifying")
         if args.timeout < 1 or args.timeout > 3600:
             raise PagesError("--timeout must be between 1 and 3600 seconds")
+    interactive_share = getattr(args, "interactive_share", False)
+    if interactive_share and not config["private_site"]:
+        raise PagesError("--interactive-share requires a private site with the interactive sharing endpoint")
     fast_share = args.command == "publish" and args.fast_share
     if fast_share and not fast_share_site(config):
         raise PagesError("--fast-share is only supported for the configured Lemon Pages private main/public site")
@@ -781,6 +810,8 @@ def main():
             raise PagesError("--share-readback-dir requires anonymous private-site sharing")
         readback=readback_directory(args.share_readback_dir,args.source.expanduser())
     files = {} if index_only else source_files(args.source.expanduser())
+    if interactive_share and set(files) != {"index.html"}:
+        raise PagesError("--interactive-share requires a self-contained single HTML file")
     if fast_share and set(files) != {"index.html"}:
         raise PagesError("--fast-share requires a self-contained HTML report; use ordinary publish for assets")
     metadata = {} if index_only or action in ("verify", "share") else {
@@ -801,6 +832,8 @@ def main():
                 raise PagesError(f"{name} {exc}") from exc
             if len(files[name]) > MAX_FILE_BYTES:
                 raise PagesError(name + " exceeds 25 MiB after preparing the HTML")
+    if interactive_share and (not destination.startswith("reports/") or len(files["index.html"]) > 512 * 1024):
+        raise PagesError("--interactive-share requires a reports/ path and prepared HTML at most 512 KiB")
     if fast_share and (not destination.startswith("reports/") or len(files["index.html"]) > 512 * 1024):
         raise PagesError("--fast-share requires a reports/ path and prepared HTML at most 512 KiB")
     if action == "verify":
@@ -809,7 +842,8 @@ def main():
     if action == "share":
         # Explicit recovery of an already deployed version; the Worker checks
         # the exact prepared entry digest. No Git checkout, push or rebuild.
-        deliver_share(config, destination, files, args.timeout, readback=readback)
+        deliver_share(config, destination, files, args.timeout, readback=readback,
+                      **({"interactive": True} if interactive_share else {}))
         return
 
     timings = {}
@@ -859,13 +893,14 @@ def main():
             # The Worker checks the deployed report digest before issuing
             # the capability. The deliverable is the anonymous share body,
             # not the owner homepage or an owner-authenticated GET.
-            auto_fast=(not fast_share and not args.deployed_share and fast_share_site(config)
+            auto_fast=(not fast_share and not interactive_share and not args.deployed_share and fast_share_site(config)
                        and set(files)=={"index.html"} and destination.startswith("reports/")
                        and len(files["index.html"])<=512*1024)
             if fast_share or auto_fast:
                 deliver_share(config, destination, files, args.timeout, commit=sha,auto=auto_fast,readback=readback)
             else:
-                deliver_share(config, destination, files, args.timeout,readback=readback)
+                deliver_share(config, destination, files, args.timeout,readback=readback,
+                              **({"interactive": True} if interactive_share else {}))
         else:
             emit(verify(config, destination, files, args.timeout, homepage=homepage))
 
