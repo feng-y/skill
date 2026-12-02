@@ -1,0 +1,21 @@
+/* Opt-in components only; legacy report CSS is untouched. */
+.report .tp-component { min-width:0; margin:24px 0; }
+.report .tp-component .tp-controls[hidden],.report .tp-component [hidden] { display:none!important; }
+.report .tp-controls { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; margin:8px 0 12px; }
+.report .tp-controls label { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:14px; max-width:100%; }
+.report .tp-controls input,.report .tp-controls button { font:inherit; color:var(--ink); accent-color:var(--accent); max-width:100%; }
+.report .tp-controls button,.report .tp-controls input[type=search] { min-height:36px; border:1px solid var(--line); border-radius:5px; padding:6px 10px; background:var(--surface); }
+.report .tp-controls button { cursor:pointer; }
+.report .tp-controls input[type=range] { width: min(160px, 45vw); }
+.report .tp-source-url { display:block; color:var(--muted); overflow-wrap:anywhere; font-size:13px; }
+.report .tp-gallery { display:grid; gap:12px 16px; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); }
+.report .tp-gallery-inline { grid-template-columns:1fr; }
+.report .tp-gallery figure { margin:0; }
+.report .tp-image,.report .tp-plot { overflow:auto; max-width:100%; }
+.report .tp-image img { display:block; max-width:100%; height:auto; }
+.report .tp-plot svg.data-chart { max-width:100%; }
+.report .tp-data-table { max-height:65vh; overflow:auto; }
+.report .tp-data-table th { position:sticky; top:0; background:var(--ground); z-index:1; }
+.report .tp-chart-value { color:var(--muted); font-size:14px; min-height:1.5em; }
+.report .tp-csv { white-space:pre; }
+@media print { .report .tp-controls { display:none!important; } .report .tp-data-table { max-height:none; overflow:visible; } }
