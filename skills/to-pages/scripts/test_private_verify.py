@@ -69,13 +69,15 @@ class PrivateVerifyTests(unittest.TestCase):
                     return Response(json.dumps(receipt).encode(), 201)
                 return Response(body, 200)
         with patch.object(p, "build_opener", return_value=Opener()) as build:
-            result = p.publish_share(self.config, "reports/a", source, 3)
+            result = p.publish_share({**self.config, "private_password": None}, "reports/a", source, 3, "a"*64)
         self.assertEqual(result["share_url"], link)
         self.assertEqual(result["share_status"], "verified")
         self.assertEqual(result["share_ttl_hours"], 24)
         self.assertEqual(calls[0].get_method(), "POST")
-        self.assertEqual(calls[0].full_url, "https://owner.example/__lp/publish-share")
-        self.assertIn("Authorization", calls[0].unredirected_hdrs)
+        self.assertEqual(calls[0].full_url, "https://owner.example/__lp/publish-share-claim")
+        self.assertNotIn("Authorization", calls[0].unredirected_hdrs)
+        self.assertNotIn("Authorization", calls[0].headers)
+        self.assertIn(b"claim="+b"a"*64, calls[0].data)
         self.assertIn(hashlib.sha256(source).hexdigest().encode(), calls[0].data)
         self.assertEqual(calls[1].full_url, link)
         self.assertEqual(calls[1].get_method(), "GET")
@@ -85,13 +87,13 @@ class PrivateVerifyTests(unittest.TestCase):
 
     def test_publish_share_failure_is_not_a_verified_link(self):
         with patch.object(p, "build_opener") as build:
-            build.return_value.open.side_effect = HTTPError("https://owner.example/__lp/publish-share", 409, "error", {}, None)
-            result = p.publish_share(self.config, "reports/a", b"content", 3)
+            build.return_value.open.side_effect = HTTPError("https://owner.example/__lp/publish-share-claim", 409, "error", {}, None)
+            result = p.publish_share(self.config, "reports/a", b"content", 3, "a"*64)
             self.assertEqual(result, {"share_status": "unverified", "share_reason": "share_creation_http_409"})
             self.assertEqual(build.return_value.open.call_count, 1)
         with patch.object(p, "build_opener") as build:
-            result = p.publish_share({**self.config, "private_password": None}, "reports/a", b"content", 3)
-            self.assertEqual(result["share_reason"], "private_owner_password_unavailable")
+            with self.assertRaisesRegex(PagesError, "Missing publication claim"):
+                p.publish_share(self.config, "reports/a", b"content", 3, None)
             build.assert_not_called()
 
     def test_password_source_is_optional_and_not_exposed(self):
