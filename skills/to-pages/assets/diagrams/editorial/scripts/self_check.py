@@ -1078,7 +1078,10 @@ def verify(path: Path, offline: bool = True, *, report: bool = False) -> list[st
             errors.append(
                 "offline: file loads Google Fonts; remove the font <link> to use system fonts"
             )
-    check_svgs(parser, errors)
+    # A report may legitimately choose only prose, tables, metrics and citations.
+    # Keep the accessible SVG requirement for diagram-only inputs and reports containing SVG.
+    if not report or parser.svgs:
+        check_svgs(parser, errors)
     check_viewbox(source, errors)
     check_text_fit(source, errors)
     check_static(parser, errors, report=report)
