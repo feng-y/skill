@@ -22,7 +22,7 @@ SPECS = [
     component("citation",claim="20 diagrams have identical bytes.",sources=[{"label":"CI evidence","url":"https://github.com/feng-y/skill/actions/runs/46810679716","locator":"Pele benchmark"}]),
     component("chart",chart={"id":"chart-chart","type":"bar","title":"Latency","unit":"ms","source":"Synthetic test","categories":["A","B"],"series":[{"name":"Cold","values":[100,200]},{"name":"Warm","values":[10,20]}]}),
     component("gallery",layout="comparison",images=[{"src":PIXEL,"alt":"Before","caption":"Before"},{"src":PIXEL,"alt":"After","caption":"After","body":"Result","annotations":[{"x":50,"y":50,"label":"Changed region"}]}]),
-    component("table",columns=[{"label":"Model","kind":"text"},{"label":"Latency","kind":"number"}],rows=[["alpha",30],["beta",10],["gamma",20],["=formula",None]]),
+    component("table",columns=[{"label":"Model","kind":"text"},{"label":"Latency","kind":"number"}],rows=[["alpha",30],["beta",10],["gamma",20],["=formula",None],["",0],["—",None],[None,-1],["001",2],["\t=bad",3]]),
     component("calculator",variables=[{"id":"build","label":"Build","min":0,"max":100,"step":10,"value":60},{"id":"other","label":"Other","min":5,"max":20,"step":5,"value":10}],expression={"op":"/","args":[{"op":"+","args":["build","other"]},"other"]},unit="x"),
 ]
 
@@ -52,6 +52,17 @@ def main():
     subprocess.run([sys.executable,str(checker),"--offline","--report",str(args.out/"components.html")],check=True)
     plain=render_document("# Plain\n\nLegacy paragraph.")
     assert "components-v1" not in plain and "tp-component" not in plain
+    for source in [
+        "# Heading\n\n"+fence(dict(SPECS[0],id="section-1")),
+        fence(dict(SPECS[0],id="pie-extra-title"))+"\n\n"+fence(CHARTS[0],"report-chart"),
+    ]:
+        try: render_document(source)
+        except ValueError as exc: assert "duplicate" in str(exc).lower(), str(exc)
+        else: raise AssertionError("accepted global id collision")
+    from render_report import assemble
+    try: assemble('<div id="same"></div><svg id="same"></svg>',"Duplicate")
+    except ValueError: pass
+    else: raise AssertionError("accepted fragment id collision")
     for bad in [
         component("citation",claim="a",sources=[{"label":"a","url":"javascript:alert(1)"}]),
         component("gallery",images=[{"src":"https://example.invalid/image.png","alt":"a","caption":"a"}]),
@@ -89,7 +100,7 @@ def main():
                     assert static.locator(".tp-component").count()==len(SPECS)
                     assert static.locator("svg.data-chart").count()==5
                     assert static.locator(".tp-controls:visible").count()==0
-                    assert static.locator("#table tbody tr:visible").count()==4
+                    assert static.locator("#table tbody tr:visible").count()==9
                     assert static.locator("#calculator [data-tp-result]").inner_text()=="7"
                     assert static.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
                     static.screenshot(path=str(args.out/f"static-{browser_type.name}-{theme}.png"),full_page=True)
@@ -118,14 +129,16 @@ def main():
                     assert page.locator("#table tbody tr:visible").count()==1
                     search.fill("")
                     page.locator("#table button[data-tp-column='1']").click()
-                    assert page.locator("#table tbody tr").first.inner_text().startswith("beta")
+                    assert page.locator("#table tbody tr").first.get_attribute("data-tp-row") == "[null,-1]"
                     page.locator("#table button[data-tp-action='csv']").click()
                     assert "'=formula" in page.locator("#table .tp-csv").inner_text()
                     with page.expect_download() as event:
                         page.locator("#table button[data-tp-action='download']").click()
                     download=event.value
                     assert download.suggested_filename=="report-data.csv"
-                    assert "\"beta\",\"10\"" in download.path().read_text(encoding="utf-8-sig")
+                    csv_text=download.path().read_bytes().decode("utf-8-sig")
+                    for line in ['"beta",10','"",0','"—",',',-1','"001",2','"\'=formula",','"\'\t=bad",3']:
+                        assert line in csv_text, (line,csv_text)
                     page.locator("#calculator input[data-tp-variable='build']").evaluate("(node)=>{node.value=30;node.dispatchEvent(new Event('input'))}")
                     assert page.locator("#calculator [data-tp-result]").inner_text()=="4"
                     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
