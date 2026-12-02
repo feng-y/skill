@@ -12,7 +12,13 @@
 .report .tp-gallery-inline { grid-template-columns:1fr; }
 .report .tp-gallery figure { margin:0; }
 .report .tp-image,.report .tp-plot { overflow:auto; max-width:100%; }
-.report .tp-image img { display:block; max-width:100%; height:auto; }
+.report .tp-image-content { position:relative; width:100%; }
+.report .tp-image img { display:block; width:100%; max-width:100%; height:auto; }
+.report .tp-image-marker { position:absolute; transform:translate(-50%,-50%); min-width:22px; height:22px; padding:0 4px; display:grid; place-items:center; border:1px solid var(--surface); border-radius:50%; background:var(--ink-strong); color:var(--ground); font-size:13px; font-weight:600; }
+.report .tp-image-marker:first-of-type { z-index:1; }
+.report .tp-annotations { font-size:14px; }
+.report .tp-icon { display:inline-block; min-width:1.2em; font-weight:700; color:var(--accent); }
+.report .tp-component .tp-chart-selected > :is(th,td) { background:var(--surface); box-shadow:inset 0 -2px var(--accent); }
 .report .tp-plot svg.data-chart { max-width:100%; }
 .report .tp-data-table { max-height:65vh; overflow:auto; }
 .report .tp-data-table th { position:sticky; top:0; background:var(--ground); z-index:1; }
