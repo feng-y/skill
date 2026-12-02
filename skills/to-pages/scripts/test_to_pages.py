@@ -44,6 +44,29 @@ def archive_data(homepage):
     return json.loads(homepage.split(start, 1)[1].split(b"</script>", 1)[0])
 
 
+class DependencyReadinessTests(unittest.TestCase):
+    def test_missing_dependencies_are_reported_without_installation(self):
+        import check_dependencies
+        with patch("render_markdown.dependencies", side_effect=ValueError("missing markdown")), \
+             patch.dict(sys.modules, {"playwright": None, "playwright.sync_api": None}), \
+             patch.object(subprocess, "run", side_effect=AssertionError("must not install")):
+            result = check_dependencies.check(markdown=True, browser=True)
+        self.assertEqual(result["status"], "dependencies_missing")
+        self.assertEqual(result["missing"], ["markdown_render_dependencies", "playwright"])
+        self.assertTrue(result["requires_user_approval"])
+        self.assertEqual(len(result["install_commands"]), 3)
+        self.assertTrue(all(command[0] == sys.executable for command in result["install_commands"]))
+
+    def test_markdown_only_does_not_require_browser(self):
+        import check_dependencies
+        with patch("render_markdown.dependencies", return_value=()), \
+             patch.dict(sys.modules, {"playwright": None, "playwright.sync_api": None}):
+            result = check_dependencies.check(markdown=True)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["install_commands"], [])
+        self.assertFalse(result["requires_user_approval"])
+
+
 class PublishTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -101,7 +124,7 @@ class PublishTests(unittest.TestCase):
         args = ["to_pages.py", "--config", str(self.config), name]
         if name == "preflight":
             args.append(str(source))
-        if name in ("plan", "push", "publish", "verify"):
+        if name in ("plan", "push", "publish", "verify", "share"):
             args.extend((str(source or self.source), "--path", destination))
         args.extend(extra)
         output = io.StringIO()
@@ -177,7 +200,22 @@ class PublishTests(unittest.TestCase):
                         self.assertEqual(private_open.call_count if private else public_open.call_count, 1)
                         self.assertEqual(public_open.call_count if private else private_open.call_count, 0)
 
-    def test_private_publish_cli_emits_two_verified_links_and_only_publish_creates_share(self):
+    def test_private_publish_missing_credential_stops_before_checkout(self):
+        self.config.write_text(json.dumps({"github": {"repo": "test/reports", "branch": "main"},
+            "cloudflare": {"base_url": "https://owner.example", "output_dir": "public",
+                           "private": True, "private_password_env": "TEST_PRIVATE_PASSWORD"}}))
+        with patch.dict(os.environ, {"TEST_PRIVATE_PASSWORD": ""}), \
+             patch.object(pages, "checkout", side_effect=AssertionError("no checkout")), \
+             patch.object(pages, "github_read", side_effect=AssertionError("no network")):
+            for entry, options in (("publish", ()), ("publish", ("--no-share",)),
+                                   ("index", ("publish",)), ("share", ()),
+                                   ("doctor", ("--publish-ready",))):
+                with self.subTest(entry=entry, options=options):
+                    with self.assertRaisesRegex(pages.PagesError, "private_owner_password_unavailable"):
+                        self.command(entry, *options)
+        self.assertFalse((self.remote / "refs/heads/main").exists())
+
+    def test_private_publish_cli_emits_two_verified_links_and_only_explicit_share_creates_share(self):
         # Run the actual CLI entry point, real local Git push, catalog generation,
         # and byte verification. Isolate the HTTPS transport with a synthetic
         # owner/share server contract; never use production credentials or URLs.
@@ -278,6 +316,18 @@ class PublishTests(unittest.TestCase):
             self.assertNotIn("share_url", rebuilt[-1])
             self.assertEqual(len(created), 1)
             self.assertEqual(len(anonymous), 1)
+            head = run_git("--git-dir", self.remote, "rev-parse", "main")
+            with patch.object(pages, "checkout", side_effect=AssertionError("recovery must not checkout")), \
+                 patch.object(pages, "github_read", side_effect=AssertionError("no GitHub access")):
+                ready = self.command("doctor", "--publish-ready")
+                self.assertEqual(ready[0]["status"], "publish_configuration_ready")
+                recovered = self.command("share", "--timeout", "3")
+                self.assertEqual(len(recovered), 1)
+                self.assertEqual(recovered[0]["share_status"], "verified")
+                self.assertEqual(recovered[0]["share_url"], link)
+            self.assertEqual(run_git("--git-dir", self.remote, "rev-parse", "main"), head)
+            self.assertEqual(len(created), 2)
+            self.assertEqual(len(anonymous), 2)
         self.assertEqual(self.source.read_bytes(), source)
 
     def test_share_creation_does_not_retry_ambiguous_or_auth_failures(self):

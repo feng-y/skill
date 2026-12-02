@@ -16,10 +16,15 @@ npx skills@latest add feng-y/skill --skill to-pages
 
 本地生成不需要 GitHub/Cloudflare 配置或凭证，也不做发布脱密。普通内容直接用 UTF-8 `.md` 文件生成 HTML；需要本地图片时使用独立目录，保留图片相对路径和 `index.html` 入口。单文件输入要求图片内嵌或使用目录方式。Markdown 禁用原始 HTML，复杂 rowspan/colspan 表、富组合、工程 SVG 使用原生 HTML fragment。Markdown 解析不会生成新的事实或改变数据。
 
-首次在当前 Python 环境安装固定版本依赖（原有完整 HTML 路径仍只用标准库）：
+执行前按实际能力检查当前 Python 环境：
 
 ```bash
-python3 -m pip install -r <skill-dir>/scripts/requirements-render.txt
+python3 <skill-dir>/scripts/check_dependencies.py --markdown --browser
+```
+
+检查不安装依赖。若返回 `dependencies_missing`，Agent 汇总缺项和 `install_commands`，经用户明确同意后只安装缺失能力所需依赖，复查通过再继续。若 Chromium 启动失败，先检查实际错误原因；仅确认缺少 Linux 系统库且获用户授权后使用 `python3 -m playwright install --with-deps chromium`。已有依赖直接复用，不重复安装。仅发布现成 HTML 不需要上述检查；只做 Markdown 渲染则仅传 `--markdown`。已有预装镜像也可直接复用。
+
+```bash
 python3 <skill-dir>/scripts/render_report.py report.md --out report.html
 python3 <skill-dir>/scripts/report_check.py report.html --out /tmp/report-check
 ```
@@ -156,9 +161,9 @@ npx wrangler deploy --assets ./public --name lemon-pages --compatibility-date 20
 HTML 源文件使用 UTF-8。脚本在发布副本中补齐编码声明和「返回导航」链接。从同域名的首页打开报告时，回链会保留首页筛选和页码。若报告含有效的 `<base href>` 且脚本被禁用或被 CSP 阻止，回链使用 `cloudflare.base_url` 指定的生产首页。源文件、非 HTML 资源以及报告原有的资源基准地址和 CSP 均保留原样。
 
 ```bash
-python3 <skill-dir>/scripts/to_pages.py doctor
-python3 <skill-dir>/scripts/to_pages.py plan /path/report.html --path reports/topic
+python3 <skill-dir>/scripts/to_pages.py doctor --publish-ready
 python3 <skill-dir>/scripts/to_pages.py publish /path/report.html --path reports/topic
+# 只有需要单独预览变更时使用 plan，不是 publish 的必经步骤。
 ```
 
 例如 `--path reports/topic` 的页面位于站点地址下的 `reports/topic/`，对应仓库中的 `public/reports/topic/index.html`。`--path` 相对于站点目录，不要重复包含 `public`。
@@ -197,7 +202,6 @@ python3 <skill-dir>/scripts/to_pages.py verify /path/report.html --path reports/
 3. 逐项打开最终附件和页面，确认可对外公开后再传入清单：
 
    ```bash
-   python3 <skill-dir>/scripts/to_pages.py plan /path/public-copy --path reports/topic --reviewed-assets /path/reviewed-assets.json
    python3 <skill-dir>/scripts/to_pages.py publish /path/public-copy --path reports/topic --reviewed-assets /path/reviewed-assets.json
    ```
 
@@ -307,7 +311,7 @@ python3 <skill-dir>/scripts/to_pages.py index publish
 
 保留原 github 配置。未配置或未加载密码时，推送仍可完成，核验输出 `status: unverified`、`reason: private_owner_password_unavailable`、`files_verified: 0` 和原始 URL；不会发起匿名内容读取。配置密码时，核验仅向配置的 HTTPS owner origin 发送 Basic 认证，拒绝所有重定向，并比较原始字节。不要打印密码或凭证头。
 
-私有站点的单篇报告 `publish` 默认交付 24 小时免密码分享链接，并同时返回原始报告地址（访问需密码）。Agent 回复将分享链接放在第一位，分享页内提供跳转至该密码保护原始报告的入口。直接通过 owner origin 的受限发布接口创建分享，由 Worker 核对已部署报告入口 SHA-256，再匿名核对分享正文。不以前置原始报告、资源或首页 GET 为条件。结果的 `verification_scope: share-body` 与 `owner_verification: not_performed` 明确区分验证范围；只有接口明确确认未创建且目标版本尚未部署时才等待重试。结果包含 `url`、`share_url`、`share_status`、`share_expires_at`（UTC）；分享失败以非零退出并明确 `share_reason`，不会将未核验分享称为已验证。使用 `--no-share` 可只发布私有链接。需配置现有 owner password 环境变量或文件；不新增凭证。首页重建、公开站点、`verify` 和本地生成不自动创建分享。用户仍可在已认证页面手动创建及撤销分享。Agent 调用 Skill 完成双链接发布时，还须实际匿名打开本次分享 URL、阅读远端正文并核对发布副本中的关键事实；在两个链接及到期时间之外返回阅读核验状态和远端关键发现。CLI 的 `share_status` 字节核对不能替代此阅读步骤，详见 [Pages 发布流程](references/pages-publish.md#agent-远端阅读双链接发布的最后一步)。
+私有站点的单篇报告 `publish` 默认交付 24 小时免密码分享链接，并同时返回原始报告地址（访问需密码）。Agent 回复将分享链接放在第一位，分享页内提供跳转至该密码保护原始报告的入口。直接通过 owner origin 的受限发布接口创建分享，由 Worker 核对已部署报告入口 SHA-256，再匿名核对分享正文。不以前置原始报告、资源或首页 GET 为条件。结果的 `verification_scope: share-body` 与 `owner_verification: not_performed` 明确区分验证范围；只有接口明确确认未创建且目标版本尚未部署时才等待重试。结果包含 `url`、`share_url`、`share_status`、`share_expires_at`（UTC）；分享失败以非零退出并明确 `share_reason`，不会将未核验分享称为已验证。使用 `--no-share` 可只发布私有链接。需配置现有 owner password 环境变量或文件；不新增凭证。缺少凭据时 publish 在 Git checkout 前终止；显式 push 仍可独立上传。已推送且确定没有签发分享时，可用 `share /path/report.html --path reports/topic` 恢复，直接由 Worker 核对版本并创建分享，不重新检出或推送。首页重建、公开站点、`verify` 和本地生成不自动创建分享。用户仍可在已认证页面手动创建及撤销分享。Agent 调用 Skill 完成双链接发布时，还须实际匿名打开本次分享 URL、阅读远端正文并核对发布副本中的关键事实；在两个链接及到期时间之外返回阅读核验状态和远端关键发现。CLI 的 `share_status` 字节核对不能替代此阅读步骤，详见 [Pages 发布流程](references/pages-publish.md#agent-远端阅读双链接发布的最后一步)。
 
 ## 验证与排错
 
