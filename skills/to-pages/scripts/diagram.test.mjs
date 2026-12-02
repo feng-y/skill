@@ -59,7 +59,8 @@ test('matches Pele SVG plus upstream CSS and preserves the portable source bundl
     'class Loop repeats',
   ].join('\r\n') + '\r\n';
   await writeFile(input, statechart);
-  await command(['render', input, '--out', output, '--title', title]);
+  await command(['render', input, '--out', output, '--title', title],
+    { ...process.env, TO_PAGES_NO_CACHE: '0' });
   assert.deepEqual((await readdir(output)).sort(), ['index.html', 'render.json', name, '步骤 #1.svg'].sort());
   assert.deepEqual(await readFile(join(output, name)), await readFile(input));
 
@@ -89,10 +90,35 @@ test('matches Pele SVG plus upstream CSS and preserves the portable source bundl
   assert.doesNotMatch(html, /<svg\b|<script>alert\(1\)/);
 
   const repeat = join(directory, 'prepared-again');
-  await command(['render', input, '--out', repeat, '--title', title]);
+  const repeated = await command(['render', input, '--out', repeat, '--title', title],
+    { ...process.env, TO_PAGES_NO_CACHE: '0' });
+  assert.match(repeated.stdout, /SVG cache: hit/);
   for (const file of await readdir(output)) {
     assert.deepEqual(await readFile(join(repeat, file)), await readFile(join(output, file)));
   }
+});
+
+test('Pele cache preserves exact source output and skips layout on title-only edits', async (t) => {
+  const dir = await workspace(t);
+  const input = join(dir, 'graph.mmd');
+  // Representative connected graph with enough nodes to exercise layout.
+  const source = 'flowchart LR\n' +
+    Array.from({length: 160}, (_, i) => 'N'+i+'["Step '+i+'"] --> N'+(i+1)).join('\n') + '\n';
+  await writeFile(input, source);
+  const baseline = join(dir, 'baseline'), first = join(dir, 'first'), warm = join(dir, 'warm');
+  let start = performance.now();
+  await command(['render', input, '--out', baseline], {...process.env, TO_PAGES_NO_CACHE:'1'});
+  const coldMs = performance.now()-start;
+  await command(['render', input, '--out', first], {...process.env, TO_PAGES_NO_CACHE:'0'});
+  start = performance.now();
+  const result = await command(['render', input, '--out', warm, '--title', 'Changed title'],
+    {...process.env, TO_PAGES_NO_CACHE:'0'});
+  const warmMs = performance.now()-start;
+  assert.match(result.stdout, /SVG cache: hit/);
+  assert.deepEqual(await readFile(join(baseline, 'graph.svg')), await readFile(join(warm, 'graph.svg')));
+  assert.deepEqual(await readFile(join(first, 'render.json')), await readFile(join(warm, 'render.json')));
+  assert.match(await readFile(join(warm, 'index.html'), 'utf8'), /<title>Changed title<\/title>/);
+  console.log('PELE_RENDER_BENCHMARK', JSON.stringify({uncached_ms: coldMs, warm_ms: warmMs, speedup: coldMs/warmMs}));
 });
 
 test('renders flowchart and sequence sources with no network helpers', async (t) => {
