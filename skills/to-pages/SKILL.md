@@ -12,7 +12,7 @@ description: 将材料生成高质量的本地 HTML 报告或静态图表，支�
 ## 阶段一：本地生成（默认）
 
 - 将当前材料组织为可直接阅读的技术报告，保留原始技术事实、数据、术语、内部标识和必要资源。本阶段不做 Pages 脱密，不读取站点配置/凭证，不访问远端目录，不查询 catalog，不执行 preflight、plan、push 或 publish，也不添加站点导航回链。
-- 已有可用的完整 HTML 或 SVG 直接复用。普通文本、代码、公式、常规表格优先 Markdown（`.md` 或含 `index.md` 与必要图片的目录，首次安装 `scripts/requirements-render.txt`）；复杂跨行表格、工程 SVG、精细组合采用原生 HTML fragment。定量数据可在 Markdown 中使用 `report-chart` JSON fence 或直接用 [Data Charts](references/data-charts.md)，不凭空推导数据。新生成技术报告时读取 [报告设计与组装](references/report-design.md)，复用固定 HTML shell、CSS 和整页检查；需要表格时按需读取 [表格布局](references/tables.md)。需要生成工程图时，读取 [图表制作与交付](references/diagrams.md)，按需加载 SVG 规范和匹配图型；保留已有 Mermaid 源文及需验证的 pstack statechart 工作流。
+- 已有可用的完整 HTML 或 SVG 直接复用。普通文本、代码、公式、常规表格优先 Markdown（`.md` 或含 `index.md` 与必要图片的目录，首次按 README 的本地渲染与浏览器检查环境一次性安装依赖）；复杂跨行表格、工程 SVG、精细组合采用原生 HTML fragment。定量数据可在 Markdown 中使用 `report-chart` JSON fence 或直接用 [Data Charts](references/data-charts.md)，不凭空推导数据。新生成技术报告时读取 [报告设计与组装](references/report-design.md)，复用固定 HTML shell、CSS 和整页检查；需要表格时按需读取 [表格布局](references/tables.md)。需要生成工程图时，读取 [图表制作与交付](references/diagrams.md)，按需加载 SVG 规范和匹配图型；保留已有 Mermaid 源文及需验证的 pstack statechart 工作流。
 - 输出 UTF-8 完整 HTML；单文件可独立查看，包含本地资源时准备独立静态目录，入口为 `index.html`，保留相对路径和必要资源。不要把无关源材料、检查截图或日志放入交付目录。已有 HTML 不强制套壳；已有 SVG 保留原图，必要时用 HTML 查看页承载。
 - 使用本地渲染工具（`<skill-dir>` 为本 Skill 安装目录）：
 
@@ -27,6 +27,6 @@ HTML fragment 使用 `render_report.py fragment.html --title "标题" --out repo
 
 ## 阶段二：Pages 发布（按请求）
 
-只在用户要求本 Skill 发布时，读取并执行 [Pages 发布流程](references/pages-publish.md)。使用已生成的本地 HTML 或静态目录，保留原始报告；站点配置、脱密副本、catalog 归档、导航、推送、版本及远端字节核对均属于这一阶段。私有站点的单篇报告发布默认通过受限发布接口创建 24 小时临时分享链接（Worker 核对已部署报告的 SHA-256），直接匿名核验分享正文，不以前置 Owner 原文或首页 GET 核验为条件，Agent 必须再从真实 `share_url` 匿名读取远端报告正文，核对标题、主要结论和关键技术事实，完成阅读后首先返回免密码单篇分享链接（默认阅读入口），其次返回原始密码保护链接、到期时间及阅读结果；仅需私有链接时使用 `--no-share`。本地生成、公开站点发布、首页重建及只读核验均不自动分享。
+只在用户要求本 Skill 发布时，读取并执行 [Pages 发布流程](references/pages-publish.md)。先执行本地 `doctor --publish-ready`，缺少私有发布凭据立即停止；目标已知时直接 publish，不把 catalog、plan 变成每次必经步骤。已推送但确定未签发分享时使用显式 `share` 恢复，不重复上传。使用已生成的本地 HTML 或静态目录，保留原始报告；站点配置、脱密副本、catalog 归档、导航、推送、版本及远端字节核对均属于这一阶段。私有站点的单篇报告发布默认通过受限发布接口创建 24 小时临时分享链接（Worker 核对已部署报告的 SHA-256），直接匿名核验分享正文，不以前置 Owner 原文或首页 GET 核验为条件，Agent 必须再从真实 `share_url` 匿名读取远端报告正文，核对标题、主要结论和关键技术事实，完成阅读后首先返回免密码单篇分享链接（默认阅读入口），其次返回原始密码保护链接、到期时间及阅读结果；仅需私有链接时使用 `--no-share`。本地生成、公开站点发布、首页重建及只读核验均不自动分享。
 
 用户只要求查询、预检、plan 或 verify 时只完成该操作，不上传。既有 CLI 继续兼容 Markdown 直接 publish 等显式发布调用；正常 Skill 工作流先交付本地 HTML，再发布该产物，不把渲染命令替换成 publish。
