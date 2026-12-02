@@ -153,7 +153,7 @@ def render(spec, assets=()):
                     need(0<=x<=100 and 0<=y<=100,"annotation coordinates must be percentages")
                     markers.append(f'<span class="tp-image-marker" aria-hidden="true" style="left:{x}%;top:{y}%">{i}</span>')
                     notes.append("<li>"+text(mark["label"])+"</li>")
-            items.append('<figure><div class="tp-image"><div class="tp-image-content"><img src="'+escape(src,quote=True)+'" alt="'+text(image["alt"])+'" loading="lazy">'+"".join(markers)+'</div></div>'+
+            items.append('<figure><div class="tp-image"><div class="tp-image-content"><img src="'+escape(src,quote=True)+'" alt="'+text(image["alt"])+'">'+"".join(markers)+'</div></div>'+
                          '<figcaption>'+text(image["caption"])+'</figcaption>'+
                          ('<p>'+text(image["body"])+'</p>' if "body" in image else '')+
                          ('<ol class="tp-annotations">'+"".join(notes)+'</ol>' if notes else '')+'</figure>')
