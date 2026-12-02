@@ -191,7 +191,7 @@ class PublishTests(unittest.TestCase):
         created = []
         anonymous = []
         owner_gets = []
-        rejected = [(403, b"Only an individually registered report version may be shared"),
+        rejected = [(409, b"Publication claim not deployed"),
                     (409, b"Published version differs")]
         test = self
 
@@ -211,15 +211,25 @@ class PublishTests(unittest.TestCase):
                     anonymous.append(req.full_url)
                     return Response(body)
                 test.assertEqual(target.hostname, "owner.example")
-                test.assertIn("Authorization", req.unredirected_hdrs)
-                if target.path == "/__lp/publish-share":
+                if target.path == "/__lp/publish-share-claim":
                     test.assertEqual(req.get_method(), "POST")
-                    test.assertEqual(req.get_header("X-to-pages-publish"), "1")
+                    test.assertEqual(req.get_header("X-to-pages-publish"), "2")
+                    test.assertNotIn("Authorization", req.unredirected_hdrs)
+                    test.assertNotIn("Authorization", req.headers)
                     form = parse_qs(req.data.decode("ascii"))
+                    secret = form["claim"][0]
+                    raw_claims = test.published(".to-pages/publish-claims.json")
+                    test.assertNotIn(secret.encode("ascii"), raw_claims)
+                    key = hashlib.sha256(secret.encode("ascii")).hexdigest()
+                    claim = json.loads(raw_claims)[key]
+                    test.assertEqual(claim["path"], "reports/example")
+                    test.assertGreater(claim["expires_at"], int(time.time()*1000))
+                    test.assertEqual(set(claim), {"path","source_sha256","expires_at"})
                     test.assertEqual(form["path"], ["reports/example"])
                     raw = test.published("public/reports/example/index.html")
                     expected = hashlib.sha256(raw).hexdigest()
                     test.assertEqual(form["source_sha256"], [expected])
+                    test.assertEqual(claim["source_sha256"], expected)
                     if rejected:
                         code, reason = rejected.pop(0)
                         raise pages.HTTPError(req.full_url, code, "not deployed", {}, io.BytesIO(reason))
@@ -229,6 +239,7 @@ class PublishTests(unittest.TestCase):
                                "content_bytes": len(body)}
                     return Response(json.dumps(receipt).encode(), 201)
                 test.assertEqual(req.get_method(), "GET")
+                test.assertIn("Authorization", req.unredirected_hdrs)
                 owner_gets.append(target.path)
                 name = target.path.lstrip("/") or "index.html"
                 if name.endswith("/"):
@@ -238,10 +249,12 @@ class PublishTests(unittest.TestCase):
         # Restore canonical HTTPS URLs instead of the public-test HTTP bridge.
         with patch.object(pages, "public_url", side_effect=lambda cfg, p: owner+"/"+p), \
              patch.object(pages, "build_opener", return_value=Opener()), \
-             patch.dict(os.environ, {"TEST_PRIVATE_PASSWORD": "synthetic-owner-password"}):
+             patch.dict(os.environ, {"TEST_PRIVATE_PASSWORD": ""}):
             plan = self.command("plan")
             self.assertEqual(plan[0]["status"], "planned")
             self.assertEqual(created, [])
+            self.assertFalse((self.remote / "refs/heads/main").exists())
+            self.assertFalse(pages.load_config(self.config)["private_password"])
             # Simulate both explicit pre-creation deployment rejections.
             # The delivery must not depend on an owner GET, even if unavailable.
             with patch.object(pages.time, "sleep") as wait, \
@@ -267,15 +280,19 @@ class PublishTests(unittest.TestCase):
             # Emit the actual CLI receipt, not a manually assembled example.
             # All URLs, credentials and report bytes in this test are synthetic.
             print("SYNTHETIC_PRIVATE_PUBLISH_RECEIPT " + json.dumps(delivery, ensure_ascii=False))
-            verified = self.command("verify", "--timeout", "3")
-            self.assertEqual(verified[-1]["status"], "verified")
-            self.assertNotIn("share_url", verified[-1])
-            private_only = self.command("publish", "--no-share", "--timeout", "3")
-            self.assertEqual(private_only[-1]["status"], "verified")
-            self.assertNotIn("share_url", private_only[-1])
-            rebuilt = self.command("index", "publish", "--timeout", "3")
-            self.assertEqual(rebuilt[-1]["status"], "verified")
-            self.assertNotIn("share_url", rebuilt[-1])
+            # Explicit original-content verification still needs the Owner credential.
+            missing = self.command("verify", "--timeout", "3")
+            self.assertEqual(missing[-1]["reason"], "private_owner_password_unavailable")
+            with patch.dict(os.environ, {"TEST_PRIVATE_PASSWORD": "synthetic-owner-password"}):
+                verified = self.command("verify", "--timeout", "3")
+                self.assertEqual(verified[-1]["status"], "verified")
+                self.assertNotIn("share_url", verified[-1])
+                private_only = self.command("publish", "--no-share", "--timeout", "3")
+                self.assertEqual(private_only[-1]["status"], "verified")
+                self.assertNotIn("share_url", private_only[-1])
+                rebuilt = self.command("index", "publish", "--timeout", "3")
+                self.assertEqual(rebuilt[-1]["status"], "verified")
+                self.assertNotIn("share_url", rebuilt[-1])
             self.assertEqual(len(created), 1)
             self.assertEqual(len(anonymous), 1)
         self.assertEqual(self.source.read_bytes(), source)
@@ -283,7 +300,7 @@ class PublishTests(unittest.TestCase):
     def test_share_creation_does_not_retry_ambiguous_or_auth_failures(self):
         config = {"base_url": "https://owner.example", "private_site": True,
                   "private_password": "synthetic-owner-password"}
-        url = config["base_url"] + "/__lp/publish-share"
+        url = config["base_url"] + "/__lp/publish-share-claim"
         failures = [
             pages.HTTPError(url, 401, "denied", {}, io.BytesIO(b"Unauthorized")),
             pages.HTTPError(url, 403, "denied", {}, io.BytesIO(b"Forbidden")),
@@ -295,13 +312,13 @@ class PublishTests(unittest.TestCase):
                 with patch.object(pages, "build_opener") as build, \
                      patch.object(pages.time, "sleep", side_effect=AssertionError("must not retry")):
                     build.return_value.open.side_effect = error
-                    result = pages.publish_share(config, "reports/example", b"report", 300)
+                    result = pages.publish_share(config, "reports/example", b"report", 300, "a"*64)
                     self.assertEqual(result["share_status"], "unverified")
                     self.assertNotIn("share_url", result)
                     self.assertEqual(build.return_value.open.call_count, 1)
-        with patch.object(pages, "build_opener", side_effect=AssertionError("no credential")):
-            result = pages.publish_share({**config, "private_password": None}, "reports/example", b"report", 300)
-            self.assertEqual(result["share_reason"], "private_owner_password_unavailable")
+        with patch.object(pages, "build_opener", side_effect=AssertionError("no claim")):
+            with self.assertRaisesRegex(pages.PagesError, "Missing publication claim"):
+                pages.publish_share(config, "reports/example", b"report", 300, None)
 
     def test_raw_screenshot_blocks_both_write_entrypoints_before_checkout(self):
         static = self.root / "static"
