@@ -177,16 +177,18 @@ def render(spec, assets=()):
             for i,v in enumerate(row):
                 if v is None: val="—"
                 elif numeric[i]: val=escape(str(num(v)))
-                else: val=text(v)
+                else:
+                    need(isinstance(v,str) and len(v)<=4000,"invalid text cell")
+                    val=escape(v,quote=True)
                 cells.append('<td'+(' class="num"' if numeric[i] else '')+'>'+val+'</td>')
-            body.append("<tr>"+"".join(cells)+"</tr>")
+            body.append('<tr data-tp-row="'+payload(row)+'">'+"".join(cells)+"</tr>")
         toolbar='<label>搜索 <input data-tp-control="1" data-tp-action="filter" type="search" maxlength="200"></label>'
         for i,col in enumerate(columns):
             toolbar+=button("sort","按 "+text(col["label"])+" 排序",f' data-tp-column="{i}" data-tp-kind="{col["kind"]}"')
         toolbar+=button("csv","查看 CSV")+button("download","导出 CSV")
         return root(spec,heading+controls(toolbar)+'<p data-tp-readout="1" aria-live="polite">共 '+str(len(rows))+' 行</p>'+
                     '<div class="table-wrap scroll tp-data-table" tabindex="0" role="region" aria-label="数据表"><table><thead><tr>'+"".join(heads)+
-                    '</tr></thead><tbody>'+"".join(body)+'</tbody></table></div><pre class="tp-csv" hidden></pre>')
+                    '</tr></thead><tbody>'+"".join(body)+'</tbody></table></div><pre class="tp-csv" hidden></pre>', columns=payload(columns))
     fields(spec, base+("variables","expression","unit"))
     variables=arr(spec["variables"],8)
     values={}
