@@ -49,3 +49,14 @@ jobs:
           name: markdown-rendering-acceptance
           path: ${{ runner.temp }}/markdown-acceptance
           if-no-files-found: warn
+
+  pele:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node skills/to-pages/scripts/diagram.mjs setup
+      - run: node --test skills/to-pages/scripts/diagram.test.mjs
