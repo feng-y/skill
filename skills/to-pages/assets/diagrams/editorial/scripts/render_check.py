@@ -268,7 +268,7 @@ def check(source, output, chromium=None, min_font=12, theme_attribute=None, *,
     return result
 
 
-def main(*, viewports=(1440, 390), report_probe=None, source_probe=None, description=None):
+def main(*, viewports=(1440, 390), report_probe=None, source_probe=None, description=None, focused_viewports=None):
     from render_evidence import EvidenceCache
     parser = argparse.ArgumentParser(description=description or __doc__)
     parser.add_argument("source",type=Path)
@@ -280,7 +280,12 @@ def main(*, viewports=(1440, 390), report_probe=None, source_probe=None, descrip
                         help="Reuse complete prior evidence for identical input and matching local environment; not a fresh browser check")
     parser.add_argument("--jobs",type=int,choices=range(1,5),default=2,
                         help="Concurrent isolated viewport checks (1=sequential; same coverage)")
+    if focused_viewports is not None:
+        parser.add_argument("--profile",choices=("full","focused"),default="full",
+                            help="Full existing matrix or focused desktop/mobile in both themes")
     args = parser.parse_args()
+    if focused_viewports is not None and args.profile=="focused":
+        viewports=focused_viewports
     if not args.source.is_file() or not 0 < args.min_font <= 100:
         parser.error("source must be a file and min-font must be in (0,100]")
     reused = False
