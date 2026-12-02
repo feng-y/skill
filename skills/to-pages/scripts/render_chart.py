@@ -10,7 +10,7 @@ import re
 
 WIDTH = 288
 LEFT, RIGHT, TOP, BOTTOM = 70, 270, 14, 154
-KINDS = {"bar", "stacked-bar", "line", "scatter", "histogram", "heatmap", "sparkline"}
+KINDS = {"bar", "stacked-bar", "line", "scatter", "histogram", "heatmap", "sparkline", "pie", "area", "box", "waterfall"}
 SERIES = "ABCD"
 DASH = ("none", "6 3", "2 3", "8 3 2 3")
 
@@ -73,7 +73,9 @@ def validate(spec):
     extra = {
         "bar": ("categories", "series"), "stacked-bar": ("categories", "series"),
         "line": ("x", "x_label", "series"), "scatter": ("x", "x_label", "series"),
-        "sparkline": ("x", "x_label", "series"),
+        "sparkline": ("x", "x_label", "series"), "area": ("x", "x_label", "series"),
+        "pie": ("categories", "values"), "box": ("categories", "boxes"),
+        "waterfall": ("categories", "deltas", "start"),
         "histogram": ("samples", "edges"), "heatmap": ("rows", "columns", "values"),
     }[kind]
     schema(spec, common + extra)
@@ -81,6 +83,26 @@ def validate(spec):
             "id must be unique, start with a letter, and contain at most 64 ASCII identifier characters")
     for key in ("title", "unit", "source"):
         string(spec[key], key, 600 if key == "source" else 160)
+    if kind == "pie":
+        cats=labels(spec["categories"],"categories",4)
+        data=values(spec["values"],"pie values",len(cats),len(cats))
+        require(all(v>=0 for v in data) and sum(data)>0,"pie values must be nonnegative with a positive total")
+        return
+    if kind == "box":
+        cats=labels(spec["categories"],"categories",12)
+        require(isinstance(spec["boxes"],list) and len(spec["boxes"])==len(cats),"box count mismatch")
+        for box in spec["boxes"]:
+            stats=values(box,"five-number summary",5,5)
+            require(all(a<=b for a,b in zip(stats,stats[1:])),"box statistics must be ordered min,Q1,median,Q3,max")
+        return
+    if kind == "waterfall":
+        cats=labels(spec["categories"],"categories",12)
+        start=number(spec["start"],"start")
+        deltas=values(spec["deltas"],"deltas",len(cats),len(cats))
+        total=start
+        for delta in deltas:
+            total=number(total+delta,"running total")
+        return
     if kind == "histogram":
         edges = values(spec["edges"], "edges", 2, 25)
         samples = values(spec["samples"], "samples", 1, 10000)
@@ -103,7 +125,7 @@ def validate(spec):
         if kind != "scatter":
             require(all(a < b for a,b in zip(xs,xs[1:])), "line/sparkline x must strictly increase")
     ss = spec["series"]
-    require(isinstance(ss, list) and 1 <= len(ss) <= (1 if kind == "sparkline" else 4), "invalid series count")
+    require(isinstance(ss, list) and 1 <= len(ss) <= (1 if kind in ("sparkline","area") else 4), "invalid series count")
     names = []
     observed = []
     for s in ss:
@@ -312,7 +334,7 @@ def xy(spec):
     xs=spec["x"]
     ss=spec["series"]
     valid=[v for s in ss for v in s["values"] if v is not None]
-    xd,yd=interval(min(xs),max(xs)),interval(min(valid),max(valid))
+    xd,yd=interval(min(xs),max(xs)),interval(min(valid),max(valid),spec["type"]=="area")
     bottom=58 if spec["type"]=="sparkline" else BOTTOM
     x,y=scale(xd,LEFT,RIGHT),scale(yd,bottom,TOP)
     out=xy_axes(xd,yd,x,y,bottom)
@@ -323,6 +345,18 @@ def xy(spec):
                 coords.append(None)
             else:
                 coords.append((x(xx),y(yy)))
+        if spec["type"]=="area":
+            # Close each contiguous observed segment to the zero baseline.
+            # Missing observations break the fill exactly as they break lines.
+            segment=[]
+            for coord in coords+[None]:
+                if coord is not None:
+                    segment.append(coord)
+                elif segment:
+                    start_x,end_x=segment[0][0],segment[-1][0]
+                    area="M"+f(start_x)+" "+f(y(0))+" "+" ".join("L"+f(a)+" "+f(b) for a,b in segment)+" L"+f(end_x)+" "+f(y(0))+" Z"
+                    out.append(f'<path d="{area}" fill="{color(j)}" fill-opacity=".18" stroke="{color(j)}" stroke-width=".4"/>')
+                    segment=[]
         if spec["type"]!="scatter":
             path=[]
             move=True
@@ -343,6 +377,8 @@ def xy(spec):
         note+="缺失点不连线。"
     if spec["type"]=="sparkline":
         note+="单序列趋势，保留坐标范围，不与其他尺度直接比较。"
+    if spec["type"]=="area":
+        note+="面积以零为基线；缺失值断开填充；单系列，不做堆叠。"
     return bottom+27,out,table([spec["x_label"]]+[s["name"] for s in ss],rows,range(1,len(ss)+1)),note
 
 
@@ -393,13 +429,85 @@ def heatmap(spec):
     return 28+len(rows)*cell,out,table(["行 / 列"]+[f"{i+1} · {v}" for i,v in enumerate(cols)],data,range(1,len(cols)+1)),note
 
 
+def pie(spec):
+    cats,data=spec["categories"],spec["values"]
+    total=sum(data)
+    cx,cy,r=86,86,65
+    marks=[]
+    angle=-math.pi/2
+    for i,value in enumerate(data):
+        if value:
+            part=value/total
+            end=angle+2*math.pi*part
+            attrs=data_attr("index",i)+data_attr("value",value)
+            if part==1:
+                marks.append(f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="{color(i)}"{attrs}/>')
+            else:
+                a=(cx+r*math.cos(angle),cy+r*math.sin(angle))
+                b=(cx+r*math.cos(end),cy+r*math.sin(end))
+                d=f'M {cx} {cy} L {f(a[0])} {f(a[1])} A {r} {r} 0 {1 if part>.5 else 0} 1 {f(b[0])} {f(b[1])} Z'
+                marks.append(f'<path d="{d}" fill="{color(i)}" stroke="var(--ground)" stroke-width="1"{attrs}/>')
+            angle=end
+        marks.append(rect(168,22+i*34,12,12,color(i)))
+        marks.append(txt(186,33+i*34,f'#{i+1} {short(100*value/total)}%'))
+    rows=[[f"#{i+1} {cat}",v,repr(100*v/total)] for i,(cat,v) in enumerate(zip(cats,data))]
+    return 172,marks,table(["分类","数值","比例 (%)"],rows,(1,2)),"非负构成；扇形按原始数值占总量比例绘制，零值仅在表中保留。"
+
+
+def boxplot(spec):
+    cats,boxes=spec["categories"],spec["boxes"]
+    domain=interval(min(b[0] for b in boxes),max(b[-1] for b in boxes))
+    x=scale(domain,30,270)
+    body=[]
+    for i,(cat,stats) in enumerate(zip(cats,boxes)):
+        low,q1,median,q3,high=stats
+        y=34+i*38
+        body.extend([txt(4,y-12,compact_label(cat,i,260)),line(x(low),y,x(high),y,"var(--muted)",1.5),
+            line(x(low),y-6,x(low),y+6,"var(--muted)"),line(x(high),y-6,x(high),y+6,"var(--muted)"),
+            rect(x(q1),y-7,max(.5,x(q3)-x(q1)),14,color(0),' fill-opacity=".35"'+data_attr("index",i)+data_attr("value",median)),
+            line(x(median),y-8,x(median),y+8,"currentColor",2)])
+    end=34+len(cats)*38-17
+    rows=[[f"#{i+1} {cat}"]+stats for i,(cat,stats) in enumerate(zip(cats,boxes))]
+    return end+25,body+x_axis(domain,x,end,30,270),table(["分类","Min","Q1","Median","Q3","Max"],rows,(1,2,3,4,5)),"输入为明确的五数概括；不从样本自动计算分位数、不推断离群值。"
+
+
+def waterfall(spec):
+    cats,deltas=spec["categories"],spec["deltas"]
+    total=spec["start"]
+    changes=[]
+    for delta in deltas:
+        changes.append((total,total+delta))
+        total+=delta
+    domain=interval(min([0,spec["start"]]+[v for pair in changes for v in pair]),
+                    max([0,spec["start"]]+[v for pair in changes for v in pair]),True)
+    x=scale(domain,30,270)
+    end=38+len(cats)*38-12
+    body=[line(x(0),20,x(0),end,"var(--chart-grid)")]
+    for i,(cat,(a,b),delta) in enumerate(zip(cats,changes,deltas)):
+        y=29+i*38
+        body.append(txt(4,y-10,compact_label(cat,i,260)))
+        body.append(rect(min(x(a),x(b)),y,max(.5,abs(x(a)-x(b))),13,color(0 if delta>=0 else 2),
+                         data_attr("index",i)+data_attr("value",delta)))
+        if i+1<len(cats):
+            body.append(line(x(b),y+13,x(b),y+38,"var(--muted)",1,"3 2"))
+    rows=[[f"#{i+1} {cat}",delta,a,b] for i,(cat,delta,(a,b)) in enumerate(zip(cats,deltas,changes))]
+    note=f"起始值 {exact(spec['start'])}，最终值 {exact(total)}；每段从上一步累计值起算，蓝绿与紫色分别表示增减。"
+    return end+25,body+x_axis(domain,x,end,30,270),table(["步骤","变化","起始","累计"],rows,(1,2,3)),note
+
+
 def render(spec):
     validate(spec)
     kind=spec["type"]
     if kind in ("bar","stacked-bar"):
         h,body,data,note=bars(spec)
-    elif kind in ("line","scatter","sparkline"):
+    elif kind in ("line","scatter","sparkline","area"):
         h,body,data,note=xy(spec)
+    elif kind == "pie":
+        h,body,data,note=pie(spec)
+    elif kind == "box":
+        h,body,data,note=boxplot(spec)
+    elif kind == "waterfall":
+        h,body,data,note=waterfall(spec)
     elif kind=="histogram":
         h,body,data,note=histogram(spec)
     else:
