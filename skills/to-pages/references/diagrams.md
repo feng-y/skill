@@ -33,7 +33,7 @@ node "<skill-dir>/scripts/diagram.mjs" render ./chart.mmd --out ./prepared-chart
 
 `setup` 用锁文件安装 Pele 1.9.0 到 `${XDG_CACHE_HOME:-$HOME/.cache}/to-pages/pele-1.9.0`，使用绝对的 `XDG_CACHE_HOME` 可选择隔离缓存。首次安装可能访问 npm。之后 `doctor` 实际加载 Pele、试渲染并报告 Node 和 Pele 版本，`render` 离线运行。缓存不存在时执行 `setup`。现有缓存损坏时，按照错误提示移走该缓存目录，再执行 `setup`。
 
-输入是 UTF-8 `.mmd`。输出用新目录，保留同名 `.mmd`、生成同名 `.svg`、查看页 `index.html` 和来源校验记录 `render.json`。同一输入和标题会生成相同的文件字节。渲染失败时查看命令输出中的错误和 Mermaid 源文，修正后用同一路径重试。图中的图像文件引用会破坏 SVG 的独立性，出现此错误时检查源文中的图像节点。
+输入是 UTF-8 `.mmd`。输出用新目录，保留同名 `.mmd`、生成同名 `.svg`、查看页 `index.html` 和来源校验记录 `render.json`。同一输入和标题会生成相同的文件字节。 SVG 布局缓存由 Mermaid 源字节、Pele 实际安装文件、主题、渲染参数、Node 和脚本版本共同标识；仅修改报告或查看页标题时复用 SVG，仍重新生成查看页及来源记录。缓存位于同一 `to-pages` 缓存根的 `render-svg/`，默认最多 128 项、64 MiB，可删除或用 `TO_PAGES_NO_CACHE=1` 禁用。Pele 布局缓存不表示 TLC 重新执行或通过；模型、配置、依赖或检查参数改变时，仍按原 Statechart 工作流验证。渲染失败时查看命令输出中的错误和 Mermaid 源文，修正后用同一路径重试。图中的图像文件引用会破坏 SVG 的独立性，出现此错误时检查源文中的图像节点。
 
 渲染使用 pstack statechart 的 Pele 参数 `{ limit: 1_000_000, outputLimit: 8_000_000, maxEdges: 10_000 }` 以及完整的浅色和深色主题。主题 CSS 与上游代码块逐字节一致。版本、来源、SHA-256 和 MIT 声明随 `render.json` 交付。[上游 render.md](https://github.com/michael-denyer/pstack-claude/blob/103a68d9a9aa23759d00ad95b01cb78cb8f57772/plugins/pstack/skills/statechart/references/render.md) · [Pele API](https://pele.run/api)。
 
