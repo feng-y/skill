@@ -248,8 +248,9 @@ def stage(config, repo, env, destination, files, replace, *, catalog=None):
         parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(data)
         changes.append(out.relative_to(repo).as_posix())
-    for name in changes:
-        git(config, repo, env, "add", "--", name)
+    # Bound the argument list while avoiding a Git process per asset.
+    for start in range(0, len(changes), 128):
+        git(config, repo, env, "add", "--", *changes[start:start + 128])
     return changes
 
 
@@ -410,6 +411,30 @@ def publish_share(config, destination, source, timeout):
     return output
 
 
+def require_publish_ready(config, *, share_only=False):
+    """Check locally determinable blockers before any checkout or upload."""
+    if not config["base_url"]:
+        raise PagesError("Set cloudflare.base_url to the actual production URL")
+    if share_only and not config["private_site"]:
+        raise PagesError("share requires a configured private site")
+    if config["private_site"] and not config["private_password"]:
+        raise PagesError("Private publish blocked before upload: private_owner_password_unavailable; "
+                         "configure cloudflare.private_password_env or private_password_file; "
+                         "use push only if an unverified GitHub delivery is explicitly intended")
+
+
+def deliver_share(config, destination, files, timeout):
+    start = time.monotonic()
+    result = publish_share(config, destination, files["index.html"], timeout)
+    result.update({"status": result["share_status"], "url": public_url(config, destination + "/"),
+                   "access": "anonymous-share", "verification_scope": "share-body",
+                   "owner_verification": "not_performed",
+                   "share_elapsed_ms": round((time.monotonic() - start) * 1000)})
+    emit(result)
+    if result["share_status"] != "verified":
+        sys.exit(1)
+
+
 def emit(value):
     print(json.dumps(value, ensure_ascii=False), flush=True)
 
@@ -419,14 +444,16 @@ def main():
     parser.add_argument("--config", type=Path, default=Path(os.environ.get(
         "TO_PAGES_CONFIG", "~/.config/to-pages/config.json")).expanduser())
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("doctor", help="Read authentication and repository metadata without writing")
+    doctor = commands.add_parser("doctor", help="Read authentication and repository metadata without writing")
+    doctor.add_argument("--publish-ready", action="store_true",
+                        help="Check local publish configuration only; no network or upload")
     commands.add_parser("catalog", help="Read the recorded topic and version metadata")
     preflight = commands.add_parser("preflight", help="Scan source and list assets requiring review; no Git/network")
     preflight.add_argument("source", type=Path)
     index = commands.add_parser("index", help="Rebuild the catalog and managed homepage without publishing a report")
     index.add_argument("mode", choices=("plan", "push", "publish"))
     index.add_argument("--timeout", type=int, default=300)
-    for command in ("plan", "push", "publish", "verify"):
+    for command in ("plan", "push", "publish", "verify", "share"):
         sub = commands.add_parser(command)
         sub.add_argument("source", type=Path)
         sub.add_argument("--path", required=True, help="Report directory relative to the site root")
@@ -435,7 +462,7 @@ def main():
             sub.add_argument("--reviewed-assets", type=Path, help="Local review manifest matching preflight output")
             for option, help_text in METADATA_OPTIONS.items():
                 sub.add_argument("--" + option, help=help_text)
-        if command in ("publish", "verify"):
+        if command in ("publish", "verify", "share"):
             sub.add_argument("--timeout", type=int, default=300)
         if command == "publish":
             sub.add_argument("--no-share", action="store_true", help="Publish privately without creating a 24-hour share link")
@@ -445,6 +472,14 @@ def main():
         return
     config = load_config(args.config.expanduser())
     if args.command == "doctor":
+        if args.publish_ready:
+            require_publish_ready(config)
+            emit({"status": "publish_configuration_ready", "repo": config["repo"],
+                  "branch": config["branch"], "base_url": config["base_url"],
+                  "private_site": config["private_site"],
+                  "private_verification_configured": bool(config["private_password"]),
+                  "remote_authentication": "not_checked"})
+            return
         user = github_read(config, "user")
         repo = github_read(config, "repos/" + config["repo"])
         emit({"status": "repository_read_ok", "login": user["login"], "repo": repo["full_name"],
@@ -462,16 +497,18 @@ def main():
     action = args.mode if index_only else args.command
     destination = "" if index_only else relative_path(args.path)
     url_path = destination + "/" if destination else ""
-    if action in ("publish", "verify"):
+    if action in ("publish", "share"):
+        require_publish_ready(config, share_only=action == "share")
+    if action in ("publish", "verify", "share"):
         if not config["base_url"]:
             raise PagesError("Set cloudflare.base_url to the actual production URL before publishing or verifying")
         if args.timeout < 1 or args.timeout > 3600:
             raise PagesError("--timeout must be between 1 and 3600 seconds")
     files = {} if index_only else source_files(args.source.expanduser())
-    metadata = {} if index_only or action == "verify" else {
+    metadata = {} if index_only or action in ("verify", "share") else {
         option: getattr(args, option) for option in METADATA_OPTIONS
     }
-    if not index_only and action != "verify":
+    if not index_only and action not in ("verify", "share"):
         manifest = args.reviewed_assets
         if manifest and args.source.is_dir() and manifest.resolve().is_relative_to(args.source.resolve()):
             raise PagesError("Keep --reviewed-assets outside the published source directory")
@@ -489,8 +526,16 @@ def main():
     if action == "verify":
         emit(verify(config, destination, files, args.timeout))
         return
+    if action == "share":
+        # Explicit recovery of an already deployed version; the Worker checks
+        # the exact prepared entry digest. No Git checkout, push or rebuild.
+        deliver_share(config, destination, files, args.timeout)
+        return
 
+    timings = {}
+    checkout_started = time.monotonic()
     with checkout(config) as (repo, env):
+        timings["checkout_ms"] = round((time.monotonic() - checkout_started) * 1000)
         catalog = load_catalog(repo, config["output_dir"])
         changes = []
         publication = None
@@ -505,7 +550,9 @@ def main():
             git(config, repo, env, "add", "--", CATALOG_PATH.as_posix())
             changes.append(CATALOG_PATH.as_posix())
         site_root = repo / config["output_dir"]
+        homepage_started = time.monotonic()
         homepage = render_homepage(site_root, catalog=catalog)
+        timings["homepage_ms"] = round((time.monotonic() - homepage_started) * 1000)
         if homepage is not None:
             if len(homepage) > MAX_FILE_BYTES:
                 raise PagesError("Generated index.html exceeds 25 MiB")
@@ -521,6 +568,7 @@ def main():
                   "changed_files": changes, "url": public_url(config, url_path),
                   **({"publication": publication} if publication is not None else {})})
             return
+        push_started = time.monotonic()
         if changes:
             git(config, repo, env, "-c", "user.name=to-pages", "-c", "user.email=to-pages@users.noreply.github.com",
                 "commit", "-m", "Rebuild report index" if index_only else "Publish " + destination)
@@ -528,7 +576,9 @@ def main():
             git(config, repo, env, "push", "origin", "HEAD:refs/heads/" + config["branch"])
         else:
             sha = git(config, repo, env, "rev-parse", "HEAD")
+        timings["commit_push_ms"] = round((time.monotonic() - push_started) * 1000)
         emit({"status": "pushed" if changes else "unchanged", "commit": sha,
+              "timings_ms": timings,
               "commit_url": "https://github.com/" + config["repo"] + "/commit/" + sha,
               "url": public_url(config, url_path),
               **({"publication": publication} if publication is not None else {})})
@@ -537,13 +587,7 @@ def main():
             # The Worker checks the deployed report digest before issuing
             # the capability. The deliverable is the anonymous share body,
             # not the owner homepage or an owner-authenticated GET.
-            result = publish_share(config, destination, files["index.html"], args.timeout)
-            result.update({"status": result["share_status"], "url": public_url(config, url_path),
-                           "access": "anonymous-share", "verification_scope": "share-body",
-                           "owner_verification": "not_performed"})
-            emit(result)
-            if result["share_status"] != "verified":
-                sys.exit(1)
+            deliver_share(config, destination, files, args.timeout)
         else:
             emit(verify(config, destination, files, args.timeout, homepage=homepage))
 
