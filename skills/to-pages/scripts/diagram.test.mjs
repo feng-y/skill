@@ -176,3 +176,58 @@ test('refuses to replace existing output and allows only one concurrent writer',
   assert.match(failures[0].reason.stderr, /Output already exists/);
   assert.deepEqual((await readdir(output)).sort(), ['flow.mmd', 'flow.svg', 'index.html', 'render.json']);
 });
+
+test('batch shares runtime without changing any cold-rendered bundle bytes', async (t) => {
+  const dir = await workspace(t);
+  const sources = [
+    flow,
+    'sequenceDiagram\nAlice->>Server: Submit request\nServer-->>Alice: Confirm\n',
+    'stateDiagram-v2\n[*] --> Ready\nReady --> Check : start\nCheck --> Ready : retry\n',
+    'flowchart LR\nA["first"] --> B["second"]\nB --> C["third"]\n',
+  ];
+  const entries = [];
+  for (let i = 0; i < 20; i++) {
+    const input = 'diagram-' + i + '.mmd';
+    const title = 'Diagram ' + i;
+    await writeFile(join(dir, input), sources[i % sources.length]);
+    entries.push({input, out:'batch-' + i, title});
+  }
+  const env = {...process.env, TO_PAGES_NO_CACHE:'1'};
+  let start = performance.now();
+  for (let i=0; i<entries.length; i++) {
+    const item=entries[i];
+    await command(['render',join(dir,item.input),'--out',join(dir,'single-'+i),'--title',item.title],env);
+  }
+  const separateMs=performance.now()-start;
+  const manifest=join(dir,'batch.json');
+  await writeFile(manifest,JSON.stringify(entries));
+  start=performance.now();
+  const {stdout}=await command(['batch',manifest],env);
+  const batchMs=performance.now()-start;
+  const receipt=JSON.parse(stdout.trim().split('\n').at(-1));
+  assert.deepEqual(receipt,{status:'rendered',diagrams:20,cache_hits:0,runtime_processes:1});
+  for(let i=0;i<entries.length;i++){
+    const single=join(dir,'single-'+i),batch=join(dir,'batch-'+i);
+    assert.deepEqual((await readdir(single)).sort(),(await readdir(batch)).sort());
+    for(const name of await readdir(single)){
+      assert.deepEqual(await readFile(join(single,name)),await readFile(join(batch,name)),
+        'Batch changed '+i+'/'+name);
+    }
+  }
+  console.log('PELE_BATCH_BENCHMARK',JSON.stringify({diagrams:20,separate_ms:separateMs,batch_ms:batchMs,speedup:separateMs/batchMs,byte_identical:true}));
+});
+
+test('batch rejects overlapping destinations before writing and reports partial completion',async(t)=>{
+  const dir=await workspace(t), input=join(dir,'ok.mmd'), invalid=join(dir,'bad.mmd');
+  await writeFile(input,flow);
+  await writeFile(invalid,'stateDiagram-v2\n[*] -->\n');
+  const manifest=join(dir,'manifest.json');
+  await writeFile(manifest,JSON.stringify([{input:'ok.mmd',out:'a'},{input:'ok.mmd',out:'a/b'}]));
+  await assert.rejects(command(['batch',manifest]),/must not overlap/);
+  await assert.rejects(access(join(dir,'a')),{code:'ENOENT'});
+  await writeFile(manifest,JSON.stringify([{input:'ok.mmd',out:'a'},{input:'bad.mmd',out:'b'},{input:'ok.mmd',out:'c'}]));
+  await assert.rejects(command(['batch',manifest]),/Batch stopped after 1\/3 diagrams/);
+  assert.deepEqual((await readdir(join(dir,'a'))).sort(),['index.html','ok.mmd','ok.svg','render.json']);
+  await assert.rejects(access(join(dir,'b')),{code:'ENOENT'});
+  await assert.rejects(access(join(dir,'c')),{code:'ENOENT'});
+});

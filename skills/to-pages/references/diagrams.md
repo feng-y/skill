@@ -31,6 +31,23 @@ node "<skill-dir>/scripts/diagram.mjs" doctor
 node "<skill-dir>/scripts/diagram.mjs" render ./chart.mmd --out ./prepared-chart --title "支付流程"
 ```
 
+同一报告包含多张 Mermaid / Statechart 展示图时，优先一次调用批量入口，复用 Node Runtime、Pele 模块、主题和依赖身份，不改变任何图形生成参数：
+
+```json
+[
+  {"input":"./flow.mmd","out":"./prepared-flow","title":"数据流"},
+  {"input":"./state.mmd","out":"./prepared-state","title":"状态图"}
+]
+```
+
+将以上清单保存为 `diagrams.json`，执行：
+
+```bash
+node "<skill-dir>/scripts/diagram.mjs" batch ./diagrams.json
+```
+
+路径相对于清单目录解析；每次 1–100 张图，输出目录必须不存在且互不嵌套。每张仍交付独立、与单图命令相同的四个文件。若中途某图失败，已完成的独立目录保留，错误明确已完成数量；修复后只对剩余图重新执行。批量命令并不执行或复用 TLC 模型验证。使用 `TO_PAGES_NO_CACHE=1` 可对照完整计算路径。
+
 `setup` 用锁文件安装 Pele 1.9.0 到 `${XDG_CACHE_HOME:-$HOME/.cache}/to-pages/pele-1.9.0`，使用绝对的 `XDG_CACHE_HOME` 可选择隔离缓存。首次安装可能访问 npm。之后 `doctor` 实际加载 Pele、试渲染并报告 Node 和 Pele 版本，`render` 离线运行。缓存不存在时执行 `setup`。现有缓存损坏时，按照错误提示移走该缓存目录，再执行 `setup`。
 
 输入是 UTF-8 `.mmd`。输出用新目录，保留同名 `.mmd`、生成同名 `.svg`、查看页 `index.html` 和来源校验记录 `render.json`。同一输入和标题会生成相同的文件字节。 SVG 布局缓存由 Mermaid 源字节、Pele 实际安装文件、主题、渲染参数、Node 和脚本版本共同标识；仅修改报告或查看页标题时复用 SVG，仍重新生成查看页及来源记录。缓存位于同一 `to-pages` 缓存根的 `render-svg/`，默认最多 128 项、64 MiB，可删除或用 `TO_PAGES_NO_CACHE=1` 禁用。Pele 布局缓存不表示 TLC 重新执行或通过；模型、配置、依赖或检查参数改变时，仍按原 Statechart 工作流验证。渲染失败时查看命令输出中的错误和 Mermaid 源文，修正后用同一路径重试。图中的图像文件引用会破坏 SVG 的独立性，出现此错误时检查源文中的图像节点。
