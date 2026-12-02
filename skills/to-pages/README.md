@@ -19,7 +19,10 @@ npx skills@latest add feng-y/skill --skill to-pages
 首次在当前 Python 环境安装固定版本依赖（原有完整 HTML 路径仍只用标准库）：
 
 ```bash
-python3 -m pip install -r <skill-dir>/scripts/requirements-render.txt
+# 每个实际执行环境首次初始化时一次性安装；后续无需重复安装。
+python3 -m pip install -r <skill-dir>/scripts/requirements-render.txt playwright
+python3 -m playwright install chromium
+# Linux 容器若缺浏览器系统库：python3 -m playwright install --with-deps chromium
 python3 <skill-dir>/scripts/render_report.py report.md --out report.html
 python3 <skill-dir>/scripts/report_check.py report.html --out /tmp/report-check
 ```
