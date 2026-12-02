@@ -36,6 +36,27 @@ jobs:
       - run: python3 skills/to-pages/scripts/test_report_components.py --out "$RUNNER_TEMP/markdown-acceptance/components"
       - name: Full ten-case rich report acceptance
         run: python3 skills/to-pages/scripts/report_check.py "$RUNNER_TEMP/markdown-acceptance/components/components.html" --out "$RUNNER_TEMP/markdown-acceptance/components/full-check"
+      - name: Verify integrated local production command and exact render parity
+        run: |
+          root="$RUNNER_TEMP/markdown-acceptance/production"
+          mkdir -p "$root"
+          python3 skills/to-pages/scripts/render_report.py evals/to-pages-svg/components-report.md --out "$root/reference.html"
+          python3 skills/to-pages/scripts/render_report.py evals/to-pages-svg/components-report.md --out "$root/report.html" --check-out "$root/evidence" > "$root/receipt.json"
+          cmp "$root/reference.html" "$root/report.html"
+          python3 - "$root" <<'PY'
+          import json,sys
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          receipt=json.loads((root/"receipt.json").read_text())
+          evidence=json.loads((root/"evidence/browser/render.json").read_text())
+          assert receipt["status"]=="pass",receipt
+          assert receipt["checks"]["static"]["exit_code"]==0
+          assert receipt["checks"]["browser"]["exit_code"]==0
+          assert len(evidence["runs"])==10
+          assert evidence["sha256"]==receipt["sha256"]
+          assert all((root/"evidence/browser"/run["screenshot"]).is_file() for run in evidence["runs"])
+          print("PRODUCTION_FLOW",json.dumps({"render_bytes_equal":True,"viewport_theme_cases":10,"timings_ms":receipt["timings_ms"]}))
+          PY
       - name: Verify actual source-grounded expression choice report
         run: |
           root="$RUNNER_TEMP/markdown-acceptance/real-evidence"

@@ -377,6 +377,87 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(delivery["owner_deployment"],"not_verified")
         self.assertEqual(len(calls),2)
 
+    def test_auto_fast_share_negotiates_and_reuses_verified_get(self):
+        self.config.write_text(json.dumps({"github":{"repo":"feng-y/lemon-pages","branch":"main"},
+            "cloudflare":{"base_url":"https://pages.lemonyhn.top","output_dir":"public",
+                          "private":True,"private_password_env":"TEST_PRIVATE_PASSWORD"}}))
+        body=b"<!doctype html><h1>Actual anonymous response</h1>"
+        link="https://share.lemonyhn.top/s/"+"a"*32+"."+"b"*64+"/"
+        test=self
+        calls=[]
+        mode="supported"
+        class Response(io.BytesIO):
+            def __init__(self,data,status):
+                super().__init__(data)
+                self.status=status
+        class Opener:
+            def open(self,req,timeout):
+                target=urlsplit(req.full_url)
+                calls.append((req.get_method(),target.path))
+                if req.get_method()=="GET" and target.hostname=="pages.lemonyhn.top":
+                    test.assertIn("Authorization",req.unredirected_hdrs)
+                    test.assertEqual(req.get_header("X-to-pages-publish"),"1")
+                    if mode=="old":
+                        raise pages.HTTPError(req.full_url,403,"legacy",{},io.BytesIO(b"Forbidden"))
+                    if mode=="denied":
+                        raise pages.HTTPError(req.full_url,401,"denied",{},io.BytesIO(b"Unauthorized"))
+                    return Response(b'{"protocol":"commit-snapshot-v1","max_source_bytes":524288}',200)
+                if req.get_method()=="POST":
+                    form=parse_qs(req.data.decode())
+                    source=test.published("public/reports/example/index.html")
+                    expected=hashlib.sha256(source).hexdigest()
+                    test.assertEqual(form["source_sha256"],[expected])
+                    receipt={"url":link,"expires_at":int(time.time()*1000)+86400000,
+                        "source_sha256":expected,"content_sha256":hashlib.sha256(body).hexdigest(),"content_bytes":len(body)}
+                    if target.path.endswith("publish-commit-share"):
+                        if mode=="unsupported":
+                            raise pages.HTTPError(req.full_url,409,"unsupported",{},io.BytesIO(b"Commit snapshot unavailable or unsupported"))
+                        if mode=="ambiguous":
+                            raise TimeoutError("lost write response")
+                        commit=run_git("--git-dir",test.remote,"rev-parse","main")
+                        test.assertEqual(form["commit"],[commit])
+                        receipt.update(kind="commit-snapshot",commit=commit)
+                    else:
+                        test.assertEqual(target.path,"/__lp/publish-share")
+                        test.assertNotIn("commit",form)
+                    return Response(json.dumps(receipt).encode(),201)
+                test.assertEqual(req.full_url,link)
+                test.assertNotIn("Authorization",req.unredirected_hdrs)
+                test.assertNotIn("Authorization",req.headers)
+                return Response(body,200)
+        endpoint="/__lp/publish-commit-share"
+        with patch.object(pages,"public_url",side_effect=lambda cfg,p:"https://pages.lemonyhn.top/"+p), \
+             patch.object(pages,"build_opener",return_value=Opener()), \
+             patch.object(pages.time,"sleep",side_effect=AssertionError("must not poll")), \
+             patch.dict(os.environ,{"TEST_PRIVATE_PASSWORD":"synthetic-owner-password"}):
+            for mode in ("supported","old","unsupported"):
+                calls.clear()
+                readback=self.root/("readback-"+mode)
+                readback.mkdir(mode=0o700)
+                delivery=self.command("publish","--timeout","3","--share-readback-dir",str(readback))[-1]
+                self.assertEqual(delivery["status"],"verified")
+                self.assertEqual(delivery["share_mode"],"auto")
+                self.assertEqual(delivery["readback_status"],"verified_anonymous_response")
+                actual=Path(delivery["readback_path"])
+                self.assertEqual(actual.read_bytes(),body)
+                self.assertEqual(actual.stat().st_mode & 0o777,0o600)
+                self.assertEqual(delivery["readback_sha256"],hashlib.sha256(body).hexdigest())
+                expected=[("GET",endpoint)]
+                if mode!="old":expected.append(("POST",endpoint))
+                if mode!="supported":expected.append(("POST","/__lp/publish-share"))
+                expected.append(("GET",urlsplit(link).path))
+                self.assertEqual(calls,expected)
+            for mode in ("denied","ambiguous"):
+                calls.clear()
+                with self.assertRaises(SystemExit):
+                    self.command("publish","--timeout","3")
+                self.assertEqual(calls,[("GET",endpoint)]+([("POST",endpoint)] if mode=="ambiguous" else []))
+            calls.clear()
+            mode="supported"
+            delivery=self.command("publish","--deployed-share","--timeout","3")[-1]
+            self.assertEqual(delivery["status"],"verified")
+            self.assertEqual(calls,[("POST","/__lp/publish-share"),("GET",urlsplit(link).path)])
+
     def test_share_creation_does_not_retry_ambiguous_or_auth_failures(self):
         config = {"base_url": "https://owner.example", "private_site": True,
                   "private_password": "synthetic-owner-password"}

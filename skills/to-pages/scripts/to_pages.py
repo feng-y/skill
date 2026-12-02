@@ -472,7 +472,80 @@ def verify(config, destination, files, timeout, *, homepage=None):
     raise PagesError(("Private content not verified: " if private else "Public content not verified: ") + "; ".join(failures[:5]))
 
 
-def publish_share(config, destination, source, timeout, *, commit=None):
+def fast_share_site(config):
+    return (config["private_site"] and config["repo"].lower() == "feng-y/lemon-pages"
+            and config["branch"] == "main" and config["output_dir"] == "public"
+            and config["base_url"] == "https://pages.lemonyhn.top")
+
+
+def discover_fast_share(config, source_size, timeout):
+    """Only a read-only, authenticated capability response enables auto fast-share."""
+    request = private_verification_request(config, config["base_url"]+"/__lp/publish-commit-share")
+    request.add_header("X-To-Pages-Publish", "1")
+    try:
+        with build_opener(NoPrivateRedirect()).open(request, timeout=min(5,timeout)) as response:
+            if response.status != 200:
+                return "error", "share_capability_unconfirmed"
+            value = json.loads(response.read(4096))
+            if (not isinstance(value,dict) or value.get("protocol") != "commit-snapshot-v1"
+                    or type(value.get("max_source_bytes")) is not int
+                    or value["max_source_bytes"] <= 0):
+                return "error", "share_capability_unconfirmed"
+            if source_size > min(512*1024,value["max_source_bytes"]):
+                return "unsupported", "snapshot_source_too_large"
+            return "supported", "commit_snapshot_v1"
+    except HTTPError as exc:
+        try:
+            with exc:
+                reason=exc.read(256) if exc.fp is not None else b""
+        except (OSError,TimeoutError):
+            reason=b""
+        # Older Worker explicitly rejects this GET before entering any write path.
+        if (exc.code,reason)==(403,b"Forbidden"):
+            return "unsupported","legacy_worker_no_capability"
+        return "error","share_capability_http_"+str(exc.code)
+    except (URLError,TimeoutError,OSError,ValueError,UnicodeError):
+        return "error","share_capability_unconfirmed"
+
+
+def readback_directory(path, source):
+    """Use only a caller-owned private directory outside the published bundle."""
+    if path is None:
+        return None
+    path=path.expanduser().absolute()
+    info=path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode & 0o077:
+        raise PagesError("--share-readback-dir must be an existing private directory (mode 0700)")
+    if source.is_dir() and path.resolve().is_relative_to(source.resolve()):
+        raise PagesError("Keep the share readback outside the published source directory")
+    if (path/"share.html").exists() or (path/"share.html").is_symlink():
+        raise PagesError("Choose a new share readback directory")
+    return path
+
+
+def write_share_readback(directory, body):
+    """Write exactly the verified anonymous response; never overwrite or follow a link."""
+    dfd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    created=False
+    try:
+        info=os.fstat(dfd)
+        if info.st_uid!=os.getuid() or info.st_mode & 0o077:
+            raise OSError("not a private readback directory")
+        fd=os.open("share.html",os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=dfd)
+        created=True
+        with os.fdopen(fd,"wb") as output:
+            output.write(body)
+        return str(directory/"share.html")
+    except OSError:
+        if created:
+            try: os.unlink("share.html",dir_fd=dfd)
+            except OSError: pass
+        raise
+    finally:
+        os.close(dfd)
+
+
+def publish_share(config, destination, source, timeout, *, commit=None, readback=None):
     """Create exactly one 24h capability, then verify its unauthenticated bytes."""
     if not config.get("private_password"):
         return {"share_status": "unverified", "share_reason": "private_owner_password_unavailable"}
@@ -554,6 +627,14 @@ def publish_share(config, destination, source, timeout, *, commit=None):
             body = response.read(size + 1)
             if response.status == 200 and len(body) == size and hashlib.sha256(body).hexdigest() == digest:
                 output["share_status"] = "verified"
+                if readback is not None:
+                    try:
+                        output.update({"readback_path":write_share_readback(readback,body),
+                                       "readback_sha256":digest,"readback_bytes":len(body),
+                                       "readback_status":"verified_anonymous_response"})
+                    except OSError:
+                        # Share exists and was verified; do not sign another grant.
+                        output["readback_status"]="unavailable"
             else:
                 output["share_reason"] = "share_content_differs"
     except (URLError, TimeoutError, OSError):
@@ -573,14 +654,39 @@ def require_publish_ready(config, *, share_only=False):
                          "use push only if an unverified GitHub delivery is explicitly intended")
 
 
-def deliver_share(config, destination, files, timeout, *, commit=None):
+def deliver_share(config, destination, files, timeout, *, commit=None, auto=False, readback=None):
     start = time.monotonic()
-    if commit is None:
-        result = publish_share(config, destination, files["index.html"], timeout)
-    else:
-        result = publish_share(config, destination, files["index.html"], timeout, commit=commit)
-        result.update({"share_kind": "commit-snapshot", "commit": commit,
-                       "owner_deployment": "not_verified"})
+    result = None
+    attempted_fast = commit is not None
+    reason = None
+    if auto:
+        capability,reason=discover_fast_share(config,len(files["index.html"]),timeout)
+        attempted_fast=capability=="supported"
+        if capability=="error":
+            result={"share_status":"unverified","share_reason":reason}
+    if result is None and attempted_fast:
+        remaining=timeout-(time.monotonic()-start)
+        if remaining<=0:
+            result={"share_status":"unverified","share_reason":"share_timeout_before_creation"}
+        else:
+            result=publish_share(config,destination,files["index.html"],remaining,commit=commit,readback=readback)
+        # The only write-path fallback is the exact rejection guaranteed by
+        # the Worker to occur before inserting a snapshot. No ambiguous retry.
+        if auto and result.get("share_created") is False and result.get("share_reason")=="commit_snapshot_unavailable_or_unsupported":
+            reason=result["share_reason"]
+            result=None
+            attempted_fast=False
+        else:
+            result.update({"share_kind":"commit-snapshot","commit":commit,"owner_deployment":"not_verified"})
+    if result is None:
+        remaining=timeout-(time.monotonic()-start)
+        if remaining<=0:
+            result={"share_status":"unverified","share_reason":"share_timeout_before_creation"}
+        else:
+            result=publish_share(config,destination,files["index.html"],remaining,readback=readback)
+    if auto:
+        result["share_mode"]="auto"
+        result["fast_share_reason"]=reason
     result.update({"status": result["share_status"], "url": public_url(config, destination + "/"),
                    "access": "anonymous-share", "verification_scope": "share-body",
                    "owner_verification": "not_performed",
@@ -619,8 +725,12 @@ def main():
                 sub.add_argument("--" + option, help=help_text)
         if command in ("publish", "verify", "share"):
             sub.add_argument("--timeout", type=int, default=300)
+        if command in ("publish","share"):
+            sub.add_argument("--share-readback-dir",type=Path,
+                             help="Existing private scratch directory; retain the first verified anonymous response")
         if command == "publish":
             mode = sub.add_mutually_exclusive_group()
+            mode.add_argument("--deployed-share",action="store_true",help="Explicitly use deployment-bound sharing")
             mode.add_argument("--no-share", action="store_true", help="Publish privately without creating a 24-hour share link")
             mode.add_argument("--fast-share", action="store_true",
                               help="Create an explicit 24-hour commit snapshot without waiting for asset deployment (supported site only)")
@@ -663,10 +773,13 @@ def main():
         if args.timeout < 1 or args.timeout > 3600:
             raise PagesError("--timeout must be between 1 and 3600 seconds")
     fast_share = args.command == "publish" and args.fast_share
-    if fast_share and (not config["private_site"] or config["repo"].lower() != "feng-y/lemon-pages"
-                       or config["branch"] != "main" or config["output_dir"] != "public"
-                       or config["base_url"] != "https://pages.lemonyhn.top"):
+    if fast_share and not fast_share_site(config):
         raise PagesError("--fast-share is only supported for the configured Lemon Pages private main/public site")
+    readback=None
+    if args.command in ("publish","share") and args.share_readback_dir is not None:
+        if not config["private_site"] or getattr(args,"no_share",False):
+            raise PagesError("--share-readback-dir requires anonymous private-site sharing")
+        readback=readback_directory(args.share_readback_dir,args.source.expanduser())
     files = {} if index_only else source_files(args.source.expanduser())
     if fast_share and set(files) != {"index.html"}:
         raise PagesError("--fast-share requires a self-contained HTML report; use ordinary publish for assets")
@@ -696,7 +809,7 @@ def main():
     if action == "share":
         # Explicit recovery of an already deployed version; the Worker checks
         # the exact prepared entry digest. No Git checkout, push or rebuild.
-        deliver_share(config, destination, files, args.timeout)
+        deliver_share(config, destination, files, args.timeout, readback=readback)
         return
 
     timings = {}
@@ -746,10 +859,13 @@ def main():
             # The Worker checks the deployed report digest before issuing
             # the capability. The deliverable is the anonymous share body,
             # not the owner homepage or an owner-authenticated GET.
-            if fast_share:
-                deliver_share(config, destination, files, args.timeout, commit=sha)
+            auto_fast=(not fast_share and not args.deployed_share and fast_share_site(config)
+                       and set(files)=={"index.html"} and destination.startswith("reports/")
+                       and len(files["index.html"])<=512*1024)
+            if fast_share or auto_fast:
+                deliver_share(config, destination, files, args.timeout, commit=sha,auto=auto_fast,readback=readback)
             else:
-                deliver_share(config, destination, files, args.timeout)
+                deliver_share(config, destination, files, args.timeout,readback=readback)
         else:
             emit(verify(config, destination, files, args.timeout, homepage=homepage))
 
