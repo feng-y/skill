@@ -11,7 +11,7 @@ description: 将材料生成高质量的本地 HTML 报告或静态图表，支�
 
 ## 执行前依赖检查
 
-按本次实际使用的能力检查依赖，而不是等脚本失败后安装。Markdown 渲染加 `--markdown`，整页浏览器验收加 `--browser`，两者同时需要就合并一次检查：
+新生成的报告使用下文 `render_report.py --check-out` 一次执行依赖探测、渲染与核验；无需另跑探针。仅使用独立命令时，按实际能力检查依赖，而不是等脚本失败后安装。Markdown 渲染加 `--markdown`，整页浏览器验收加 `--browser`，两者同时需要就合并一次检查：
 
 ```bash
 python3 <skill-dir>/scripts/check_dependencies.py --markdown --browser
@@ -27,8 +27,7 @@ python3 <skill-dir>/scripts/check_dependencies.py --markdown --browser
 - 使用本地渲染工具（`<skill-dir>` 为本 Skill 安装目录）：
 
 ```bash
-python3 <skill-dir>/scripts/render_report.py report.md --out report.html
-python3 <skill-dir>/scripts/report_check.py report.html --out /tmp/report-check
+python3 <skill-dir>/scripts/render_report.py report.md --out report.html --check-out /tmp/report-check
 ```
 
 HTML fragment 使用 `render_report.py fragment.html --title "标题" --out report.html`；含图片的 Markdown 使用 `--assets-dir` 指向源文件所在目录并保持资源相对路径。工程图和状态图沿用对应检查工具，详见 [图表制作与交付](references/diagrams.md)。先检查内容完整性和实际布局，修复发现的缺陷；缺少浏览器等依赖时必须先遵循“执行前依赖检查”中的主动安装询问流程，不能直接将视觉核验降级为静态检查。不把检查命令的存在当作验收通过。
@@ -37,7 +36,7 @@ HTML fragment 使用 `render_report.py fragment.html --title "标题" --out repo
 
 ## 阶段二：Pages 发布与匿名核验（默认继续）
 
-默认端到端交付及明确 Pages 发布请求，读取并执行 [Pages 发布流程](references/pages-publish.md)。先执行本地 `doctor --publish-ready`，缺少私有发布凭据立即停止；目标已知时直接 publish，不把 catalog、plan 变成每次必经步骤。已推送但确定未签发分享时使用显式 `share` 恢复，不重复上传。报告与 catalog 实时登记，受管理首页默认不足 6 小时不重建；需立即刷新首页时单独执行 `index publish`，超过 6 小时由下一次发布刷新（非后台定时任务）。使用已生成的本地 HTML 或静态目录，保留原始报告；站点配置、脱密副本、catalog 归档、导航、推送、版本及远端字节核对均属于这一阶段。私有站点的单篇报告发布默认通过受限发布接口创建 24 小时临时分享链接（Worker 核对已部署报告的 SHA-256），直接匿名核验分享正文，不以前置 Owner 原文或首页 GET 核验为条件，Agent 必须再从真实 `share_url` 匿名读取远端报告正文，核对标题、主要结论和关键技术事实，完成阅读后按下方交付契约返回本地原件及免密码链接；仅需私有链接时使用 `--no-share`。明确仅本地、首页重建及只读核验均不自动分享；公开站点使用已匿名核验的报告正式 URL 作为远端入口。
+默认端到端交付及明确 Pages 发布请求，读取并执行 [Pages 发布流程](references/pages-publish.md)。先执行本地 `doctor --publish-ready`，缺少私有发布凭据立即停止；目标已知时直接 publish，不把 catalog、plan 变成每次必经步骤。已推送但确定未签发分享时使用显式 `share` 恢复，不重复上传。报告与 catalog 实时登记，受管理首页默认不足 6 小时不重建；需立即刷新首页时单独执行 `index publish`，超过 6 小时由下一次发布刷新（非后台定时任务）。使用已生成的本地 HTML 或静态目录，保留原始报告；站点配置、脱密副本、catalog 归档、导航、推送、版本及远端字节核对均属于这一阶段。私有站点的单篇报告发布优先在支持的 Lemon Pages 站点自动使用 commit 快照，其他场景使用原部署绑定分享；通过受限发布接口创建 24 小时链接，传入 `--share-readback-dir` 保存首次成功核验的匿名正文，不以前置 Owner 原文或首页 GET 核验为条件，Agent 必须阅读同一次真实匿名 GET 保存的 `readback_path`（未保存或不可用时才重新 GET 真实 `share_url`），核对标题、主要结论和关键技术事实，完成阅读后按下方交付契约返回本地原件及免密码链接；仅需私有链接时使用 `--no-share`。明确仅本地、首页重建及只读核验均不自动分享；公开站点使用已匿名核验的报告正式 URL 作为远端入口。
 
 用户只要求查询、预检、plan 或 verify 时只完成该操作，不上传。既有 CLI 继续兼容 Markdown 直接 publish 等显式发布调用；正常 Skill 工作流先生成本地 HTML，再发布独立脱密副本，不把渲染命令替换成 publish。
 
