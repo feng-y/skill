@@ -1,6 +1,8 @@
 """Six capability alignment: exercise real output, fallback and interactions."""
 import argparse
 import json
+import subprocess
+import sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from render_markdown import render_document
@@ -12,13 +14,13 @@ def component(kind, **fields):
     return dict(id=kind, type=kind, title=kind, **fields)
 
 SPECS = [
-    component("metrics",items=[{"label":"Pele","value":"11.94x","note":"20 diagrams"}]),
+    component("metrics",items=[{"label":"Pele","value":"11.94x","note":"20 diagrams","icon":"check"}]),
     component("comparison",items=[{"label":"Before","body":"Cold"},{"label":"After","body":"Batch"}]),
     component("timeline",items=[{"time":"2026-12-02","label":"Validation","body":"Complete"}]),
     component("steps",items=[{"label":"First","body":"Check source"},{"label":"Second","body":"Render"}]),
     component("citation",claim="20 diagrams have identical bytes.",sources=[{"label":"CI evidence","url":"https://github.com/feng-y/skill/actions/runs/46810679716","locator":"Pele benchmark"}]),
     component("chart",chart={"id":"chart-chart","type":"bar","title":"Latency","unit":"ms","source":"Synthetic test","categories":["A","B"],"series":[{"name":"Cold","values":[100,200]},{"name":"Warm","values":[10,20]}]}),
-    component("gallery",layout="comparison",images=[{"src":PIXEL,"alt":"Before","caption":"Before"},{"src":PIXEL,"alt":"After","caption":"After","body":"Result"}]),
+    component("gallery",layout="comparison",images=[{"src":PIXEL,"alt":"Before","caption":"Before"},{"src":PIXEL,"alt":"After","caption":"After","body":"Result","annotations":[{"x":50,"y":50,"label":"Changed region"}]}]),
     component("table",columns=[{"label":"Model","kind":"text"},{"label":"Latency","kind":"number"}],rows=[["alpha",30],["beta",10],["gamma",20],["=formula",None]]),
     component("calculator",variables=[{"id":"build","label":"Build","min":0,"max":100,"step":10,"value":60},{"id":"other","label":"Other","min":5,"max":20,"step":5,"value":10}],expression={"op":"/","args":[{"op":"+","args":["build","other"]},"other"]},unit="x"),
 ]
@@ -37,6 +39,9 @@ def main():
     args.out.mkdir(parents=True,exist_ok=True)
     html=render_document(fixture())
     (args.out/"components.html").write_text(html,encoding="utf-8")
+    checker=Path(__file__).resolve().parent.parent/"assets/diagrams/editorial/scripts/self_check.py"
+    # Exercise the actual report safety gate, not a separate imitation.
+    subprocess.run([sys.executable,str(checker),"--offline","--report",str(args.out/"components.html")],check=True)
     plain=render_document("# Plain\n\nLegacy paragraph.")
     assert "components-v1" not in plain and "tp-component" not in plain
     for bad in [
@@ -76,12 +81,16 @@ def main():
                     mark=page.locator('#chart svg [data-value]').first
                     mark.focus()
                     assert "Cold" in page.locator("#chart [data-tp-readout]").inner_text()
+                    assert page.locator("#chart tbody tr.tp-chart-selected").count()==1
                     page.locator("#chart input[data-tp-series='0']").uncheck()
                     assert mark.evaluate("(node)=>getComputedStyle(node).visibility")=="hidden"
                     page.locator("#chart input[data-tp-action='zoom']").evaluate("(node)=>{node.value=200;node.dispatchEvent(new Event('input'))}")
                     assert page.locator("#chart svg").evaluate("(node)=>node.style.width")=="200%"
                     page.locator("#gallery input").evaluate("(node)=>{node.value=200;node.dispatchEvent(new Event('input'))}")
-                    assert page.locator("#gallery img").first.evaluate("(node)=>node.style.width")=="200%"
+                    assert page.locator("#gallery .tp-image-content").first.evaluate("(node)=>node.style.width")=="200%"
+                    assert page.locator("#gallery .tp-image-marker").count()==1
+                    assert page.locator("#gallery .tp-annotations").inner_text()=="Changed region"
+                    assert page.locator("#metrics .tp-icon").inner_text()=="✓"
                     search=page.locator("#table input")
                     search.fill("beta")
                     assert page.locator("#table tbody tr:visible").count()==1
@@ -90,6 +99,11 @@ def main():
                     assert page.locator("#table tbody tr").first.inner_text().startswith("beta")
                     page.locator("#table button[data-tp-action='csv']").click()
                     assert "'=formula" in page.locator("#table .tp-csv").inner_text()
+                    with page.expect_download() as event:
+                        page.locator("#table button[data-tp-action='download']").click()
+                    download=event.value
+                    assert download.suggested_filename=="report-data.csv"
+                    assert "\"beta\",\"10\"" in download.path().read_text(encoding="utf-8-sig")
                     page.locator("#calculator input[data-tp-variable='build']").evaluate("(node)=>{node.value=30;node.dispatchEvent(new Event('input'))}")
                     assert page.locator("#calculator [data-tp-result]").inner_text()=="4"
                     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
