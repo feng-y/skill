@@ -15,8 +15,13 @@
     return n;
   };
   const csvCell=value=>{
-    // Prefix potential spreadsheet formulas, including leading whitespace.
-    if(/^[\s]*[=+\-@]/.test(value)&&!/^[-+]?\d+(?:\.\d+)?(?:e[-+]?\d+)?$/i.test(value))value="'"+value;
+    // CSV convention: null = unquoted empty; empty string = quoted empty;
+    // numbers = unquoted; all strings = quoted. Prefix formula-like strings,
+    // including leading apostrophes, tabs, CR/LF and full-width operators.
+    if(value===null)return "";
+    if(finite(value))return String(value);
+    if(typeof value!=="string")throw Error("invalid CSV cell");
+    if(/^[\s\uFEFF]*[=+\-@＝＋－＠']|^[\t\r\n]/.test(value))value="'"+value;
     return '"'+value.replaceAll('"','""')+'"';
   };
   function activate(root){
@@ -67,6 +72,15 @@
       }
     }else if(kind==="table"){
       const table=root.querySelector("table"),tbody=table.tBodies[0],original=Array.from(tbody.rows);
+      const columns=JSON.parse(root.dataset.tpColumns);
+      if(!Array.isArray(columns)||columns.length!==table.tHead.rows[0].cells.length||
+         !columns.every(c=>typeof c.label==="string"&&["text","number"].includes(c.kind)))throw Error("table columns");
+      const raw=new Map(original.map(row=>{
+        const values=JSON.parse(row.dataset.tpRow);
+        if(!Array.isArray(values)||values.length!==columns.length||
+           !values.every((v,i)=>v===null||(columns[i].kind==="number"?finite(v):typeof v==="string")))throw Error("table row");
+        return [row,values];
+      }));
       const search=root.querySelector('input[data-tp-action="filter"]');
       const csv=root.querySelector(".tp-csv");
       let sortIndex=-1,ascending=true,numberSort=false;
@@ -74,20 +88,20 @@
         const query=search.value.trim().toLocaleLowerCase();
         const ordered=original.slice();
         if(sortIndex>=0)ordered.sort((a,b)=>{
-          const x=a.cells[sortIndex].textContent,y=b.cells[sortIndex].textContent;
-          const missingX=x==="—",missingY=y==="—";
+          const x=raw.get(a)[sortIndex],y=raw.get(b)[sortIndex];
+          const missingX=x===null,missingY=y===null;
           if(missingX!==missingY)return missingX?1:-1;
-          const diff=numberSort&&!missingX?Number(x)-Number(y):x.localeCompare(y);
+          const diff=missingX?0:numberSort?x-y:x.localeCompare(y);
           return ascending?diff:-diff;
         });
-        for(const row of ordered){row.hidden=!row.textContent.toLocaleLowerCase().includes(query);tbody.append(row);}
+        for(const row of ordered){row.hidden=!!query&&!raw.get(row).some(v=>v!==null&&String(v).toLocaleLowerCase().includes(query));tbody.append(row);}
         const visible=ordered.filter(r=>!r.hidden);
         readout.textContent="显示 "+visible.length+" / "+original.length+" 行";
         if(!csv.hidden)writeCsv();
       };
       function writeCsv(){
-        const rows=[Array.from(table.tHead.rows[0].cells),...Array.from(tbody.rows).filter(r=>!r.hidden).map(r=>Array.from(r.cells))];
-        const value=rows.map(cells=>cells.map(cell=>csvCell(cell.textContent)).join(",")).join("\r\n");
+        const rows=[columns.map(c=>c.label),...Array.from(tbody.rows).filter(r=>!r.hidden).map(r=>raw.get(r))];
+        const value=rows.map(cells=>cells.map(csvCell).join(",")).join("\r\n");
         csv.textContent=value;
         return value;
       }
@@ -97,7 +111,7 @@
           const i=Number(button.dataset.tpColumn);
           if(!Number.isInteger(i)||i<0||i>=table.tHead.rows[0].cells.length)return;
           ascending=i===sortIndex?!ascending:true;
-          sortIndex=i;numberSort=button.dataset.tpKind==="number";
+          sortIndex=i;numberSort=columns[i].kind==="number";
           for(const cell of table.tHead.rows[0].cells)cell.removeAttribute("aria-sort");
           table.tHead.rows[0].cells[i].setAttribute("aria-sort",ascending?"ascending":"descending");
           refresh();
