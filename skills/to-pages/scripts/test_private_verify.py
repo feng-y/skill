@@ -83,6 +83,45 @@ class PrivateVerifyTests(unittest.TestCase):
         self.assertNotIn("Authorization", calls[1].headers)
         self.assertTrue(all(isinstance(call.args[0], p.NoPrivateRedirect) for call in build.call_args_list))
 
+    def test_fast_share_binds_commit_and_verifies_anonymous_body_without_polling(self):
+        source, body = b"source", b"snapshot"
+        commit = "c"*40
+        link = "https://share.example/s/" + "a"*32 + "." + "b"*64 + "/"
+        receipt = {"url": link, "expires_at": int(time.time()*1000)+86400000,
+                   "source_sha256": hashlib.sha256(source).hexdigest(),
+                   "content_sha256": hashlib.sha256(body).hexdigest(), "content_bytes": len(body),
+                   "kind": "commit-snapshot", "commit": commit}
+        calls = []
+        class Response(io.BytesIO):
+            def __init__(self, data, status):
+                super().__init__(data)
+                self.status = status
+        class Opener:
+            def open(self, req, timeout):
+                calls.append(req)
+                if req.get_method() == "POST":
+                    return Response(json.dumps(receipt).encode(), 201)
+                return Response(body, 200)
+        with patch.object(p, "build_opener", return_value=Opener()), \
+             patch.object(p.time, "sleep", side_effect=AssertionError("must not poll")):
+            result = p.publish_share(self.config, "reports/a", source, 3, commit=commit)
+        self.assertEqual(result["share_status"], "verified")
+        self.assertEqual(calls[0].full_url, "https://owner.example/__lp/publish-commit-share")
+        self.assertIn(("commit="+commit).encode(), calls[0].data)
+        self.assertNotIn("Authorization", calls[1].unredirected_hdrs)
+        receipt["commit"] = "d"*40
+        with patch.object(p, "build_opener", return_value=Opener()):
+            self.assertEqual(p.publish_share(self.config, "reports/a", source, 3, commit=commit)["share_reason"],
+                             "invalid_share_receipt")
+        for reason in (b"Commit snapshot unavailable or unsupported", b"Published version differs"):
+            with patch.object(p, "build_opener") as build, \
+                 patch.object(p.time, "sleep", side_effect=AssertionError("must not retry")):
+                build.return_value.open.side_effect = HTTPError(calls[0].full_url, 409, "error", {}, io.BytesIO(reason))
+                result = p.publish_share(self.config, "reports/a", source, 3, commit=commit)
+                self.assertEqual(result["share_status"], "unverified")
+                self.assertEqual(build.return_value.open.call_count, 1)
+                self.assertEqual(result.get("share_created"), False if reason.startswith(b"Commit snapshot") else None)
+
     def test_publish_share_failure_is_not_a_verified_link(self):
         with patch.object(p, "build_opener") as build:
             build.return_value.open.side_effect = HTTPError("https://owner.example/__lp/publish-share", 409, "error", {}, None)

@@ -44,6 +44,18 @@ python3 <skill-dir>/scripts/to_pages.py verify /path/report.html --path reports/
 
 `pushed` 只表示 GitHub 接收成功；`verified` 仅证明本次声明的验证范围。公开发布、`--no-share`、`index publish` 与显式 `verify` 继续按各自范围核对原始资源；默认私有单篇发布的 `verification_scope: share-body` 仅表示分享正文核对通过，`owner_verification: not_performed` 表示未执行 Owner 原文、资源和首页 GET 核对。Cloudflare 转换 HTML 导致字节不同时，明确说明未通过字节核对；不能称为验证成功。保留 CLI 回执中的正式 URL 用于核对和恢复；仅重建导航时返回首页 URL。默认报告交付以本地原件及匿名阅读链接为主。私有站点 `publish` 单篇报告时直接通过受限发布接口创建一条 24 小时分享链接（现有接口仍需发布授权凭据），由 Worker 核对已部署报告入口 SHA-256，再匿名核验分享正文。仅 Worker 明确返回尚未登记目标报告或入口版本不匹配时等待部署；认证失败或创建结果不确定时停止，不盲目重复创建。最终输出两个主要产物：实际存在的本地原始 HTML 绝对路径（多文件注明目录与入口），以及 `share_url`（无需密码、仅该报告、24 小时有效）和 `share_expires_at`。密码保护的原始 URL 不作为默认第三项，按需附上。分享页面提供返回同一密码保护原始报告的链接，不授予其他访问权限。`share_status: verified` 才表示免密码正文核对成功；资源及浏览器表现不由该正文核对证明。明确只需私有链接时加 `--no-share`。私有站点缺少管理密码时在检出仓库与上传前失败；不要自动降级为 push。发布失败或分享核验失败时返回实际已获得的链接并报告对应未验证状态，不能编造链接或改为公开站点；不要自动重复创建。`index publish`、`verify`、`push`、`plan` 和本地渲染不自动创建分享。用户仍可从原报告页面手动创建其他有效期链接或撤销分享。若核验失败，说明阻塞并附已推送的提交链接。
 
+## 快速交付（显式 commit 快照）
+
+仅对已部署支持该 API 的 Lemon Pages 站点（`feng-y/lemon-pages`、`main`、`public`）使用：
+
+```bash
+python3 <skill-dir>/scripts/to_pages.py publish /path/report.html --path reports/topic --fast-share
+```
+
+仍执行原有脱密复核、目录更新、原子 Git push；只改变 push 后的分享交付路径。适用于准备后的单文件自包含 HTML（不超过 512 KiB），保留代码、表格、MathML 和内联 SVG，外部资源与过大快照不支持。Worker 独立核对 GitHub 当前 main commit、登记路径和正文 SHA-256，生成沙箱化 24 小时快照，不等待 Cloudflare 静态资源部署。快照在撤销或到期前绑定创建时的 commit，不随以后报告替换而变化；旧的部署绑定分享保持原失效语义。
+
+仅当回执 `share_kind: commit-snapshot` 且 `share_status: verified` 时认定该快照正文可读；`owner_deployment: not_verified` 表示正式页面可能尚未部署，不能承诺原始链接已经可读。仍实际匿名读取分享正文。Worker 明确返回 `commit_snapshot_unavailable_or_unsupported` 且 `share_created: false` 时，可以选择原有 `share` 恢复流程；认证失败或写入结果不确定时不得自动降级、重试或再签发。旧站点未部署新 API 时不使用该参数。
+
 ## 已推送报告的分享恢复
 
 已确认 GitHub 提交存在、尚未签发分享（例如此前缺少发布凭据）时，在配置修复后使用同一发布副本执行：

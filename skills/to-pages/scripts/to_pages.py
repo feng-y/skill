@@ -401,14 +401,18 @@ def verify(config, destination, files, timeout, *, homepage=None):
     raise PagesError(("Private content not verified: " if private else "Public content not verified: ") + "; ".join(failures[:5]))
 
 
-def publish_share(config, destination, source, timeout):
+def publish_share(config, destination, source, timeout, *, commit=None):
     """Create exactly one 24h capability, then verify its unauthenticated bytes."""
     if not config.get("private_password"):
         return {"share_status": "unverified", "share_reason": "private_owner_password_unavailable"}
     expected = hashlib.sha256(source).hexdigest()
     owner = config["base_url"]
-    request = private_verification_request(config, owner + "/__lp/publish-share")
-    request.data = urlencode({"path": destination, "source_sha256": expected}).encode("ascii")
+    endpoint = "/__lp/publish-commit-share" if commit is not None else "/__lp/publish-share"
+    request = private_verification_request(config, owner + endpoint)
+    fields = {"path": destination, "source_sha256": expected}
+    if commit is not None:
+        fields["commit"] = commit
+    request.data = urlencode(fields).encode("ascii")
     request.add_header("Content-Type", "application/x-www-form-urlencoded")
     request.add_header("X-To-Pages-Publish", "1")
     opener = build_opener(NoPrivateRedirect())
@@ -434,7 +438,10 @@ def publish_share(config, destination, source, timeout):
                     reason = exc.read(256) if exc.fp is not None else b""
             except (OSError, TimeoutError):
                 reason = b""
-            if (exc.code, reason) not in (
+            if commit is not None and (exc.code, reason) == (409, b"Commit snapshot unavailable or unsupported"):
+                return {"share_status": "unverified", "share_reason": "commit_snapshot_unavailable_or_unsupported",
+                        "share_created": False}
+            if commit is not None or (exc.code, reason) not in (
                     (403, b"Only an individually registered report version may be shared"),
                     (409, b"Published version differs")):
                 return {"share_status": "unverified", "share_reason": "share_creation_http_" + str(exc.code)}
@@ -455,6 +462,7 @@ def publish_share(config, destination, source, timeout):
                 or target.query or target.fragment
                 or not re.fullmatch(r"/s/[0-9a-f]{32}\.[0-9a-f]{64}/", target.path)
                 or result["source_sha256"] != expected
+                or (commit is not None and (result.get("kind") != "commit-snapshot" or result.get("commit") != commit))
                 or type(expires) is not int
                 or not 86280 <= expires / 1000 - time.time() <= 86520
                 or type(size) is not int or not 0 < size <= MAX_FILE_BYTES
@@ -494,9 +502,14 @@ def require_publish_ready(config, *, share_only=False):
                          "use push only if an unverified GitHub delivery is explicitly intended")
 
 
-def deliver_share(config, destination, files, timeout):
+def deliver_share(config, destination, files, timeout, *, commit=None):
     start = time.monotonic()
-    result = publish_share(config, destination, files["index.html"], timeout)
+    if commit is None:
+        result = publish_share(config, destination, files["index.html"], timeout)
+    else:
+        result = publish_share(config, destination, files["index.html"], timeout, commit=commit)
+        result.update({"share_kind": "commit-snapshot", "commit": commit,
+                       "owner_deployment": "not_verified"})
     result.update({"status": result["share_status"], "url": public_url(config, destination + "/"),
                    "access": "anonymous-share", "verification_scope": "share-body",
                    "owner_verification": "not_performed",
@@ -536,7 +549,10 @@ def main():
         if command in ("publish", "verify", "share"):
             sub.add_argument("--timeout", type=int, default=300)
         if command == "publish":
-            sub.add_argument("--no-share", action="store_true", help="Publish privately without creating a 24-hour share link")
+            mode = sub.add_mutually_exclusive_group()
+            mode.add_argument("--no-share", action="store_true", help="Publish privately without creating a 24-hour share link")
+            mode.add_argument("--fast-share", action="store_true",
+                              help="Create an explicit 24-hour commit snapshot without waiting for asset deployment (supported site only)")
     args = parser.parse_args()
     if args.command == "preflight":
         emit({"reviewed_assets": review_inputs(source_files(args.source.expanduser()), ())})
@@ -575,7 +591,14 @@ def main():
             raise PagesError("Set cloudflare.base_url to the actual production URL before publishing or verifying")
         if args.timeout < 1 or args.timeout > 3600:
             raise PagesError("--timeout must be between 1 and 3600 seconds")
+    fast_share = args.command == "publish" and args.fast_share
+    if fast_share and (not config["private_site"] or config["repo"].lower() != "feng-y/lemon-pages"
+                       or config["branch"] != "main" or config["output_dir"] != "public"
+                       or config["base_url"] != "https://pages.lemonyhn.top"):
+        raise PagesError("--fast-share is only supported for the configured Lemon Pages private main/public site")
     files = {} if index_only else source_files(args.source.expanduser())
+    if fast_share and set(files) != {"index.html"}:
+        raise PagesError("--fast-share requires a self-contained HTML report; use ordinary publish for assets")
     metadata = {} if index_only or action in ("verify", "share") else {
         option: getattr(args, option) for option in METADATA_OPTIONS
     }
@@ -594,6 +617,8 @@ def main():
                 raise PagesError(f"{name} {exc}") from exc
             if len(files[name]) > MAX_FILE_BYTES:
                 raise PagesError(name + " exceeds 25 MiB after preparing the HTML")
+    if fast_share and (not destination.startswith("reports/") or len(files["index.html"]) > 512 * 1024):
+        raise PagesError("--fast-share requires a reports/ path and prepared HTML at most 512 KiB")
     if action == "verify":
         emit(verify(config, destination, files, args.timeout))
         return
@@ -661,7 +686,10 @@ def main():
             # The Worker checks the deployed report digest before issuing
             # the capability. The deliverable is the anonymous share body,
             # not the owner homepage or an owner-authenticated GET.
-            deliver_share(config, destination, files, args.timeout)
+            if fast_share:
+                deliver_share(config, destination, files, args.timeout, commit=sha)
+            else:
+                deliver_share(config, destination, files, args.timeout)
         else:
             emit(verify(config, destination, files, args.timeout, homepage=homepage))
 
