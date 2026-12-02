@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check rendered static inline diagrams without resizing them to their viewBox."""
 import argparse
+import asyncio
 import hashlib
 import json
 from pathlib import Path
@@ -188,8 +189,9 @@ CHECK = r'''minFont => {
 
 
 def check(source, output, chromium=None, min_font=12, theme_attribute=None, *,
-          viewports=(1440, 390), report_probe=None, source_probe=None):
-    from playwright.sync_api import sync_playwright
+          viewports=(1440, 390), report_probe=None, source_probe=None, jobs=2):
+    if type(jobs) is not int or not 1 <= jobs <= 4:
+        raise ValueError("jobs must be between 1 and 4")
     output.mkdir(parents=True, exist_ok=True)
     source_bytes = source.read_bytes()
     html = source_bytes.decode("utf-8")
@@ -201,43 +203,57 @@ def check(source, output, chromium=None, min_font=12, theme_attribute=None, *,
         "Screenshots are page-sized, local scroll content may extend outside screenshot.",
         "Report probes inspect visible table text and structural layout; closed details and print/assistive-device behavior require separate review."
     ]}
-    with sync_playwright() as p:
-        browser = p.chromium.launch(**({"executable_path": chromium} if chromium else {}))
-        try:
-            for width in viewports:
-                for theme in ("light", "dark"):
-                    context = browser.new_context(viewport={"width":width,"height":900}, color_scheme=theme, java_script_enabled=False)
+    async def capture():
+        from playwright.async_api import async_playwright
+        semaphore = asyncio.Semaphore(jobs)
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(**({"executable_path": chromium} if chromium else {}))
+            async def inspect(width, theme):
+                async with semaphore:
+                    context = await browser.new_context(viewport={"width":width,"height":900},
+                                                        color_scheme=theme, java_script_enabled=False)
                     try:
                         blocked = set()
-                        def route_request(route):
+                        async def route_request(route):
                             url = route.request.url
                             if url.startswith("data:"):
-                                route.continue_()
+                                await route.continue_()
                             else:
                                 blocked.add(url)
-                                route.abort()
-                        context.route("**/*", route_request)
-                        page = context.new_page()
-                        page.set_content(html, wait_until="load", timeout=15000)
+                                await route.abort()
+                        await context.route("**/*", route_request)
+                        page = await context.new_page()
+                        await page.set_content(html, wait_until="load", timeout=15000)
                         if theme_attribute:
-                            page.evaluate("([k,v])=>document.documentElement.setAttribute(k,v)", [theme_attribute,theme])
-                        page.evaluate("document.fonts.ready")
-                        run = page.evaluate(CHECK, min_font)
+                            await page.evaluate("([k,v])=>document.documentElement.setAttribute(k,v)", [theme_attribute,theme])
+                        await page.evaluate("document.fonts.ready")
+                        run = await page.evaluate(CHECK, min_font)
                         if report_probe is not None:
                             if run["svg_count"] == 0:
                                 run["issues"] = [i for i in run["issues"] if i["code"] != "no-diagrams"]
-                            report = page.evaluate(report_probe)
+                            report = await page.evaluate(report_probe)
                             run["issues"].extend(report.pop("issues"))
                             run["report"] = report
                         if blocked:
                             run["issues"].append({"severity":"warning","code":"blocked-resources","where":"document","detail":f"{len(blocked)} external resource request(s) blocked; cannot establish complete rendering"})
                         screenshot = f"{width}-{theme}.png"
-                        page.screenshot(path=output/screenshot, full_page=True, timeout=15000)
-                        result["runs"].append({"width":width,"theme":theme,"screenshot":screenshot,**run})
+                        await page.screenshot(path=output/screenshot, full_page=True, timeout=15000)
+                        return {"width":width,"theme":theme,"screenshot":screenshot,**run}
                     finally:
-                        context.close()
-        finally:
-            browser.close()
+                        await context.close()
+            tasks = [asyncio.create_task(inspect(width,theme)) for width in viewports
+                     for theme in ("light","dark")]
+            try:
+                # gather preserves input order, including light/dark pairings.
+                return await asyncio.gather(*tasks)
+            finally:
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                await browser.close()
+
+    result["runs"] = asyncio.run(capture())
     for a,b in zip(result["runs"][::2],result["runs"][1::2]):
         if report_probe is not None and a["report"]["theme_paint"] == b["report"]["theme_paint"]:
             b["issues"].append({"severity":"warning","code":"report-theme-unchanged","where":"document","detail":"Report foreground and background did not change across themes"})
@@ -259,12 +275,14 @@ def main(*, viewports=(1440, 390), report_probe=None, source_probe=None, descrip
     parser.add_argument("--chromium",help="Optional locally installed Chromium executable")
     parser.add_argument("--min-font",type=float,default=12)
     parser.add_argument("--theme-attribute",help="Optional root attribute for host theme, e.g. data-theme")
+    parser.add_argument("--jobs",type=int,choices=range(1,5),default=2,
+                        help="Concurrent isolated viewport checks (1=sequential; same coverage)")
     args = parser.parse_args()
     if not args.source.is_file() or not 0 < args.min_font <= 100:
         parser.error("source must be a file and min-font must be in (0,100]")
     try:
         result = check(args.source,args.out,args.chromium,args.min_font,args.theme_attribute,
-                       viewports=viewports, report_probe=report_probe, source_probe=source_probe)
+                       viewports=viewports, report_probe=report_probe, source_probe=source_probe, jobs=args.jobs)
     except Exception as exc:
         failed = {"status":"unverified","reason":str(exc)}
         try:
