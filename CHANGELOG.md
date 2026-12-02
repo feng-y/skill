@@ -1,5 +1,12 @@
 # Semantic Changelog
 
+## 2026-12-02 — to-pages deferred homepage refresh
+
+- Old: report publication synchronously rebuilt the managed homepage and search index on every invocation.
+- New: report and catalog remain atomic; managed homepage refresh is a separate `index` responsibility, automatically invoked on first use or the next publish after a six-hour interval. `cloudflare.homepage_refresh_hours: 0` preserves explicit eager mode. Custom homepages are never replaced. No background scheduler is added.
+- Preserve report registration, versioning, declassification, delivery/verification and visible homepage rendering. Retire per-report mandatory homepage reconstruction in default mode; navigation may lag until the next refresh.
+- Change: `perf/to-pages-deferred-homepage-20261202`.
+
 This file records **breaking semantic migrations** in the Skill system: Skill removal/rename/merge, stable responsibility movement, and intentional retirement of a previously durable concept or workflow.
 
 It is not the runtime contract and not a commit-by-commit release log. Current semantics live in `AGENTS.md`, each `SKILL.md`, and focused evals. This file answers one historical question: **when a surface disappeared, where did its responsibility go, or was it intentionally retired?**

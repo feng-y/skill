@@ -26,7 +26,7 @@ python3 <skill-dir>/scripts/to_pages.py publish /path/report.html --path reports
 
 首次发布新文档时，通过 `--title`、`--project`、`--collection` 保存标题、项目和专题，优先复用目录已有且内容相符的归属；证据不足时留空。缺少专题的文档仍各自作为独立入口，不能合成一个虚假的专题。`--category` 只表示文档类型，优先使用「设计原型」「技术方案」「分析报告」「使用文档」，依据不足时使用「未分类」。已有文档及其新版本沿用已记录的归属，不因再次发布重新猜测；有明确纠正依据时只更新归属元数据。只有用户要求预览变更或归属/覆盖范围尚待确认时才运行 `plan`；否则直接 publish 并核对其 `publication`。避免 catalog、plan、publish 连续全量检出。按需要用 `--summary` 记录版本变更。用户授权更新原路径时加 `--replace`，其他版本仍可打开。
 
-脚本在同一提交中更新报告、目录元数据和受管理首页。首页优先展示项目与知识；可通过站点的 `.to-pages/knowledge.json` 维护长期工作主线与跨项目证据关联，不改变原专题、文档或版本身份。原专题可继续浏览；搜索默认检索最新版本的公开正文、章节、路径和元数据，以文档为单位按相关度分页（每页 10 条），可直接打开命中章节或扩大搜索范围。历史版本仍可展开。长期主线与关键依据仅在有明确材料或用户判断时更新，不根据最新报告自动宣布生产状态。手机端项目导航默认收起，自定义首页保留原样。权限、保护分支或并发 push 错误需检查后处理，不 force push，不改用其他站点或其他身份。目录格式与历史迁移见 [README.md](../README.md)。
+脚本在同一提交中立即更新报告和目录元数据；受管理首页及全文搜索索引默认不逐篇重建。默认 `cloudflare.homepage_refresh_hours: 6`：首次或缺少有效刷新记录时生成；不足 6 小时跳过；达到 6 小时后由下一次发布刷新。刷新记录位于仓库 `.to-pages/homepage-refresh.json`，绑定首页内容 SHA-256 与刷新时间。自定义首页不覆盖。无需等待后续发布时，单独执行 `python3 <skill-dir>/scripts/to_pages.py index publish`（预览用 `index plan`）；`homepage_refresh_hours: 0` 可显式恢复逐次刷新。它不是后台定时器：无发布且无显式刷新时，首页可以继续滞后。报告正文、catalog、单篇分享及实际报告核验不等待首页；仅当本次生成受管理首页时才核验相应首页。CLI 回执 `homepage.status` 区分 `refreshed` / `deferred` / `custom_or_unmanaged`。首页优先展示项目与知识；可通过站点的 `.to-pages/knowledge.json` 维护长期工作主线与跨项目证据关联，不改变原专题、文档或版本身份。原专题可继续浏览；搜索默认检索最新版本的公开正文、章节、路径和元数据，以文档为单位按相关度分页（每页 10 条），可直接打开命中章节或扩大搜索范围。历史版本仍可展开。长期主线与关键依据仅在有明确材料或用户判断时更新，不根据最新报告自动宣布生产状态。手机端项目导航默认收起，自定义首页保留原样。权限、保护分支或并发 push 错误需检查后处理，不 force push，不改用其他站点或其他身份。目录格式与历史迁移见 [README.md](../README.md)。
 
 用户只要求 GitHub 推送时使用 `push`。报告含有效的 `<base href>` 时，`push` 也需要配置 `cloudflare.base_url`。若已连接 Cloudflare，推送仍会触发自动部署。
 
@@ -36,7 +36,7 @@ python3 <skill-dir>/scripts/to_pages.py push /path/report.html --path reports/to
 
 脚本默认使用 token 通过 HTTPS 推送。HTTPS 传输失败时，可使用目标机器上已配置且核实为同一 GitHub 账号的 SSH 凭证完成推送，并核对远端文件。SSH 成功不能证明 token 有写权限，`doctor` 返回的仓库角色也不能证明 token 的写入范围。
 
-`publish` 会核对准备后的报告、资源和受脚本管理的导航首页，内容相同而未产生新提交时也会核对。等待超时后可用 `verify` 只读核对所选报告及其资源。HTTP 401/403 表示访问被拒绝，立即停止等待和重复 verify；用 doctor 核对 private_site / private_verification_configured，按真实站点认证配置修复后再核对。不要以 GitHub Raw 或已登录浏览器的访问替代 CLI 公网字节核验。
+`publish` 会核对准备后的报告、资源和本次实际刷新的受脚本管理导航首页，内容相同而未产生新提交时也会核对。等待超时后可用 `verify` 只读核对所选报告及其资源。HTTP 401/403 表示访问被拒绝，立即停止等待和重复 verify；用 doctor 核对 private_site / private_verification_configured，按真实站点认证配置修复后再核对。不要以 GitHub Raw 或已登录浏览器的访问替代 CLI 公网字节核验。
 
 ```bash
 python3 <skill-dir>/scripts/to_pages.py verify /path/report.html --path reports/topic --timeout 300
