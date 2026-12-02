@@ -69,7 +69,7 @@ class PrivateVerifyTests(unittest.TestCase):
                     return Response(json.dumps(receipt).encode(), 201)
                 return Response(body, 200)
         with patch.object(p, "build_opener", return_value=Opener()) as build:
-            result = p.publish_share(self.config, "reports/a", source)
+            result = p.publish_share(self.config, "reports/a", source, 3)
         self.assertEqual(result["share_url"], link)
         self.assertEqual(result["share_status"], "verified")
         self.assertEqual(result["share_ttl_hours"], 24)
@@ -86,11 +86,11 @@ class PrivateVerifyTests(unittest.TestCase):
     def test_publish_share_failure_is_not_a_verified_link(self):
         with patch.object(p, "build_opener") as build:
             build.return_value.open.side_effect = HTTPError("https://owner.example/__lp/publish-share", 409, "error", {}, None)
-            result = p.publish_share(self.config, "reports/a", b"content")
+            result = p.publish_share(self.config, "reports/a", b"content", 3)
             self.assertEqual(result, {"share_status": "unverified", "share_reason": "share_creation_http_409"})
             self.assertEqual(build.return_value.open.call_count, 1)
         with patch.object(p, "build_opener") as build:
-            result = p.publish_share({**self.config, "private_password": None}, "reports/a", b"content")
+            result = p.publish_share({**self.config, "private_password": None}, "reports/a", b"content", 3)
             self.assertEqual(result["share_reason"], "private_owner_password_unavailable")
             build.assert_not_called()
 
