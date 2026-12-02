@@ -6,8 +6,12 @@ Curated workstreams and knowledge links never move or duplicate a document.
 from html import escape
 from html.parser import HTMLParser
 import json
+import hashlib
+import os
 from pathlib import Path
 import re
+import stat
+import tempfile
 
 from catalog import PagesError, directory_path, exact_entry, check_text, unique_json_fields
 from publication_review import scan_text
@@ -101,18 +105,61 @@ class Sections(HTMLParser):
         return self.sections
 
 
-def search_index(site_root, topics):
-    # Index latest public version only. Old document versions remain available
-    # from history; do not match an old section and link to a different version.
+def search_index(site_root, topics, *, cache_dir=None, stats=None):
+    # Cache keys depend on exact source bytes and extractor code, never on
+    # a title, mtime, catalog digest, or an unverified remote index.
     out = {}
+    parsed = hits = source_bytes = 0
+    cache = None
+    if cache_dir is not None:
+        revision = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+        cache = cache_dir / ("sections-" + revision)
+        cache.mkdir(mode=0o700, exist_ok=True)
+        info = cache.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise PagesError("Search cache must be a private directory")
     for topic in topics:
         path = topic["versions"][0]["path"]
         entry = exact_entry(directory_path(site_root, path) / "index.html")
         if entry.is_symlink() or not entry.is_file():
             raise PagesError("Search source must be a published index.html without symlinks")
-        parser = Sections()
-        parser.feed(entry.read_text(encoding="utf-8", errors="replace"))
-        out[topic["id"]] = parser.finish()
+        # Preserve read_text's universal-newline semantics on misses.
+        data = entry.read_bytes()
+        source_bytes += len(data)
+        key = cache / (hashlib.sha256(data).hexdigest() + ".json") if cache is not None else None
+        sections = None
+        if key is not None:
+            try:
+                info = key.lstat()
+                if stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077:
+                    candidate = json.loads(key.read_text(encoding="utf-8"))
+                    if isinstance(candidate, list) and all(
+                            isinstance(s, list) and len(s) == 3 and all(isinstance(v, str) for v in s)
+                            for s in candidate):
+                        sections = candidate
+            except (OSError, ValueError, RecursionError):
+                pass
+        if sections is None:
+            parser = Sections()
+            parser.feed(data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n"))
+            sections = parser.finish()
+            parsed += 1
+            if key is not None:
+                # Atomic replacement prevents incomplete cache entries from
+                # becoming visible after an interrupted publication.
+                with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=cache, delete=False) as temp:
+                    temp_path = Path(temp.name)
+                    try:
+                        json.dump(sections, temp, ensure_ascii=False, separators=(",", ":"))
+                        temp.flush()
+                        os.replace(temp_path, key)
+                    finally:
+                        temp_path.unlink(missing_ok=True)
+        else:
+            hits += 1
+        out[topic["id"]] = sections
+    if stats is not None:
+        stats.update({"parsed_documents": parsed, "cache_hits": hits, "source_bytes": source_bytes})
     return out
 
 
