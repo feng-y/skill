@@ -7,7 +7,7 @@ Ships inside the skill so an installed agent can verify its own output:
 
 Checks the accessible-SVG contract, the static single-file safety rules (no remote assets, no executable attributes,
 no scripts or motion markup in diagrams; --report admits only the bundled
-report-level copy-code helper), document
+report-level copy-code and components helpers), document
 completeness (a truncated or mojibake file is rejected rather than passed),
 painted content
 staying inside each SVG's viewBox, text inside a visible box staying within
@@ -1065,6 +1065,12 @@ def verify(path: Path, offline: bool = True, *, report: bool = False) -> list[st
     check_document_completeness(source, errors)
     check_css_references(parser, errors)
     for tag, rel, value in parser.references:
+        # Report evidence links are user-initiated navigation, not resources.
+        # Keep the diagram-only mode and all automatic resource loading strict.
+        if report and tag == "a" and rel == "noreferrer" and value.startswith("https://"):
+            u = urlparse(value)
+            if u.hostname and not u.username and not u.password and not re.search(r"[\\\s\x00-\x1f]", value):
+                continue
         finding = reference_error(tag, rel, value)
         if finding:
             errors.append(finding)
@@ -1089,7 +1095,7 @@ def main() -> int:
     )
     argument_parser.add_argument(
         "--report", action="store_true",
-        help="check a complete report; permit only the exact bundled copy-code helper outside SVG",
+        help="check a complete report; permit only exact bundled report helpers outside SVG",
     )
     args = argument_parser.parse_args()
     failed = False
