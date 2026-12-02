@@ -39,7 +39,7 @@
 - **`unknowns-first`**：只拥有 map-versus-territory 的**事实未知关闭**；它可以做 probe / source alignment，但不替其他 owner 关闭 Intent、concrete shape、Architecture、engineering verification 或 agent behavioral eval judgment。
 - **`wake`**：只由 Human 调用；把一段真实工作的 transcript 与项目 feedback log 变成可追溯到具体时刻、先对照当时生效 contract 归因（`pending`）、再分流到 `target-repo` / `skill` / `none` 的改进候选。它只提议，Human 逐条选中后才落地；不修本次产物，不声称 behavior uplift，不给 ledger disposition。
 
-- **`to-pages`**：拥有本地 HTML / 静态报告生成与独立 Pages 发布。默认生成和核对本地产物；显式授权后才将独立脱密副本推送到配置的 GitHub / Cloudflare 站点并核对远端内容。其他平台的上传由对应 Skill 负责，不属于 to-pages。
+- **`to-pages`**：拥有从 HTML / 静态报告生成到配置的 Pages 交付的完整链路。用户明确调用 `to-pages` 交付报告，即授权按该 Skill 的默认流程保留本地原件、将独立脱密副本发布到配置的 GitHub / Cloudflare 并核对匿名阅读入口；最终交付本地文件和免密码远端链接。明确仅本地、只读或指定其他平台时尊重该范围；Agent 自行选择渲染工具、安装或修改 Skill 不制造上传授权。其他平台的上传由对应 Skill 负责。
 
 不要复制 owner：Northstar 不判 proof sufficiency，也不把“什么 improvement 值得推进”的开放判断隐式吞进 Intent maintenance；Bearing 不接管 canonical Intent / Taskbook、Human commitment、Target Architecture、proof 或 implementation；Verify 不重写 Intent、设计 Target 或承担 agent behavioral eval；Eval 不验证产品 outcome 或改写 engineering semantics；Beacon 不接管 caller 的 semantic ownership；AE 不用 Program convenience 反推 Intent；Unknowns First 不把 factual probe 扩成 intent interview、concrete shaping、architecture design、proof judgment 或 eval design。
 
