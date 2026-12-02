@@ -17,7 +17,7 @@ description: 将材料生成高质量的本地 HTML 报告或静态图表，支�
 python3 <skill-dir>/scripts/check_dependencies.py --markdown --browser
 ```
 
-使用与实际执行相同的 Python 和浏览器配置（如 `--chromium`）。检查只读，不安装。返回 `ready` 直接继续；返回 `dependencies_missing` 时，汇总缺项与实际安装命令，向用户一次性询问是否同意安装。仅明确同意后执行对应安装，复查通过后继续原任务；不同意或无法安装则说明受影响的能力和未验证范围，不重复尝试、不声称验收通过。浏览器启动失败先定位具体原因，不直接安装系统包。已有明确安装授权时不重复询问。仅发布现成 HTML 不要求 Markdown 或浏览器依赖；Markdown 直传只检查渲染依赖。Mermaid/Pele 等可选能力按各自工作流检查，不为本次不用的能力安装依赖。
+使用与实际执行相同的 Python 和浏览器配置（如 `--chromium`）。检查只读，不安装。返回 `ready` 直接继续；返回 `dependencies_missing` 时，按 `next_action` 处理。对于 `request_install_approval`，必须主动向用户展示缺项、安装命令和安装后可完成的验收，并明确询问是否同意安装（不能以“未获授权”为由直接跳过，也不能只在最终报告里标记未验证）。其他独立的本地生成/静态检查可先完成，但在安装决定尚未得到回复时，整页验收仍为待处理，不算任务已完成。用户同意后执行安装，复查通过并实际运行浏览器检查；仅当用户明确拒绝、要求跳过、环境无法安装或安装/复查失败时，才以未验证收尾。浏览器启动失败先定位具体原因，不直接安装系统包。已有明确安装授权时不重复询问。仅发布现成 HTML 不要求 Markdown 或浏览器依赖；Markdown 直传只检查渲染依赖。Mermaid/Pele 等可选能力按各自工作流检查，不为本次不用的能力安装依赖。
 
 ## 阶段一：本地生成（默认）
 
@@ -31,7 +31,7 @@ python3 <skill-dir>/scripts/render_report.py report.md --out report.html
 python3 <skill-dir>/scripts/report_check.py report.html --out /tmp/report-check
 ```
 
-HTML fragment 使用 `render_report.py fragment.html --title "标题" --out report.html`；含图片的 Markdown 使用 `--assets-dir` 指向源文件所在目录并保持资源相对路径。工程图和状态图沿用对应检查工具，详见 [图表制作与交付](references/diagrams.md)。先检查内容完整性和实际布局，修复发现的缺陷；缺少浏览器等依赖时明确未验证，不把检查命令的存在当作验收通过。
+HTML fragment 使用 `render_report.py fragment.html --title "标题" --out report.html`；含图片的 Markdown 使用 `--assets-dir` 指向源文件所在目录并保持资源相对路径。工程图和状态图沿用对应检查工具，详见 [图表制作与交付](references/diagrams.md)。先检查内容完整性和实际布局，修复发现的缺陷；缺少浏览器等依赖时必须先遵循“执行前依赖检查”中的主动安装询问流程，不能直接将视觉核验降级为静态检查。不把检查命令的存在当作验收通过。
 
 返回实际存在的本地 HTML 绝对路径；若有资源，同时返回完整目录及入口路径，说明已完成的验收与未验证项。到此结束，除非用户已明确授权第二阶段。
 
