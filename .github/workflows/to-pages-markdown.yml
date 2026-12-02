@@ -50,13 +50,21 @@ jobs:
           from pathlib import Path
           root=Path(os.environ["RUNNER_TEMP"])/"markdown-acceptance"
           cache=root/"private-cache"
-          env={**os.environ,"XDG_CACHE_HOME":str(cache),"TO_PAGES_NO_CACHE":"0"}
+          # XDG_CACHE_HOME also changes Playwright's browser lookup. Keep the
+          # actual already-installed browser distribution fixed in this test.
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              browser_path=Path(p.chromium.executable_path)
+          browser_root=next(d.parent for d in browser_path.parents if d.name.startswith("chromium-"))
+          env={**os.environ,"XDG_CACHE_HOME":str(cache),"TO_PAGES_NO_CACHE":"0",
+               "PLAYWRIGHT_BROWSERS_PATH":str(browser_root)}
           source=root/"report.html"
           def run(src,name):
               out=root/name
               start=time.perf_counter()
               proc=subprocess.run([sys.executable,"skills/to-pages/scripts/report_check.py",str(src),
-                  "--out",str(out),"--reuse-evidence"],env=env,check=True,capture_output=True,text=True)
+                  "--out",str(out),"--reuse-evidence"],env=env,capture_output=True,text=True)
+              assert proc.returncode==0,(proc.returncode,proc.stdout,proc.stderr)
               receipt=json.loads(proc.stdout)
               result=json.loads((out/"render.json").read_text())
               return (time.perf_counter()-start)*1000,receipt,result,out
