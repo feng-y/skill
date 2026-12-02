@@ -1,6 +1,6 @@
 # to-pages 配置与使用
 
-to-pages 支持两个独立阶段：默认生成本地 HTML 或静态目录；明确要求发布到 Pages 时，才将选定的发布副本推送到 GitHub，由 Cloudflare Pages 或 Workers Builds 自动部署。内部上传由其他 Skill 负责。脚本支持 Mac 与 Linux；Pages 发布使用 Python 3.10+ 标准库和 Git。
+用户明确调用 to-pages 交付报告时，默认生成并核验本地 HTML 或静态目录，再将独立脱密副本推送到配置的 GitHub / Cloudflare 站点、核对免密码阅读入口，返回本地原件和在线分享两个主要产物。两个阶段仍可独立调用；明确仅本地、只读、其他平台或私有链接时按指定范围执行。Agent 自行选用渲染工具不授权上传；内部上传由其他 Skill 负责。脚本支持 Mac 与 Linux；Pages 发布使用 Python 3.10+ 标准库和 Git。
 
 ## 安装
 
@@ -12,7 +12,7 @@ npx skills@latest add feng-y/skill --skill to-pages
 
 下文的 `<skill-dir>` 指安装后的 `to-pages` 目录。常见路径为 `$HOME/.codex/skills/to-pages` 或 `$HOME/.agents/skills/to-pages`，也可以在本仓库使用 `skills/to-pages`。
 
-## 阶段一：Markdown 与确定性报告渲染（默认）
+## 阶段一：Markdown 与确定性报告渲染
 
 本地生成不需要 GitHub/Cloudflare 配置或凭证，也不做发布脱密。普通内容直接用 UTF-8 `.md` 文件生成 HTML；需要本地图片时使用独立目录，保留图片相对路径和 `index.html` 入口。单文件输入要求图片内嵌或使用目录方式。Markdown 禁用原始 HTML，复杂 rowspan/colspan 表、富组合、工程 SVG 使用原生 HTML fragment。Markdown 解析不会生成新的事实或改变数据。
 
@@ -45,9 +45,9 @@ node "<skill-dir>/scripts/diagram.mjs" render ./chart.mmd --out ./prepared-chart
 
 输出目录包含查看页、原始 Mermaid、跟随系统明暗偏好的 SVG 和来源校验记录。确认其中的所有内容都允许公开后，可把该目录作为静态报告发布。新建工程图默认使用自包含的 [工程展示图工作流](references/diagram-design.md)（原生 Inline SVG、12 类图型参考、统一模板与检查工具，无需安装 diagram-design），不改变已有 Mermaid/Pele 渲染和 TLC 检查。生成图表的详细流程、pstack statechart 安装与 TLC 说明见 [图表制作与交付](references/diagrams.md)。日常静态发布使用 Python 和 Git。展示图独立安装验收：`python3 <skill-dir>/scripts/test_editorial.py -v`；实际渲染验收：`python3 <skill-dir>/scripts/test_render_check.py -v`（需 Playwright/Chromium）。
 
-## 阶段二：Pages 发布（显式授权）
+## 阶段二：Pages 发布（默认交付继续）
 
-以下配置和发布操作不属于本地生成。已有可用 HTML 可独立发布；如用户同时要求生成和发布，先完成本地 HTML，再制作并核对独立发布副本。显式 CLI `publish`/`plan`/`verify` 的 Markdown 兼容能力不变：仍可接受 `.md` 或含 `index.md` 的目录，并生成用于发布的 HTML，不上传入口 Markdown 源文件。
+以下配置和发布操作不属于本地生成。已有可用 HTML 可独立发布；默认显式 to-pages 报告交付先完成本地 HTML，再制作并核对独立发布副本。显式 CLI `publish`/`plan`/`verify` 的 Markdown 兼容能力不变：仍可接受 `.md` 或含 `index.md` 的目录，并生成用于发布的 HTML，不上传入口 Markdown 源文件。
 
 ## 创建配置
 
@@ -319,7 +319,7 @@ python3 <skill-dir>/scripts/to_pages.py index publish
 
 保留原 github 配置。未配置或未加载密码时，推送仍可完成，核验输出 `status: unverified`、`reason: private_owner_password_unavailable`、`files_verified: 0` 和原始 URL；不会发起匿名内容读取。配置密码时，核验仅向配置的 HTTPS owner origin 发送 Basic 认证，拒绝所有重定向，并比较原始字节。不要打印密码或凭证头。
 
-私有站点的单篇报告 `publish` 默认交付 24 小时免密码分享链接，并同时返回原始报告地址（访问需密码）。Agent 回复将分享链接放在第一位，分享页内提供跳转至该密码保护原始报告的入口。直接通过 owner origin 的受限发布接口创建分享，由 Worker 核对已部署报告入口 SHA-256，再匿名核对分享正文。不以前置原始报告、资源或首页 GET 为条件。结果的 `verification_scope: share-body` 与 `owner_verification: not_performed` 明确区分验证范围；只有接口明确确认未创建且目标版本尚未部署时才等待重试。结果包含 `url`、`share_url`、`share_status`、`share_expires_at`（UTC）；分享失败以非零退出并明确 `share_reason`，不会将未核验分享称为已验证。使用 `--no-share` 可只发布私有链接。需配置现有 owner password 环境变量或文件；不新增凭证。缺少凭据时 publish 在 Git checkout 前终止；显式 push 仍可独立上传。已推送且确定没有签发分享时，可用 `share /path/report.html --path reports/topic` 恢复，直接由 Worker 核对版本并创建分享，不重新检出或推送。首页重建、公开站点、`verify` 和本地生成不自动创建分享。用户仍可在已认证页面手动创建及撤销分享。Agent 调用 Skill 完成双链接发布时，还须实际匿名打开本次分享 URL、阅读远端正文并核对发布副本中的关键事实；在两个链接及到期时间之外返回阅读核验状态和远端关键发现。CLI 的 `share_status` 字节核对不能替代此阅读步骤，详见 [Pages 发布流程](references/pages-publish.md#agent-远端阅读双链接发布的最后一步)。
+私有站点的单篇报告 `publish` 默认交付 24 小时免密码分享链接，并同时返回原始报告地址（访问需密码）。Agent 默认回复两个主要产物：实际存在的本地原始 HTML（含必要目录）和免密码分享链接（含到期时间）；密码保护的原始报告地址仅按需返回，分享页内仍提供其入口。直接通过 owner origin 的受限发布接口创建分享，由 Worker 核对已部署报告入口 SHA-256，再匿名核对分享正文。不以前置原始报告、资源或首页 GET 为条件。结果的 `verification_scope: share-body` 与 `owner_verification: not_performed` 明确区分验证范围；只有接口明确确认未创建且目标版本尚未部署时才等待重试。结果包含 `url`、`share_url`、`share_status`、`share_expires_at`（UTC）；分享失败以非零退出并明确 `share_reason`，不会将未核验分享称为已验证。使用 `--no-share` 可只发布私有链接。需配置现有 owner password 环境变量或文件；不新增凭证。缺少凭据时 publish 在 Git checkout 前终止；显式 push 仍可独立上传。已推送且确定没有签发分享时，可用 `share /path/report.html --path reports/topic` 恢复，直接由 Worker 核对版本并创建分享，不重新检出或推送。首页重建、公开站点、`verify` 和本地生成不自动创建分享。用户仍可在已认证页面手动创建及撤销分享。Agent 完成端到端交付时，还须实际匿名打开本次分享 URL、阅读远端正文并核对发布副本中的关键事实；在本地文件与免密码分享链接的交付中注明到期时间、阅读核验状态和远端关键发现。若分享失败仍交付本地文件并说明未完成项，不用密码保护 URL 代替匿名分享。CLI 的 `share_status` 字节核对不能替代此阅读步骤，详见 [Pages 发布流程](references/pages-publish.md#agent-远端阅读双链接发布的最后一步)。
 
 ## 验证与排错
 
