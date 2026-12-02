@@ -21,7 +21,7 @@
 .report .tp-component .tp-chart-selected > :is(th,td) { background:var(--surface); box-shadow:inset 0 -2px var(--accent); }
 .report .tp-plot svg.data-chart { max-width:100%; }
 .report .tp-data-table { max-height:65vh; overflow:auto; }
-.report .tp-data-table th { position:sticky; top:0; background:var(--ground); z-index:1; }
+.report .tp-data-table thead th { position:sticky; top:0; background:var(--ground); z-index:1; }
 .report .tp-chart-value { color:var(--muted); font-size:14px; min-height:1.5em; }
 .report .tp-csv { white-space:pre; }
 @media print { .report .tp-controls { display:none!important; } .report .tp-data-table { max-height:none; overflow:visible; } }
