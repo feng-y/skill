@@ -149,20 +149,56 @@ async function writeOutput(output, files) {
 }
 
 // Cache only SVG layout; source name, title and viewer are assembled each time.
-async function fingerprintTree(root) {
-  const hash = createHash('sha256');
-  async function walk(dir, prefix = '') {
-    for (const name of (await readdir(dir)).sort()) {
-      const path = join(dir, name);
-      const rel = prefix + name;
-      const info = await lstat(path);
+async function fingerprintTree(root, dir) {
+  // Reuse the content fingerprint only while the exact installed tree's
+  // file identities remain unchanged. ctime, inode and nanosecond mtime
+  // invalidate normal rewrites, replacement and package upgrades.
+  const files = [];
+  async function walk(folder, prefix = '') {
+    const names = (await readdir(folder)).sort();
+    const entries = await Promise.all(names.map(async name => {
+      const path = join(folder, name);
+      return { path, rel: prefix + name, info: await lstat(path, { bigint: true }) };
+    }));
+    for (const {path, rel, info} of entries) {
       if (info.isDirectory()) await walk(path, rel + '/');
-      else if (info.isFile()) hash.update(JSON.stringify([rel, sha256(await readFile(path))]));
+      else if (info.isFile()) files.push({path, rel, identity: [
+        info.dev, info.ino, info.mode, info.size, info.mtimeNs, info.ctimeNs
+      ].map(String)});
       else throw new Error('Nonregular renderer package entry');
     }
   }
   await walk(root);
-  return hash.digest('hex');
+  const identity = sha256(JSON.stringify([root, files.map(({rel, identity}) => [rel, identity])]));
+  const marker = join(dir, 'pele-package-fingerprint.json');
+  try {
+    const info = await lstat(marker);
+    if (info.isFile() && info.uid === process.getuid() && !(info.mode & 0o077) && info.size < 1024) {
+      const cached = JSON.parse(await readFile(marker, 'utf8'));
+      if (cached.identity === identity && /^[0-9a-f]{64}$/.test(cached.digest)) return cached.digest;
+    }
+  } catch {}
+  const hash = createHash('sha256');
+  for (const {path, rel, identity: before} of files) {
+    const data = await readFile(path);
+    const after = await lstat(path, { bigint: true });
+    if (!after.isFile() || JSON.stringify(before) !== JSON.stringify([
+      after.dev, after.ino, after.mode, after.size, after.mtimeNs, after.ctimeNs
+    ].map(String))) throw new Error('Renderer package changed during fingerprint');
+    hash.update(JSON.stringify([rel, sha256(data)]));
+  }
+  const digest = hash.digest('hex');
+  let staging;
+  try {
+    staging = await mkdtemp(join(dir, 'fingerprint-'));
+    const tmp = join(staging, 'identity');
+    const handle = await open(tmp, 'wx', 0o600);
+    try { await handle.writeFile(JSON.stringify({identity,digest})); } finally { await handle.close(); }
+    await rename(tmp, marker);
+  } finally {
+    if (staging) await rm(staging, { recursive: true, force: true }).catch(() => {});
+  }
+  return digest;
 }
 
 async function svgCacheKey(original, css, packageDir) {
@@ -175,7 +211,7 @@ async function svgCacheKey(original, css, packageDir) {
     const identity = [
       process.versions.node, renderOptions, sha256(original), sha256(css),
       sha256(await readFile(fileURLToPath(import.meta.url))),
-      await fingerprintTree(packageDir),
+      await fingerprintTree(packageDir, dir),
     ];
     return join(dir, sha256(JSON.stringify(identity)) + '.svg');
   } catch {
