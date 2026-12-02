@@ -44,6 +44,29 @@ def archive_data(homepage):
     return json.loads(homepage.split(start, 1)[1].split(b"</script>", 1)[0])
 
 
+class DependencyReadinessTests(unittest.TestCase):
+    def test_missing_dependencies_are_reported_without_installation(self):
+        import check_dependencies
+        with patch("render_markdown.dependencies", side_effect=ValueError("missing markdown")), \
+             patch.dict(sys.modules, {"playwright": None, "playwright.sync_api": None}), \
+             patch.object(subprocess, "run", side_effect=AssertionError("must not install")):
+            result = check_dependencies.check(markdown=True, browser=True)
+        self.assertEqual(result["status"], "dependencies_missing")
+        self.assertEqual(result["missing"], ["markdown_render_dependencies", "playwright"])
+        self.assertTrue(result["requires_user_approval"])
+        self.assertEqual(len(result["install_commands"]), 3)
+        self.assertTrue(all(command[0] == sys.executable for command in result["install_commands"]))
+
+    def test_markdown_only_does_not_require_browser(self):
+        import check_dependencies
+        with patch("render_markdown.dependencies", return_value=()), \
+             patch.dict(sys.modules, {"playwright": None, "playwright.sync_api": None}):
+            result = check_dependencies.check(markdown=True)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["install_commands"], [])
+        self.assertFalse(result["requires_user_approval"])
+
+
 class PublishTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
