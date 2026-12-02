@@ -43,6 +43,49 @@ jobs:
           (root/"browser-benchmark.json").write_text(json.dumps(evidence,indent=2))
           print("BROWSER_ACCEPTANCE_BENCHMARK",json.dumps(evidence))
           PY
+      - name: Verify complete evidence reuse and invalidation
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,os,subprocess,sys,time
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])/"markdown-acceptance"
+          cache=root/"private-cache"
+          env={**os.environ,"XDG_CACHE_HOME":str(cache),"TO_PAGES_NO_CACHE":"0"}
+          source=root/"report.html"
+          def run(src,name):
+              out=root/name
+              start=time.perf_counter()
+              proc=subprocess.run([sys.executable,"skills/to-pages/scripts/report_check.py",str(src),
+                  "--out",str(out),"--reuse-evidence"],env=env,check=True,capture_output=True,text=True)
+              receipt=json.loads(proc.stdout)
+              result=json.loads((out/"render.json").read_text())
+              return (time.perf_counter()-start)*1000,receipt,result,out
+          cold,receipt,fresh,a=run(source,"evidence-fresh")
+          assert receipt["evidence"]=="fresh",receipt
+          assert fresh["evidence"]["environment_key"],fresh["evidence"]
+          warm,receipt,reused,b=run(source,"evidence-reused")
+          assert receipt["evidence"]=="reused",receipt
+          assert reused["evidence"]["captured_at"]==fresh["evidence"]["captured_at"]
+          assert len(reused["runs"])==10
+          assert {k:v for k,v in fresh.items() if k!="evidence"}=={k:v for k,v in reused.items() if k!="evidence"}
+          for case in fresh["runs"]:
+              name=case["screenshot"]
+              assert (a/name).read_bytes()==(b/name).read_bytes()
+          changed=root/"changed.html"
+          changed.write_bytes(source.read_bytes()+b"\n<!-- changed input -->\n")
+          _,receipt,new,_=run(changed,"evidence-changed")
+          assert receipt["evidence"]=="fresh",receipt
+          assert new["sha256"]!=fresh["sha256"]
+          bundle=cache/"to-pages/render-evidence"/(fresh["evidence"]["environment_key"]+".zip")
+          bundle.write_bytes(b"corrupted")
+          _,receipt,_,_=run(source,"evidence-repaired")
+          assert receipt["evidence"]=="fresh",receipt
+          evidence={"fresh_ms":round(cold,2),"reuse_ms":round(warm,2),"speedup":round(cold/warm,2),
+                    "viewport_theme_cases":10,"screenshot_bytes_equal":True,
+                    "changed_input_rechecked":True,"corruption_rechecked":True}
+          (root/"evidence-benchmark.json").write_text(json.dumps(evidence,indent=2))
+          print("EVIDENCE_REUSE_BENCHMARK",json.dumps(evidence))
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
