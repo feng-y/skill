@@ -269,20 +269,33 @@ def check(source, output, chromium=None, min_font=12, theme_attribute=None, *,
 
 
 def main(*, viewports=(1440, 390), report_probe=None, source_probe=None, description=None):
+    from render_evidence import EvidenceCache
     parser = argparse.ArgumentParser(description=description or __doc__)
     parser.add_argument("source",type=Path)
     parser.add_argument("--out",required=True,type=Path)
     parser.add_argument("--chromium",help="Optional locally installed Chromium executable")
     parser.add_argument("--min-font",type=float,default=12)
     parser.add_argument("--theme-attribute",help="Optional root attribute for host theme, e.g. data-theme")
+    parser.add_argument("--reuse-evidence",action="store_true",
+                        help="Reuse complete prior evidence for identical input and matching local environment; not a fresh browser check")
     parser.add_argument("--jobs",type=int,choices=range(1,5),default=2,
                         help="Concurrent isolated viewport checks (1=sequential; same coverage)")
     args = parser.parse_args()
     if not args.source.is_file() or not 0 < args.min_font <= 100:
         parser.error("source must be a file and min-font must be in (0,100]")
+    reused = False
     try:
-        result = check(args.source,args.out,args.chromium,args.min_font,args.theme_attribute,
-                       viewports=viewports, report_probe=report_probe, source_probe=source_probe, jobs=args.jobs)
+        cache = EvidenceCache(args.source, args.chromium, args.min_font,
+                              args.theme_attribute, viewports,
+                              report_probe, source_probe,
+                              Path(__file__), enabled=args.reuse_evidence)
+        result = cache.restore(args.out)
+        if result is not None:
+            reused = True
+        else:
+            result = check(args.source,args.out,args.chromium,args.min_font,args.theme_attribute,
+                           viewports=viewports, report_probe=report_probe, source_probe=source_probe, jobs=args.jobs)
+            cache.store(result, args.out)
     except Exception as exc:
         failed = {"status":"unverified","reason":str(exc)}
         try:
@@ -292,7 +305,10 @@ def main(*, viewports=(1440, 390), report_probe=None, source_probe=None, descrip
             pass
         print(json.dumps(failed,ensure_ascii=False))
         return 2
-    print(json.dumps({k:result[k] for k in ("status","errors","warnings")},ensure_ascii=False))
+    receipt = {k:result[k] for k in ("status","errors","warnings")}
+    if args.reuse_evidence:
+        receipt["evidence"] = "reused" if reused else "fresh"
+    print(json.dumps(receipt,ensure_ascii=False))
     return {"pass": 0, "fail": 1, "unverified": 2, "review": 3}[result["status"]]
 
 
