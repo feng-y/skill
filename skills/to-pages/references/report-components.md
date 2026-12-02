@@ -6,17 +6,17 @@ Each block has a unique ASCII id, type, title and the fields below. Strings are 
 
 | Type | Input | Reader capability |
 |---|---|---|
-| metrics | items: label, value, optional note | key numbers |
+| metrics | items: label, value, optional note/icon | key numbers |
 | comparison | items: label, body | side by side comparison |
 | timeline | items: time, label, body | chronological sequence |
 | steps | items: label, body | action order |
 | citation | claim; sources: label, url, optional locator/note | explicit claim-to-source mapping, expandable citation and visible HTTPS locator |
-| chart | chart: existing report-chart spec, id must be block id + -chart | exact chart plus point inspection, zoom, series visibility for non-stacked series |
+| chart | chart: existing report-chart spec, id must be block id + -chart | exact chart plus point inspection, linked exact-data row, zoom, series visibility for non-stacked series |
 | calculator | variables: id, label, min, max, step, value; expression; unit | adjust bounded inputs, recompute arithmetic |
-| gallery | images: src, alt, caption, optional body; optional layout grid/comparison/inline | image comparison, captions, text, zoom |
-| table | columns: label, kind (text/number); rows: arrays of values/null | sticky header, filter, type-aware sort, selectable CSV of visible rows |
+| gallery | images: src, alt, caption, optional body/annotations (x/y percent and label); optional layout grid/comparison/inline | image comparison, captions, annotations, text, zoom |
+| table | columns: label, kind (text/number); rows: arrays of values/null | sticky header, filter, type-aware sort, selectable and downloadable CSV of visible rows |
 
-Calculator expression is a bounded tree of numbers, variable IDs or objects {"op":"+","args":["a","b"]}; supported operations + - * / only, two operands, depth at most 8. Non-finite or undefined results are explicitly marked. It is not an arbitrary-code or simulation runtime. Chart visibility changes only the display; exact source data and original SVG coordinates remain unchanged. Gallery uses checked local assets or supported inline images, not arbitrary remote URLs. Table null is shown as an em dash; CSV preview protects against spreadsheet formula injection. A table can have up to 500 rows and 12 columns. Do not use it for simple three-row comparisons.
+Calculator expression is a bounded tree of numbers, variable IDs or objects {"op":"+","args":["a","b"]}; supported operations + - * / only, two operands, depth at most 8. Non-finite or undefined results are explicitly marked. It is not an arbitrary-code or simulation runtime. Chart visibility changes only the display; exact source data and original SVG coordinates remain unchanged. Gallery uses checked local assets or supported inline images, not arbitrary remote URLs. Numbered annotations use percent coordinates relative to the image and remain aligned when zoomed. Metrics optionally use the small semantic icon set check, warning, info, clock, code, chart. Table null is shown as an em dash; CSV preview and explicit download protect against spreadsheet formula injection. The file is generated from visible rows in the browser, with no network. The fixed download name is report-data.csv; text preview remains available if a browser blocks downloads. A table can have up to 500 rows and 12 columns. Do not use it for simple three-row comparisons.
 
 Example source (fenced with report-component):
 
@@ -28,6 +28,6 @@ See scripts/test_report_components.py for a representative nine-block report inc
 
     python3 scripts/test_report_components.py --out /tmp/component-acceptance
 
-The shell injects the fixed components-v1 CSS and helper only if a component is used. The original static values, complete tables, charts and images remain readable with JS disabled; controls are hidden until initialization. The report's static check admits only exact shipped helper bytes at body level. Cloudflare sharing needs the companion Worker version that strips every author script, injects its own identical fixed helper, and admits only that hash in sandbox CSP. No arbitrary JS, network, form submission, or same-origin access. Old share render versions remain unchanged. If the new Worker has not deployed, interactive behavior on anonymous links is not established; retain the static report and distinguish the verification result.
+The shell injects the fixed components-v1 CSS and helper only if a component is used. The original static values, complete tables, charts and images remain readable with JS disabled; controls are hidden until initialization. The report's static check admits only exact shipped helper bytes at body level. Cloudflare sharing needs the companion Worker version that strips every author script, injects its own identical fixed helper, and admits only that hash in sandbox CSP. No arbitrary JS, network, form submission, or same-origin access. The enhanced-only sandbox permits direct user-initiated file download; author download attributes are removed. Old share render versions remain unchanged. If the new Worker has not deployed, interactive behavior on anonymous links is not established; retain the static report and distinguish the verification result.
 
-The initial implementation does not claim full ChatGPT feature parity: additional statistical chart types, range brushing, actual CSV file download, annotated images and general interactive apps remain distinct future features. No arbitrary component layout choice is inferred by a model inside the renderer; the agent selects a block according to the reader task.
+The initial implementation does not claim full ChatGPT feature parity: additional statistical chart types, range brushing and general interactive apps remain distinct future features. No arbitrary component layout choice is inferred by a model inside the renderer; the agent selects a block according to the reader task.
