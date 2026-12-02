@@ -114,9 +114,25 @@ def _render_fragment(source, title, assets, deps, cache):
         return "".join(out)
 
     chart_ids=set()
+    component_ids=set()
     def fence(tokens, idx, options, env):
         token=tokens[idx]
         language=token.info.strip().split(maxsplit=1)[0] if token.info.strip() else ""
+        if language=="report-component":
+            from report_components import render
+            from render_chart import parse
+            spec=parse(token.content)
+            component=render(spec,assets)
+            ident=spec["id"]
+            if ident in component_ids or ident in chart_ids:
+                raise ValueError("Duplicate component id")
+            component_ids.add(ident)
+            if spec["type"]=="chart":
+                chart_id=spec["chart"]["id"]
+                if chart_id in chart_ids or chart_id in component_ids:
+                    raise ValueError("Duplicate chart id")
+                chart_ids.add(chart_id)
+            return component+"\n"
         if language=="report-chart":
             from render_chart import parse, render
             spec=parse(token.content)
@@ -125,7 +141,7 @@ def _render_fragment(source, title, assets, deps, cache):
             # Validation is still executed on every input, including a hit.
             from render_chart import validate
             validate(spec)
-            if spec["id"] in chart_ids:
+            if spec["id"] in chart_ids or spec["id"] in component_ids:
                 raise ValueError("Duplicate chart id")
             chart_ids.add(spec["id"])
             return cache.get("chart", spec, lambda: render(spec))+"\n"
