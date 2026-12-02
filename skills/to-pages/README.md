@@ -114,6 +114,14 @@ chmod 600 "$HOME/.config/to-pages/config.json"
 python3 <skill-dir>/scripts/to_pages.py --config /path/config.json doctor
 ```
 
+## 增量发布缓存
+
+默认在实际配置文件同目录的 `cache/` 下按目标 repo/branch 隔离 Git 对象与搜索文本缓存。缓存目录仅当前用户可访问；同一缓存的发布操作使用文件锁，每次仍检查远端目标分支，创建独立临时 worktree，保留非 force push 的并发保护。缓存只优化下载与计算，不改变目录、正文、脱密、分享或验证契约。
+
+搜索索引按实际入口字节 SHA-256 和提取器代码版本复用，变化的报告才重新解析；历史报告仍保留，首页输出与无缓存生成一致。首次运行仍需要完整初始化，后续不重复下载已存在的 commit 对象。缓存可在没有运行中的发布时删除；临时环境要获得热缓存收益可持久挂载该私有目录。设置 `TO_PAGES_NO_CACHE=1` 可禁用缓存进行对照或故障排查。
+
+发布回执包含 `timings_ms` 和 `index_stats`（parsed_documents、cache_hits、source_bytes），用于区分 Git、首页生成及部署/分享等待。该优化不会消除 Cloudflare 构建等待，也不声称端到端固定倍数提升。
+
 ## GitHub 权限
 
 创建或选择目标仓库，并让 fine-grained Token 可以访问该仓库，授予 `Contents: Read and write`。创建仓库的权限与内容写权限分别控制；脚本不会创建 GitHub 仓库。

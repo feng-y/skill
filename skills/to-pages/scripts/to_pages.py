@@ -4,6 +4,7 @@
 import argparse
 import base64
 import hashlib
+import fcntl
 from datetime import datetime, timezone
 from contextlib import contextmanager
 import json
@@ -107,6 +108,8 @@ def load_config(path):
         return {"repo": repo, "branch": branch, "token": token,
                 "private_site": private_site or bool(password_sources),
                 "private_password": private_password, "base_url": base_url,
+                "cache_dir": None if os.environ.get("TO_PAGES_NO_CACHE") == "1" else
+                    path.resolve().parent / "cache" / hashlib.sha256((repo + "\0" + branch).encode()).hexdigest(),
                 "output_dir": relative_path(cloudflare.get("output_dir", "public"), allow_root=True)}
     except (KeyError, TypeError, ValueError, AttributeError, OSError) as exc:
         raise PagesError("Cannot read configuration; check JSON fields and credential file access") from exc
@@ -179,6 +182,70 @@ def git(config, directory, env, *args):
     return result.stdout.strip()
 
 
+def private_directory(path):
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise PagesError("to-pages cache directories must be private and owned by this user")
+
+
+@contextmanager
+def cache_lock(cache):
+    private_directory(cache.parent)
+    private_directory(cache)
+    fd = os.open(cache / "lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise PagesError("to-pages cache lock must be private and owned by this user")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def cached_checkout(config, root, env):
+    """Keep a private Git object store; isolate each publication worktree."""
+    cache = config["cache_dir"]
+    with cache_lock(cache):
+        objects = cache / "git"
+        private_directory(objects)
+        if not (objects / "HEAD").is_file():
+            git(config, objects, env, "init", "--bare", "--quiet")
+        origin = "https://github.com/" + config["repo"] + ".git"
+        if not git(config, objects, env, "remote"):
+            git(config, objects, env, "remote", "add", "origin", origin)
+        # Every invocation still checks remote access and its current ref.
+        expected = "refs/heads/" + config["branch"]
+        refs = git(config, objects, env, "ls-remote", "origin")
+        remote_sha = next((line.split("\t")[0] for line in refs.splitlines()
+                           if line.split("\t")[-1] == expected), None)
+        repo = root / "repo"
+        if not remote_sha:
+            if refs:
+                raise PagesError("Configured branch is absent in a nonempty repository; check github.branch")
+            repo.mkdir()
+            git(config, repo, env, "init", "--quiet")
+            git(config, repo, env, "remote", "add", "origin", origin)
+            git(config, repo, env, "checkout", "--orphan", config["branch"])
+            yield repo, env
+            return
+        # Reuse both fetched commits and exact commits created by previous
+        # successful pushes. Ref discovery is not a substitute for Git push CAS.
+        try:
+            git(config, objects, env, "cat-file", "-e", remote_sha + "^{commit}")
+        except PagesError:
+            git(config, objects, env, "fetch", "--depth=1", "origin", expected)
+            remote_sha = git(config, objects, env, "rev-parse", "FETCH_HEAD")
+        git(config, objects, env, "update-ref", "refs/to-pages/fetched", remote_sha)
+        git(config, objects, env, "worktree", "add", "--detach", "--quiet", str(repo), remote_sha)
+        try:
+            yield repo, env
+        finally:
+            git(config, objects, env, "worktree", "remove", "--force", str(repo))
+
+
 @contextmanager
 def checkout(config):
     with tempfile.TemporaryDirectory(prefix="to-pages-") as temporary:
@@ -193,6 +260,10 @@ def checkout(config):
         for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_CONFIG_COUNT",
                     "GIT_CONFIG_PARAMETERS", "GIT_TRACE", "GIT_TRACE_CURL", "GIT_CURL_VERBOSE"):
             env.pop(key, None)
+        if config.get("cache_dir") is not None:
+            with cached_checkout(config, root, env) as result:
+                yield result
+            return
         repo = root / "repo"
         repo.mkdir()
         git(config, repo, env, "init", "--quiet")
@@ -551,7 +622,9 @@ def main():
             changes.append(CATALOG_PATH.as_posix())
         site_root = repo / config["output_dir"]
         homepage_started = time.monotonic()
-        homepage = render_homepage(site_root, catalog=catalog)
+        index_stats = {}
+        homepage = render_homepage(site_root, catalog=catalog,
+                                   index_cache=config.get("cache_dir"), index_stats=index_stats)
         timings["homepage_ms"] = round((time.monotonic() - homepage_started) * 1000)
         if homepage is not None:
             if len(homepage) > MAX_FILE_BYTES:
@@ -566,6 +639,7 @@ def main():
         if action == "plan":
             emit({"status": "planned", "repo": config["repo"], "branch": config["branch"],
                   "changed_files": changes, "url": public_url(config, url_path),
+                  "timings_ms": timings, "index_stats": index_stats,
                   **({"publication": publication} if publication is not None else {})})
             return
         push_started = time.monotonic()
@@ -578,7 +652,7 @@ def main():
             sha = git(config, repo, env, "rev-parse", "HEAD")
         timings["commit_push_ms"] = round((time.monotonic() - push_started) * 1000)
         emit({"status": "pushed" if changes else "unchanged", "commit": sha,
-              "timings_ms": timings,
+              "timings_ms": timings, "index_stats": index_stats,
               "commit_url": "https://github.com/" + config["repo"] + "/commit/" + sha,
               "url": public_url(config, url_path),
               **({"publication": publication} if publication is not None else {})})

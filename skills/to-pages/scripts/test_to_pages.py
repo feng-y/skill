@@ -396,6 +396,39 @@ class PublishTests(unittest.TestCase):
             self.command("push", "--replace", source=static)
         self.assertEqual(run_git("--git-dir", self.remote, "rev-parse", "main"), old)
 
+    def test_warm_publish_reuses_objects_and_search_without_changing_output(self):
+        self.command("push", destination="reports/first")
+        # First nonempty checkout populates the Git object store.
+        self.source.write_text("<title>Second</title><h1>Second</h1><p>old text</p>")
+        first = self.command("push", destination="reports/second")[0]
+        self.assertEqual(first["index_stats"]["parsed_documents"], 1)
+        self.assertEqual(first["index_stats"]["cache_hits"], 1)
+        self.source.write_text("<title>Third</title><h1>Third</h1><p>new text</p>")
+        original_git = pages.git
+        calls = []
+        def observed_git(config, directory, env, *args):
+            calls.append(args[0])
+            return original_git(config, directory, env, *args)
+        with patch.object(pages, "git", observed_git):
+            third = self.command("push", destination="reports/third")[0]
+        self.assertNotIn("fetch", calls)
+        self.assertIn("ls-remote", calls)
+        self.assertEqual(third["index_stats"]["parsed_documents"], 1)
+        self.assertEqual(third["index_stats"]["cache_hits"], 2)
+        # Compare the complete HTML, not just the search results, against a
+        # forced cold reconstruction on the exact same remote commit.
+        with patch.dict(os.environ, {"TO_PAGES_NO_CACHE": "1"}):
+            cold = self.command("index", "push")[0]
+        self.assertEqual(cold["status"], "unchanged")
+        self.assertEqual(cold["commit"], third["commit"])
+        self.assertEqual(cold["index_stats"]["parsed_documents"], 3)
+        self.source.write_text("<title>Second</title><h1>Second</h1><p>changed text</p>")
+        revised = self.command("push", "--replace", destination="reports/second")[0]
+        self.assertEqual(revised["index_stats"]["parsed_documents"], 1)
+        self.assertEqual(revised["index_stats"]["cache_hits"], 2)
+        self.assertIn(b"changed text", self.published("public/index.html"))
+        self.assertNotIn(b"old text", self.published("public/index.html"))
+
     def test_replace_preserves_other_paths_and_identical_publish_has_no_commit(self):
         first = self.command("publish", "--timeout", "3")
         prepared_source = self.root / "prepared.html"
