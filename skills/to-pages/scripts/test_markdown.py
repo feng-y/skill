@@ -1,6 +1,10 @@
 """Local render tests; no publishing/network required."""
 from html.parser import HTMLParser
 from pathlib import Path
+import os
+import sqlite3
+from time import perf_counter
+from unittest.mock import patch
 import tempfile
 import unittest
 from render_markdown import render_document, safe_mathml
@@ -38,6 +42,52 @@ class MarkdownTests(unittest.TestCase):
         self.assertEqual(verify_charts(html),(1,[]))
         self.assertNotIn("<script src=",html)
         self.assertIn("opaque  code <tag>\n  preserve indentation\n", "".join(CodeText(html).parts))
+
+    def test_component_cache_parity_edits_and_corruption(self):
+        source = (ASSETS/"markdown-example.md").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_CACHE_HOME":tmp,"TO_PAGES_NO_CACHE":"0"}):
+            with patch.dict(os.environ, {"TO_PAGES_NO_CACHE":"1"}):
+                baseline = render_document(source)
+            cold, warm, edited = {}, {}, {}
+            self.assertEqual(render_document(source, cache_stats=cold), baseline)
+            self.assertGreater(cold["misses"], 0)
+            self.assertEqual(render_document(source, cache_stats=warm), baseline)
+            self.assertEqual(warm["misses"], 0)
+            self.assertGreater(warm["hits"], 0)
+            changed = source + "\n\nAn unrelated paragraph.\n"
+            cached = render_document(changed, cache_stats=edited)
+            with patch.dict(os.environ, {"TO_PAGES_NO_CACHE":"1"}):
+                self.assertEqual(cached, render_document(changed))
+            self.assertEqual(edited["misses"], 0)
+            db_path = Path(tmp)/"to-pages/render-components/components.sqlite3"
+            with sqlite3.connect(db_path) as db:
+                db.execute("UPDATE fragments SET body=?", (b"invalid cached output",))
+            repair = {}
+            self.assertEqual(render_document(source, cache_stats=repair), baseline)
+            self.assertGreater(repair["misses"], 0)
+            self.assertEqual(verify_charts(baseline), (1, []))
+
+    def test_render_component_benchmark(self):
+        # Actual mixed-report fixture plus a larger synthetic revision workload.
+        # No fixed wall-clock threshold on shared CI runners.
+        source = (ASSETS/"markdown-example.md").read_text(encoding="utf-8")
+        for i in range(48):
+            source += "\n\n~~~python\n" + ("def step_"+str(i)+"(value):\n    return value + "+str(i)+"\n")*32 + "~~~\n"
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_CACHE_HOME":tmp,"TO_PAGES_NO_CACHE":"0"}):
+            with patch.dict(os.environ, {"TO_PAGES_NO_CACHE":"1"}):
+                start = perf_counter()
+                baseline = render_document(source)
+                cold_ms = (perf_counter()-start)*1000
+            render_document(source)
+            stats = {}
+            start = perf_counter()
+            warm = render_document(source, cache_stats=stats)
+            warm_ms = (perf_counter()-start)*1000
+            self.assertEqual(baseline, warm)
+            self.assertEqual(stats["misses"], 0)
+            print("RICH_RENDER_BENCHMARK", {"uncached_ms":round(cold_ms,2),
+                  "warm_ms":round(warm_ms,2),"speedup":round(cold_ms/max(warm_ms,0.001),2),
+                  "source_bytes":len(source.encode()),"output_bytes":len(warm.encode()),**stats}, flush=True)
 
     def test_no_untrusted_html_or_remote_image(self):
         h=render_document('<script>alert(1)</script>\n\n[bad](javascript:alert(1))')

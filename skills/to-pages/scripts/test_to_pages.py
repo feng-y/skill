@@ -54,6 +54,9 @@ class DependencyReadinessTests(unittest.TestCase):
         self.assertEqual(result["status"], "dependencies_missing")
         self.assertEqual(result["missing"], ["markdown_render_dependencies", "playwright"])
         self.assertTrue(result["requires_user_approval"])
+        self.assertEqual(result["next_action"], "request_install_approval")
+        self.assertIn("是否同意", result["approval_prompt"])
+        self.assertIn("full_browser_visual_verification", result["affected_capabilities"])
         self.assertEqual(len(result["install_commands"]), 3)
         self.assertTrue(all(command[0] == sys.executable for command in result["install_commands"]))
 
@@ -65,6 +68,7 @@ class DependencyReadinessTests(unittest.TestCase):
         self.assertEqual(result["status"], "ready")
         self.assertEqual(result["install_commands"], [])
         self.assertFalse(result["requires_user_approval"])
+        self.assertEqual(result["next_action"], "continue")
 
 
 class PublishTests(unittest.TestCase):

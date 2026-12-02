@@ -22,7 +22,7 @@ npx skills@latest add feng-y/skill --skill to-pages
 python3 <skill-dir>/scripts/check_dependencies.py --markdown --browser
 ```
 
-检查不安装依赖。若返回 `dependencies_missing`，Agent 汇总缺项和 `install_commands`，经用户明确同意后只安装缺失能力所需依赖，复查通过再继续。若 Chromium 启动失败，先检查实际错误原因；仅确认缺少 Linux 系统库且获用户授权后使用 `python3 -m playwright install --with-deps chromium`。已有依赖直接复用，不重复安装。仅发布现成 HTML 不需要上述检查；只做 Markdown 渲染则仅传 `--markdown`。已有预装镜像也可直接复用。
+检查不安装依赖。若返回 `dependencies_missing` 且 `next_action` 为 `request_install_approval`，Agent 必须主动展示缺项、`install_commands` 和对应的验收收益，并询问是否同意安装。用户尚未回答不等于拒绝，不可仅以未验证结束。明确同意后只安装缺失依赖，复查并完成原定检查；明确拒绝、要求跳过或实际安装失败时才交付未验证结果。若 Chromium 启动失败，先检查实际错误原因；仅确认缺少 Linux 系统库且获用户授权后使用 `python3 -m playwright install --with-deps chromium`。已有依赖直接复用，不重复安装。仅发布现成 HTML 不需要上述检查；只做 Markdown 渲染则仅传 `--markdown`。已有预装镜像也可直接复用。
 
 ```bash
 python3 <skill-dir>/scripts/render_report.py report.md --out report.html

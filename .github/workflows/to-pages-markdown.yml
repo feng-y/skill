@@ -19,10 +19,95 @@ jobs:
       - run: python3 skills/to-pages/scripts/test_markdown.py -v
       - run: python3 -m playwright install --with-deps chromium webkit
       - run: python3 skills/to-pages/scripts/test_markdown_browser.py --out "$RUNNER_TEMP/markdown-acceptance"
-      - run: python3 skills/to-pages/scripts/report_check.py "$RUNNER_TEMP/markdown-acceptance/report.html" --out "$RUNNER_TEMP/markdown-acceptance/check"
+      - name: Compare full serial and parallel browser acceptance
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys, time
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])/"markdown-acceptance"
+          results=[]
+          times=[]
+          for jobs,name in [(1,"check-serial"),(2,"check")]:
+              start=time.perf_counter()
+              subprocess.run([sys.executable,"skills/to-pages/scripts/report_check.py",str(root/"report.html"),
+                              "--out",str(root/name),"--jobs",str(jobs)],check=True)
+              times.append((time.perf_counter()-start)*1000)
+              result=json.loads((root/name/"render.json").read_text())
+              assert len(result["runs"])==10
+              assert all((root/name/r["screenshot"]).is_file() for r in result["runs"])
+              results.append(result)
+          assert results[0]==results[1], "Parallel checks changed validation evidence"
+          evidence={"serial_ms":round(times[0],2),"parallel_ms":round(times[1],2),
+                    "speedup":round(times[0]/times[1],2),"viewport_theme_cases":10,
+                    "evidence_equal":True}
+          (root/"browser-benchmark.json").write_text(json.dumps(evidence,indent=2))
+          print("BROWSER_ACCEPTANCE_BENCHMARK",json.dumps(evidence))
+          PY
+      - name: Verify complete evidence reuse and invalidation
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,os,subprocess,sys,time
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])/"markdown-acceptance"
+          cache=root/"private-cache"
+          # XDG_CACHE_HOME also changes Playwright's browser lookup. Keep the
+          # actual already-installed browser distribution fixed in this test.
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              browser_path=Path(p.chromium.executable_path)
+          browser_root=next(d.parent for d in browser_path.parents if d.name.startswith("chromium-"))
+          env={**os.environ,"XDG_CACHE_HOME":str(cache),"TO_PAGES_NO_CACHE":"0",
+               "PLAYWRIGHT_BROWSERS_PATH":str(browser_root)}
+          source=root/"report.html"
+          def run(src,name):
+              out=root/name
+              start=time.perf_counter()
+              proc=subprocess.run([sys.executable,"skills/to-pages/scripts/report_check.py",str(src),
+                  "--out",str(out),"--reuse-evidence"],env=env,capture_output=True,text=True)
+              assert proc.returncode==0,(proc.returncode,proc.stdout,proc.stderr)
+              receipt=json.loads(proc.stdout)
+              result=json.loads((out/"render.json").read_text())
+              return (time.perf_counter()-start)*1000,receipt,result,out
+          cold,receipt,fresh,a=run(source,"evidence-fresh")
+          assert receipt["evidence"]=="fresh",receipt
+          assert fresh["evidence"]["environment_key"],fresh["evidence"]
+          warm,receipt,reused,b=run(source,"evidence-reused")
+          assert receipt["evidence"]=="reused",receipt
+          assert reused["evidence"]["captured_at"]==fresh["evidence"]["captured_at"]
+          assert len(reused["runs"])==10
+          assert {k:v for k,v in fresh.items() if k!="evidence"}=={k:v for k,v in reused.items() if k!="evidence"}
+          for case in fresh["runs"]:
+              name=case["screenshot"]
+              assert (a/name).read_bytes()==(b/name).read_bytes()
+          changed=root/"changed.html"
+          changed.write_bytes(source.read_bytes()+b"\n<!-- changed input -->\n")
+          _,receipt,new,_=run(changed,"evidence-changed")
+          assert receipt["evidence"]=="fresh",receipt
+          assert new["sha256"]!=fresh["sha256"]
+          bundle=cache/"to-pages/render-evidence"/(fresh["evidence"]["environment_key"]+".zip")
+          bundle.write_bytes(b"corrupted")
+          _,receipt,_,_=run(source,"evidence-repaired")
+          assert receipt["evidence"]=="fresh",receipt
+          evidence={"fresh_ms":round(cold,2),"reuse_ms":round(warm,2),"speedup":round(cold/warm,2),
+                    "viewport_theme_cases":10,"screenshot_bytes_equal":True,
+                    "changed_input_rechecked":True,"corruption_rechecked":True}
+          (root/"evidence-benchmark.json").write_text(json.dumps(evidence,indent=2))
+          print("EVIDENCE_REUSE_BENCHMARK",json.dumps(evidence))
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: markdown-rendering-acceptance
           path: ${{ runner.temp }}/markdown-acceptance
           if-no-files-found: warn
+
+  pele:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node skills/to-pages/scripts/diagram.mjs setup
+      - run: node --test skills/to-pages/scripts/diagram.test.mjs

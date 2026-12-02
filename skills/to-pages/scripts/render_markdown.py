@@ -7,6 +7,7 @@ from html import escape
 from pathlib import PurePosixPath
 from urllib.parse import unquote, urlsplit
 import re
+from render_cache import ComponentCache, renderer_identity
 import xml.etree.ElementTree as ET
 
 MATH_NS = "http://www.w3.org/1998/Math/MathML"
@@ -63,8 +64,17 @@ def validate_image(raw, assets):
         raise ValueError("Unsupported Markdown image type")
 
 
-def render_fragment(source, title=None, assets=()):
-    MarkdownIt, dollarmath_plugin, convert, lex, get_lexer, Formatter, types, ClassNotFound = dependencies()
+def render_fragment(source, title=None, assets=(), *, cache_stats=None):
+    # Keep the original Markdown parser/ID/image validation on every input;
+    # reuse only pure, expensive component transformations.
+    deps = dependencies()
+    identity = renderer_identity()
+    with ComponentCache(identity, stats=cache_stats) as cache:
+        return _render_fragment(source, title, assets, deps, cache)
+
+
+def _render_fragment(source, title, assets, deps, cache):
+    MarkdownIt, dollarmath_plugin, convert, lex, get_lexer, Formatter, types, ClassNotFound = deps
     assets = set(assets)
     md = MarkdownIt("commonmark", {"html":False,"linkify":False,"typographer":False}).enable(["table","strikethrough"])
 
@@ -72,13 +82,18 @@ def render_fragment(source, title=None, assets=()):
         if len(text)>16000:
             raise ValueError("Math expression exceeds 16000 characters")
         try:
-            return safe_mathml(convert(text, display="block" if options["display_mode"] else "inline"), text)
+            display = "block" if options["display_mode"] else "inline"
+            return cache.get("math", [display, text],
+                             lambda: safe_mathml(convert(text, display=display), text))
         except Exception as exc:
             raise ValueError("Unable to render MathML; use a supported LaTeX expression") from exc
 
     md.use(dollarmath_plugin, allow_labels=False, allow_space=False, allow_digits=False, renderer=math_render)
 
     def highlight(code, language):
+        return cache.get("code", [language, code], lambda: highlight_uncached(code, language))
+
+    def highlight_uncached(code, language):
         if not language:
             return escape(code)
         try:
@@ -107,11 +122,13 @@ def render_fragment(source, title=None, assets=()):
             spec=parse(token.content)
             if not isinstance(spec,dict):
                 raise ValueError("report-chart fence expects one chart spec")
-            result=render(spec)
+            # Validation is still executed on every input, including a hit.
+            from render_chart import validate
+            validate(spec)
             if spec["id"] in chart_ids:
                 raise ValueError("Duplicate chart id")
             chart_ids.add(spec["id"])
-            return result+"\n"
+            return cache.get("chart", spec, lambda: render(spec))+"\n"
         return ('<figure class="code-block"><figcaption class="code-header"><span>'+escape(language or "code")+
                 '</span><button type="button" class="code-copy" hidden>复制</button><span class="code-copy-status" role="status"></span></figcaption>'+
                 '<pre tabindex="0"><code>'+highlight(token.content,language)+'</code></pre></figure>\n')
@@ -175,7 +192,7 @@ def render_fragment(source, title=None, assets=()):
     return fragment,resolved,css
 
 
-def render_document(source, title=None, assets=()):
+def render_document(source, title=None, assets=(), *, cache_stats=None):
     from render_report import assemble
-    fragment,title,css=render_fragment(source,title,assets)
+    fragment,title,css=render_fragment(source,title,assets,cache_stats=cache_stats)
     return assemble(fragment,title,extra_css=css)

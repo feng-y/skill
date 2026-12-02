@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFile, lstat, mkdir, mkdtemp, open, readFile, rename, rm, rmdir, unlink } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, rmdir, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -38,7 +38,7 @@ async function pathExists(path) {
   }
 }
 
-async function loadPele() {
+async function installedPele() {
   const packageDir = join(cache, 'node_modules', 'pele');
   let manifest;
   try {
@@ -50,12 +50,17 @@ async function loadPele() {
   if (manifest.version !== peleVersion) {
     throw new Error(`Found Pele ${manifest.version} in ${cache}; expected ${peleVersion}.`);
   }
+  return { packageDir, version: manifest.version };
+}
+
+async function loadPele() {
+  const { packageDir, version } = await installedPele();
   try {
     const { render } = await import(pathToFileURL(join(packageDir, 'dist', 'pele.js')));
     if (typeof render !== 'function') throw new Error('missing render() export');
-    return { render, version: manifest.version };
+    return { render, version };
   } catch (error) {
-    throw new Error(`Cannot load Pele ${manifest.version} from ${cache}: ${error.message}`);
+    throw new Error(`Cannot load Pele ${version} from ${cache}: ${error.message}`);
   }
 }
 
@@ -143,11 +148,127 @@ async function writeOutput(output, files) {
   }
 }
 
+// Cache only SVG layout; source name, title and viewer are assembled each time.
+async function fingerprintTree(root, dir) {
+  // Reuse the content fingerprint only while the exact installed tree's
+  // file identities remain unchanged. ctime, inode and nanosecond mtime
+  // invalidate normal rewrites, replacement and package upgrades.
+  const files = [];
+  async function walk(folder, prefix = '') {
+    const names = (await readdir(folder)).sort();
+    const entries = await Promise.all(names.map(async name => {
+      const path = join(folder, name);
+      return { path, rel: prefix + name, info: await lstat(path, { bigint: true }) };
+    }));
+    for (const {path, rel, info} of entries) {
+      if (info.isDirectory()) await walk(path, rel + '/');
+      else if (info.isFile()) files.push({path, rel, identity: [
+        info.dev, info.ino, info.mode, info.size, info.mtimeNs, info.ctimeNs
+      ].map(String)});
+      else throw new Error('Nonregular renderer package entry');
+    }
+  }
+  await walk(root);
+  const identity = sha256(JSON.stringify([root, files.map(({rel, identity}) => [rel, identity])]));
+  const marker = join(dir, 'pele-package-fingerprint.json');
+  try {
+    const info = await lstat(marker);
+    if (info.isFile() && info.uid === process.getuid() && !(info.mode & 0o077) && info.size < 1024) {
+      const cached = JSON.parse(await readFile(marker, 'utf8'));
+      if (cached.identity === identity && /^[0-9a-f]{64}$/.test(cached.digest)) return cached.digest;
+    }
+  } catch {}
+  const hash = createHash('sha256');
+  for (const {path, rel, identity: before} of files) {
+    const data = await readFile(path);
+    const after = await lstat(path, { bigint: true });
+    if (!after.isFile() || JSON.stringify(before) !== JSON.stringify([
+      after.dev, after.ino, after.mode, after.size, after.mtimeNs, after.ctimeNs
+    ].map(String))) throw new Error('Renderer package changed during fingerprint');
+    hash.update(JSON.stringify([rel, sha256(data)]));
+  }
+  const digest = hash.digest('hex');
+  let staging;
+  try {
+    staging = await mkdtemp(join(dir, 'fingerprint-'));
+    const tmp = join(staging, 'identity');
+    const handle = await open(tmp, 'wx', 0o600);
+    try { await handle.writeFile(JSON.stringify({identity,digest})); } finally { await handle.close(); }
+    await rename(tmp, marker);
+  } finally {
+    if (staging) await rm(staging, { recursive: true, force: true }).catch(() => {});
+  }
+  return digest;
+}
+
+async function svgCacheKey(original, css, packageDir) {
+  if (process.env.TO_PAGES_NO_CACHE === '1') return null;
+  try {
+    const dir = join(cacheRoot, 'render-svg');
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const info = await lstat(dir);
+    if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o077)) return null;
+    const identity = [
+      process.versions.node, renderOptions, sha256(original), sha256(css),
+      sha256(await readFile(fileURLToPath(import.meta.url))),
+      await fingerprintTree(packageDir, dir),
+    ];
+    return join(dir, sha256(JSON.stringify(identity)) + '.svg');
+  } catch {
+    return null;
+  }
+}
+
+async function readCachedSvg(path) {
+  if (!path) return null;
+  try {
+    const info = await lstat(path);
+    if (!info.isFile() || info.uid !== process.getuid() || (info.mode & 0o077) || info.size > 10_000_000) return null;
+    const data = await readFile(path, 'utf8');
+    const newline = data.indexOf('\n');
+    const svg = data.slice(newline + 1);
+    if (newline === 64 && sha256(svg) === data.slice(0, newline) &&
+        /^<svg\b/.test(svg) && svg.endsWith('</svg>') && !/<image\b/i.test(svg)) return svg;
+  } catch {}
+  return null;
+}
+
+async function writeCachedSvg(path, svg) {
+  if (!path || Buffer.byteLength(svg) > 8_500_000) return;
+  let staging;
+  try {
+    const dir = dirname(path);
+    staging = await mkdtemp(join(dir, 'write-'));
+    const tmp = join(staging, 'svg');
+    const handle = await open(tmp, 'wx', 0o600);
+    try { await handle.writeFile(sha256(svg) + '\n' + svg); } finally { await handle.close(); }
+    await rename(tmp, path);
+    const entries = [];
+    for (const name of await readdir(dir)) {
+      if (!/^[0-9a-f]{64}\.svg$/.test(name)) continue;
+      const file = join(dir, name);
+      const info = await lstat(file).catch(() => null);
+      if (info?.isFile()) entries.push({ file, size: info.size, time: info.mtimeMs });
+    }
+    entries.sort((a, b) => a.time - b.time);
+    let size = entries.reduce((sum, entry) => sum + entry.size, 0);
+    while (entries.length > 128 || size > 64 * 1024 * 1024) {
+      const entry = entries.shift();
+      size -= entry.size;
+      await unlink(entry.file).catch(() => {});
+    }
+  } catch {
+    // Cache failure is not a rendering failure.
+  } finally {
+    if (staging) await rm(staging, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 async function renderDiagram(input, output, title) {
   const extension = extname(input);
   if (extension.toLowerCase() !== '.mmd') throw new Error('Input must be a .mmd file.');
   if (await pathExists(output)) throw new Error(`Output already exists: ${output}. Choose a new directory.`);
-  const { render, version } = await loadPele();
+  const { packageDir, version } = await installedPele();
   const [original, css, licenseText, template] = await Promise.all([
     readFile(input),
     readFile(join(assets, 'statechart.css'), 'utf8'),
@@ -161,11 +282,17 @@ async function renderDiagram(input, output, title) {
     throw new Error(`Input is not valid UTF-8: ${input}`);
   }
 
-  let svg;
-  try {
-    svg = themedSvg(render(source, renderOptions).svg, css);
-  } catch (error) {
-    throw new Error(`Could not render ${input}${error.code ? ` (${error.code})` : ''}: ${error.message}\n\nMermaid source:\n${source}`);
+  const key = await svgCacheKey(original, css, packageDir);
+  let svg = await readCachedSvg(key);
+  const cacheHit = svg !== null;
+  if (!cacheHit) {
+    try {
+      const { render } = await loadPele();
+      svg = themedSvg(render(source, renderOptions).svg, css);
+    } catch (error) {
+      throw new Error(`Could not render ${input}${error.code ? ` (${error.code})` : ''}: ${error.message}\n\nMermaid source:\n${source}`);
+    }
+    await writeCachedSvg(key, svg);
   }
 
   const stem = basename(input, extension);
@@ -192,7 +319,7 @@ async function renderDiagram(input, output, title) {
     ['render.json', JSON.stringify(provenance, null, 2) + '\n'],
     ['index.html', viewer],
   ]);
-  console.log(`Rendered ${join(output, 'index.html')}`);
+  console.log(`Rendered ${join(output, 'index.html')} (SVG cache: ${cacheHit ? 'hit' : 'miss'})`);
 }
 
 async function main() {
