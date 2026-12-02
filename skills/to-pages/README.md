@@ -116,6 +116,10 @@ chmod 600 "$HOME/.config/to-pages/config.json"
 python3 <skill-dir>/scripts/to_pages.py --config /path/config.json doctor
 ```
 
+## 只读访问与检索
+
+已有报告的阅读、查找和分析不需要重新发布。Agent 可以使用用户提供的站点配置文件（包括上传后可读的配置路径），按 [私有站点读取与检索](references/pages-read.md) 取得授权、直接读取 HTTPS owner 原文和首页索引，或查询目标分支的最新 catalog。配置中的密码/Token 引用必须在当前执行环境可用；仅阅读站点不需要 GitHub Token，查询 catalog 最多需要 GitHub Contents 只读权限，不需要发布凭据。目录登记即时更新，完整首页与全文索引仍按刷新策略更新；不要将旧索引无命中理解为不存在。
+
 ## 增量发布缓存
 
 默认在实际配置文件同目录的 `cache/` 下按目标 repo/branch 隔离 Git 对象与搜索文本缓存。缓存目录仅当前用户可访问；同一缓存的发布操作使用文件锁，每次仍检查远端目标分支，创建独立临时 worktree，保留非 force push 的并发保护。缓存只优化下载与计算，不改变目录、正文、脱密、分享或验证契约。
