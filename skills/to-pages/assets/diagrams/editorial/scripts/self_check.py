@@ -1020,31 +1020,35 @@ def check_text_fit(source: str, errors: list[str]) -> None:
 
 
 def approved_report_script(parser: DiagramParser) -> bool:
-    """Only the exact bundled copy helper, in the HTML body outside all diagrams."""
-    if len(parser.scripts) != 1:
-        return False
-    script = parser.scripts[0]
-    if (
-        script["attrs"] != {"data-to-pages-report-script": "copy-code-v1"}
-        or script["attr_names"] != ["data-to-pages-report-script"]
-        or script["parents"] != ("html", "body")
-        or script["inside_svg"]
-        or not script["closed"]
-    ):
-        return False
-    helper = Path(__file__).resolve().parents[3] / "report" / "copy-code.js"
-    try:
-        expected = helper.read_text(encoding="utf-8")
-    except (OSError, UnicodeError):
-        return False
-    return "".join(script["body"]) == expected
+    """Only exact bundled report helpers, once each, at HTML body level."""
+    allowed = {"copy-code-v1":"copy-code.js", "components-v1":"components-v1.js"}
+    seen = set()
+    for script in parser.scripts:
+        marker = script["attrs"].get("data-to-pages-report-script")
+        if (
+            marker not in allowed or marker in seen
+            or script["attrs"] != {"data-to-pages-report-script": marker}
+            or script["attr_names"] != ["data-to-pages-report-script"]
+            or script["parents"] != ("html", "body")
+            or script["inside_svg"]
+            or not script["closed"]
+        ):
+            return False
+        seen.add(marker)
+        try:
+            expected = (Path(__file__).resolve().parents[3] / "report" / allowed[marker]).read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            return False
+        if "".join(script["body"]) != expected:
+            return False
+    return bool(seen)
 
 
 def check_static(parser: DiagramParser, errors: list[str], *, report: bool = False) -> None:
     scripts_allowed = report and approved_report_script(parser)
     if (parser.scripts and not scripts_allowed) or parser.roots or parser.items:
         errors.append("to-pages editorial diagrams must be static; scripts and motion markup are not supported"
-                      " (report mode permits only the exact bundled HTML copy-code helper)")
+                      " (report mode permits only exact bundled HTML report helpers)")
     # Ignore inert comments/strings before decoding escaped property names.
     for css in parser.styles + parser.css_attributes:
         source = normalize_css_escapes(CSS_COMMENT_OR_STRING_RE.sub(" ", css))
