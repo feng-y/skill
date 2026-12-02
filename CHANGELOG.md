@@ -4,6 +4,15 @@ This file records **breaking semantic migrations** in the Skill system: Skill re
 
 It is not the runtime contract and not a commit-by-commit release log. Current semantics live in `AGENTS.md`, each `SKILL.md`, and focused evals. This file answers one historical question: **when a surface disappeared, where did its responsibility go, or was it intentionally retired?**
 
+## 2026-12-02 — Restore to-pages end-to-end delivery by default
+
+Change: `feat/to-pages-default-dual-delivery-20261202`.
+
+- **Old workflow → current owner:** local-only default with separately authorized Pages publication → the existing to-pages Skill owns render, review, declassified publication and anonymous remote reading as one default delivery when the user explicitly invokes to-pages for a report. Return the actual local original and one verified password-free Cloudflare reading URL; the protected original URL is not a required third deliverable.
+- **Preserved:** separately usable local renderer and publish/verify CLI, local original bytes and required assets, independent declassified publication copy, asset review, configured destination, credential/permission boundaries, anonymous byte and semantic reading checks, existing 24-hour private share lifetime and revocation. Local-only, read-only, other-platform and explicit private-only requests override the default.
+- **Not kept:** local generation alone as completion of an ordinary explicit to-pages report request; the requirement for a second generic upload authorization; protected owner URL as one of the two primary deliverables. Implicit tool selection does not authorize uploading.
+- **Evidence boundary:** runtime contract and documentation change; no production test publication or claim of measured Agent behavior.
+
 ## 2026-12-02 — Return private and temporary share links on publication
 
 - **Old workflow → current owner:** manual-only temporary share creation → existing manual UI plus a restricted machine publication operation in the private Pages Worker. Explicit private report publish returns the original protected URL and one verified 24-hour capability by default; `--no-share` opts out.
