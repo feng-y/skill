@@ -38,7 +38,10 @@ CHARTS = [
 ]
 
 def fixture():
-    return "# Rich report\n\n"+ "\n\n".join([fence(s) for s in SPECS]+[fence(s,"report-chart") for s in CHARTS])
+    large = dict(id="large-table",type="table",title="Large table",
+                 columns=[{"label":"Model","kind":"text"},{"label":"Latency","kind":"number"}],
+                 rows=[[f"model-{i}",i] for i in range(1,61)])
+    return "# Rich report\n\n"+ "\n\n".join([fence(s) for s in SPECS]+[fence(large)]+[fence(s,"report-chart") for s in CHARTS])
 
 def main():
     ap=argparse.ArgumentParser()
@@ -97,7 +100,7 @@ def main():
                 for theme in ("light","dark"):
                     static=browser.new_page(viewport={"width":width,"height":height},color_scheme=theme,java_script_enabled=False)
                     static.set_content(html)
-                    assert static.locator(".tp-component").count()==len(SPECS)
+                    assert static.locator(".tp-component").count()==len(SPECS)+1
                     assert static.locator("svg.data-chart").count()==5
                     assert static.locator(".tp-controls:visible").count()==0
                     assert static.locator("#table tbody tr:visible").count()==9
@@ -107,7 +110,7 @@ def main():
                     static.close()
                     page=browser.new_page(viewport={"width":width,"height":height},color_scheme=theme)
                     page.goto((args.out/"components.html").resolve().as_uri())
-                    assert page.locator(".tp-controls:visible").count()==4
+                    assert page.locator(".tp-controls:visible").count()==5
                     assert page.locator("#citation a").get_attribute("href").startswith("https://github.com/")
                     page.locator("#citation summary").click()
                     assert page.locator("#citation .tp-source-url").is_visible()
