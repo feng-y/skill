@@ -157,6 +157,26 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(self.published("public/reports/example/image.png"), image)
         self.assertEqual((static / "index.html").read_bytes(), html)
 
+    def test_verification_auth_denial_fails_without_retry(self):
+        for private in (False, True):
+            for status in (401, 403):
+                with self.subTest(private=private, status=status):
+                    config = {"base_url": "https://owner.example", "private_site": private,
+                              "private_password": "synthetic-owner-password" if private else None}
+                    denied = pages.HTTPError("https://owner.example/reports/example/index.html",
+                                             status, "denied", {}, None)
+                    with patch.object(pages, "public_url", side_effect=lambda cfg, p: cfg["base_url"]+"/"+p), \
+                         patch.object(pages, "urlopen", side_effect=denied) as public_open, \
+                         patch.object(pages, "build_opener") as build, \
+                         patch.object(pages.time, "sleep", side_effect=AssertionError("must not retry")):
+                        private_open = build.return_value.open
+                        private_open.side_effect = denied
+                        with self.assertRaisesRegex(pages.PagesError, f"verification denied: .* HTTP {status}"):
+                            pages.verify(config, "reports/example", {"index.html": b"report"}, 300,
+                                         homepage=b"homepage")
+                        self.assertEqual(private_open.call_count if private else public_open.call_count, 1)
+                        self.assertEqual(public_open.call_count if private else private_open.call_count, 0)
+
     def test_private_publish_cli_emits_two_verified_links_and_only_publish_creates_share(self):
         # Run the actual CLI entry point, real local Git push, catalog generation,
         # and byte verification. Isolate the HTTPS transport with a synthetic
@@ -170,6 +190,9 @@ class PublishTests(unittest.TestCase):
         owner = "https://owner.example"
         created = []
         anonymous = []
+        owner_gets = []
+        rejected = [(403, b"Only an individually registered report version may be shared"),
+                    (409, b"Published version differs")]
         test = self
 
         class Response(io.BytesIO):
@@ -197,12 +220,16 @@ class PublishTests(unittest.TestCase):
                     raw = test.published("public/reports/example/index.html")
                     expected = hashlib.sha256(raw).hexdigest()
                     test.assertEqual(form["source_sha256"], [expected])
+                    if rejected:
+                        code, reason = rejected.pop(0)
+                        raise pages.HTTPError(req.full_url, code, "not deployed", {}, io.BytesIO(reason))
                     created.append(form)
                     receipt = {"url": link, "expires_at": int(time.time()*1000)+86400000,
                                "source_sha256": expected, "content_sha256": hashlib.sha256(body).hexdigest(),
                                "content_bytes": len(body)}
                     return Response(json.dumps(receipt).encode(), 201)
                 test.assertEqual(req.get_method(), "GET")
+                owner_gets.append(target.path)
                 name = target.path.lstrip("/") or "index.html"
                 if name.endswith("/"):
                     name += "index.html"
@@ -215,11 +242,21 @@ class PublishTests(unittest.TestCase):
             plan = self.command("plan")
             self.assertEqual(plan[0]["status"], "planned")
             self.assertEqual(created, [])
-            result = self.command("publish", "--timeout", "3")
+            # Simulate both explicit pre-creation deployment rejections.
+            # The delivery must not depend on an owner GET, even if unavailable.
+            with patch.object(pages.time, "sleep") as wait, \
+                 patch.object(pages, "verify", side_effect=AssertionError("owner verify must not run")):
+                result = self.command("publish", "--timeout", "3")
+                self.assertEqual(wait.call_count, 2)
+            self.assertEqual(rejected, [])
+            self.assertEqual(owner_gets, [])
             self.assertEqual(result[0]["status"], "pushed")
             delivery = result[-1]
             self.assertEqual(delivery["status"], "verified")
-            self.assertEqual(delivery["access"], "private-owner")
+            self.assertEqual(delivery["access"], "anonymous-share")
+            self.assertEqual(delivery["verification_scope"], "share-body")
+            self.assertEqual(delivery["owner_verification"], "not_performed")
+            self.assertNotIn("files_verified", delivery)
             self.assertEqual(delivery["url"], owner+"/reports/example/")
             self.assertEqual(delivery["share_status"], "verified")
             self.assertEqual(delivery["share_url"], link)
@@ -242,6 +279,29 @@ class PublishTests(unittest.TestCase):
             self.assertEqual(len(created), 1)
             self.assertEqual(len(anonymous), 1)
         self.assertEqual(self.source.read_bytes(), source)
+
+    def test_share_creation_does_not_retry_ambiguous_or_auth_failures(self):
+        config = {"base_url": "https://owner.example", "private_site": True,
+                  "private_password": "synthetic-owner-password"}
+        url = config["base_url"] + "/__lp/publish-share"
+        failures = [
+            pages.HTTPError(url, 401, "denied", {}, io.BytesIO(b"Unauthorized")),
+            pages.HTTPError(url, 403, "denied", {}, io.BytesIO(b"Forbidden")),
+            pages.HTTPError(url, 409, "ambiguous", {}, io.BytesIO(b"Cannot create static share")),
+            TimeoutError("response lost"),
+        ]
+        for error in failures:
+            with self.subTest(error=type(error).__name__, code=getattr(error, "code", None)):
+                with patch.object(pages, "build_opener") as build, \
+                     patch.object(pages.time, "sleep", side_effect=AssertionError("must not retry")):
+                    build.return_value.open.side_effect = error
+                    result = pages.publish_share(config, "reports/example", b"report", 300)
+                    self.assertEqual(result["share_status"], "unverified")
+                    self.assertNotIn("share_url", result)
+                    self.assertEqual(build.return_value.open.call_count, 1)
+        with patch.object(pages, "build_opener", side_effect=AssertionError("no credential")):
+            result = pages.publish_share({**config, "private_password": None}, "reports/example", b"report", 300)
+            self.assertEqual(result["share_reason"], "private_owner_password_unavailable")
 
     def test_raw_screenshot_blocks_both_write_entrypoints_before_checkout(self):
         static = self.root / "static"

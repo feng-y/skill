@@ -310,6 +310,15 @@ def verify(config, destination, files, timeout, *, homepage=None):
                 if actual != data:
                     failures.append(name + " content differs")
             except (URLError, TimeoutError, OSError) as exc:
+                # Authentication/authorization errors cannot be fixed by waiting
+                # for deployment. Keep 404, stale bytes and transient errors retryable.
+                if isinstance(exc, HTTPError) and exc.code in (401, 403):
+                    access = "Private owner" if private else "Public"
+                    hint = ("check the configured owner credential and origin access policy"
+                            if private else "run doctor; for a private site configure cloudflare.private "
+                            "and private_password_env or private_password_file")
+                    raise PagesError(f"{access} verification denied: {name} HTTP {exc.code}; {hint}; "
+                                     "do not retry until access is corrected") from None
                 failures.append(name + " unavailable" + (" HTTP " + str(exc.code) if isinstance(exc, HTTPError) else ""))
         if not failures:
             return {"status": "verified", "url": public_url(config, url_path), "files_verified": len(checks),
@@ -320,7 +329,7 @@ def verify(config, destination, files, timeout, *, homepage=None):
     raise PagesError(("Private content not verified: " if private else "Public content not verified: ") + "; ".join(failures[:5]))
 
 
-def publish_share(config, destination, source):
+def publish_share(config, destination, source, timeout):
     """Create exactly one 24h capability, then verify its unauthenticated bytes."""
     if not config.get("private_password"):
         return {"share_status": "unverified", "share_reason": "private_owner_password_unavailable"}
@@ -331,17 +340,37 @@ def publish_share(config, destination, source):
     request.add_header("Content-Type", "application/x-www-form-urlencoded")
     request.add_header("X-To-Pages-Publish", "1")
     opener = build_opener(NoPrivateRedirect())
-    # Never retry the state-changing request automatically: a lost response
-    # might mean a share was already created.
-    try:
-        with opener.open(request, timeout=20) as response:
-            if response.status != 201:
-                return {"share_status": "unverified", "share_reason": "share_creation_unconfirmed"}
-            result = json.loads(response.read(65536))
-    except HTTPError as exc:
-        return {"share_status": "unverified", "share_reason": "share_creation_http_" + str(exc.code)}
-    except (URLError, TimeoutError, OSError, ValueError, UnicodeError):
-        return {"share_status": "unverified", "share_reason": "share_creation_unconfirmed"}
+    # Wait for deployment only on explicit Worker rejections that occur
+    # before createShare(). Never repeat an ambiguous write or a denial of
+    # credentials, even if the response was lost or the registry failed.
+    deadline = time.monotonic() + timeout
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return {"share_status": "unverified", "share_reason": "share_source_not_deployed"}
+        try:
+            with opener.open(request, timeout=min(20, remaining)) as response:
+                if response.status != 201:
+                    return {"share_status": "unverified", "share_reason": "share_creation_unconfirmed"}
+                result = json.loads(response.read(65536))
+            break
+        except HTTPError as exc:
+            # These exact responses are produced before any share is inserted.
+            # Other 403/409 responses, or unknown response bodies, are terminal.
+            try:
+                with exc:
+                    reason = exc.read(256) if exc.fp is not None else b""
+            except (OSError, TimeoutError):
+                reason = b""
+            if (exc.code, reason) not in (
+                    (403, b"Only an individually registered report version may be shared"),
+                    (409, b"Published version differs")):
+                return {"share_status": "unverified", "share_reason": "share_creation_http_" + str(exc.code)}
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(min(5, remaining))
+        except (URLError, TimeoutError, OSError, ValueError, UnicodeError):
+            return {"share_status": "unverified", "share_reason": "share_creation_unconfirmed"}
     try:
         link = result["url"]
         target = urlsplit(link)
@@ -504,17 +533,19 @@ def main():
               "url": public_url(config, url_path),
               **({"publication": publication} if publication is not None else {})})
     if action == "publish" and (files or homepage is not None):
-        result = verify(config, destination, files, args.timeout, homepage=homepage)
         if not index_only and config.get("private_site") and not args.no_share:
-            if result["status"] == "verified":
-                result.update(publish_share(config, destination, files["index.html"]))
-            else:
-                result.update({"share_status": "unverified", "share_reason": "owner_content_not_verified"})
+            # The Worker checks the deployed report digest before issuing
+            # the capability. The deliverable is the anonymous share body,
+            # not the owner homepage or an owner-authenticated GET.
+            result = publish_share(config, destination, files["index.html"], args.timeout)
+            result.update({"status": result["share_status"], "url": public_url(config, url_path),
+                           "access": "anonymous-share", "verification_scope": "share-body",
+                           "owner_verification": "not_performed"})
             emit(result)
             if result["share_status"] != "verified":
                 sys.exit(1)
         else:
-            emit(result)
+            emit(verify(config, destination, files, args.timeout, homepage=homepage))
 
 
 if __name__ == "__main__":

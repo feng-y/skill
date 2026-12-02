@@ -36,13 +36,13 @@ python3 <skill-dir>/scripts/to_pages.py push /path/report.html --path reports/to
 
 脚本默认使用 token 通过 HTTPS 推送。HTTPS 传输失败时，可使用目标机器上已配置且核实为同一 GitHub 账号的 SSH 凭证完成推送，并核对远端文件。SSH 成功不能证明 token 有写权限，`doctor` 返回的仓库角色也不能证明 token 的写入范围。
 
-`publish` 会核对准备后的报告、资源和受脚本管理的导航首页，内容相同而未产生新提交时也会核对。等待超时后可用 `verify` 只读核对所选报告及其资源。
+`publish` 会核对准备后的报告、资源和受脚本管理的导航首页，内容相同而未产生新提交时也会核对。等待超时后可用 `verify` 只读核对所选报告及其资源。HTTP 401/403 表示访问被拒绝，立即停止等待和重复 verify；用 doctor 核对 private_site / private_verification_configured，按真实站点认证配置修复后再核对。不要以 GitHub Raw 或已登录浏览器的访问替代 CLI 公网字节核验。
 
 ```bash
 python3 <skill-dir>/scripts/to_pages.py verify /path/report.html --path reports/topic --timeout 300
 ```
 
-`verified` 才表示公网内容已逐个核对，`pushed` 只表示 GitHub 接收成功。Cloudflare 转换 HTML 导致字节不同时，明确说明未通过字节核对；不能称为验证成功。最终回复必须返回可点击的完整原始链接：发布报告返回报告正式 URL，仅重建导航返回首页 URL。私有站点 `publish` 单篇报告时，在原文核验成功后通过受限发布接口创建一条 24 小时分享链接并匿名核验其静态正文。最终输出两个链接：优先展示 `share_url`（默认阅读入口，无需密码、仅该报告、24 小时有效）及 `share_expires_at`，其次展示原始 URL（需要密码，长期访问）。分享页面提供返回同一密码保护原始报告的链接，不授予其他访问权限。`share_status: verified` 才表示免密码正文核对成功；资源及浏览器表现不由该正文核对证明。明确只需私有链接时加 `--no-share`。私有站点缺少管理密码、发布失败或分享核验失败时返回实际已获得的链接并报告对应未验证状态，不能编造链接或改为公开站点；不要自动重复创建。`index publish`、`verify`、`push`、`plan` 和本地渲染不创建分享，首页不可分享。用户仍可从原报告页面手动创建其他有效期链接或撤销分享。若核验失败，说明阻塞并附已推送的提交链接。
+`pushed` 只表示 GitHub 接收成功；`verified` 仅证明本次声明的验证范围。公开发布、`--no-share`、`index publish` 与显式 `verify` 继续按各自范围核对原始资源；默认私有单篇发布的 `verification_scope: share-body` 仅表示分享正文核对通过，`owner_verification: not_performed` 表示未执行 Owner 原文、资源和首页 GET 核对。Cloudflare 转换 HTML 导致字节不同时，明确说明未通过字节核对；不能称为验证成功。最终回复必须返回可点击的完整原始链接：发布报告返回报告正式 URL，仅重建导航返回首页 URL。私有站点 `publish` 单篇报告时直接通过受限发布接口创建一条 24 小时分享链接（现有接口仍需发布授权凭据），由 Worker 核对已部署报告入口 SHA-256，再匿名核验分享正文。仅 Worker 明确返回尚未登记目标报告或入口版本不匹配时等待部署；认证失败或创建结果不确定时停止，不盲目重复创建。最终输出两个链接：优先展示 `share_url`（默认阅读入口，无需密码、仅该报告、24 小时有效）及 `share_expires_at`，其次展示原始 URL（需要密码，长期访问）。分享页面提供返回同一密码保护原始报告的链接，不授予其他访问权限。`share_status: verified` 才表示免密码正文核对成功；资源及浏览器表现不由该正文核对证明。明确只需私有链接时加 `--no-share`。私有站点缺少管理密码、发布失败或分享核验失败时返回实际已获得的链接并报告对应未验证状态，不能编造链接或改为公开站点；不要自动重复创建。`index publish`、`verify`、`push`、`plan` 和本地渲染不自动创建分享。用户仍可从原报告页面手动创建其他有效期链接或撤销分享。若核验失败，说明阻塞并附已推送的提交链接。
 
 ## Agent 远端阅读（双链接发布的最后一步）
 

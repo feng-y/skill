@@ -183,7 +183,7 @@ python3 <skill-dir>/scripts/to_pages.py push /path/report.html --path reports/to
 python3 <skill-dir>/scripts/to_pages.py verify /path/report.html --path reports/topic --timeout 300
 ```
 
-`publish` 和 `verify` 需要配置站点地址。两条命令逐字节核对准备后的报告及资源，`publish` 还会核对受脚本管理的导航首页。核对失败时返回非零退出码。
+`publish` 和 `verify` 需要配置站点地址。公开站点 `publish`、私有站点 `publish --no-share` 和 `verify` 逐字节核对相应的原始报告及资源，前两者还核对受脚本管理的导航首页。默认私有单篇 `publish` 以分享正文为验证目标（见私有站点说明），不执行前置 Owner GET。核对失败时返回非零退出码。
 
 ## 发布前脱密
 
@@ -307,7 +307,7 @@ python3 <skill-dir>/scripts/to_pages.py index publish
 
 保留原 github 配置。未配置或未加载密码时，推送仍可完成，核验输出 `status: unverified`、`reason: private_owner_password_unavailable`、`files_verified: 0` 和原始 URL；不会发起匿名内容读取。配置密码时，核验仅向配置的 HTTPS owner origin 发送 Basic 认证，拒绝所有重定向，并比较原始字节。不要打印密码或凭证头。
 
-私有站点的单篇报告 `publish` 默认交付 24 小时免密码分享链接，并同时返回原始报告地址（访问需密码）。Agent 回复将分享链接放在第一位，分享页内提供跳转至该密码保护原始报告的入口。只有原文 byte verification 成功，才通过 owner origin 的受限发布接口创建分享，再匿名核对分享正文。结果包含 `url`、`share_url`、`share_status`、`share_expires_at`（UTC）；分享失败以非零退出并明确 `share_reason`，不会将未核验分享称为已验证。使用 `--no-share` 可只发布私有链接。需配置现有 owner password 环境变量或文件；不新增凭证。首页、目录及聚合页面不可分享；首页重建、公开站点、`verify` 和本地生成不创建分享。用户仍可在已认证页面手动创建及撤销分享。Agent 调用 Skill 完成双链接发布时，还须实际匿名打开本次分享 URL、阅读远端正文并核对发布副本中的关键事实；在两个链接及到期时间之外返回阅读核验状态和远端关键发现。CLI 的 `share_status` 字节核对不能替代此阅读步骤，详见 [Pages 发布流程](references/pages-publish.md#agent-远端阅读双链接发布的最后一步)。
+私有站点的单篇报告 `publish` 默认交付 24 小时免密码分享链接，并同时返回原始报告地址（访问需密码）。Agent 回复将分享链接放在第一位，分享页内提供跳转至该密码保护原始报告的入口。直接通过 owner origin 的受限发布接口创建分享，由 Worker 核对已部署报告入口 SHA-256，再匿名核对分享正文。不以前置原始报告、资源或首页 GET 为条件。结果的 `verification_scope: share-body` 与 `owner_verification: not_performed` 明确区分验证范围；只有接口明确确认未创建且目标版本尚未部署时才等待重试。结果包含 `url`、`share_url`、`share_status`、`share_expires_at`（UTC）；分享失败以非零退出并明确 `share_reason`，不会将未核验分享称为已验证。使用 `--no-share` 可只发布私有链接。需配置现有 owner password 环境变量或文件；不新增凭证。首页重建、公开站点、`verify` 和本地生成不自动创建分享。用户仍可在已认证页面手动创建及撤销分享。Agent 调用 Skill 完成双链接发布时，还须实际匿名打开本次分享 URL、阅读远端正文并核对发布副本中的关键事实；在两个链接及到期时间之外返回阅读核验状态和远端关键发现。CLI 的 `share_status` 字节核对不能替代此阅读步骤，详见 [Pages 发布流程](references/pages-publish.md#agent-远端阅读双链接发布的最后一步)。
 
 ## 验证与排错
 
