@@ -90,4 +90,21 @@ JAVA=/path/to/java TLA2TOOLS=/path/to/tla2tools.jar \
 node "<skill-dir>/scripts/diagram.mjs" render ./model-run/chart.mmd --out ./prepared-chart
 ```
 
+### 复用已有 TLC 验证证据
+
+对于同一工作目录内的闭合、确定性模型（所有非工具链依赖位于 spec 同一目录，view 仅依赖参数和该目录内的固定输入），可显式使用本地复用入口。先设置绝对路径 `JAVA`、`TLA2TOOLS`，使用 Node 22.18+（或上游支持的较新 Node）。该入口不安装依赖。
+
+```bash
+python3 "<skill-dir>/scripts/statechart_check.py" ./model/Spec.tla \
+  --config ./model/Spec.cfg --view ./model/view.mjs \
+  --statechart-dir "$statechart_dir" --closed-inputs --out ./model-run
+
+python3 "<skill-dir>/scripts/statechart_check.py" ./model/Spec.tla \
+  --config ./model/Spec.cfg --view ./model/view.mjs \
+  --statechart-dir "$statechart_dir" --closed-inputs \
+  --reuse-from ./model-run --out ./model-run-reused
+```
+
+`--closed-inputs` 是调用者对依赖闭包和确定性的明确声明；存在外部依赖、网络、动态输入或不纯 view 时不要使用。输出目录必须新建并位于模型输入目录之外。绑定整个模型输入目录、上游脚本、Node、Java 安装身份、TLC JAR 内容和运行环境，不改变上游检查参数。只有上游真实退出 0 且原始证据完整的结果可复用；输入变化、证据缺失或损坏、身份无法确定时自动实际重跑。失败/反例不复用，也不把缺失的 chart 补成通过。复制的 `report.md`、`tlc.out`、`chart.mmd`（若原运行有）等全部原样保留，新增 `to-pages-tlc-evidence.json` 标明原始检查时间及 fresh/reused，复用不是本次新执行的 TLC。需要本次实际检查时不传 `--reuse-from`，或设置 `TO_PAGES_NO_CACHE=1`。不要把此复用凭据自动发布到站点。
+
 如果上游运行失败或没有生成 `chart.mmd`，交付实际报告和可核对的错误或覆盖范围。TLC 检查结论以实际运行报告和原始输出为据。保留 `.tla`、`.cfg`、view、报告和 TLC 输出以供复跑。仅在逐项确认公开范围后，把适合公开的文件纳入发布目录，检查可下载的 Mermaid 源文及 SVG 标签。参考 [pstack statechart](https://github.com/michael-denyer/pstack-claude/tree/103a68d9a9aa23759d00ad95b01cb78cb8f57772/plugins/pstack/skills/statechart) 和 [TLC 1.7.4](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4)。
