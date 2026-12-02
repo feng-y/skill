@@ -47,6 +47,8 @@ node "<skill-dir>/scripts/diagram.mjs" render ./chart.mmd --out ./prepared-chart
 
 ## 阶段二：Pages 发布（默认交付继续）
 
+受管理首页/搜索索引默认延迟刷新：`cloudflare.homepage_refresh_hours` 默认为 `6`（`0` 为旧版每次刷新）。报告与 catalog 立即提交；6 小时内跳过首页生成，期满由下一次发布刷新。单独运行 `python3 <skill-dir>/scripts/to_pages.py index publish` 可立即更新首页，无报告生成和上传。无发布时不会自动后台执行。
+
 以下配置和发布操作不属于本地生成。已有可用 HTML 可独立发布；默认显式 to-pages 报告交付先完成本地 HTML，再制作并核对独立发布副本。显式 CLI `publish`/`plan`/`verify` 的 Markdown 兼容能力不变：仍可接受 `.md` 或含 `index.md` 的目录，并生成用于发布的 HTML，不上传入口 Markdown 源文件。
 
 ## 创建配置
