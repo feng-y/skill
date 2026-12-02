@@ -11,18 +11,18 @@ description: 将材料生成高质量的本地 HTML 报告或静态图表，支�
 
 ## 执行前依赖检查
 
-新生成的报告使用下文 `render_report.py --check-out` 一次执行依赖探测、渲染与核验；无需另跑探针。仅使用独立命令时，按实际能力检查依赖，而不是等脚本失败后安装。Markdown 渲染加 `--markdown`，整页浏览器验收加 `--browser`，两者同时需要就合并一次检查：
+新生成的报告使用下文 `render_report.py --check-out` 一次执行依赖探测、渲染与按需核验；无需另跑探针。默认固定 Markdown/标准组件只做静态检查，不需要安装浏览器；复杂 HTML、工程 SVG、图片或复杂表格自动增加桌面与手机双主题浏览器核验。用户要求完整视觉验收时加 `--check-mode full`。独立命令按实际能力探测：Markdown 加 `--markdown`，浏览器加 `--browser`，仅核对安装可加 `--no-launch`：
 
 ```bash
 python3 <skill-dir>/scripts/check_dependencies.py --markdown --browser
 ```
 
-使用与实际执行相同的 Python 和浏览器配置（如 `--chromium`）。检查只读，不安装。返回 `ready` 直接继续；返回 `dependencies_missing` 时，按 `next_action` 处理。对于 `request_install_approval`，必须主动向用户展示缺项、安装命令和安装后可完成的验收，并明确询问是否同意安装（不能以“未获授权”为由直接跳过，也不能只在最终报告里标记未验证）。其他独立的本地生成/静态检查可先完成，但在安装决定尚未得到回复时，整页验收仍为待处理，不算任务已完成。用户同意后执行安装，复查通过并实际运行浏览器检查；仅当用户明确拒绝、要求跳过、环境无法安装或安装/复查失败时，才以未验证收尾。浏览器启动失败先定位具体原因，不直接安装系统包。已有明确安装授权时不重复询问。仅发布现成 HTML 不要求 Markdown 或浏览器依赖；Markdown 直传只检查渲染依赖。Mermaid/Pele 等可选能力按各自工作流检查，不为本次不用的能力安装依赖。
+使用与实际执行相同的 Python 和浏览器配置（如 `--chromium`）。检查只读，不安装。返回 `ready` 直接继续；返回 `dependencies_missing` 时，按 `next_action` 处理。对于 `request_install_approval`，必须主动向用户展示缺项、安装命令和安装后可完成的验收，并明确询问是否同意安装（不能以“未获授权”为由直接跳过，也不能只在最终报告里标记未验证）。其他独立的本地生成/静态检查可先完成；本次已选中的浏览器验收缺依赖时，在安装决定尚未得到回复前仍为待处理。默认静态路径不因没有浏览器而阻塞，也不宣称已经进行视觉验收。用户同意后执行安装，复查通过并实际运行浏览器检查；仅当用户明确拒绝、要求跳过、环境无法安装或安装/复查失败时，才以未验证收尾。浏览器启动失败先定位具体原因，不直接安装系统包。已有明确安装授权时不重复询问。仅发布现成 HTML 不要求 Markdown 或浏览器依赖；Markdown 直传只检查渲染依赖。Mermaid/Pele 等可选能力按各自工作流检查，不为本次不用的能力安装依赖。
 
 ## 阶段一：本地生成与核验
 
 - 将当前材料组织为可直接阅读的技术报告，保留原始技术事实、数据、术语、内部标识和必要资源。本阶段不做 Pages 脱密，不读取站点配置/凭证，不访问远端目录，不查询 catalog，不执行 preflight、plan、push 或 publish，也不添加站点导航回链。
-- 已有可用的完整 HTML 或 SVG 直接复用。普通文本、代码、公式、常规表格优先 Markdown（`.md` 或含 `index.md` 与必要图片的目录，首次按 README 的本地渲染与浏览器检查环境一次性安装依赖）；复杂跨行表格、工程 SVG、精细组合采用原生 HTML fragment。定量数据可在 Markdown 中使用 `report-chart` JSON fence 或直接用 [Data Charts](references/data-charts.md)，不凭空推导数据。新生成技术报告时读取 [报告设计与组装](references/report-design.md)，复用固定 HTML shell、CSS 和整页检查；需要表格时按需读取 [表格布局](references/tables.md)。需要生成工程图时，读取 [图表制作与交付](references/diagrams.md)，按需加载 SVG 规范和匹配图型；保留已有 Mermaid 源文及需验证的 pstack statechart 工作流。
+- 已有可用的完整 HTML 或 SVG 直接复用。普通文本、代码、公式、常规表格优先 Markdown（`.md` 或含 `index.md` 与必要图片的目录，首次按 README 的本地渲染与浏览器检查环境一次性安装依赖）；复杂跨行表格、工程 SVG、精细组合采用原生 HTML fragment。定量数据可在 Markdown 中使用 `report-chart` JSON fence 或直接用 [Data Charts](references/data-charts.md)，不凭空推导数据。新生成技术报告时读取 [报告设计与组装](references/report-design.md)，复用固定 HTML shell、CSS 和按需验收；需要表格时按需读取 [表格布局](references/tables.md)。需要生成工程图时，读取 [图表制作与交付](references/diagrams.md)，按需加载 SVG 规范和匹配图型；保留已有 Mermaid 源文及需验证的 pstack statechart 工作流。
 - 输出 UTF-8 完整 HTML；单文件可独立查看，包含本地资源时准备独立静态目录，入口为 `index.html`，保留相对路径和必要资源。不要把无关源材料、检查截图或日志放入交付目录。已有 HTML 不强制套壳；已有 SVG 保留原图，必要时用 HTML 查看页承载。
 - 使用本地渲染工具（`<skill-dir>` 为本 Skill 安装目录）：
 
@@ -30,7 +30,7 @@ python3 <skill-dir>/scripts/check_dependencies.py --markdown --browser
 python3 <skill-dir>/scripts/render_report.py report.md --out report.html --check-out /tmp/report-check
 ```
 
-HTML fragment 使用 `render_report.py fragment.html --title "标题" --out report.html`；含图片的 Markdown 使用 `--assets-dir` 指向源文件所在目录并保持资源相对路径。工程图和状态图沿用对应检查工具，详见 [图表制作与交付](references/diagrams.md)。先检查内容完整性和实际布局，修复发现的缺陷；缺少浏览器等依赖时必须先遵循“执行前依赖检查”中的主动安装询问流程，不能直接将视觉核验降级为静态检查。不把检查命令的存在当作验收通过。
+HTML fragment 使用 `render_report.py fragment.html --title "标题" --out report.html --check-out /tmp/report-check`；含图片的 Markdown 使用 `--assets-dir` 指向源文件所在目录并保持资源相对路径。工程图和状态图沿用对应检查工具，详见 [图表制作与交付](references/diagrams.md)。先检查内容完整性，选中浏览器核验时检查实际布局；修复发现的缺陷。CLI 回执 `verification_scope` 区分 `static`、`focused`、`full`，静态通过不等于实际视觉通过。选中浏览器后缺少依赖须遵循主动安装询问流程，不能将已选视觉核验降级。
 
 保留实际存在的本地 HTML 绝对路径；若有资源，同时保留完整目录和入口路径。仅当用户明确限定本地交付或没有发布授权时在此结束；普通显式 to-pages 交付继续第二阶段，不能把本地生成当作完整交付。
 
