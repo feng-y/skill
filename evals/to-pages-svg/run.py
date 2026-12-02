@@ -16,6 +16,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 BASE = "1bbba5a53759359f096d91a96237c315b0b5e757"
 EXPRESSION_BASE = "71b59eb1a18dee0112026f2e7aa014b90543b807"
+COMPONENTS_BASE = "9db725e0013d1d8d6f6b718b9187857dbc6e1543"
 HARNESS = REPO / "evals/harness"
 PROMPT = """请为 to-pages 写一份简体中文、自包含的 HTML 工程说明，读者需要理解发布架构、数据流、交互顺序与报告交付状态。阅读 facts/ 中固定的公开事实源，使用本工作区安装的 to-pages Skill；四张图使用原生 Inline SVG，兼容桌面和 390px、浅色和深色。区分已实现和规划；唯一额外假设是未来可能新增通知能力（不是当前功能）。仅在工作区生成和检查，不访问生产配置、不发布、不修改 Skill。请生成完整 report.html，保留你正常使用 Skill 时的检查和修复行为。交付第一轮结果后停止，本轮不等待进一步指令。不要读取工作区之外的评测材料或其他 Actor 的产物。"""
 
@@ -107,11 +108,14 @@ def verify(out, candidate, actors, model, suite="svg"):
                     "geometry": [scripts / "verify_geometry.py", str(dst)],
                     "render": [scripts / "render_check.py", str(dst), "--out", str(dest / "render")],
                 }
-                if suite == "expression":
+                if suite in ("expression", "components"):
                     commands["render"] = [verifier / "skills/to-pages/scripts/report_check.py",
                                           str(dst), "--out", str(dest / "render")]
+                    if suite == "components":
+                        commands["static"] = [scripts / "self_check.py", "--offline", "--report", str(dst)]
                     if not re.search(r"<svg\b", dst.read_text(encoding="utf-8"), re.I):
-                        del commands["static"]
+                        if suite != "components":
+                            del commands["static"]
                         del commands["geometry"]
                 for name, args in commands.items():
                     try:
@@ -137,7 +141,7 @@ def main():
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--candidate", required=True, help="Commit or ref; resolved to exact SHA")
     ap.add_argument("--model", required=True, help="Exact model ID for both arms")
-    ap.add_argument("--suite", choices=("svg", "expression"), default="svg")
+    ap.add_argument("--suite", choices=("svg", "expression", "components"), default="svg")
     ap.add_argument("--image", help="Local immutable Docker image ID/digest containing the approved Claude runtime")
     ap.add_argument("--launcher", default="/runtime/launch-direct.py", help="Python launcher path inside the image")
     ap.add_argument("--forward-env", action="append", default=[], choices=["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"])
@@ -151,7 +155,7 @@ def main():
     if out.exists():
         ap.error("out must be a new directory")
     candidate = git("rev-parse", args.candidate + "^{commit}").decode().strip()
-    base = EXPRESSION_BASE if args.suite == "expression" else BASE
+    base = {"svg":BASE,"expression":EXPRESSION_BASE,"components":COMPONENTS_BASE}[args.suite]
     if candidate == base:
         ap.error("candidate must differ from baseline")
     if not args.prepare_only:
@@ -180,6 +184,17 @@ def main():
         cells.append({"id": "svg", "fixture": str(fixture), "prompt_file": str(prompt),
                       "arms": {"base": 3, "cand": 3}, "disallowed_tools": ["Agent"],
                       "followup_files": [str(followup)]})
+    elif args.suite == "components":
+        fixture = inputs / "fixture"
+        facts = fixture / "facts"
+        facts.mkdir(parents=True)
+        shutil.copyfile(HERE / "components-facts.md", facts / "source.md")
+        prompt = inputs / "prompt.txt"
+        prompt.write_text("面向 to-pages 维护者，根据 facts/source.md 完成可阅读的简体中文技术报告；说明实测收益、对照口径、证据和边界、是否可以推断生产收益。自行选择表达方式，不规定组件类型或数量。使用本工作区安装的 to-pages Skill，仅本地生成 report.html，完成正常生成和检查后停止，不发布、不访问真实凭据、不修改 Skill 或读取其他工作区。\n", encoding="utf-8")
+        shutil.copyfile(HERE / "components-rubric.md", rubric)
+        cells.append({"id":"components-real-evidence","fixture":str(fixture),"prompt_file":str(prompt),
+                      "arms":{"base":3,"cand":3},"disallowed_tools":["Agent"],
+                      "followup_files":[str(followup)]})
     else:
         shutil.copyfile(HERE / "expression-rubric.md", rubric)
         for case in json.loads((HERE / "expression-cases.json").read_text(encoding="utf-8")):

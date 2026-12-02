@@ -147,7 +147,12 @@ REPORT = r'''() => {
   };
   const editorialPaint=(el,where)=>{
     const s=getComputedStyle(el),bg=rgba(s.backgroundColor);
-    if(!bg||bg[3]>0||s.backgroundImage!=='none'||px(s.borderTopLeftRadius)>0||
+    // Allow only the canonical sticky header paint in an opt-in data table;
+    // body cells, other tables and all geometry/contrast checks stay strict.
+    const sticky=el.matches('.tp-component[data-tp-component="table"] .tp-data-table thead th')
+      &&s.position==='sticky'&&s.top==='0px'&&bg&&bg[3]===1&&
+      s.backgroundColor===getComputedStyle(document.body).backgroundColor;
+    if(!bg||(bg[3]>0&&!sticky)||s.backgroundImage!=='none'||px(s.borderTopLeftRadius)>0||
        px(s.borderTopRightRadius)>0||px(s.borderBottomLeftRadius)>0||px(s.borderBottomRightRadius)>0||
        px(s.borderLeftWidth)>0||px(s.borderRightWidth)>0)
       add('warning','table-style-chrome',where,'Background, rounding or vertical border overrides editorial styling');
@@ -180,6 +185,14 @@ REPORT = r'''() => {
     }
     const b=bounds(table), rows=[...table.rows], wrap=table.closest('.table-wrap');
     const needsScroll=wrap && wrap.scrollWidth>wrap.clientWidth+1;
+    if(wrap&&wrap.matches('.tp-data-table')&&wrap.scrollHeight>wrap.clientHeight+1){
+      const old=wrap.scrollTop, last=table.rows[table.rows.length-1], head=table.tHead?.rows[0]?.cells[0];
+      wrap.scrollTop=wrap.scrollHeight;
+      if(!last||!head||wrap.scrollTop<1||bounds(last).bottom>bounds(wrap).bottom+2||
+         bounds(last).top<bounds(head).bottom-2||Math.abs(bounds(head).top-bounds(wrap).top)>3)
+        add('error','table-vertical-scroll-incomplete',where,'Cannot reach final row with sticky header intact');
+      wrap.scrollTop=old;
+    }
     const explicitScroll=wrap && wrap.classList.contains('scroll') &&
       ['auto','scroll'].includes(getComputedStyle(wrap).overflowX);
     if(needsScroll && !explicitScroll)
@@ -369,6 +382,24 @@ REPORT = r'''() => {
     }
     charts.push({where,type:svg.getAttribute('data-chart-type'),marks});
   }
+  const components=[];
+  for(const [i,component] of [...root.querySelectorAll('.tp-component[data-tp-component]')].entries()){
+    const where=component.id||'component['+(i+1)+']';
+    const kind=component.dataset.tpComponent;
+    if(!visible(component))add('error','component-hidden',where,'Component is not visible');
+    const r=bounds(component), rb=bounds(root);
+    if(r.left<rb.left-2||r.right>rb.right+2)
+      add('error','component-overflow',where,'Component exceeds report width');
+    for(const controls of component.querySelectorAll('.tp-controls'))
+      if(visible(controls))add('error','component-fallback',where,'Inactive controls must be hidden');
+    for(const image of component.querySelectorAll('img')){
+      if(!visible(image)||!image.complete||image.naturalWidth===0)
+        add('error','component-image',where,'Image is not decoded and visible');
+    }
+    if(kind==='calculator'&&!component.querySelector('[data-tp-result]')?.textContent.trim())
+      add('error','component-fallback',where,'Missing static calculator result');
+    components.push({where,kind});
+  }
   const toc=[...document.querySelectorAll('nav.report-toc,nav.toc')];
   for(const [i,nav] of toc.entries()){
     if(!visible(nav))add('error','toc-hidden','toc['+(i+1)+']','Section navigation is unavailable');
@@ -385,7 +416,7 @@ REPORT = r'''() => {
     }
   }
   const body=getComputedStyle(document.body);
-  return {tables,tasks,charts,compositions,progress,deferred_tables:deferredTables,deferred_tasks:deferredTasks,toc_count:toc.length,theme_paint:[body.backgroundColor,getComputedStyle(root).color],issues};
+  return {tables,tasks,charts,compositions,progress,components,deferred_tables:deferredTables,deferred_tasks:deferredTasks,toc_count:toc.length,theme_paint:[body.backgroundColor,getComputedStyle(root).color],issues};
 }'''
 
 

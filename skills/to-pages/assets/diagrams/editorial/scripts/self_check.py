@@ -7,7 +7,7 @@ Ships inside the skill so an installed agent can verify its own output:
 
 Checks the accessible-SVG contract, the static single-file safety rules (no remote assets, no executable attributes,
 no scripts or motion markup in diagrams; --report admits only the bundled
-report-level copy-code helper), document
+report-level copy-code and components helpers), document
 completeness (a truncated or mojibake file is rejected rather than passed),
 painted content
 staying inside each SVG's viewBox, text inside a visible box staying within
@@ -1020,31 +1020,35 @@ def check_text_fit(source: str, errors: list[str]) -> None:
 
 
 def approved_report_script(parser: DiagramParser) -> bool:
-    """Only the exact bundled copy helper, in the HTML body outside all diagrams."""
-    if len(parser.scripts) != 1:
-        return False
-    script = parser.scripts[0]
-    if (
-        script["attrs"] != {"data-to-pages-report-script": "copy-code-v1"}
-        or script["attr_names"] != ["data-to-pages-report-script"]
-        or script["parents"] != ("html", "body")
-        or script["inside_svg"]
-        or not script["closed"]
-    ):
-        return False
-    helper = Path(__file__).resolve().parents[3] / "report" / "copy-code.js"
-    try:
-        expected = helper.read_text(encoding="utf-8")
-    except (OSError, UnicodeError):
-        return False
-    return "".join(script["body"]) == expected
+    """Only exact bundled report helpers, once each, at HTML body level."""
+    allowed = {"copy-code-v1":"copy-code.js", "components-v1":"components-v1.js"}
+    seen = set()
+    for script in parser.scripts:
+        marker = script["attrs"].get("data-to-pages-report-script")
+        if (
+            marker not in allowed or marker in seen
+            or script["attrs"] != {"data-to-pages-report-script": marker}
+            or script["attr_names"] != ["data-to-pages-report-script"]
+            or script["parents"] != ("html", "body")
+            or script["inside_svg"]
+            or not script["closed"]
+        ):
+            return False
+        seen.add(marker)
+        try:
+            expected = (Path(__file__).resolve().parents[3] / "report" / allowed[marker]).read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            return False
+        if "".join(script["body"]) != expected:
+            return False
+    return bool(seen)
 
 
 def check_static(parser: DiagramParser, errors: list[str], *, report: bool = False) -> None:
     scripts_allowed = report and approved_report_script(parser)
     if (parser.scripts and not scripts_allowed) or parser.roots or parser.items:
         errors.append("to-pages editorial diagrams must be static; scripts and motion markup are not supported"
-                      " (report mode permits only the exact bundled HTML copy-code helper)")
+                      " (report mode permits only exact bundled HTML report helpers)")
     # Ignore inert comments/strings before decoding escaped property names.
     for css in parser.styles + parser.css_attributes:
         source = normalize_css_escapes(CSS_COMMENT_OR_STRING_RE.sub(" ", css))
@@ -1061,6 +1065,12 @@ def verify(path: Path, offline: bool = True, *, report: bool = False) -> list[st
     check_document_completeness(source, errors)
     check_css_references(parser, errors)
     for tag, rel, value in parser.references:
+        # Report evidence links are user-initiated navigation, not resources.
+        # Keep the diagram-only mode and all automatic resource loading strict.
+        if report and tag == "a" and rel == "noreferrer" and value.startswith("https://"):
+            u = urlparse(value)
+            if u.hostname and not u.username and not u.password and not re.search(r"[\\\s\x00-\x1f]", value):
+                continue
         finding = reference_error(tag, rel, value)
         if finding:
             errors.append(finding)
@@ -1068,7 +1078,10 @@ def verify(path: Path, offline: bool = True, *, report: bool = False) -> list[st
             errors.append(
                 "offline: file loads Google Fonts; remove the font <link> to use system fonts"
             )
-    check_svgs(parser, errors)
+    # A report may legitimately choose only prose, tables, metrics and citations.
+    # Keep the accessible SVG requirement for diagram-only inputs and reports containing SVG.
+    if not report or parser.svgs:
+        check_svgs(parser, errors)
     check_viewbox(source, errors)
     check_text_fit(source, errors)
     check_static(parser, errors, report=report)
@@ -1085,7 +1098,7 @@ def main() -> int:
     )
     argument_parser.add_argument(
         "--report", action="store_true",
-        help="check a complete report; permit only the exact bundled copy-code helper outside SVG",
+        help="check a complete report; permit only exact bundled report helpers outside SVG",
     )
     args = argument_parser.parse_args()
     failed = False

@@ -16,12 +16,18 @@ class FragmentCheck(HTMLParser):
         super().__init__(convert_charrefs=False)
         self.errors = []
         self.svg_depth = 0
+        self.ids = set()
 
     def handle_decl(self, decl):
         if decl.lower().startswith("doctype"):
             self.errors.append("expected body fragment, not a complete HTML document")
 
     def handle_starttag(self, tag, attrs):
+        ids = [value for key,value in attrs if key == "id"]
+        for ident in ids:
+            if not ident or any(ch.isspace() for ch in ident) or ident in self.ids:
+                self.errors.append("invalid or duplicate document id: " + str(ident))
+            self.ids.add(ident)
         if tag in {"html", "head", "body", "main", "style", "link", "script", "base", "meta", "title"}:
             # SVG title is allowed inside SVG; see depth tracking below.
             if tag != "title" or not self.svg_depth:
@@ -44,11 +50,17 @@ def assemble(fragment: str, title: str, *, extra_css: str = "") -> str:
     parser.close()
     if parser.errors:
         raise ValueError("; ".join(dict.fromkeys(parser.errors)))
+    components = 'data-tp-component="' in fragment and 'class="tp-component"' in fragment
+    if components:
+        extra_css += "\n" + (ASSETS / "components-v1.css").read_text(encoding="utf-8")
     result = Template((ASSETS / "template.html").read_text(encoding="utf-8")).substitute(
         title=escape(title), css=(ASSETS / "base.css").read_text(encoding="utf-8") + ("\n"+extra_css if extra_css else ""), body=fragment
     )
     if "<pre" in fragment.lower() and "<code" in fragment.lower():
         script = '<script data-to-pages-report-script="copy-code-v1">'+(ASSETS / "copy-code.js").read_text(encoding="utf-8")+"</script>"
+        result = result.removesuffix("</body>\n</html>\n") + script + "\n</body>\n</html>\n"
+    if components:
+        script = '<script data-to-pages-report-script="components-v1">'+(ASSETS / "components-v1.js").read_text(encoding="utf-8")+"</script>"
         result = result.removesuffix("</body>\n</html>\n") + script + "\n</body>\n</html>\n"
     return result
 

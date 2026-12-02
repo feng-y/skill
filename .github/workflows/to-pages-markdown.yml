@@ -16,9 +16,65 @@ jobs:
         with:
           python-version: '3.12'
       - run: python3 -m pip install -r skills/to-pages/scripts/requirements-render.txt playwright==1.65.2
+      - name: Verify fixed runtime identity with pinned Worker source
+        run: |
+          curl -fsSL --retry 2 "https://raw.githubusercontent.com/feng-y/lemon-pages/9589e2f10b1711eef4ec65eab9b01ed1a2c1daab/worker/components-v1.mjs" -o "$RUNNER_TEMP/components-worker-v1.mjs"
+          python3 - "$RUNNER_TEMP/components-worker-v1.mjs" <<'PY'
+          import hashlib,json,re,sys
+          from pathlib import Path
+          local=Path("skills/to-pages/assets/report/components-v1.js").read_bytes()
+          match=re.search(r"export const COMPONENTS_V1=(.*);",Path(sys.argv[1]).read_text(),re.S)
+          assert match
+          remote=json.loads(match.group(1)).encode()
+          assert hashlib.sha256(local).digest()==hashlib.sha256(remote).digest()
+          assert local==remote
+          print("COMPONENTS_RUNTIME_CONTRACT",json.dumps({"version":"components-v1","sha256":hashlib.sha256(local).hexdigest(),"worker_commit":"9589e2f10b1711eef4ec65eab9b01ed1a2c1daab"}))
+          PY
       - run: python3 skills/to-pages/scripts/test_markdown.py -v
       - run: python3 -m playwright install --with-deps chromium webkit
       - run: python3 skills/to-pages/scripts/test_markdown_browser.py --out "$RUNNER_TEMP/markdown-acceptance"
+      - run: python3 skills/to-pages/scripts/test_report_components.py --out "$RUNNER_TEMP/markdown-acceptance/components"
+      - name: Full ten-case rich report acceptance
+        run: python3 skills/to-pages/scripts/report_check.py "$RUNNER_TEMP/markdown-acceptance/components/components.html" --out "$RUNNER_TEMP/markdown-acceptance/components/full-check"
+      - name: Verify actual source-grounded expression choice report
+        run: |
+          root="$RUNNER_TEMP/markdown-acceptance/real-evidence"
+          mkdir -p "$root"
+          python3 skills/to-pages/scripts/render_report.py evals/to-pages-svg/components-report.md --out "$root/report.html"
+          python3 skills/to-pages/assets/diagrams/editorial/scripts/self_check.py --offline --report "$root/report.html"
+          python3 skills/to-pages/scripts/report_check.py "$root/report.html" --out "$root/full-check"
+          python3 - "$root/report.html" <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+          import json,sys
+          class Report(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.components=[];self.links=[];self.tables=0;self.text=[];self.in_main=False;self.svgs=0
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  if tag=="main":self.in_main=True
+                  if not self.in_main:return
+                  if "data-tp-component" in a:self.components.append(a["data-tp-component"])
+                  if tag=="a" and "href" in a:self.links.append(a["href"])
+                  if tag=="table":self.tables+=1
+                  if tag=="svg":self.svgs+=1
+              def handle_endtag(self,tag):
+                  if tag=="main":self.in_main=False
+              def handle_data(self,data):
+                  if self.in_main:self.text.append(data)
+          p=Report();p.feed(Path(sys.argv[1]).read_text());body=" ".join(p.text)
+          assert p.components==["metrics","citation","citation"],p.components
+          assert p.tables==1 and p.svgs==0
+          for value in ("11.94x","26.34x","1237.12","103.65","3186.16","120.94","80 个输出文件","禁用缓存","破坏不变量返回 1","不能相乘","生产端到端"):
+              assert value in body,value
+          assert p.links==["https://github.com/feng-y/skill/actions/runs/46810679716/job/143219802534","https://github.com/feng-y/skill/actions/runs/46812851594/job/143227146848"]
+          print("REAL_REPORT_EXPRESSION",json.dumps({"facts":"pass","component_selection":"single-agent-artifact","independent_uplift":"UNPROVEN"}))
+          PY
+      - name: Prepare isolated real-source expression evaluation (no model calls)
+        run: |
+          git fetch --depth=1 origin 9db725e0013d1d8d6f6b718b9187857dbc6e1543
+          python3 evals/to-pages-svg/run.py --suite components --candidate HEAD --out "$RUNNER_TEMP/components-paired-prepare" --model prepare-only --prepare-only
       - name: Compare full serial and parallel browser acceptance
         run: |
           python3 - <<'PY'

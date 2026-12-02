@@ -9,6 +9,7 @@
 - 普通正文用标题、段落、列表；结论放前面，`summary` 仅用于真正需要集中呈现的结论；风险/约束用少量语义色和文字。
 - 表格按比较目的组织，优先阅读 [Tables](tables.md)；定量比较、趋势、分布和实验矩阵按需使用 [Data Charts](data-charts.md) 的固定渲染器；工程关系继续使用 [图表制作与交付](diagrams.md)，不混用正确性口径。
 - 表达选择：一个结论用正文或 metric，精确多维比较用表，差距/趋势/分布用数据图，结构/依赖/状态用工程图，事件顺序用 timeline，执行顺序用 steps 或 task-list，证据就近用 evidence。只有表达提供新增决策信息时才组合图表，不重复展现同一结论。
+- 需要指标、对比、时间线、步骤、就近证据、数据探索、参数计算、图库或大表浏览时，优先使用 [Report Components V1](report-components.md) 的可选 Markdown fence；已有普通报告不改变样式。
 - 跨组件组合用 report-grid / comparison（见 [组合示例](../assets/report/composition-examples.html)）；进度用真实分子/分母，未知仅用文字。按需加载图表 reference，不把样式和输入细节塞入普通发布上下文。
 - `metrics` / `metric` 仅展示真实、有单位和口径的关键数字；`details` 收纳非必需附录，关键结论不能藏在折叠内容内。
 - 长报告可加 `nav.report-toc`（本地 `#id` 链接）；桌面侧栏与正文不重叠，窄屏目录保留可见。不要复制原站点绝对锚点。
@@ -32,4 +33,4 @@ python3 <skill-dir>/scripts/report_check.py ./report.html --out /tmp/report-chec
 
 普通报告可直接使用 Markdown 输入；支持本地图片、原生 MathML、静态代码高亮、宽表滚动和 report-chart JSON fence。复杂结构继续使用原生 HTML fragment；不得将跨行表格强行降级成 Markdown，也不要从非定量事实虚构指标。代码复制为增强，分享静态版仍应保留代码、MathML、表格与 SVG。iPhone 尺寸 402px 纳入整页检查。
 
-整页报告包含代码复制时，运行 `python3 <skill-dir>/assets/diagrams/editorial/scripts/self_check.py --offline --report report.html`。该模式仅允许由组装器注入、内容与内置 `copy-code.js` 完全一致、位于 HTML body 直属层级且在 SVG 外的单个复制辅助脚本；任意脚本、SVG 内脚本、外部资源、事件属性及动画仍拒绝。独立工程图检查不使用 `--report`，仍禁止所有脚本。
+整页报告包含代码复制时，运行 `python3 <skill-dir>/assets/diagrams/editorial/scripts/self_check.py --offline --report report.html`。该模式仅允许组装器注入的内置 `copy-code.js` 和 `components-v1.js` 精确字节各一次，位于 HTML body 直属层级且在 SVG 外；任意其他脚本、SVG 内脚本、外部加载资源、事件属性及动画仍拒绝。带 `rel="noreferrer"` 的 HTTPS 报告引用链接是用户发起导航，不是外部加载资源。独立工程图检查不使用 `--report`，仍禁止所有脚本。
