@@ -21,9 +21,10 @@
 代码高亮、MathML 和 Markdown 中的定量图表按组件输入、渲染代码及依赖版本复用本地缓存；修改正文不重算未变化组件。每次仍重新解析 Markdown、检查图片和图表 ID、组装完整 HTML，图表真实性与浏览器几何检查不因缓存命中而省略。缓存保存在 `${XDG_CACHE_HOME:-$HOME/.cache}/to-pages/render-components/`，仅当前用户可读写，可删除，`TO_PAGES_NO_CACHE=1` 禁用。默认保留最多 1024 个组件、32 MiB 有效载荷；单组件超过 4 MiB 不缓存。
 
 ```bash
-python3 <skill-dir>/scripts/render_report.py ./fragment.html --title "报告标题" --out ./report.html
-python3 <skill-dir>/scripts/report_check.py ./report.html --out /tmp/report-check
+python3 <skill-dir>/scripts/render_report.py ./fragment.html --title "报告标题" --out ./report.html --check-out /tmp/report-check
 ```
+
+`--check-out` 使用新的证据目录，一次完成现有依赖探测、原渲染、适用的静态/几何检查及十组浏览器检查；回执包含各阶段耗时、原 HTML SHA-256、退出状态和实际证据路径。缺依赖时不安装；已能生成的本地 HTML 仍保留，不能标记完整通过。省略该参数仍为原来的只渲染命令。复查已生成 HTML 仍使用 `report_check.py`，显式 `--reuse-evidence` 仍遵循原证据复用规则。
 
 `fragment.html` 是 main 内部内容（如 header、section、table、svg、details），不是完整 HTML，不含 head/style/script 等页面级标签；组装器不是 HTML 安全净化器，发布仍需按原有 preflight/人工复核。不修改输入，输出 CSS 完全内联；内置组件示例同样用上述组装器渲染。无需网络资源、JS 库或外部 CSS。已有 HTML 直接使用，不需套壳。
 
