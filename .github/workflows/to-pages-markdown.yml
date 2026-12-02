@@ -20,6 +20,8 @@ jobs:
       - run: python3 -m playwright install --with-deps chromium webkit
       - run: python3 skills/to-pages/scripts/test_markdown_browser.py --out "$RUNNER_TEMP/markdown-acceptance"
       - run: python3 skills/to-pages/scripts/test_report_components.py --out "$RUNNER_TEMP/markdown-acceptance/components"
+      - name: Full ten-case rich report acceptance
+        run: python3 skills/to-pages/scripts/report_check.py "$RUNNER_TEMP/markdown-acceptance/components/components.html" --out "$RUNNER_TEMP/markdown-acceptance/components/full-check"
       - name: Compare full serial and parallel browser acceptance
         run: |
           python3 - <<'PY'
