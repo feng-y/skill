@@ -9,6 +9,7 @@ from render_chart import parse, render as render_chart, validate as validate_cha
 
 ID = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,79}\Z")
 TYPES = {"metrics", "comparison", "timeline", "steps", "citation", "chart", "gallery", "table", "calculator"}
+ICONS = {"check":"✓", "warning":"!", "info":"i", "clock":"◷", "code":"⌘", "chart":"▥"}
 
 
 def need(ok, message):
@@ -31,7 +32,7 @@ def arr(value, maxsize=30, minsize=1):
 
 
 def num(value):
-    need(type(value) in (int, float) and math.isfinite(value) and abs(value) <= 1e12, "invalid number")
+    need(type(value) in (int, float) and abs(value) <= 1e12 and math.isfinite(value), "invalid number")
     return value
 
 
@@ -79,6 +80,7 @@ def render(spec, assets=()):
     kind = spec.get("type")
     need(isinstance(kind, str) and kind in TYPES, "unknown component")
     base = ("id", "type", "title")
+    need("title" in spec, "missing title")
     heading = title(spec)
     if kind in ("metrics", "comparison", "timeline", "steps"):
         fields(spec, base+("items",))
@@ -86,8 +88,12 @@ def render(spec, assets=()):
         out = []
         for item in items:
             if kind == "metrics":
-                fields(item, ("label", "value"), ("note",))
-                out.append('<div class="metric"><span>'+text(item["label"])+'</span><strong>'+text(item["value"])+'</strong>'+
+                fields(item, ("label", "value"), ("note","icon"))
+                icon = ""
+                if "icon" in item:
+                    need(isinstance(item["icon"],str) and item["icon"] in ICONS, "unknown icon")
+                    icon = '<span class="tp-icon" aria-hidden="true">'+ICONS[item["icon"]]+'</span> '
+                out.append('<div class="metric"><span>'+icon+text(item["label"])+'</span><strong>'+text(item["value"])+'</strong>'+
                            ('<span>'+text(item["note"])+'</span>' if "note" in item else '')+'</div>')
             else:
                 fields(item, ("label","body"), ("time",) if kind=="timeline" else ())
@@ -134,14 +140,23 @@ def render(spec, assets=()):
         need(layout in ("grid","comparison","inline"), "invalid gallery layout")
         items=[]
         for image in arr(spec["images"],12):
-            fields(image,("src","alt","caption"),("body",))
+            fields(image,("src","alt","caption"),("body","annotations"))
             src=image["src"]
             need(isinstance(src,str), "invalid image")
             validate_image(src,set(assets))
             # Local paths and data images only, no injected markup.
-            items.append('<figure><div class="tp-image"><img src="'+escape(src,quote=True)+'" alt="'+text(image["alt"])+'" loading="lazy"></div>'+
+            markers, notes = [], []
+            if "annotations" in image:
+                for i, mark in enumerate(arr(image["annotations"],20),1):
+                    fields(mark,("x","y","label"))
+                    x,y=num(mark["x"]),num(mark["y"])
+                    need(0<=x<=100 and 0<=y<=100,"annotation coordinates must be percentages")
+                    markers.append(f'<span class="tp-image-marker" aria-hidden="true" style="left:{x}%;top:{y}%">{i}</span>')
+                    notes.append("<li>"+text(mark["label"])+"</li>")
+            items.append('<figure><div class="tp-image"><div class="tp-image-content"><img src="'+escape(src,quote=True)+'" alt="'+text(image["alt"])+'" loading="lazy">'+"".join(markers)+'</div></div>'+
                          '<figcaption>'+text(image["caption"])+'</figcaption>'+
-                         ('<p>'+text(image["body"])+'</p>' if "body" in image else '')+'</figure>')
+                         ('<p>'+text(image["body"])+'</p>' if "body" in image else '')+
+                         ('<ol class="tp-annotations">'+"".join(notes)+'</ol>' if notes else '')+'</figure>')
         return root(spec, heading+controls('<label>图片缩放 <input data-tp-control="1" data-tp-action="zoom" type="range" min="100" max="300" step="25" value="100"></label>')+
                     f'<div class="tp-gallery tp-gallery-{layout}">'+"".join(items)+"</div>")
     if kind == "table":
@@ -168,7 +183,7 @@ def render(spec, assets=()):
         toolbar='<label>搜索 <input data-tp-control="1" data-tp-action="filter" type="search" maxlength="200"></label>'
         for i,col in enumerate(columns):
             toolbar+=button("sort","按 "+text(col["label"])+" 排序",f' data-tp-column="{i}" data-tp-kind="{col["kind"]}"')
-        toolbar+=button("csv","查看 CSV")
+        toolbar+=button("csv","查看 CSV")+button("download","导出 CSV")
         return root(spec,heading+controls(toolbar)+'<p data-tp-readout="1" aria-live="polite">共 '+str(len(rows))+' 行</p>'+
                     '<div class="table-wrap scroll tp-data-table" tabindex="0" role="region" aria-label="数据表"><table><thead><tr>'+"".join(heads)+
                     '</tr></thead><tbody>'+"".join(body)+'</tbody></table></div><pre class="tp-csv" hidden></pre>')
