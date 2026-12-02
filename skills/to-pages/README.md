@@ -16,13 +16,15 @@ npx skills@latest add feng-y/skill --skill to-pages
 
 本地生成不需要 GitHub/Cloudflare 配置或凭证，也不做发布脱密。普通内容直接用 UTF-8 `.md` 文件生成 HTML；需要本地图片时使用独立目录，保留图片相对路径和 `index.html` 入口。单文件输入要求图片内嵌或使用目录方式。Markdown 禁用原始 HTML，复杂 rowspan/colspan 表、富组合、工程 SVG 使用原生 HTML fragment。Markdown 解析不会生成新的事实或改变数据。
 
-首次在当前 Python 环境安装固定版本依赖（原有完整 HTML 路径仍只用标准库）：
+执行前按实际能力检查当前 Python 环境：
 
 ```bash
-# 每个实际执行环境首次初始化时一次性安装；后续无需重复安装。
-python3 -m pip install -r <skill-dir>/scripts/requirements-render.txt playwright
-python3 -m playwright install chromium
-# Linux 容器若缺浏览器系统库：python3 -m playwright install --with-deps chromium
+python3 <skill-dir>/scripts/check_dependencies.py --markdown --browser
+```
+
+检查不安装依赖。若返回 `dependencies_missing`，Agent 汇总缺项和 `install_commands`，经用户明确同意后只安装缺失能力所需依赖，复查通过再继续。若 Chromium 启动失败，先检查实际错误原因；仅确认缺少 Linux 系统库且获用户授权后使用 `python3 -m playwright install --with-deps chromium`。已有依赖直接复用，不重复安装。仅发布现成 HTML 不需要上述检查；只做 Markdown 渲染则仅传 `--markdown`。已有预装镜像也可直接复用。
+
+```bash
 python3 <skill-dir>/scripts/render_report.py report.md --out report.html
 python3 <skill-dir>/scripts/report_check.py report.html --out /tmp/report-check
 ```
