@@ -512,6 +512,66 @@ class PublishTests(unittest.TestCase):
             with self.assertRaisesRegex(pages.PagesError, "assets require review"):
                 self.command("push")
 
+    def test_development_report_preflight_and_write_block_tracking_information(self):
+        bad_contents = [
+            '<title>Report</title><p>MR #42</p>',
+            '<title>Report</title><p><span>PR</span> &#35;42</p>',
+            '<title>Report</title><!-- https://git.example.org/project/-/merge_requests/42 -->',
+            '<title>Report</title><meta name="mr_title" content="Synthetic tracking title">',
+            '<title>Report</title><script>{"pr_url":"https://example.org/pull/42"}</script>',
+            '<title>Report</title><svg><title>commit abcdef0</title></svg>',
+            '<title>Report</title><p>' + "abcdef0123" * 4 + '</p>',
+        ]
+        with patch.object(pages, "checkout", side_effect=AssertionError("checkout must not run")):
+            for content in bad_contents:
+                self.source.write_text(content)
+                # Other report types retain their existing publication rules.
+                self.command("preflight", source=self.source)
+                for entry in ("preflight", "plan", "push", "publish"):
+                    with self.subTest(entry=entry, content=content):
+                        with self.assertRaisesRegex(pages.PagesError, "development tracking information"):
+                            self.command(entry, "--category", "开发报告", source=self.source)
+            self.source.write_text('<title>Report</title><p>分支：feat/feedback-list</p>')
+            for option, value in (("--title", "MR 标题：Synthetic"), ("--summary", "PR #42"),
+                                  ("--topic", "review-pr-42"), ("--collection", "MR !42")):
+                with self.subTest(option=option):
+                    with self.assertRaisesRegex(pages.PagesError, "publication metadata"):
+                        self.command("push", "--category", "开发报告", option, value)
+            with self.assertRaisesRegex(pages.PagesError, "publication metadata"):
+                self.command("push", "--category", "开发报告", destination="reports/mr-42")
+        self.assertFalse((self.remote / "refs/heads/main").exists())
+
+    def test_development_report_update_inherits_preflight_and_keeps_topic(self):
+        self.source.write_text('<title>Development report</title><p>分支：feat/feedback-list</p>')
+        self.assertEqual(self.command("preflight", "--category", "开发报告", source=self.source),
+                         [{"reviewed_assets": {}}])
+        initial = self.command("push", "--category", "开发报告", "--topic", "feedback-development")[0]
+        self.assertEqual(initial["publication"]["category"], "开发报告")
+        self.source.write_text('<title>Development report</title><p>PR #42</p>')
+        for destination, extra in (("reports/example", ("--replace",)),
+                                   ("reports/example-v2", ("--topic", "feedback-development"))):
+            with self.subTest(destination=destination):
+                with self.assertRaisesRegex(pages.PagesError, "development tracking information"):
+                    self.command("push", *extra, destination=destination)
+        self.assertEqual(run_git("--git-dir", self.remote, "rev-parse", "main"), initial["commit"])
+        self.source.write_text('<title>Development report</title><p>分支：feat/feedback-list；已实现，待验证</p>')
+        updated = self.command("push", "--replace")[0]["publication"]
+        self.assertEqual(updated["topic"], "feedback-development")
+        self.assertEqual(updated["category"], "开发报告")
+        self.assertEqual(updated["action"], "replace")
+
+    def test_development_report_replacement_cannot_keep_omitted_text_asset(self):
+        static = self.root / "development"
+        static.mkdir()
+        (static / "index.html").write_text("<title>Development report</title>")
+        asset = static / "notes.txt"
+        asset.write_text("Synthetic safe notes")
+        previous = self.command("push", "--category", "开发报告", source=static)[0]["commit"]
+        asset.unlink()
+        with self.assertRaisesRegex(pages.PagesError, "omitted asset"):
+            self.command("push", "--replace", source=static)
+        self.assertEqual(run_git("--git-dir", self.remote, "rev-parse", "main"), previous)
+
     def test_replace_does_not_silently_keep_omitted_images(self):
         static = self.root / "static"
         static.mkdir()

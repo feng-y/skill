@@ -21,6 +21,52 @@ CREDENTIAL = re.compile(
 OPAQUE = re.compile(r"(?i)\bdata\s*:|<\s*(?:iframe|embed|object|canvas|video|audio)\b")
 
 
+
+DEVELOPMENT_CATEGORY = "开发报告"
+# Match identifiable tracking records, not generic discussion of code review.
+DEVELOPMENT_TRACKING = re.compile(
+    r"(?i)(?:"
+    r"/(?:-/)?(?:merge_requests|pulls?|issues)/[0-9]+"
+    r"|/(?:commits?|changeset)/[0-9a-f]{7,64}(?![0-9a-f])"
+    r"|(?<![a-z0-9])(?:mr|pr|merge[ _-]?request|pull[ _-]?request)"
+    r"\s*[-_#＃!！:：]?\s*[0-9]+(?![0-9])"
+    r"|(?<![a-z0-9])(?:mr|pr|merge[ _-]?request|pull[ _-]?request)"
+    r"(?:[ _-]?(?:id|number|title|url|link|编号|标题|链接|地址|评审记录|合入状态))"
+    r"(?=\s|[\"'=:：]|$)"
+    r"|(?<![a-z0-9])(?:mr|pr|merge[ _-]?request|pull[ _-]?request)[\"']?\s*[:：=]"
+    r"|[a-z0-9_.-]+/[a-z0-9_.-]+[!#][0-9]+"
+    r"|(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])"
+    r"|(?<![a-z0-9])(?:commit(?:[ _-]?(?:sha|id|hash))?|sha(?:-?1)?|提交(?:哈希|号|ID|SHA)?)"
+    r"[\"']?\s*[:：=]?\s*[\"']?[0-9a-f]{7,64}(?![0-9a-f])"
+    r")"
+)
+
+
+def scan_development_text(text, location):
+    # Include attributes, comments, JSON and decoded text; the visible-text
+    # variant also catches a tracking marker split across adjacent HTML tags.
+    decoded = {text, unquote(unescape(text)), unescape(unquote(text))}
+    variants = decoded | {re.sub(r"<[^>]+>", "", value) for value in decoded}
+    if any(DEVELOPMENT_TRACKING.search(value) for value in variants):
+        raise PagesError(f"Development report preflight blocked: development tracking information in {location}")
+
+
+def scan_development_report(files, metadata):
+    """Additional narrow gate for development reports; not a semantic redactor."""
+    for value in metadata:
+        if value:
+            scan_development_text(value, "publication metadata")
+    for name, data in files.items():
+        scan_development_text(name, "an asset filename")
+        if Path(name).suffix.lower() in TEXT:
+            try:
+                value = data.decode("utf-8")
+            except UnicodeDecodeError:
+                continue  # The existing opaque-asset review still applies.
+            scan_development_text(value, "report content")
+
+
+
 def scan_text(text, location):
     for value in {text, unquote(unescape(text))}:
         if CREDENTIAL.search(value):
@@ -33,8 +79,10 @@ def scan_text(text, location):
                 raise PagesError(f"Public preflight blocked: non-example email in {location}")
 
 
-def review_inputs(files, metadata):
+def review_inputs(files, metadata, *, development_report=False):
     """Return only assets requiring visual/manual review. Never log raw matches."""
+    if development_report:
+        scan_development_report(files, metadata)
     for value in metadata:
         if value:
             scan_text(value, "publication metadata")
