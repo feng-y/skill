@@ -106,3 +106,7 @@ python3 <skill-dir>/scripts/to_pages.py share prototype.html --path reports/prot
 仅在用户明确需要 JavaScript 交互时启用。默认静态分享与快速 commit 快照不变，`--interactive-share` 与 `--fast-share`、`--deployed-share`、`--no-share` 互斥。交互模式使用部署绑定的独立受限接口，旧服务不支持时直接失败，不改签静态链接。免密码链接仍保留 24 小时、撤销及版本绑定语义。
 
 交互模式允许 inline JS/CSS 及表单控件在无同源权限的 Sandbox iframe 中执行，外部子资源、fetch、提交表单和顶层跳转受限制；仅用于可信已审查的离线原型，不承诺对任意脚本的全面数据防泄漏。不得嵌入凭据或未脱密的内容。匿名验收同时验证外层分享正文与 `interactive.html` 的准确源字节；`verification_scope: share-body-and-interactive-source`、`interactive_source_verified: true` 表示两者通过。回读文件是 iframe 原文而非外层导航壳；未保存回读文件时，匿名读取同一链接的 `interactive.html`，不发送认证信息。源码字节核验不等于交互验收；需要确认 JS 功能时，实际打开匿名分享页进行相应浏览器操作。
+
+### 时间展示
+
+面向用户展示的报告登记时间、专题/版本时间、月份筛选及分享到期时间统一使用北京时间（UTC+8）；底层 catalog、机器回执和有效期计算保持原有 UTC/epoch 语义。历史报告正文内原有时间口径及已签发固定分享快照不自动改写。 Agent 返回 `share_expires_at` 等机器回执中的时间时，先转换为北京时间再展示，不直接输出 UTC 字符串。
