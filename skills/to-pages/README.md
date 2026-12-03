@@ -12,6 +12,10 @@ npx skills@latest add feng-y/skill --skill to-pages
 
 下文的 `<skill-dir>` 指安装后的 `to-pages` 目录。常见路径为 `$HOME/.codex/skills/to-pages` 或 `$HOME/.agents/skills/to-pages`，也可以在本仓库使用 `skills/to-pages`。
 
+## 开发报告
+
+直接在 Agent 中输入 `to-pages 开发报告`，从当前开发任务生成背景与目标、方案设计、实现结果、验证结果及遗留事项，并通过原有交付流程发布。支持自然语言指定仅预览、更新和内容重点。报告仅保留脱敏后的分支作为开发追踪标识，不输出 MR/PR、提交哈希或内部任务链接；发布使用 `--category 开发报告`，可先用 `preflight <source> --category 开发报告` 本地预检。详见 [开发报告规范](references/development-report.md)。
+
 ## 阶段一：Markdown 与确定性报告渲染
 
 本地生成不需要 GitHub/Cloudflare 配置或凭证，也不做发布脱密。普通内容直接用 UTF-8 `.md` 文件生成 HTML；需要本地图片时使用独立目录，保留图片相对路径和 `index.html` 入口。单文件输入要求图片内嵌或使用目录方式。Markdown 禁用原始 HTML，复杂 rowspan/colspan 表、富组合、工程 SVG 使用原生 HTML fragment。Markdown 解析不会生成新的事实或改变数据。

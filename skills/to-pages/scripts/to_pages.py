@@ -24,7 +24,8 @@ from catalog import (
     CATALOG_PATH, PagesError, directory_path, exact_entry, load_catalog, relative_path, update_catalog, write_catalog,
 )
 from navigation import MissingBaseURL, HOME_PREFIX, HOME_PREFIX_CRLF, prepare_html, render_homepage, report_details
-from publication_review import require_review, review_inputs, scan_text
+from publication_review import (DEVELOPMENT_CATEGORY, require_review, review_inputs,
+                                scan_development_report, scan_text)
 
 
 MAX_FILE_BYTES = 25 * 1024 * 1024
@@ -287,7 +288,7 @@ def checkout(config):
         yield repo, env
 
 
-def stage(config, repo, env, destination, files, replace, *, catalog=None):
+def stage(config, repo, env, destination, files, replace, *, catalog=None, development_report=False):
     target = directory_path(repo, (Path(config["output_dir"]) / destination).as_posix())
     protected = not replace and target.exists() and any(target.iterdir())
     prefix = destination + "/"
@@ -297,13 +298,15 @@ def stage(config, repo, env, destination, files, replace, *, catalog=None):
         for version in topic["versions"]
         if version["path"].startswith(prefix)
     ]
-    if replace and target.is_dir():
+    if (replace or development_report) and target.is_dir():
         for path in target.rglob("*"):
             name = path.relative_to(target).as_posix()
             if any(name.startswith(report) for report in nested_reports) or name in files:
                 continue
             if path.is_symlink():
                 raise PagesError("Report contains an omitted symlink; remove it before replacing the report")
+            if development_report and path.is_file():
+                raise PagesError("Development report contains an omitted asset; provide the complete report or choose a new version")
             if path.is_file() and review_inputs({name: path.read_bytes()}, ()):
                 raise PagesError("Report contains an omitted reviewable asset; include and review it or remove it before replacing")
     changes = []
@@ -732,6 +735,7 @@ def main():
     commands.add_parser("catalog", help="Read the recorded topic and version metadata")
     preflight = commands.add_parser("preflight", help="Scan source and list assets requiring review; no Git/network")
     preflight.add_argument("source", type=Path)
+    preflight.add_argument("--category", help="Report category; development reports receive additional tracking checks")
     index = commands.add_parser("index", help="Rebuild the catalog and managed homepage without publishing a report")
     index.add_argument("mode", choices=("plan", "push", "publish"))
     index.add_argument("--timeout", type=int, default=300)
@@ -762,7 +766,8 @@ def main():
                              help="Share an already deployed reviewed offline HTML prototype interactively")
     args = parser.parse_args()
     if args.command == "preflight":
-        emit({"reviewed_assets": review_inputs(source_files(args.source.expanduser()), ())})
+        emit({"reviewed_assets": review_inputs(source_files(args.source.expanduser()), (),
+                                              development_report=args.category == DEVELOPMENT_CATEGORY)})
         return
     config = load_config(args.config.expanduser())
     if args.command == "doctor":
@@ -821,7 +826,8 @@ def main():
         manifest = args.reviewed_assets
         if manifest and args.source.is_dir() and manifest.resolve().is_relative_to(args.source.resolve()):
             raise PagesError("Keep --reviewed-assets outside the published source directory")
-        require_review(review_inputs(files, [destination, *metadata.values()]), manifest)
+        require_review(review_inputs(files, [destination, *metadata.values()],
+                                     development_report=metadata["category"] == DEVELOPMENT_CATEGORY), manifest)
     for name, data in files.items():
         if Path(name).suffix.lower() in (".html", ".htm"):
             try:
@@ -857,9 +863,27 @@ def main():
             title, description = report_details(files["index.html"], destination)
             scan_text(title, "report title")
             scan_text(description, "report description")
-            changes = stage(config, repo, env, destination, files, args.replace, catalog=catalog)
+            development_report = metadata["category"] == DEVELOPMENT_CATEGORY or any(
+                topic["category"] == DEVELOPMENT_CATEGORY and (
+                    topic["id"] == metadata["topic"] or
+                    any(version["path"] == destination for version in topic["versions"]))
+                for topic in catalog["topics"]
+            )
+            if development_report:
+                scan_development_report(files, [destination, title, description, *metadata.values()])
+            changes = stage(config, repo, env, destination, files, args.replace, catalog=catalog,
+                            development_report=development_report)
             publication = update_catalog(catalog, destination, files, changed=bool(changes), title=title,
                                          description=description, metadata=metadata)
+            if development_report:
+                # Check effective metadata, including fields inherited from
+                # the topic, without treating generated content digests as
+                # engineering tracking identifiers.
+                topic = next(topic for topic in catalog["topics"] if topic["id"] == publication["topic"])
+                values = [topic[field] for field in ("id", "title", "description", "project", "collection")]
+                values.extend(version[field] for version in topic["versions"]
+                              for field in ("path", "label", "summary"))
+                scan_development_report({}, values)
         if write_catalog(repo, catalog):
             git(config, repo, env, "add", "--", CATALOG_PATH.as_posix())
             changes.append(CATALOG_PATH.as_posix())
