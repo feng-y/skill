@@ -71,6 +71,94 @@ class DependencyReadinessTests(unittest.TestCase):
         self.assertEqual(result["next_action"], "continue")
 
 
+
+class RepoPrepareTests(unittest.TestCase):
+    def setUp(self):
+        import repo_prepare as direct
+        self.direct = direct
+        self.catalog = {"schema": 2, "output_dir": "public", "topics": []}
+        self.head = "a" * 40
+        self.root = "b" * 40
+        self.commit = {"sha": self.head, "tree": {"sha": self.root}}
+        self.html = b'<!doctype html><html><head><title>Public report</title></head><body>Public evidence</body></html>'
+        self.metadata = {"title": "Public report", "project": "Project", "collection": "Work", "category": "技术方案"}
+
+    def snapshot(self, catalog=None, extra=None):
+        data = (json.dumps(self.catalog if catalog is None else catalog, ensure_ascii=False,
+                           sort_keys=True, indent=2) + "\n").encode()
+        entries = {}
+        def add(path, mode, kind, sha):
+            for parent in self.direct.parents(path):
+                entries.setdefault(parent, {"path": parent, "mode": "040000", "type": "tree", "sha": "c" * 40})
+            entries[path] = {"path": path, "mode": mode, "type": kind, "sha": sha}
+        add(".to-pages/catalog.json", "100644", "blob", self.direct.blob_oid(data))
+        for path, blob in (extra or {}).items():
+            add(path, "100644", "blob", self.direct.blob_oid(blob))
+        return data, {"sha": self.root, "truncated": False, "tree": list(entries.values())}
+
+    def plan(self, data, tree, files=None, **kwargs):
+        return self.direct.prepare(self.commit, tree, data, files or {"index.html": self.html},
+                                   base_url="https://pages.example", destination="reports/sample",
+                                   metadata=self.metadata, **kwargs)
+
+    def test_repo_plan_uses_exact_catalog_and_canonical_preparation(self):
+        data, tree = self.snapshot()
+        with patch.object(pages, "load_config", side_effect=AssertionError("no config")), \
+             patch.object(pages, "checkout", side_effect=AssertionError("no checkout")):
+            plan = self.plan(data, tree)
+        entries = {e["path"]: e["content"].encode() for e in plan["tree_elements"]}
+        prepared = prepare_html(self.html, "https://pages.example")
+        self.assertEqual(entries["public/reports/sample/index.html"], prepared)
+        registered = json.loads(entries[".to-pages/catalog.json"])
+        version = registered["topics"][0]["versions"][0]
+        self.assertEqual(version["digest"], content_digest({"index.html": prepared}))
+        self.assertEqual(plan["base_commit"], self.head)
+        self.assertEqual(plan["base_tree"], self.root)
+        self.assertEqual(plan["deployment"], "not_started")
+        self.assertEqual(plan["share"], "not_requested")
+        self.assertEqual(plan["homepage"], "live_catalog_on_deploy")
+        next_data, next_tree = self.snapshot(registered, {"public/reports/sample/index.html": prepared})
+        unchanged = self.plan(next_data, next_tree)
+        self.assertEqual(unchanged["status"], "unchanged")
+        self.assertEqual(unchanged["tree_elements"], [])
+        with self.assertRaisesRegex(pages.PagesError, "already exists"):
+            self.plan(next_data, next_tree, {"index.html": self.html.replace(b"evidence", b"updated")})
+        changed = self.plan(next_data, next_tree, {"index.html": self.html.replace(b"evidence", b"updated")}, replace=True)
+        updated = json.loads(next(e["content"] for e in changed["tree_elements"] if e["path"] == ".to-pages/catalog.json"))
+        self.assertEqual(updated["topics"][0]["versions"][0]["published_at"], version["published_at"])
+        self.assertEqual(len(updated["topics"][0]["versions"]), 1)
+
+    def test_repo_plan_rejects_wrong_snapshot_and_unregistered_path(self):
+        data, tree = self.snapshot()
+        with self.assertRaisesRegex(pages.PagesError, "pinned Git tree"):
+            self.plan(data + b"\n", tree)
+        with self.assertRaisesRegex(pages.PagesError, "complete"):
+            self.plan(data, {**tree, "truncated": True})
+        data, tree = self.snapshot(extra={"public/reports/sample/index.html": self.html})
+        with self.assertRaisesRegex(pages.PagesError, "Unregistered"):
+            self.plan(data, tree, replace=True)
+
+    def test_repo_plan_keeps_existing_preflight_and_assets(self):
+        data, tree = self.snapshot()
+        with self.assertRaisesRegex(pages.PagesError, "internal hostname"):
+            self.plan(data, tree, {"index.html": b"<p>service.internal</p>"})
+        self.metadata["category"] = "开发报告"
+        with self.assertRaisesRegex(pages.PagesError, "development tracking information"):
+            self.plan(data, tree, {"index.html": b"<p>MR #42</p>"})
+        self.metadata["category"] = "测试报告"
+        image = b"\x89PNG\x00\xff"
+        files = {"index.html": self.html, "evidence.png": image}
+        with self.assertRaisesRegex(pages.PagesError, "assets require review"):
+            self.plan(data, tree, files)
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "review.json"
+            manifest.write_text(json.dumps({"reviewed_assets": {"evidence.png": hashlib.sha256(image).hexdigest()}}))
+            plan = self.plan(data, tree, files, reviewed_assets=manifest)
+        self.assertEqual(plan["blobs"][0]["sha"], self.direct.blob_oid(image))
+        self.assertEqual(plan["blobs"][0]["encoding"], "base64")
+        self.assertTrue(any(e.get("sha") == self.direct.blob_oid(image) for e in plan["tree_elements"]))
+
+
 class PublishTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

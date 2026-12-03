@@ -82,7 +82,12 @@ def check_text(value, field, *, required=False):
         raise PagesError(f"Invalid catalog {field}")
 
 
-def validate_catalog(catalog: dict, site_root: Path):
+def validate_catalog(catalog: dict, site_root: Path | None = None, *, has_entry=None):
+    # Remote publication can verify exact entry identity against a pinned Git
+    # tree instead of downloading every report. Local callers retain their
+    # existing filesystem and symlink checks.
+    if (site_root is None) == (has_entry is None):
+        raise PagesError("Supply a site root or a pinned entry validator")
     if not isinstance(catalog, dict) or set(catalog) != {"schema", "output_dir", "topics"}:
         raise PagesError("Invalid catalog fields")
     if type(catalog["schema"]) is not int or catalog["schema"] not in (1, CATALOG_SCHEMA):
@@ -121,8 +126,12 @@ def validate_catalog(catalog: dict, site_root: Path):
                 raise PagesError("Duplicate catalog path or topic version label")
             paths.add(path)
             labels.add(version["label"])
-            entry = exact_entry(directory_path(site_root, path) / "index.html")
-            if entry.is_symlink() or not entry.is_file():
+            if has_entry is not None:
+                exists = has_entry(path)
+            else:
+                entry = exact_entry(directory_path(site_root, path) / "index.html")
+                exists = not entry.is_symlink() and entry.is_file()
+            if not exists:
                 raise PagesError("Catalog version requires an existing index.html without symlinks")
 
 

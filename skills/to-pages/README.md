@@ -59,6 +59,10 @@ node "<skill-dir>/scripts/diagram.mjs" render ./chart.mmd --out ./prepared-chart
 
 输出目录包含查看页、原始 Mermaid、跟随系统明暗偏好的 SVG 和来源校验记录。确认其中的所有内容都允许公开后，可把该目录作为静态报告发布。新建工程图默认使用自包含的 [工程展示图工作流](references/diagram-design.md)（原生 Inline SVG、12 类图型参考、统一模板与检查工具，无需安装 diagram-design），不改变已有 Mermaid/Pele 渲染和 TLC 检查。生成图表的详细流程、pstack statechart 安装与 TLC 说明见 [图表制作与交付](references/diagrams.md)。日常静态发布使用 Python 和 Git。展示图独立安装验收：`python3 <skill-dir>/scripts/test_editorial.py -v`；实际渲染验收：`python3 <skill-dir>/scripts/test_render_check.py -v`（需 Playwright/Chromium）。
 
+## 已有 HTML，无 config 的仓库直传
+
+如果已有完整 HTML/静态目录、目标 Pages repo 和当前 GitHub 写权限，可以直接要求 `to-pages 发布已有 HTML 到 repo`，不必配置本机 token 或 Owner 密码。使用 [仓库直传流程](references/repo-publish.md)，由现有 GitHub 连接器/工具完成报告与 catalog 的原子提交，再由已配置的 Git-connected 部署自动更新页面。已有 live catalog 的 Lemon Pages 不需要每篇重建完整首页。正式页面可能需要登录；没有分享认证时不签发免密码链接，部署状态与正文核验分开报告。
+
 ## 阶段二：Pages 发布（默认交付继续）
 
 受管理首页/搜索索引默认延迟刷新：`cloudflare.homepage_refresh_hours` 默认为 `6`（`0` 为旧版每次刷新）。报告与 catalog 立即提交；6 小时内跳过首页生成，期满由下一次发布刷新。单独运行 `python3 <skill-dir>/scripts/to_pages.py index publish` 可立即更新首页，无报告生成和上传。无发布时不会自动后台执行。
