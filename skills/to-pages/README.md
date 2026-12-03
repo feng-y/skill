@@ -20,8 +20,9 @@ npx skills@latest add feng-y/skill --skill to-pages
 | `to-pages 技术方案` | 现状与目标、核心设计、关键决策、实施、验收和待决策项。详见 [技术方案规范](references/design-proposal.md)。 |
 | `to-pages 调研及方案` | 按需组合调研依据与目标设计；只有明确要求独立交付时才分别生成。 |
 | `to-pages 开发报告` | 当前开发任务的实际交付与验证情况。 |
+| `to-pages 测试报告` / `to-pages UI 测试报告` | 实际受测对象、验收结论、对应证据与缺陷；UI 视觉验收展示真实截图。详见 [测试报告规范](references/test-report.md)。 |
 
-前两种分别使用 `--category 调研报告` 和 `--category 技术方案` 发布，不迁移已有「分析报告」；三种类型都支持仅预览、更新和内容重点，沿用原有 HTML、脱密、专题及分享流程。
+调研报告、技术方案、开发报告和测试报告分别使用同名 `--category` 发布，不迁移已有「分析报告」；四种类型都支持仅预览、更新和内容重点，沿用原有 HTML、脱密、专题及分享流程。
 
 直接在 Agent 中输入 `to-pages 开发报告`，从当前开发任务生成背景与目标、方案设计、实现结果、验证结果及遗留事项，并通过原有交付流程发布。支持自然语言指定仅预览、更新和内容重点。报告仅保留脱敏后的分支作为开发追踪标识，不输出 MR/PR、提交哈希或内部任务链接；发布使用 `--category 开发报告`，可先用 `preflight <source> --category 开发报告` 本地预检。详见 [开发报告规范](references/development-report.md)。
 
