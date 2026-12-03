@@ -520,6 +520,8 @@ class PublishTests(unittest.TestCase):
             '<title>Report</title><meta name="mr_title" content="Synthetic tracking title">',
             '<title>Report</title><script>{"pr_url":"https://example.org/pull/42"}</script>',
             '<title>Report</title><svg><title>commit abcdef0</title></svg>',
+            '<title>Report</title><a href="notes/commit-abcdef0.txt">notes</a>',
+            '<title>Report</title><a href="https://example.org/%70ull%2F42">link</a>',
             '<title>Report</title><p>' + "abcdef0123" * 4 + '</p>',
         ]
         with patch.object(pages, "checkout", side_effect=AssertionError("checkout must not run")):
@@ -539,6 +541,12 @@ class PublishTests(unittest.TestCase):
                         self.command("push", "--category", "开发报告", option, value)
             with self.assertRaisesRegex(pages.PagesError, "publication metadata"):
                 self.command("push", "--category", "开发报告", destination="reports/mr-42")
+            static = self.root / "tracking-asset"
+            static.mkdir()
+            (static / "index.html").write_text("<title>Development report</title>")
+            (static / "commit-abcdef0.txt").write_text("Synthetic notes")
+            with self.assertRaisesRegex(pages.PagesError, "asset filename"):
+                self.command("preflight", "--category", "开发报告", source=static)
         self.assertFalse((self.remote / "refs/heads/main").exists())
 
     def test_development_report_update_inherits_preflight_and_keeps_topic(self):
