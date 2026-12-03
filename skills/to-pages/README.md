@@ -12,7 +12,7 @@ npx skills@latest add feng-y/skill --skill to-pages
 
 下文的 `<skill-dir>` 指安装后的 `to-pages` 目录。常见路径为 `$HOME/.codex/skills/to-pages` 或 `$HOME/.agents/skills/to-pages`，也可以在本仓库使用 `skills/to-pages`。
 
-## 工程报告类型
+## 工程 Page 类型
 
 | Prompt | 交付重点 |
 | --- | --- |
@@ -21,8 +21,12 @@ npx skills@latest add feng-y/skill --skill to-pages
 | `to-pages 调研及方案` | 按需组合调研依据与目标设计；只有明确要求独立交付时才分别生成。 |
 | `to-pages 开发报告` | 当前开发任务的实际交付与验证情况。 |
 | `to-pages 测试报告` / `to-pages UI 测试报告` | 实际受测对象、验收结论、对应证据与缺陷；UI 视觉验收展示真实截图。详见 [测试报告规范](references/test-report.md)。 |
+| `to-pages 设计原型` / `to-pages 交互原型` | 产品界面、关键状态和可操作交互；交互分享沿用既有受限模式。详见 [设计原型规范](references/design-prototype.md)。 |
+| `to-pages 评审报告` | 评审对象、结论、发现及证据、阻塞与修复。详见 [评审报告规范](references/review-report.md)。 |
+| `to-pages 诊断报告` | 现象、影响、假设与证据、根因及恢复验证。详见 [诊断报告规范](references/diagnosis-report.md)。 |
+| `to-pages 操作手册` / `to-pages Runbook` | 可执行步骤、结果检查、异常处理与恢复。详见 [操作手册规范](references/runbook.md)。 |
 
-调研报告、技术方案、开发报告和测试报告分别使用同名 `--category` 发布，不迁移已有「分析报告」；四种类型都支持仅预览、更新和内容重点，沿用原有 HTML、脱密、专题及分享流程。
+各类型分别使用同名 `--category` 发布（操作手册 / Runbook 复用「使用文档」）；不自动迁移已有「分析报告」或其他历史分类。支持仅预览、更新和内容重点，沿用原有 HTML、脱密、专题及分享流程；用户明确要求保留原型自定义交互时使用 `--interactive-share`，实际交互核验不能仅靠源码字节校验。
 
 直接在 Agent 中输入 `to-pages 开发报告`，从当前开发任务生成背景与目标、方案设计、实现结果、验证结果及遗留事项，并通过原有交付流程发布。支持自然语言指定仅预览、更新和内容重点。报告仅保留脱敏后的分支作为开发追踪标识，不输出 MR/PR、提交哈希或内部任务链接；发布使用 `--category 开发报告`，可先用 `preflight <source> --category 开发报告` 本地预检。详见 [开发报告规范](references/development-report.md)。
 
