@@ -76,7 +76,7 @@ Bearing 必须形成推荐，而不是只列问题。
 
 ### 3. 比较真正 live 的方向
 
-只比较会 materially 改变 target capability、收益机制、投入或风险的 live alternatives，包括“维持现状 / 做局部修复”在确实合理时的基线。
+只比较会 materially 改变 target capability、收益机制、投入或风险的 live alternatives，包括“维持现状 / 做局部修复”在确实合理时的基线。 若重要方向曾因旧的实现成本或能力假设被排除，而当前能力或实现路径可能已改变，复核足以改变推荐的前提，再判断其价值；不把潜在可行性当作已实现收益或投入授权。
 
 推荐前，在同一 outcome 与 binding constraints 下，用当前完整能力路径、最近修复和仍有效的战略 / Target 反驳候选：问题是否仍存在，已有能力是否足够，这项改变为何值得当前投入。既有方向可被新 Evidence 修订；workaround 若转移代价或遗漏约束，不算目标已满足。
 

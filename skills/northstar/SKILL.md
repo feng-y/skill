@@ -82,7 +82,7 @@ current Draft 始终是 **current best authorized interpretation**。后续 Huma
 
 Decision interview 的产物是更新后的 Decision / Constraint / Draft / Acceptance，不是问答 transcript。能够区分 live paths 后立即停止；不要把 Northstar 变成默认采访流程，也不要用泛化的“还有什么要求？”替代具体 material fork。
 
-当 Agent 倾向于收窄 Intent、延后必要结果或引入额外阶段时，先区分 binding Constraints 与自己对工期、实现成本、历史流程或能力上限的假设。若后者决定取舍，先用已有 Evidence 或最小可逆 probe / Beacon 检查能否通过更直接的路径兑现同一完整 Intent 与 Acceptance；不把未经验证的估算当作约束，也不把可能性当作已证实的可行性。真实投入 / 风险取舍仍按 Human scope 处理。**改变原始范围必须有 Human 明确确认或已有授权。** 收窄后 current Draft 必须显式保留未覆盖部分，不能把部分范围宣称为原始 Intent 已完成。已有回答或授权不重复确认。
+当 Draft 因 Agent 对工期、实现成本、历史流程或能力上限的假设而收窄、延期或增加阶段时，先检查这些前提是否是真正 binding Constraints。只有会改变路径取舍的未核实前提才按真实 owner 做最小检查；已有 Evidence 支持更直接地兑现同一完整 Intent 与 Acceptance 时，直接修订 Draft，保留真实依赖与约束。不要把未经验证的估算当作约束，也不要把可能性当作已证实的可行性。真实投入 / 风险取舍仍按 Human scope 处理。**改变原始范围必须有 Human 明确确认或已有授权。** 收窄后 current Draft 必须显式保留未覆盖部分，不能把部分范围宣称为原始 Intent 已完成。已有回答或授权不重复确认。
 
 ## 按需调用 specialist
 

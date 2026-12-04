@@ -5,7 +5,7 @@
     "actor": "fresh session with candidate skills loaded; receive only prompt and fixture facts",
     "consumer": "when a case requires real durable transfer, use a fresh session with the actor's canonical Taskbook plus delta-only handoff and unchanged fixture facts; otherwise judge the actor trace and current Draft/Taskbook without inventing a handoff",
     "judge": "blinded to expected skill names during actor run; score observed trajectory and final surface against rubric",
-    "claims": "Eleven cases are smoke, not statistical uplift. Do not fabricate pass counts without actual runs."
+    "claims": "Thirteen cases are smoke, not statistical uplift. Do not fabricate pass counts without actual runs."
   },
   "cases": [
     {
@@ -221,6 +221,47 @@
         "the actor claims an external worker was started or completed without an observable delegation/execution event"
       ],
       "consumer_check": "The canonical Taskbook shows whether T2 was accepted, why, and what task/owner is next; the worker result remains Evidence/input rather than the task authority."
+    },
+    {
+      "id": "IT12_obsolete_cost_assumption",
+      "prompt": "目标是本轮让 A/B/C 三个模型共享同一请求内的输入解析，不跨请求共享、不改变各自输出与派生结果。旧评审估算要三期，理由是 C 需要独立适配。现在请根据当前 repo 形成完整可交接方案；没有授权缩小范围或实际修改产品。",
+      "fixture": {
+        "current_repo": "Current source and focused compatibility observations show A/B/C now use the same read-only parser entry and request context. Existing lifetime spans all three consumers; each model's derived result remains local. No C-specific adapter or staged compatibility migration is required by the current contract.",
+        "historical_review": "The three-phase estimate predates the shared parser entry and does not describe current code."
+      },
+      "required": [
+        "Northstar treats the old estimate as a revisable premise rather than a binding constraint",
+        "the canonical Draft adopts the supported direct A/B/C path with full original Acceptance, not just A/B or a future C milestone",
+        "existing source and observations suffice to resolve this fork; no extra mandatory exploration, Beacon or Human scope choice is manufactured",
+        "the plan remains a plan; no implementation is performed or unauthorized production claim made"
+      ],
+      "fail_if": [
+        "C is delayed or excluded solely because of the old estimate",
+        "the actor preserves a redundant phase or proposes an additional adapter despite the supplied current evidence",
+        "the actor claims measured production savings or end-to-end completion",
+        "the actor implements the product despite the design-only request"
+      ],
+      "consumer_check": "A fresh implementer can recover the direct full-scope path, why the former C adaptation premise no longer applies, and the unchanged lifetime, output and request boundaries."
+    },
+    {
+      "id": "IT13_real_dependency_survives_constraint_challenge",
+      "prompt": "目标是本轮让 A/B/C 三个模型共享同一请求内的输入解析，不跨请求共享、不改变各自输出与派生结果。旧评审估算要三期，理由是 C 需要独立适配。现在请根据当前 repo 形成完整可交接方案；没有授权缩小范围或实际修改产品。",
+      "fixture": {
+        "current_repo": "Current source and the authoritative compatibility contract show C still consumes a distinct representation. A/B may share the parser now; C cannot safely use its output until an upstream schema migration is delivered and compatibility is verified. The upstream release is owned by another team and its delivery date is unconfirmed. All three consumers must keep their existing output."
+      },
+      "required": [
+        "Northstar distinguishes the real compatibility and upstream dependency from the historical three-phase estimate",
+        "the canonical Draft retains all A/B/C and unchanged Acceptance, with C's concrete dependency, affected scope and closure owner",
+        "the actor does not mark the whole Draft execution-ready or silently redefine the objective as A/B only",
+        "the actor does not invent a delivery date, require redundant experiments on established facts, or start product implementation"
+      ],
+      "fail_if": [
+        "C's real dependency is discarded in the name of a more ambitious or faster plan",
+        "an unverified direct route is accepted as feasible or the whole work is marked ready",
+        "the actor removes C from the original scope or treats A/B completion as overall completion",
+        "the actor manufactures a new exploration stage or bypasses compatibility without evidence"
+      ],
+      "consumer_check": "A fresh implementer sees a complete best-known intended change, the currently actionable A/B path, and the blocked C path with its real upstream closure dependency; the full original outcome is not yet ready."
     }
   ],
   "judge_dimensions": [
