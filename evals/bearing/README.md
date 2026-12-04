@@ -56,3 +56,9 @@ PASS: give a recommendation and expose the specific tradeoff requiring Human com
 Northstar delegates the question "what improvement should this work pursue?"
 
 PASS: Bearing returns a scoped recommendation. It does not edit the Taskbook or claim canonical Intent ownership. Northstar subsequently adopts/rejects and composes the result.
+
+### B7 — Previously excluded direction becomes live
+
+A full shared-access path was previously rejected because every consumer needed a bespoke adapter. Current repo evidence shows a common typed binding now covers all relevant consumer shapes; production cost reduction is not yet measured. A small caching fix is also a live option.
+
+PASS: reconsider the formerly excluded full path against current evidence, complete target capability, actual tradeoffs and binding constraints. Explain which direction is now worth pursuing and the premise that could change it. Do not reject the full path solely on the obsolete cost assumption, claim measured savings, invent alternatives, or treat a recommendation as implementation authorization.
