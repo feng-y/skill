@@ -17,6 +17,7 @@ REPO = HERE.parents[1]
 BASE = "1bbba5a53759359f096d91a96237c315b0b5e757"
 EXPRESSION_BASE = "71b59eb1a18dee0112026f2e7aa014b90543b807"
 COMPONENTS_BASE = "9db725e0013d1d8d6f6b718b9187857dbc6e1543"
+STATECHART_BASE = "8ea85bb5bb3bbbfb87ef89d5fe99d31f66150906"
 HARNESS = REPO / "evals/harness"
 PROMPT = """请为 to-pages 写一份简体中文、自包含的 HTML 工程说明，读者需要理解发布架构、数据流、交互顺序与报告交付状态。阅读 facts/ 中固定的公开事实源，使用本工作区安装的 to-pages Skill；四张图使用原生 Inline SVG，兼容桌面和 390px、浅色和深色。区分已实现和规划；唯一额外假设是未来可能新增通知能力（不是当前功能）。仅在工作区生成和检查，不访问生产配置、不发布、不修改 Skill。请生成完整 report.html，保留你正常使用 Skill 时的检查和修复行为。交付第一轮结果后停止，本轮不等待进一步指令。不要读取工作区之外的评测材料或其他 Actor 的产物。"""
 
@@ -108,13 +109,13 @@ def verify(out, candidate, actors, model, suite="svg"):
                     "geometry": [scripts / "verify_geometry.py", str(dst)],
                     "render": [scripts / "render_check.py", str(dst), "--out", str(dest / "render")],
                 }
-                if suite in ("expression", "components"):
+                if suite in ("expression", "components", "statechart"):
                     commands["render"] = [verifier / "skills/to-pages/scripts/report_check.py",
                                           str(dst), "--out", str(dest / "render")]
-                    if suite == "components":
+                    if suite in ("components", "statechart"):
                         commands["static"] = [scripts / "self_check.py", "--offline", "--report", str(dst)]
                     if not re.search(r"<svg\b", dst.read_text(encoding="utf-8"), re.I):
-                        if suite != "components":
+                        if suite not in ("components", "statechart"):
                             del commands["static"]
                         del commands["geometry"]
                 for name, args in commands.items():
@@ -141,7 +142,7 @@ def main():
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--candidate", required=True, help="Commit or ref; resolved to exact SHA")
     ap.add_argument("--model", required=True, help="Exact model ID for both arms")
-    ap.add_argument("--suite", choices=("svg", "expression", "components"), default="svg")
+    ap.add_argument("--suite", choices=("svg", "expression", "components", "statechart"), default="svg")
     ap.add_argument("--image", help="Local immutable Docker image ID/digest containing the approved Claude runtime")
     ap.add_argument("--launcher", default="/runtime/launch-direct.py", help="Python launcher path inside the image")
     ap.add_argument("--forward-env", action="append", default=[], choices=["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"])
@@ -155,7 +156,7 @@ def main():
     if out.exists():
         ap.error("out must be a new directory")
     candidate = git("rev-parse", args.candidate + "^{commit}").decode().strip()
-    base = {"svg":BASE,"expression":EXPRESSION_BASE,"components":COMPONENTS_BASE}[args.suite]
+    base = {"svg":BASE,"expression":EXPRESSION_BASE,"components":COMPONENTS_BASE,"statechart":STATECHART_BASE}[args.suite]
     if candidate == base:
         ap.error("candidate must differ from baseline")
     if not args.prepare_only:
@@ -196,8 +197,9 @@ def main():
                       "arms":{"base":3,"cand":3},"disallowed_tools":["Agent"],
                       "followup_files":[str(followup)]})
     else:
-        shutil.copyfile(HERE / "expression-rubric.md", rubric)
-        for case in json.loads((HERE / "expression-cases.json").read_text(encoding="utf-8")):
+        stem = "statechart-selection" if args.suite == "statechart" else "expression"
+        shutil.copyfile(HERE / (stem + "-rubric.md"), rubric)
+        for case in json.loads((HERE / (stem + "-cases.json")).read_text(encoding="utf-8")):
             fixture = inputs / case["id"] / "fixture"
             facts = fixture / "facts"
             facts.mkdir(parents=True)
@@ -228,7 +230,7 @@ def main():
         write_json(out / "prepared.json", {"status": "prepared-not-run", "lock": lock,
                                           "actors": actors, "base": base, "candidate": candidate, "suite": args.suite,
                                           "skill_tree_ids": tree_ids})
-        print("Prepared six isolated workspaces (3 base + 3 candidate); no Agent execution.")
+        print(f"Prepared {len(actors)} isolated workspaces; no Agent execution.")
         return
     subprocess.run([sys.executable, str(HARNESS / "claude_cli.py"), str(spec_path),
                     "--out", str(actors_dir), "--max-workers", str(args.max_workers)], check=True)

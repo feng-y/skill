@@ -41,7 +41,7 @@ python3 <skill-dir>/scripts/check_dependencies.py --markdown --browser
 ## 阶段一：本地生成与核验
 
 - 将当前材料组织为可直接阅读的技术报告，保留原始技术事实、数据、术语、内部标识和必要资源。本阶段不做 Pages 脱密，不读取站点配置/凭证，不访问远端目录，不查询 catalog，不执行 preflight、plan、push 或 publish，也不添加站点导航回链。
-- 已有可用的完整 HTML 或 SVG 直接复用。普通文本、代码、公式、常规表格优先 Markdown（`.md` 或含 `index.md` 与必要图片的目录，首次按 README 的本地渲染与浏览器检查环境一次性安装依赖）；复杂跨行表格、工程 SVG、精细组合采用原生 HTML fragment。定量数据可在 Markdown 中使用 `report-chart` JSON fence 或直接用 [Data Charts](references/data-charts.md)，不凭空推导数据。新生成技术报告时读取 [报告设计与组装](references/report-design.md)，复用固定 HTML shell、CSS 和按需验收；需要表格时按需读取 [表格布局](references/tables.md)。需要生成工程图时，读取 [图表制作与交付](references/diagrams.md)，按需加载 SVG 规范和匹配图型；保留已有 Mermaid 源文及需验证的 pstack statechart 工作流。
+- 已有可用的完整 HTML 或 SVG 直接复用。普通文本、代码、公式、常规表格优先 Markdown（`.md` 或含 `index.md` 与必要图片的目录，首次按 README 的本地渲染与浏览器检查环境一次性安装依赖）；复杂跨行表格、工程 SVG、精细组合采用原生 HTML fragment。定量数据可在 Markdown 中使用 `report-chart` JSON fence 或直接用 [Data Charts](references/data-charts.md)，不凭空推导数据。新生成技术报告时读取 [报告设计与组装](references/report-design.md)，复用固定 HTML shell、CSS 和按需验收；需要表格时按需读取 [表格布局](references/tables.md)。按报告设计主动判断必要工程图（含关键状态行为），读取 [图表制作与交付](references/diagrams.md)，按需加载 SVG 规范和匹配图型；保留已有 Mermaid 源文及需验证的 pstack statechart 工作流。
 - 输出 UTF-8 完整 HTML；单文件可独立查看，包含本地资源时准备独立静态目录，入口为 `index.html`，保留相对路径和必要资源。不要把无关源材料、检查截图或日志放入交付目录。已有 HTML 不强制套壳；已有 SVG 保留原图，必要时用 HTML 查看页承载。
 - 使用本地渲染工具（`<skill-dir>` 为本 Skill 安装目录）：
 

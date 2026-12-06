@@ -5,7 +5,7 @@
 | 读者需要 | 路径 |
 | --- | --- |
 | 性能比较、数值趋势、分布、实验矩阵等定量图表 | [Data Charts](data-charts.md) |
-| 新建架构、数据流、时序、状态展示或其他静态工程图 | [工程展示图与 SVG 规范](diagram-design.md) |
+| 新建架构、数据流、时序、无需模型检查的状态展示或其他静态工程图 | [工程展示图与 SVG 规范](diagram-design.md) |
 | 已有 Mermaid 源文，或明确要求可重复渲染的 Mermaid 交付 | 下文 Mermaid / Pele |
 | 需要检查状态行为、协议、不变量或故障路径的正确性 | 下文 pstack statechart / TLC；展示图只能作为其派生视图 |
 
@@ -58,7 +58,7 @@ node "<skill-dir>/scripts/diagram.mjs" batch ./diagrams.json
 
 ## 建模与检查状态行为
 
-对有正确性要求的状态行为、协议或故障路径，使用上游 pstack statechart 工作流。先定位并读取实际安装里的 `SKILL.md` 与它指向的参考资料。
+对需要检查正确性的状态行为、协议或故障路径，主动使用上游 pstack statechart 工作流，不等用户点名 TLC。若本次仅整理已有材料且没有模型检查依据，忠实展示已知转换并注明未检查，不扩大工程验证范围或虚构验证结论。先定位并读取实际安装里的 `SKILL.md` 与它指向的参考资料。
 
 1. 如果设置了 `TO_PAGES_STATECHART_DIR`，先检查该目录。未设置时先检查 `$HOME/.local/share/to-pages/statechart`。
 2. 查找已安装 pstack 插件的 `skills/statechart/SKILL.md`。常见位置在 `$HOME/.codex/plugins/cache/*/pstack/*/` 或 `$HOME/.claude/plugins/cache/*/pstack/*/`。确认实际路径和内容后再调用其中的脚本。
