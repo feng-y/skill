@@ -103,6 +103,6 @@ python3 <skill-dir>/scripts/to_pages.py publish prototype.html --path reports/pr
 python3 <skill-dir>/scripts/to_pages.py share prototype.html --path reports/prototype-v3 --interactive-share --share-readback-dir "$tmp"
 ```
 
-仅在用户明确需要 JavaScript 交互时启用。默认静态分享与快速 commit 快照不变，`--interactive-share` 与 `--fast-share`、`--deployed-share`、`--no-share` 互斥。交互模式使用部署绑定的独立受限接口，旧服务不支持时直接失败，不改签静态链接。免密码链接仍保留 24 小时、撤销及版本绑定语义。
+明确指定交互时使用该参数。默认快速 commit 快照优先；明确无法生成时进入部署绑定分享，站点在同一次签发前按静态 → 隔离 JavaScript → 降级静态选择。回执 `share_kind: interactive` 或 `fallback` 和 `share_auto_fallback: true` 标明实际结果，降级静态保留正文和可用图片，缺失图片不可见。未确认签发结果不重试创建。`--interactive-share` 与 `--fast-share`、`--deployed-share`、`--no-share` 互斥。交互模式使用部署绑定的独立受限接口，旧服务不支持时直接失败，不改签静态链接。免密码链接仍保留 24 小时、撤销及版本绑定语义。
 
 交互模式允许 inline JS/CSS 及表单控件在无同源权限的 Sandbox iframe 中执行，外部子资源、fetch、提交表单和顶层跳转受限制；仅用于可信已审查的离线原型，不承诺对任意脚本的全面数据防泄漏。不得嵌入凭据或未脱密的内容。匿名验收同时验证外层分享正文与 `interactive.html` 的准确源字节；`verification_scope: share-body-and-interactive-source`、`interactive_source_verified: true` 表示两者通过。回读文件是 iframe 原文而非外层导航壳；未保存回读文件时，匿名读取同一链接的 `interactive.html`，不发送认证信息。源码字节核验不等于交互验收；需要确认 JS 功能时，实际打开匿名分享页进行相应浏览器操作。

@@ -606,6 +606,12 @@ def publish_share(config, destination, source, timeout, *, commit=None, readback
         expires = result["expires_at"]
         size = result["content_bytes"]
         digest = result["content_sha256"]
+        actual_mode = result.get("mode", "static")
+        if (actual_mode not in ("static", "interactive", "fallback")
+                or (commit is not None and actual_mode != "static")
+                or (interactive and actual_mode != "interactive")
+                or (actual_mode == "fallback" and result.get("auto_fallback") is not True)):
+            raise ValueError("invalid share mode")
         if (target.scheme != "https" or not target.hostname
                 or target.hostname == urlsplit(owner).hostname
                 or target.port not in (None, 443) or target.username or target.password
@@ -626,6 +632,10 @@ def publish_share(config, destination, source, timeout, *, commit=None, readback
     # or cookies are sent to this distinct origin, nor are redirects followed.
     output = {"share_status": "unverified", "share_url": link,
               "share_expires_at": expires_iso, "share_ttl_hours": 24}
+    if actual_mode != "static":
+        output["share_kind"] = actual_mode
+    if result.get("auto_fallback") is True:
+        output["share_auto_fallback"] = True
     try:
         with build_opener(NoPrivateRedirect()).open(
             Request(link, headers={"Cache-Control": "no-cache", "User-Agent": "to-pages-verify"}),
@@ -633,7 +643,7 @@ def publish_share(config, destination, source, timeout, *, commit=None, readback
         ) as response:
             body = response.read(size + 1)
             if response.status == 200 and len(body) == size and hashlib.sha256(body).hexdigest() == digest:
-                if interactive:
+                if actual_mode == "interactive":
                     # The outer shell alone does not prove the frame is accessible.
                     # Read back the exact anonymous source without owner credentials.
                     output["share_kind"] = "interactive"
@@ -712,7 +722,7 @@ def deliver_share(config, destination, files, timeout, *, commit=None, auto=Fals
         result["share_mode"]="auto"
         result["fast_share_reason"]=reason
     result.update({"status": result["share_status"], "url": public_url(config, destination + "/"),
-                   "access": "anonymous-share", "verification_scope": "share-body-and-interactive-source" if interactive else "share-body",
+                   "access": "anonymous-share", "verification_scope": "share-body-and-interactive-source" if result.get("share_kind") == "interactive" else "share-body",
                    "owner_verification": "not_performed",
                    "share_elapsed_ms": round((time.monotonic() - start) * 1000)})
     emit(result)

@@ -57,7 +57,7 @@ HTML fragment 使用 `render_report.py fragment.html --title "标题" --out repo
 
 默认完整交付及明确 Pages 发布请求，按用户授权范围读取并执行 [Pages 发布流程](references/pages-publish.md)。仅授权发布私有原文而未授权分享时使用 `publish --no-share`；完整交付仍使用默认 `publish`。正常配置通路先执行本地 `doctor --publish-ready`；没有本地 config 且满足上述仓库直传条件时改走仓库直传，不要求补建 config。其他缺少私有发布凭据的情况仍停止对应配置通路；目标已知时直接 publish，不把 catalog、plan 变成每次必经步骤。已推送但确定未签发分享时使用显式 `share` 恢复，不重复上传。报告与 catalog 实时登记，受管理首页默认不足 6 小时不重建；需立即刷新首页时单独执行 `index publish`，超过 6 小时由下一次发布刷新（非后台定时任务）。使用已生成的本地 HTML 或静态目录，保留原始报告；站点配置、脱密副本、catalog 归档、导航、推送、版本及远端字节核对均属于这一阶段。已授权分享的私有单篇报告优先在支持的 Lemon Pages 站点自动使用 commit 快照，其他场景使用原部署绑定分享；通过受限发布接口创建 24 小时 Capability URL，传入 `--share-readback-dir` 保存首次成功核验的匿名正文，不以前置 Owner 原文或首页 GET 核验为条件，Agent 必须阅读同一次真实匿名 GET 保存的 `readback_path`（未保存或不可用时才重新 GET 真实 `share_url`），核对标题、主要结论和关键技术事实，完成阅读后按下方交付契约返回本地原件及免密码链接；仅需私有链接时使用 `--no-share`。明确仅本地、首页重建及只读核验均不自动分享；公开站点使用已匿名核验的报告正式 URL 作为远端入口。
 
-需要保留自定义 JavaScript 交互的已审查离线单 HTML 原型，在用户明确要求交互分享时使用 `--interactive-share`；该模式等待部署并分别核验分享外层和匿名 iframe 原文，不自动降级为静态分享。默认报告分享不变。具体使用与边界见 [Pages 发布流程](references/pages-publish.md)。
+默认分享优先静态（含 commit 快照）；部署绑定静态分享无法准备时，由站点在签发前依次尝试隔离 JavaScript、降级静态。根据回执的 `share_kind` 和 `share_auto_fallback` 说明实际模式及资源限制；交互模式分别核验分享外层和匿名 iframe 原文，降级静态不声称资源完整。明确要求保留 JavaScript 的已审查离线单 HTML 原型仍使用 `--interactive-share`，此显式模式不自动降级。具体使用与边界见 [Pages 发布流程](references/pages-publish.md)。
 
 用户只要求查询、预检、plan 或 verify 时只完成该操作，不上传。既有 CLI 继续兼容 Markdown 直接 publish 等显式发布调用；正常 Skill 工作流先生成本地 HTML，再发布独立脱密副本，不把渲染命令替换成 publish。
 
