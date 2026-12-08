@@ -163,3 +163,23 @@ same wheel, updated the Herdr Mod, passed native Mod check and remote console
 entry/state access. Existing production Profile identity and schema remained
 unchanged and stopped. PyPI publication, Codex-Chief parity, host reboot and
 real-world multi-host management remain outside this acceptance.
+
+## Bundled native Skill installer (0.1.0rc3)
+
+The wheel now exposes an explicit `chief-time install-skill` command. It
+installs only the canonical role resources into native Codex/Claude Code
+discovery paths, maintains content hashes for safe updates, and adopts
+existing matching Skill copies. It does not require Node.js, modify Runtime
+configuration, activate Chief, or create a profile. Standard pip installation
+itself has no hidden user-directory post-install side effect.
+
+All 60 focused tests passed (four installer-specific regressions plus the
+existing 56). The wheel was installed in a clean Python 3.10 venv, and
+`install-skill` executed twice in a clean HOME with PATH limited to
+/usr/bin:/bin. Both native paths resolved to the packaged role resources,
+without creating a profile or copying the Runtime into the Skill. The actual
+lemon_32t rc2 installation was upgraded via pip to rc3; the prior skills CLI
+copy was adopted, version/hash manifest verified, and the original default
+Profile remained stopped with the same identity. RC3 wheel and sdist were
+built successfully. This packaging-only increment reuses the prior RC2
+native execution replay; no new production workload was adopted.

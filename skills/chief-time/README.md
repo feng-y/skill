@@ -11,21 +11,26 @@ Python 3.10+、hc、用户已经配置的 Agent Provider 是运行前提。
 
 ```sh
 # 已取得 wheel 时，离线安装，无运行时第三方 Python 依赖
-pipx install ./chief_time-0.1.0rc2-py3-none-any.whl
+pipx install ./chief_time-0.1.0rc3-py3-none-any.whl
 # 或者在已激活的 venv 内：
-python -m pip install ./chief_time-0.1.0rc2-py3-none-any.whl
+python -m pip install ./chief_time-0.1.0rc3-py3-none-any.whl
 chief-time --version
 chief-time doctor
 ```
 
-原生 Skill 使用现有 skills CLI 安装，wheel 内包含同源的 Skill 资源：
+原生 Skill 由已安装的 Python Package 直接分发，无需 Node.js：
 
-```sh
-npx skills@latest add "$(chief-time skill-path)" -g --skill chief-time -a claude-code codex -y
-```
+\`\`\`sh
+chief-time install-skill
+\`\`\`
 
-合入 Skill Repo 后也可直接使用仓库入口：
-`npx skills@latest add feng-y/skill --skill chief-time -g`。
+默认安装到 Codex 的 \`~/.agents/skills/chief-time\` 和 Claude Code
+的 \`~/.claude/skills/chief-time\`（支持 CLAUDE_CONFIG_DIR）。重复安装更新
+由本包管理且未被本地修改的 Skill 文件；同内容的既有 Skill 可直接接管。
+本地修改默认不覆盖；\`--replace\` 仅用于明确替换 Chief Time 的三个资源文件。
+pip 本身只安装包资源，不隐式更改 Agent 用户目录。
+仍可通过 \`npx skills@latest add feng-y/skill --skill chief-time -g\`
+独立安装仓库中的 Skill（合入后），但这不是运行依赖。
 Skill 仅定义角色和操作契约；所有执行、状态读写均调用已安装的
 `chief-time` CLI。不要从 Skill 目录运行另一份 Python 代码。
 Wheel 及 sdist 由本目录的标准 pyproject 构建：
@@ -88,8 +93,8 @@ chief-time --root /new/private/profile start --profile native
 需要在目标环境独立准备。私有 Profile 不提交 Git、不公开发布。
 
 包升级由 pip/pipx 负责。先停止所有使用该环境的 Profile 和 Driver，
-再安装新版本；SQLite schema 与迁移协议独立于代码路径。升级后重新通过
-skills CLI 安装匹配 wheel 的 Skill，更新 Herdr Mod。不要在旧 Driver
+再安装新版本；SQLite schema 与迁移协议独立于代码路径。升级后重新执行
+\`chief-time install-skill\` 安装匹配 wheel 的 Skill，更新 Herdr Mod。不要在旧 Driver
 运行期间升级 Python 包。旧 tar 发行保留为历史证据，不作为主安装入口。
 
 `service-spec --platform linux|macos --out PATH` 生成可选 Driver

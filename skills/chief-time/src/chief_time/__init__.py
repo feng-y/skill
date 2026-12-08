@@ -1,2 +1,2 @@
 """Chief Time native development supervisor."""
-__version__ = "0.1.0rc2"
+__version__ = "0.1.0rc3"

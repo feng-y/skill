@@ -310,6 +310,7 @@ def parser():
     cmd("stop")
     p=cmd("service-spec");p.add_argument("--platform",choices=["linux","macos"],required=True);p.add_argument("--out",required=True)
     cmd("skill-path")
+    p=cmd("install-skill");p.add_argument("--home");p.add_argument("--replace",action="store_true")
     p=cmd("install-herdr");p.add_argument("--machine",default="");p.add_argument("--remote-cli")
     p.add_argument("--profile-root");p.add_argument("--app-home",default="~/.config/herdr-app");p.add_argument("--update",action="store_true")
     return ap
@@ -321,6 +322,12 @@ def main():
     c=a.cmd
     if c=="skill-path":
         print(skill_path());return 0
+    if c=="install-skill":
+        from .skill_install import install_skill
+        try:
+            out(install_skill(a.home,a.replace));return 0
+        except (ValueError,OSError) as e:
+            print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr);return 2
     if c=="install-herdr":
         from .herdr_install import install_herdr
         try:
