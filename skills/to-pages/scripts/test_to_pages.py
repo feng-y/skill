@@ -376,7 +376,7 @@ class PublishTests(unittest.TestCase):
             # The delivery must not depend on an owner GET, even if unavailable.
             with patch.object(pages.time, "sleep") as wait, \
                  patch.object(pages, "verify", side_effect=AssertionError("owner verify must not run")):
-                result = self.command("publish", "--timeout", "3")
+                result = self.command("publish", "--share", "--timeout", "3")
                 self.assertEqual(wait.call_count, 2)
             self.assertEqual(rejected, [])
             self.assertEqual(owner_gets, [])
@@ -400,9 +400,18 @@ class PublishTests(unittest.TestCase):
             verified = self.command("verify", "--timeout", "3")
             self.assertEqual(verified[-1]["status"], "verified")
             self.assertNotIn("share_url", verified[-1])
-            private_only = self.command("publish", "--no-share", "--timeout", "3")
-            self.assertEqual(private_only[-1]["status"], "verified")
-            self.assertNotIn("share_url", private_only[-1])
+            for options in ((), ("--no-share",)):
+                private_only = self.command("publish", *options, "--timeout", "3")
+                self.assertEqual(private_only[-1]["status"], "verified")
+                self.assertEqual(private_only[-1]["access"], "private-owner")
+                self.assertNotIn("share_url", private_only[-1])
+                self.assertEqual(len(created), 1)
+            self.assertTrue(owner_gets)
+            readback = self.root / "unexpected-readback"
+            readback.mkdir(mode=0o700)
+            with self.assertRaisesRegex(pages.PagesError, "requires explicit sharing"):
+                self.command("publish", "--share-readback-dir", str(readback))
+            self.assertEqual(len(created), 1)
             rebuilt = self.command("index", "publish", "--timeout", "3")
             self.assertEqual(rebuilt[-1]["status"], "verified")
             self.assertNotIn("share_url", rebuilt[-1])
@@ -522,7 +531,7 @@ class PublishTests(unittest.TestCase):
                 calls.clear()
                 readback=self.root/("readback-"+mode)
                 readback.mkdir(mode=0o700)
-                delivery=self.command("publish","--timeout","3","--share-readback-dir",str(readback))[-1]
+                delivery=self.command("publish","--share","--timeout","3","--share-readback-dir",str(readback))[-1]
                 self.assertEqual(delivery["status"],"verified")
                 self.assertEqual(delivery["share_mode"],"auto")
                 self.assertEqual(delivery["readback_status"],"verified_anonymous_response")
@@ -538,7 +547,7 @@ class PublishTests(unittest.TestCase):
             for mode in ("denied","ambiguous"):
                 calls.clear()
                 with self.assertRaises(SystemExit):
-                    self.command("publish","--timeout","3")
+                    self.command("publish","--share","--timeout","3")
                 self.assertEqual(calls,[("GET",endpoint)]+([("POST",endpoint)] if mode=="ambiguous" else []))
             calls.clear()
             mode="supported"

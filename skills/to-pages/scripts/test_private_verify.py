@@ -164,6 +164,41 @@ class PrivateVerifyTests(unittest.TestCase):
             result = p.publish_share(self.config, "reports/a", source, 3, interactive=True)
         self.assertEqual(result["share_reason"], "invalid_share_receipt")
 
+    def test_automatic_share_uses_actual_mode_and_verifies_frame_without_resigning(self):
+        source = b"<html>report<script>void 0</script></html>"
+        link = "https://share.example/s/" + "a"*32 + "." + "b"*64 + "/"
+        class Response(io.BytesIO):
+            def __init__(self, data, status):
+                super().__init__(data)
+                self.status = status
+        for mode in ("interactive", "fallback"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                body = b"<iframe sandbox='allow-scripts'></iframe>" if mode == "interactive" else b"<html>degraded static report</html>"
+                receipt = {"url": link, "expires_at": int(time.time()*1000)+86400000,
+                           "source_sha256": hashlib.sha256(source).hexdigest(),
+                           "content_sha256": hashlib.sha256(body).hexdigest(), "content_bytes": len(body),
+                           "mode": mode, "auto_fallback": True}
+                calls = []
+                class Opener:
+                    def open(self, req, timeout):
+                        calls.append(req)
+                        if req.get_method() == "POST":
+                            return Response(json.dumps(receipt).encode(), 201)
+                        return Response(source if req.full_url.endswith("interactive.html") else body, 200)
+                with patch.object(p, "build_opener", return_value=Opener()):
+                    result = p.publish_share(self.config, "reports/a", source, 3, readback=Path(directory))
+                self.assertEqual(result["share_status"], "verified")
+                self.assertEqual(result["share_kind"], mode)
+                self.assertTrue(result["share_auto_fallback"])
+                self.assertEqual([r.full_url for r in calls],
+                    ["https://owner.example/__lp/publish-share", link] + ([link+"interactive.html"] if mode == "interactive" else []))
+                self.assertEqual(Path(result["readback_path"]).read_bytes(), source if mode == "interactive" else body)
+                self.assertEqual(result.get("interactive_source_verified", False), mode == "interactive")
+                for req in calls[1:]:
+                    self.assertNotIn("Authorization", req.unredirected_hdrs)
+                    self.assertNotIn("Authorization", req.headers)
+                    self.assertNotIn("Cookie", req.headers)
+
     def test_interactive_share_never_falls_back_on_old_endpoint(self):
         with patch.object(p, "build_opener") as build, \
              patch.object(p.time, "sleep", side_effect=AssertionError("must not retry")):

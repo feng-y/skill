@@ -47,6 +47,7 @@ def scan_development_text(text, location):
     # variant also catches a tracking marker split across adjacent HTML tags.
     decoded = {text, unquote(unescape(text)), unescape(unquote(text))}
     variants = decoded | {re.sub(r"<[^<>]*>", "", value) for value in decoded}
+    variants |= {re.sub(r"<[^<>]*>", " ", value) for value in decoded}
     if any(DEVELOPMENT_TRACKING.search(value) for value in variants):
         raise PagesError(f"Development report preflight blocked: development tracking information in {location}")
 

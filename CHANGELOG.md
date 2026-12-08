@@ -1,5 +1,12 @@
 # Semantic Changelog
 
+## 2026-12-08 — to-pages private report by default
+
+- Old: ordinary publish also created a temporary anonymous-reading capability.
+- New: publish verifies the password-protected report without issuing a share. Return the formal report URL; preserve the local original. Explicit publish --share, explicit share modes and manual sharing remain available.
+- Retire implicit capability creation; --no-share remains compatible. Preserve version binding, revocation, expiry and actual-mode verification.
+- Change: PR #185.
+
 ## 2026-12-02 — to-pages adaptive report verification
 
 - Old: every integrated report generation probed and launched Chromium, then launched again for ten browser cases.

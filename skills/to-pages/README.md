@@ -1,6 +1,6 @@
 # to-pages 配置与使用
 
-用户明确调用 to-pages 完整交付报告时，授权生成并核验本地 HTML 或静态目录、发布独立脱密副本并签发及核验指定报告的受限访问链接。返回本地原件与在线分享两个主要产物。私有站点链接是默认 24 小时有效、可撤销的 Capability URL，持有效签名链接才能访问，无需 Owner 密码并不等于公开访问。各阶段可独立调用；仅本地、只读、仅发布、其他平台或仅私有原文链接按指定范围执行，不隐式签发分享。Agent 自行选用渲染工具不产生上传或分享授权；内部上传由其他 Skill 负责。脚本支持 Mac 与 Linux；Pages 发布使用 Python 3.10+ 标准库和 Git。
+用户明确调用 to-pages 完整交付报告时，授权生成本地原件、发布独立脱密副本并核验正式报告。默认交付密码保护的原文 URL，不自动创建分享；本地原件保留。用户可在报告页自行分享，或明确要求 publish --share / share 签发限时链接。各阶段可独立调用。脚本支持 Mac 与 Linux；Pages 发布使用 Python 3.10+ 标准库和 Git。
 
 ## 安装
 
@@ -220,7 +220,7 @@ python3 <skill-dir>/scripts/to_pages.py push /path/report.html --path reports/to
 python3 <skill-dir>/scripts/to_pages.py verify /path/report.html --path reports/topic --timeout 300
 ```
 
-`publish` 和 `verify` 需要配置站点地址。公开站点 `publish`、私有站点 `publish --no-share` 和 `verify` 逐字节核对相应的原始报告及资源，前两者还核对受脚本管理的导航首页。默认私有单篇 `publish` 以分享正文为验证目标（见私有站点说明），不执行前置 Owner GET。核对失败时返回非零退出码。
+publish 和 verify 需要配置站点地址。默认 publish（含 --no-share）和 verify 核对原始报告及资源字节；发布还核对本次生成的受管理首页。私有站点默认认证核验，不签发分享。明确要求分享时使用 publish --share 或 share 并核验匿名正文。核验失败返回非零退出码。
 
 ## 发布前脱密
 
@@ -343,7 +343,7 @@ python3 <skill-dir>/scripts/to_pages.py index publish
 
 保留原 github 配置。未配置或未加载密码时，推送仍可完成，核验输出 `status: unverified`、`reason: private_owner_password_unavailable`、`files_verified: 0` 和原始 URL；不会发起匿名内容读取。配置密码时，核验仅向配置的 HTTPS owner origin 发送 Basic 认证，拒绝所有重定向，并比较原始字节。不要打印密码或凭证头。
 
-私有站点完整交付的 `publish` 默认交付 24 小时、绑定指定报告版本、可撤销的 Capability URL，并同时返回仍受 Owner 密码保护的原始报告地址。链接持有者在有效期内可重复读取或转发；到期与撤销阻止后续访问，不收回已保存内容。该授权不扩大到首页或其他报告，也不改变 GitHub 仓库可见性；公开仓库的发布副本仍须脱密。Agent 默认回复两个主要产物：实际存在的本地原始 HTML（含必要目录）和免密码分享链接（含到期时间）；密码保护的原始报告地址仅按需返回，分享页内仍提供其入口。直接通过 owner origin 的受限发布接口创建分享，由 Worker 核对已部署报告入口 SHA-256，再匿名核对分享正文。不以前置原始报告、资源或首页 GET 为条件。结果的 `verification_scope: share-body` 与 `owner_verification: not_performed` 明确区分验证范围；只有接口明确确认未创建且目标版本尚未部署时才等待重试。结果包含 `url`、`share_url`、`share_status`、`share_expires_at`（UTC）；分享失败以非零退出并明确 `share_reason`，不会将未核验分享称为已验证。仅授权发布而非分享时使用 `--no-share`，保留 Owner 密码保护的原文链接。需配置现有 owner password 环境变量或文件；不新增凭证。缺少凭据时 publish 在 Git checkout 前终止；显式 push 仍可独立上传。已推送且确定没有签发分享时，可用 `share /path/report.html --path reports/topic` 恢复，直接由 Worker 核对版本并创建分享，不重新检出或推送。首页重建、公开站点、`verify` 和本地生成不自动创建分享。用户仍可在已认证页面手动创建及撤销分享。Agent 完成端到端交付时，还须实际匿名打开本次分享 URL、阅读远端正文并核对发布副本中的关键事实；在本地文件与免密码分享链接的交付中注明到期时间、阅读核验状态和远端关键发现。若分享失败仍交付本地文件并说明未完成项，不用密码保护 URL 代替匿名分享。CLI 的 `share_status` 字节核对不能替代此阅读步骤，详见 [Pages 发布流程](references/pages-publish.md#agent-远端阅读双链接发布的最后一步)。
+私有站点默认 publish 返回核验通过的密码保护原文 URL，不生成 Capability URL。用户可自行分享；仅明确授权时使用 publish --share 或已部署报告的 share 命令。分享优先静态，失败时尝试隔离 JS，再降级静态；核验实际模式。分享绑定版本、可撤销，默认 24 小时。详见 [Pages 发布流程](references/pages-publish.md)。
 
 ## 验证与排错
 
