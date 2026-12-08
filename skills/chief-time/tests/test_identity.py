@@ -4,12 +4,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from store import Store,Conflict,decode
-from bridge import HCError,same_identity
-import group as g
-import identity
-import native_reader
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
+from chief_time.store import Store,Conflict,decode
+from chief_time.bridge import HCError,same_identity
+from chief_time import group as g
+from chief_time import identity
+from chief_time import native_reader
 
 SID="claude:id:11111111-1111-4111-8111-111111111111"
 SID2="claude:id:22222222-2222-4222-8222-222222222222"

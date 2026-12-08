@@ -2,7 +2,7 @@
 
 ## Enter / recover
 
-Use the absolute bundled script path: **C = python3 <skill>/scripts/chief.py --root <profile>**. In normal use omit --root to use ~/.local/state/chief/default. Run --help or a subcommand's --help for the exact arguments.
+Use the installed Python package console entry: **C = chief-time --root <profile>**. The Skill is a role contract, not a second runtime. In normal use omit --root to use ~/.local/state/chief/default. Run --help or a subcommand's --help for the exact arguments.
 
 A human explicitly invokes the Skill in a dedicated native hc session. Read brief before activation/replacement. Record the goals and scope the human actually delegated; discovery is read-only, not authority to adopt everything. activate --auto binds the current HC_TERMINAL_ID; omit --auto for manual. start-driver launches one non-LLM loop. Installation never activates or schedules work.
 
@@ -108,8 +108,7 @@ association remains raw/unavailable, not fabricated speech.
 The bundled herdr/ mod is the main UI: Group Chat, Todo/decision cards,
 Memory index, stable roster, mention choices, reply threads, recipient state,
 local unread state and persistent composer draft. It calls the same CLI
-through Herdr exec, including on a remote host. Install via install-herdr.py
-on the desktop. No HTTP server or change to Rook. Closing the view does not
+through Herdr exec, including on a remote host. Install via chief-time install-herdr on the desktop; a remote Chief uses the absolute installed CLI via --remote-cli. No HTTP server or change to Rook. Closing the view does not
 stop Chief/Workers. The UI defaults to @chief and direct @Worker is an explicit
 scoped manual takeover. User send requests have durable message IDs, so a
 lost UI response can be retried without a second dispatch.

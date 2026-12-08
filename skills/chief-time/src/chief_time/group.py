@@ -7,9 +7,9 @@ import re
 import time
 import fcntl
 
-from store import Conflict, now, encode, decode
-from bridge import HCError
-from native_reader import (UUID,MARKER,READ_BYTES,text_of,ts,parse_record,roots,format_for,session_id,exact_paths,tail_records,candidates,exact,scan,read_exact)
+from .store import Conflict, now, encode, decode
+from .bridge import HCError
+from .native_reader import (UUID,MARKER,READ_BYTES,text_of,ts,parse_record,roots,format_for,session_id,exact_paths,tail_records,candidates,exact,scan,read_exact)
 
 
 def key(*parts):
@@ -93,7 +93,7 @@ def deliver_queued(s,h):
         try:
             t=h.checked(b)
             if hasattr(h,"session_directory"):
-                from identity import labels_match
+                from .identity import labels_match
                 if not labels_match(t.get("labels") or {},s.profile()["id"],{"role":"worker","member_id":a["worker_id"],"todo_id":a["todo_id"]}):continue
         except (Conflict,HCError):continue
         if (t.get("status") or {}).get("state") not in ("idle","done"):continue
@@ -224,7 +224,7 @@ def sync_member(s,h,m):
         else:
             t=h.checked(m["binding"])
             if hasattr(h,"session_directory"):
-                from identity import labels_match
+                from .identity import labels_match
                 role="controller" if m["role"]=="chief" else "worker"
                 if not labels_match(t.get("labels") or {},s.profile()["id"],{**m,"role":role}):return 0
     except (Conflict,HCError):return 0

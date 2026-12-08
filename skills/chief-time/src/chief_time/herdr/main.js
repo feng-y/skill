@@ -34,8 +34,9 @@ export default class ChiefTime extends View {
     localStorage.setItem(this.storageKey+":draft",JSON.stringify(this.draft));
   }
   async call(args) {
-    if(!this.config.script||!this.config.root)throw new Error("Configure Chief script and profile root.");
-    const r=await exec("python3",["-B",this.config.script,"--root",this.config.root,...args],{on:this.config.machine||null,timeout:20000});
+    if(!this.config.cli)throw new Error("Configure the installed Chief Time CLI.");
+    const profile=this.config.root?["--root",this.config.root]:[];
+    const r=await exec(this.config.cli,[...profile,...args],{on:this.config.machine||null,timeout:20000});
     if(r.code!==0)throw new Error((r.stderr||r.stdout||"Command failed").slice(0,800));
     return JSON.parse(r.stdout);
   }

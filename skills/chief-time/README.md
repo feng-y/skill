@@ -1,84 +1,101 @@
 # Chief Time
 
-Chief Time 是基于原生 Claude Code / Codex 与 hc 的个人研发主管产品。
-群聊、Todos、Memory 共享同一持久状态；不依赖 Rook 或独立 Chat Server。
+原生 Claude Code / Codex 研发主管产品。使用 hc 定向派发、监督与独立验收；
+Group Chat、Todos、Memory 共享持久 Profile。不引入新 Runtime、Web 服务，
+不修改 Rook。
 
-## 安装发行包
+## 安装：Python Package + 原生 Skill
 
-产品发布为 `chief-time-<version>.tar.gz`，不包含用户状态或认证配置。
-运行环境需 Python 3.10+、hc 及用户已配置的原生 Agent Provider。
-发行包内附现有 hc-session 的未修改副本作为备用解析器；优先调用环境中的工具。
+Python 3.10+、hc、用户已经配置的 Agent Provider 是运行前提。
+使用标准 Python 包安装方式（推荐 pipx 或独立 venv）：
 
 ```sh
-tar xzf chief-time-<version>.tar.gz
-cd chief-time
-python3 install.py
+# 已取得 wheel 时，离线安装，无运行时第三方 Python 依赖
+pipx install ./chief_time-0.1.0rc2-py3-none-any.whl
+# 或者在已激活的 venv 内：
+python -m pip install ./chief_time-0.1.0rc2-py3-none-any.whl
+chief-time --version
 chief-time doctor
 ```
 
-默认安装 `~/.local/share/chief-time/releases/<version>-<hash>`，
-通过 `current` 和 `~/.local/bin/chief-time` 进入；安装器同时建立
-Agents/Claude/Codex 原生 Skill 链接。XDG 可配置，安装不启动 Agent、
-不修改 Provider、不接管任何 Worker。升级前停止相应 Profile。安装器拒绝
-覆盖不属于本产品的 Skill 或 executable。
+原生 Skill 使用现有 skills CLI 安装，wheel 内包含同源的 Skill 资源：
 
-## 使用
-
-在原生 hc 会话中显式调用 Chief Skill，或从用户终端：
 ```sh
-chief-time profile-add my-runtime '["claude"]'
-chief-time start --profile my-runtime
-chief-time doctor --runtime-profile my-runtime
+npx skills@latest add "$(chief-time skill-path)" -g --skill chief-time -a claude-code codex -y
+```
+
+合入 Skill Repo 后也可直接使用仓库入口：
+`npx skills@latest add feng-y/skill --skill chief-time -g`。
+Skill 仅定义角色和操作契约；所有执行、状态读写均调用已安装的
+`chief-time` CLI。不要从 Skill 目录运行另一份 Python 代码。
+Wheel 及 sdist 由本目录的标准 pyproject 构建：
+`python -m pip wheel --no-deps .`。
+不依赖自定义 tar 安装器、开发 worktree 或 PyPI 已发布的假设。
+
+## 开始与停止
+
+在选定的原生 hc 会话显式调用 Chief Skill，或使用用户终端：
+
+```sh
+chief-time profile-add native '["claude"]'
+chief-time start --profile native
+chief-time doctor --runtime-profile native
 chief-time chat
 chief-time stop
 ```
-也可以 `chief-time start --terminal <hc address>` 选定已有会话。
-Provider wrapper 通过显式 argv 注册，例如已有 zsh function 使用
-`["zsh","-ic","pro_cc"]`。启动失败时查看实际 hc 会话，不绕过原生确认。
-默认 stop 只停止自动管理/Driver，不杀 Worker。已有普通用户会话的授权范围
-由用户明确提供。仍需登记目标和授权，安装、启动不会授权合入或发布。
+
+已有 Provider wrapper 可以通过显式 argv 注册，例如
+`["zsh","-ic","pro_cc"]`。也可以 `chief-time start --terminal <address>`。
+安装不会启动 Agent 或接管任何目标；stop 只停止管理/Driver，不杀 Worker。
 
 ## Herdr 桌面
 
-在桌面机器解包相同发行包，执行：
+在桌面机器安装同一 wheel 后：
 
 ```sh
-python3 install.py --desktop-only --machine <hc-machine-alias> \
-  --remote-script /absolute/chief-host/current/scripts/chief.py
+# 本机
+chief-time install-herdr
+# 远程 Chief host（使用目标机器实际 CLI 路径）
+chief-time install-herdr --machine <hc-machine-alias> \
+  --remote-cli /absolute/path/to/chief-time
 ```
 
-本机控制可用 `python3 install.py --desktop`。远程模式的代码路径与可选
-`--profile-root` 属于 Chief 主机，非桌面路径。在 Herdr 命令面板搜索
-Chief Time。Mod 通过现有 Herdr exec 与同一个 CLI 通信。
+更新已有本产品 Mod 时追加 `--update`。默认 Profile 由远程 CLI
+自己的 CHIEF_HOME / XDG_STATE_HOME 决定，必要时指定
+`--profile-root`。Herdr 命令面板搜索 Chief Time，使用原生窗口。
+Mod 直接调用 pip 安装的 console entry point，使用其解释器，不调用
+桌面的 python3 去加载远程包。
 
-## 迁移 Profile（私有数据）
+## Profile 迁移 / 升级
 
-源端执行：
+停止源 Profile 并确认 Driver 退出后：
+
 ```sh
 chief-time stop
 chief-time profile-export /private/chief-profile.zip
-```
-传输私有 ZIP 至新主机。新主机安装相同或支持该 schema 的发行包，执行：
-```sh
+
+# 目标机：先安装同版或兼容新版 Python package 和 Skill
 chief-time --root /new/private/profile profile-import /private/chief-profile.zip
 chief-time --root /new/private/profile doctor
-chief-time --root /new/private/profile start --profile my-runtime
+chief-time --root /new/private/profile start --profile native
 ```
 
-导出后源 Profile 封存，不再允许启动；失败可重复导出同一 transfer。
-导入只能进入不存在的新目录，目标默认为 stopped。用户只导入并启用一个目标。
-逻辑成员、任务、授权、决策、Memory、群聊、已发动作及未知动作均保留。
-原物理会话先 detached；若原 hc Core 仍可达，Chief 以核心身份与真实 Session/
-成员标签自动匹配；否则用户确认新环境的实际 Worker 后执行
-`chief-time --root /new/private/profile attach <logical-member-id> <hc-address>`。
-已发送动作不重发；未知动作必须使用实际证据结算。
-工程仓库、工作目录、Provider 登录和原生 Runtime 文件独立迁移，
-不是复制 SQLite 就可以代替。私有 Profile 不应发布 Pages 或提交 Git。
-旧工作目录/方案引用保留为事实，需要在目标环境更新。
+目标目录必须不存在。源端导出后封存；目标端导入为 stopped，
+保留逻辑身份、目标、记忆、授权、原生消息和动作回执。
+原物理会话先 detached；同一原始 hc Core 可自动核对关联，
+否则用 `attach <member-id> <address>` 显式确认实际 Worker。
+已发送或不确定动作不盲目重发。仓库、原生 Runtime 文件、Provider 登录
+需要在目标环境独立准备。私有 Profile 不提交 Git、不公开发布。
 
-`service-spec --platform linux|macos --out PATH` 可生成可选 Driver
-监督配置。是否有可用 systemd user/launchd、原生 hc 恢复与 Provider
-可用性须在目标机器验证。生成配置不启用服务，不承诺无人值守主机重启恢复。
+包升级由 pip/pipx 负责。先停止所有使用该环境的 Profile 和 Driver，
+再安装新版本；SQLite schema 与迁移协议独立于代码路径。升级后重新通过
+skills CLI 安装匹配 wheel 的 Skill，更新 Herdr Mod。不要在旧 Driver
+运行期间升级 Python 包。旧 tar 发行保留为历史证据，不作为主安装入口。
 
-- [操作契约](references/operations.md)
+`service-spec --platform linux|macos --out PATH` 生成可选 Driver
+监督配置，使用安装环境的解释器 `python -m chief_time`。
+系统服务与 native hc 的无人值守恢复须在目标机器实际验证；生成配置
+不启用服务。
+
 - [Chief Skill](SKILL.md)
+- [操作契约](references/operations.md)

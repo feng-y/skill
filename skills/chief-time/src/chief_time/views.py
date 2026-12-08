@@ -1,5 +1,5 @@
 """Bounded decision context derived from the same durable store."""
-from store import decode
+from .store import decode
 
 
 def history(s,todo_id=None,limit=20):
@@ -45,7 +45,7 @@ def group_section(s):
     """A group timeline is a projection, not a second conversation runtime."""
     from html import escape
     from datetime import datetime
-    import group as g
+    from . import group as g
     def e(x):return escape(str(x if x is not None else ""),quote=True)
     rows=g.timeline(s,100)
     visible={r["id"] for r in rows}
@@ -79,7 +79,7 @@ def group_section(s):
         if r.get("source") or r.get("relation"):
             body.append('<details class="source"><summary>来源与关联</summary><p>'+e(r.get("source"))+'</p><p>'+e(r.get("session"))+'</p><p>'+e(r.get("relation"))+'</p></details>')
         body.append('</div>')
-    body.append('</div><p class="meta">发送入口：<code>chief.py chat</code>，或 <code>chief.py say @chief MESSAGE</code> / <code>chief.py say @hc-address MESSAGE</code>。网页本身只读。</p></section>')
+    body.append('</div><p class="meta">发送入口：<code>chief-time chat</code>，或 <code>chief-time say @chief MESSAGE</code> / <code>chief-time say @hc-address MESSAGE</code>。网页本身只读。</p></section>')
     return ''.join(body)
 
 
@@ -87,7 +87,7 @@ def render_page(s):
     """Private, read-only status snapshot. All text originates in the Store."""
     from html import escape
     from datetime import datetime
-    from store import now
+    from .store import now
 
     def e(value):
         return escape(str(value if value is not None else ""),quote=True)
@@ -160,7 +160,7 @@ def render_page(s):
 
 def ui_state(s,limit=80,todo=None,thread=None):
     """One bounded read for the native Herdr client. No runtime polling."""
-    import group as g
+    from . import group as g
     data=s.snapshot()
     profile=data["chief"]
     roster=[]

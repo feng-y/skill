@@ -14,13 +14,14 @@ import time
 import uuid
 import zipfile
 
-from store import Store, Conflict, decode, encode, now
-from bridge import HCError
-import identity
+from .store import Store, Conflict, decode, encode, now
+from .bridge import HCError
+from . import identity
 
 FORMAT=1
 SCHEMA_VERSION=5
-PRODUCT=Path(__file__).resolve().parents[1]
+from . import __version__
+from .resources import skill_path
 READONLY_AFTER_EXPORT=frozenset({"doctor","status","brief","inspect","history","group","group-members",
                                   "group-message","notes","note-show","profiles","page","ui-state","profile-export"})
 
@@ -84,7 +85,7 @@ def export_profile(s,archive):
             finally:conn.close()
             manifest={"format":"chief-time-profile","version":FORMAT,"schema":version,"profile_id":s.profile()["id"],
                       "transfer_id":transfer,"created":now(),"database_sha256":sha(dbfile),
-                      "code_version":(PRODUCT/"VERSION").read_text().strip()}
+                      "code_version":__version__}
             temp=Path(d)/"profile.zip"
             with zipfile.ZipFile(temp,"w",zipfile.ZIP_DEFLATED) as z:
                 z.write(dbfile,"chief.db")
@@ -180,7 +181,7 @@ def doctor(s,h,runtime_profile=None):
         except Conflict as e:items["runtime_profile"]={"ok":False,"reason":str(e)}
     items["detached_workers"]=[{"member":w["worker_id"],"todo":w["todo_id"]} for w in s.workers() if w["route_state"]=="detached"]
     items["unknown_effects"]=s.row("SELECT COUNT(*) n FROM actions WHERE state='unknown'")["n"]
-    return {"version":(PRODUCT/"VERSION").read_text().strip(),"checks":items}
+    return {"version":__version__,"skill_path":str(skill_path()),"python_executable":sys.executable,"checks":items}
 
 def start_driver(s,h):
     if driver_locked(s):return {"state":"already_running"}
@@ -188,7 +189,7 @@ def start_driver(s,h):
     if p["mode"]=="stopped" or not p["binding"]:raise Conflict("activate a Chief before starting driver")
     return h.call("run","--json","--bg","--no-parent","--outlive-parent","--no-notify",
                   "--name","chief-loop-"+p["id"][:16],"--cwd",str(s.root),
-                  "--",sys.executable,str(PRODUCT/"scripts/chief.py"),"--root",str(s.root),"driver",timeout=20)
+                  "--",sys.executable,"-m","chief_time","--root",str(s.root),"driver",timeout=20)
 
 def start(s,h,terminal,profile,cwd,automatic,replace):
     """Explicit user start; discover a previously launched controller before launching another."""
@@ -238,7 +239,7 @@ def start(s,h,terminal,profile,cwd,automatic,replace):
             identity.reconcile(s,h)
             p=s.profile()
         if p["binding"] and p["binding"]["address"]==b["address"]:
-            from bridge import same_identity
+            from .bridge import same_identity
             if same_identity(p["binding"],b):b=p["binding"]
         r=s.activate(b,automatic,replace,(t.get("foreground") or {}).get("cwd") or t.get("cwd") or "")
         identity.tag(h,s,m,b,t)
@@ -253,10 +254,7 @@ def service_spec(s,platform,out):
     """Render host-specific Driver supervision config. Does not enable a service."""
     path=Path(out).expanduser().resolve()
     if path.exists():raise Conflict("service specification already exists")
-    # Pin stable installed current path when possible, not this resolved release.
-    prefix=Path(os.environ.get("XDG_DATA_HOME",str(Path.home()/".local/share")))/"chief-time/current"
-    script=prefix/"scripts/chief.py" if (prefix/"scripts/chief.py").exists() else PRODUCT/"scripts/chief.py"
-    args=[sys.executable,str(script),"--root",str(s.root),"driver"]
+    args=[sys.executable,"-m","chief_time","--root",str(s.root),"driver"]
     if platform=="linux":
         def q(v):return '"'+v.replace("\\","\\\\").replace('"','\\"').replace("%","%%")+'"'
         body="[Unit]\nDescription=Chief Time driver\n\n[Service]\nType=simple\nExecStart="+" ".join(q(v) for v in args)+"\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"

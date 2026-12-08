@@ -6,9 +6,10 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import shutil
 
-from store import Conflict, encode
+from .store import Conflict, encode
 
 
 class HCError(RuntimeError):
@@ -70,17 +71,18 @@ class HC:
         if machine:
             try:raw=self.exec_text(["sh","-c",'PATH="$HOME/.local/bin:$PATH"; export PATH; exec hc-session list'],machine)
             except HCError:
-                fallback=Path(__file__).resolve().parents[1]/"tools/hc-session"
+                fallback=Path(__file__).resolve().parent/"tools/hc-session"
                 if not fallback.is_file():raise
                 raw=self.exec_text(["sh","-c",'PATH="$HOME/.local/bin:$PATH"; export PATH; exec python3 -B -c "$1" list',"chief-session",fallback.read_text()],machine)
         else:
             tool=os.environ.get("CHIEF_HC_SESSION") or shutil.which("hc-session") or str(Path.home()/".local/bin/hc-session")
+            argv=[tool]
             if not Path(tool).is_file():
-                fallback=Path(__file__).resolve().parents[1]/"tools/hc-session"
-                if fallback.is_file():tool=str(fallback)
+                fallback=Path(__file__).resolve().parent/"tools/hc-session"
+                if fallback.is_file():argv=[sys.executable,"-B",str(fallback)]
             env=dict(os.environ)
             env["PATH"]=str(Path(self.executable).parent)+os.pathsep+env.get("PATH","")
-            try:r=subprocess.run([tool,"list"],capture_output=True,text=True,env=env,timeout=30)
+            try:r=subprocess.run([*argv,"list"],capture_output=True,text=True,env=env,timeout=30)
             except (OSError,subprocess.TimeoutExpired) as e:raise HCError("hc-session unavailable","helper_unavailable") from e
             if r.returncode:raise HCError("hc-session list failed","helper_unavailable")
             raw=r.stdout

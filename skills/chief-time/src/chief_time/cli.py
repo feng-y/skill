@@ -11,13 +11,14 @@ import sys
 import threading
 import time
 
-from store import Store, Conflict, now, decode
-from bridge import HC, HCError, action_key
-from views import brief, inspect_todo, history
-import group as group_chat
-import identity
+from .store import Store, Conflict, now, decode
+from .bridge import HC, HCError, action_key
+from .views import brief, inspect_todo, history
+from . import group as group_chat
+from . import identity
 
-HERE=Path(__file__).resolve()
+from . import __version__
+from .resources import skill_path
 ROOT=os.environ.get("CHIEF_HOME",str(Path(os.environ.get("XDG_STATE_HOME",str(Path.home()/".local/state")))/"chief/default"))
 SAFE_NO_SEND={"not_ready_before_call","status_mismatch","blocked","not_found","finished"}
 RUNTIMES={"codex","claude-code","pi"}
@@ -39,7 +40,7 @@ def actor(s,h,generation):
 
 
 def page(s):
-    from views import render_page
+    from .views import render_page
     import tempfile
     body=render_page(s)
     with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=s.root,prefix=".page-",delete=False) as f:
@@ -155,8 +156,8 @@ def tick(s,h):
             page(s)
             return {"state":"idle"}
     message=("Chief automated wake (not user authorization). "
-             f"Load Chief role and operations from {shlex.quote(str(HERE.parent.parent / 'SKILL.md'))} before acting. "
-             f"Use python3 {shlex.quote(str(HERE))} --root {shlex.quote(str(s.root))} claim {wake} --generation {p['generation']}. "
+             f"Load Chief role and operations from {shlex.quote(str(skill_path() / 'SKILL.md'))} before acting. "
+             f"Use {shlex.join([sys.executable,'-m','chief_time','--root',str(s.root),'claim',wake,'--generation',str(p['generation'])])}. "
              "Only if claim succeeds, run brief, then inspect each affected Todo. "
              "Load relevant memory and current evidence. Review all eligible goals, not only the first event. "
              "Advance independent work without waiting, use ask for a real user decision, "
@@ -250,6 +251,7 @@ def driver(s,h,interval):
 
 def parser():
     ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--version",action="version",version=__version__)
     ap.add_argument("--root",default=ROOT)
     sub=ap.add_subparsers(dest="cmd",required=True)
     def cmd(n,*args):
@@ -307,13 +309,24 @@ def parser():
     p=cmd("start");p.add_argument("--terminal");p.add_argument("--profile");p.add_argument("--cwd");p.add_argument("--manual",action="store_true");p.add_argument("--replace",action="store_true")
     cmd("stop")
     p=cmd("service-spec");p.add_argument("--platform",choices=["linux","macos"],required=True);p.add_argument("--out",required=True)
+    cmd("skill-path")
+    p=cmd("install-herdr");p.add_argument("--machine",default="");p.add_argument("--remote-cli")
+    p.add_argument("--profile-root");p.add_argument("--app-home",default="~/.config/herdr-app");p.add_argument("--update",action="store_true")
     return ap
 
 
 def main():
     a=parser().parse_args()
-    import deployment
+    from . import deployment
     c=a.cmd
+    if c=="skill-path":
+        print(skill_path());return 0
+    if c=="install-herdr":
+        from .herdr_install import install_herdr
+        try:
+            out(install_herdr(a.machine,a.remote_cli,a.profile_root,a.app_home,a.update));return 0
+        except (ValueError,OSError) as e:
+            print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr);return 2
     if c=="profile-import":
         try:out(deployment.import_profile(a.root,a.archive));return 0
         except (Conflict,ValueError,OSError) as e:
@@ -371,7 +384,7 @@ def main():
             out(record)
         elif c=="say":out(group_chat.say(s,h,a.mention,a.message,a.message_id))
         elif c=="ui-state":
-            from views import ui_state
+            from .views import ui_state
             out(ui_state(s,max(1,min(a.limit,200)),a.todo,a.thread))
         elif c=="chat":group_chat.chat(s,h,group_chat.sync,page)
         elif c=="ack":s.ack(a.ids);out({"seen":a.ids})

@@ -6,8 +6,8 @@ A persistent member label can identify a replacement conversation; only exact
 native session evidence identifies an unchanged conversation.
 """
 import fcntl
-from store import Conflict, decode, encode, native_key
-from bridge import HCError, same_identity
+from .store import Conflict, decode, encode, native_key
+from .bridge import HCError, same_identity
 
 canonical=native_key
 

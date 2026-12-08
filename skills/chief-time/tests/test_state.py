@@ -4,10 +4,10 @@ import tempfile
 from pathlib import Path
 import unittest
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from store import Store, Conflict
-from chief import tick
-from bridge import HCError
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
+from chief_time.store import Store, Conflict
+from chief_time.cli import tick
+from chief_time.bridge import HCError
 
 
 def binding(address="t1", pid=100, app="claude-code"):

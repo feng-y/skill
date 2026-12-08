@@ -142,3 +142,24 @@ Memory, previous reply and queued instruction; source activation was fenced,
 a newly started Chief settled a real wake after reviewing both actual replies.
 56 focused tests passed. Mac imported the synthetic archive stopped and
 passed Herdr native mod check; no second controller was activated.
+
+## Standard Python distribution (0.1.0rc2)
+
+The custom RC1 tar installer is superseded by a setuptools Python package and
+native skills CLI installation. Runtime code resides in
+skills/chief-time/src/chief_time; the canonical Skill resources remain in
+skills/chief-time and are included in the wheel. Herdr calls the console entry
+point directly. There is no second runtime implementation inside the installed
+Skill.
+
+Evidence: pip-release-results.json. The wheel and sdist were built without
+network dependencies; rebuilding from the sdist preserved all 20 runtime and
+Skill resource files byte for byte. All 56 focused tests passed. Actual
+wheel-installed Claude Code Chief completed a fixture Todo by reading persisted
+Memory, dispatching one Worker, ingesting its real native reply, and settling
+two wakes. No unresolved action remained. Native skills CLI installation
+was verified in a clean HOME and installed on lemon_32t. Mac installed the
+same wheel, updated the Herdr Mod, passed native Mod check and remote console
+entry/state access. Existing production Profile identity and schema remained
+unchanged and stopped. PyPI publication, Codex-Chief parity, host reboot and
+real-world multi-host management remain outside this acceptance.

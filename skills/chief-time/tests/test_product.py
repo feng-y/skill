@@ -3,11 +3,11 @@ import tempfile
 from pathlib import Path
 import unittest
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from store import Store, Conflict
-from bridge import action_key
-from chief import reconcile_launches
-from views import brief, inspect_todo, render_page
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
+from chief_time.store import Store, Conflict
+from chief_time.bridge import action_key
+from chief_time.cli import reconcile_launches
+from chief_time.views import brief, inspect_todo, render_page
 
 
 def binding(address,pid=1):

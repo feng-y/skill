@@ -29,6 +29,7 @@ npx skills@latest add feng-y/skill --skill unknowns-first
 npx skills@latest add feng-y/skill --skill wake
 npx skills@latest add feng-y/skill --skill to-pages
 npx skills@latest add feng-y/skill --skill chief-time
+# Chief Time 另需安装 Python Package（见 skills/chief-time/README.md）
 ```
 
 ## Skills
