@@ -1,0 +1,6 @@
+interface:
+  display_name: "Chief Time"
+  short_description: "持续推进多个研发 Todos 的个人大主管"
+  default_prompt: "使用 $chief-time 接管我明确授权的研发目标。保留 hc 人工控制，持久化进展、主动监督和独立验收。"
+policy:
+  allow_implicit_invocation: false
