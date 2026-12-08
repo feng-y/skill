@@ -765,8 +765,9 @@ def main():
                              help="Existing private scratch directory; retain the first verified anonymous response")
         if command == "publish":
             mode = sub.add_mutually_exclusive_group()
+            mode.add_argument("--share", action="store_true", help="Explicitly create and verify a limited share link after publishing")
             mode.add_argument("--deployed-share",action="store_true",help="Explicitly use deployment-bound sharing")
-            mode.add_argument("--no-share", action="store_true", help="Publish privately without creating a 24-hour share link")
+            mode.add_argument("--no-share", action="store_true", help="Publish without creating a share link (the default)")
             mode.add_argument("--fast-share", action="store_true",
                               help="Create an explicit 24-hour commit snapshot without waiting for asset deployment (supported site only)")
             mode.add_argument("--interactive-share", action="store_true",
@@ -814,15 +815,17 @@ def main():
         if args.timeout < 1 or args.timeout > 3600:
             raise PagesError("--timeout must be between 1 and 3600 seconds")
     interactive_share = getattr(args, "interactive_share", False)
-    if interactive_share and not config["private_site"]:
-        raise PagesError("--interactive-share requires a private site with the interactive sharing endpoint")
+    share_requested = args.command == "share" or (
+        args.command == "publish" and (args.share or args.fast_share or args.deployed_share or interactive_share))
+    if share_requested and not config["private_site"]:
+        raise PagesError("Explicit sharing requires a configured private site")
     fast_share = args.command == "publish" and args.fast_share
     if fast_share and not fast_share_site(config):
         raise PagesError("--fast-share is only supported for the configured Lemon Pages private main/public site")
     readback=None
     if args.command in ("publish","share") and args.share_readback_dir is not None:
-        if not config["private_site"] or getattr(args,"no_share",False):
-            raise PagesError("--share-readback-dir requires anonymous private-site sharing")
+        if not share_requested:
+            raise PagesError("--share-readback-dir requires explicit sharing (--share or share command)")
         readback=readback_directory(args.share_readback_dir,args.source.expanduser())
     files = {} if index_only else source_files(args.source.expanduser())
     if interactive_share and set(files) != {"index.html"}:
@@ -923,7 +926,7 @@ def main():
               "url": public_url(config, url_path),
               **({"publication": publication} if publication is not None else {})})
     if action == "publish" and (files or homepage is not None):
-        if not index_only and config.get("private_site") and not args.no_share:
+        if not index_only and share_requested:
             # The Worker checks the deployed report digest before issuing
             # the capability. The deliverable is the anonymous share body,
             # not the owner homepage or an owner-authenticated GET.
