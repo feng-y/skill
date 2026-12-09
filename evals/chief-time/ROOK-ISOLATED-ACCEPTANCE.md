@@ -44,9 +44,9 @@ CHIEF_ROOK_ISOLATED=/tmp/chief-rook-isolated CHIEF_E2E_HC=1 python3 -m unittest 
 
 ## 实测结果（2026-12-09）
 
-全量单元套件：131 个用例，`OK (skipped=15)`。跳过的 15 个就是下面这些需要真实环境的用例。
+全量单元套件：133 个用例，`OK (skipped=17)`。跳过的 17 个就是下面这些需要真实环境的用例。
 
-`test_rook_real_api`，14/14 通过：
+`test_rook_real_api`，16/16 通过：
 
 | 用例 | 证明的行为 |
 |---|---|
@@ -61,11 +61,13 @@ CHIEF_ROOK_ISOLATED=/tmp/chief-rook-isolated CHIEF_E2E_HC=1 python3 -m unittest 
 | spec_change_rejects_queued_reply_and_binds_human_composer_to_its_version | 旧 Spec 下排队的 Chief 答复被取消，确认新 Spec 后也不复活；人工 composer 在 Rook 失联时仍可发送，但 Spec 变了之后，按旧版本写的消息被取消并通知用户 |
 | details_patch_readback_distinguishes_not_landed_applied_and_superseded | 不确定的 PATCH 只读回：未落地保持 unknown；被他人覆盖判为 superseded；回执丢失但目标成立判为 target_observed |
 | native_collaboration_wakes_on_human_activity_and_completion_needs_rook_done | 无变化不唤醒；Chief 自己的写入按 ledger eventId 过滤；同一 SSO 账号下人直接留言会唤醒；claim、question→reply、deliver→return→再交付→accept；Rook 没到 done 之前 Todo 不能完成 |
+| rook_activity_wakes_only_its_own_topic_and_reply_links_to_the_question | 两个 Topic 各有一条 Rook Task：Worker 在 A 上提问，poll 只为 A 生成 inbox 事件，B 没有；唤醒只包含 A 的事件；Chief 的 reply 在 Rook activity 里 `replyTo` 指向被回复的 question id |
+| blocked_wait_is_released_by_a_real_rook_question_not_by_an_unchanged_poll | 目标阻塞等待时，Rook 板无变化的 poll 不生成事件、不准备唤醒；真实 question 到达后唤醒只包含该 Topic，等待被释放 |
 | dns_and_sso_failures_mark_unavailable_never_missing_or_created | DNS 和 401 只把关联标成不可用，不当作 Task 不存在或创建成功；每次失联只发一个事件；DNS 下的创建记为 absent，不产生 Todo |
 | unknown_writes_never_replay_under_another_account_or_lost_authority | 有未决写入时不能更换账号；不会以另一个账号或失去授权后重放 |
 | schema_v7_fences_rc6_and_survives_export_import | 导出导入后 Rook 缓存被围栏，必须在新主机重新读取 Rook |
 
-`test_rook_cli_e2e`，1/1 通过：在真实 hc 绑定的 Chief 终端里，经由 CLI 完成用户 `say` 委托 → `rook-create`（create 回执丢失）→ `rook-advance` 到 ready（Rook 上只有一个 Task，activity 里是用户原话）→ 自动 Chief 用 `rook-update` 改 criteria 被拒 → 用户用同一 SSO 改 Spec criteria → `launch` 被拒且没有启动终端 → 用旧版本 `rook-confirm-spec` 被拒 → 确认新版本 → `launch` 真实启动 Worker 终端 → `rook-act message` 写入 Rook activity。非 Chief 终端执行 `rook-create` 会被拒绝。
+`test_rook_cli_e2e`，1/1 通过：在真实 hc 绑定的 Chief 终端里，经由 CLI 完成用户 `say` 委托 → `rook-create`（create 回执丢失）→ `rook-advance` 到 ready（Rook 上只有一个 Task，activity 里是用户原话）→ 自动 Chief 用 `rook-update` 改 criteria 被拒 → 用户用同一 SSO 改 Spec criteria → `launch` 被拒且没有启动终端 → 用旧版本 `rook-confirm-spec` 被拒 → 确认新版本 → `launch` 真实启动 Worker 终端 → `rook-act message` 写入 Rook activity。Worker 账号随后 claim 并在 Rook 提问，Chief 的 `rook-sync` 读到该 question，`rook-act reply --reply-to` 写回的 activity `replyTo` 指向问题。非 Chief 终端执行 `rook-create` 会被拒绝。
 
 ## Spec 版本口径
 
