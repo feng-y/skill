@@ -80,14 +80,14 @@ class _PosixPty:
                 setsid=True,
                 setsigdef=sigdefault,
             )
-        except (OSError, NotImplementedError) as exc:
+        except Exception as exc:
             # builds against a spawn.h without POSIX_SPAWN_SETSID (standalone/manylinux)
-            if "setsid" not in str(exc):
+            if not (isinstance(exc, NotImplementedError) and "setsid" in str(exc)):
                 os.close(master_fd)
                 raise
             try:
                 pid = cls._spawn_through_helper(slave_name, shell, argv, child_env, sigdefault)
-            except Exception:
+            except BaseException:
                 os.close(master_fd)
                 raise
 
@@ -103,21 +103,26 @@ class _PosixPty:
     ) -> int:
         """posix_spawn without setsid(): the child's first process makes the session.
 
-        The helper is a fresh interpreter, not a fork of this (threaded) process:
-        it calls setsid(), opens the slave as its controlling terminal, then
-        execs the shell, so the pid and the session stay the same as the direct
-        path and killpg(pid) still reaches the whole tree. It reports setsid
-        through fd 3 and spawn waits for that, so no caller can signal the pid
-        while it is still in the parent's process group.
+        The helper is a fresh interpreter (-I, so client env cannot break its
+        startup), not a fork of this (threaded) process: it calls setsid(),
+        opens the slave as its controlling terminal, then execs the shell, so
+        the pid and the session stay the same as the direct path and
+        killpg(pid) still reaches the whole tree. It reports setsid through
+        fd 3 and spawn waits for that, so no caller can signal the pid while
+        it is still in the parent's process group.
         """
-        import select
+        import selectors
         import sys
 
         helper = (
-            "import os, sys\n"
+            "import os, signal, sys\n"
             "os.setsid()\n"
             "os.write(3, b'1')\n"
             "os.close(3)\n"
+            # Python ignores SIGPIPE; SIG_IGN would survive the exec.
+            "for sig in (signal.SIGINT, signal.SIGQUIT, signal.SIGTERM,\n"
+            "            signal.SIGHUP, signal.SIGPIPE):\n"
+            "    signal.signal(sig, signal.SIG_DFL)\n"
             "fd = os.open(sys.argv[1], os.O_RDWR)\n"
             "for target in (0, 1, 2):\n"
             "    os.dup2(fd, target)\n"
@@ -128,31 +133,53 @@ class _PosixPty:
         # Hold the slave open across the spawn. While the interpreter starts,
         # a master with no open slave reads EIO, which the reader would take
         # for EOF.
-        slave_fd = os.open(slave_name, os.O_RDWR)
-        ready_r, ready_w = os.pipe()
+        slave_fd = ready_r = ready_w = -1
+        pid = -1
         try:
-            pid = os.posix_spawn(
-                sys.executable,
-                [sys.executable, "-c", helper, slave_name, shell, *argv[1:]],
-                child_env,
-                file_actions=[
-                    (os.POSIX_SPAWN_DUP2, slave_fd, 0),
-                    (os.POSIX_SPAWN_DUP2, slave_fd, 1),
-                    (os.POSIX_SPAWN_DUP2, slave_fd, 2),
-                    (os.POSIX_SPAWN_DUP2, ready_w, 3),
-                ],
-                setsigdef=sigdefault,
-            )
-        finally:
-            os.close(ready_w)
-            os.close(slave_fd)
-        try:
-            readable, _, _ = select.select([ready_r], [], [], 10.0)
-            if not readable or os.read(ready_r, 1) != b"1":
+            slave_fd = os.open(slave_name, os.O_RDWR)
+            ready_r, ready_w = os.pipe()
+            try:
+                pid = os.posix_spawn(
+                    sys.executable,
+                    [sys.executable, "-I", "-c", helper, slave_name, shell, *argv[1:]],
+                    child_env,
+                    file_actions=[
+                        (os.POSIX_SPAWN_DUP2, slave_fd, 0),
+                        (os.POSIX_SPAWN_DUP2, slave_fd, 1),
+                        (os.POSIX_SPAWN_DUP2, slave_fd, 2),
+                        (os.POSIX_SPAWN_DUP2, ready_w, 3),
+                    ],
+                    setsigdef=sigdefault,
+                )
+            finally:
+                os.close(ready_w)
+                ready_w = -1
+                os.close(slave_fd)
+                slave_fd = -1
+            ready = False
+            with selectors.DefaultSelector() as selector:
+                selector.register(ready_r, selectors.EVENT_READ)
+                if selector.select(10.0):
+                    ready = os.read(ready_r, 1) == b"1"
+            if not ready:
                 raise RuntimeError("terminal helper exited before creating its session")
+            return pid
+        except BaseException:
+            if pid > 0:
+                # The helper is not returned to the caller; do not leave it behind.
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                try:
+                    os.waitpid(pid, 0)
+                except (OSError, ChildProcessError):
+                    pass
+            raise
         finally:
-            os.close(ready_r)
-        return pid
+            for fd in (ready_w, slave_fd, ready_r):
+                if fd >= 0:
+                    os.close(fd)
 
     def start(self, on_data: Callable[[bytes], None]) -> None:
         def readable() -> None:

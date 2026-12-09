@@ -4,8 +4,10 @@ import asyncio
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -47,22 +49,33 @@ class PtySetsidFallbackTest(unittest.IsolatedAsyncioTestCase):
                 raise NotImplementedError("posix_spawn: setsid unavailable on this platform")
             return real_spawn(*args, **kwargs)  # type: ignore[arg-type]
 
+        # The child reports its own ids: getsid(pid) is not portable from
+        # another session. tcgetpgrp(0) gives the terminal's foreground group.
+        report = (
+            f"{shlex.quote(sys.executable)} -I -c "
+            '"import os; print(\'SESSION\', os.getpgid(0), os.getsid(0), os.tcgetpgrp(0))"'
+        )
         with patch.object(terminal_module.os, "posix_spawn", spawn_without_setsid):
             handle = await TerminalHandle.open(
                 terminal_id="fallback",
-                command='tty; echo "SESSION $(ps -o pgid= -p $$) $(ps -o sid= -p $$)"; sleep 30',
+                command=f"tty; {report}; yes | head -n 1; echo PIPE-DONE; sleep 30",
                 cwd=None,
                 env={"SHELL": "/bin/bash"},
                 rows=24,
                 cols=80,
             )
         try:
+            if sys.platform.startswith("linux"):
+                # spawn returns only after setsid; without the handshake the
+                # helper is still in the parent's process group here.
+                self.assertEqual(os.getpgid(handle.pid), handle.pid)
+
             output = b""
             cursor = 0
 
             async def collect() -> bytes:
                 nonlocal output, cursor
-                while b"SESSION " not in output:
+                while b"PIPE-DONE" not in output:
                     meta, data = await handle.read(cursor, 65536, 0)
                     output += data
                     cursor = int(meta["next"])
@@ -70,15 +83,52 @@ class PtySetsidFallbackTest(unittest.IsolatedAsyncioTestCase):
                 return output
 
             output = await asyncio.wait_for(collect(), 5)
-            self.assertRegex(output.splitlines()[0], rb"^/dev/(pts/\d+|ttys\d+|tty\w+)$")
+            tty_line = next(line for line in output.splitlines() if line.startswith(b"/dev/"))
+            self.assertRegex(tty_line, rb"^/dev/(pts/\d+|ttys\d+|tty\w+)$")
             session = next(line for line in output.splitlines() if line.startswith(b"SESSION "))
-            _, pgid, sid = session.split()
-            self.assertEqual((int(pgid), int(sid)), (handle.pid, handle.pid))
+            _, pgid, sid, foreground = session.split()
+            self.assertEqual((int(pgid), int(sid), int(foreground)), (handle.pid,) * 3)
+            self.assertNotIn(b"Broken pipe", output)  # SIGPIPE is default after exec
         finally:
             await handle.close()
         # close() kills the process group and reaps it.
         with self.assertRaises(ProcessLookupError):
             os.kill(handle.pid, 0)
+
+    async def test_helper_failure_closes_fds_and_reaps_the_child(self) -> None:
+        from rdr import terminal as terminal_module
+        from rdr.terminal import TerminalHandle
+
+        real_spawn = os.posix_spawn
+
+        def spawn_failing_helper(*args: object, **kwargs: object) -> int:
+            if kwargs.get("setsid"):
+                raise NotImplementedError("posix_spawn: setsid unavailable on this platform")
+            command, argv, env = args  # type: ignore[misc]
+            if list(argv)[1:2] == ["-I"]:  # the helper dies before reporting setsid
+                return real_spawn("/bin/true", ["/bin/true"], {}, **kwargs)  # type: ignore[arg-type]
+            return real_spawn(command, argv, env, **kwargs)  # type: ignore[arg-type]
+
+        def fd_count() -> int:
+            return len(os.listdir("/dev/fd"))
+
+        before = fd_count()
+        with patch.object(terminal_module.os, "posix_spawn", spawn_failing_helper):
+            for _ in range(3):
+                with self.assertRaisesRegex(RuntimeError, "creating its session"):
+                    await TerminalHandle.open(
+                        terminal_id="broken",
+                        command="sleep 30",
+                        cwd=None,
+                        env={"SHELL": "/bin/bash"},
+                        rows=24,
+                        cols=80,
+                    )
+        self.assertLessEqual(fd_count() - before, 1)
+        if sys.platform.startswith("linux"):
+            children = Path(f"/proc/{os.getpid()}/task/{os.getpid()}/children").read_text().split()
+            zombies = [pid for pid in children if Path(f"/proc/{pid}/stat").read_text().split()[2] == "Z"]
+            self.assertEqual(zombies, [])
 
 
 def live_group_members(pgid: int) -> list[int]:

@@ -138,6 +138,19 @@ Evidence at 0.7.0 (self-review pass): dev suite 117 passed; `bash build.sh` rc=0
 
 The NAT run then found the relay-client-on-a-replaced-link hang; with that fix the version is **0.7.1**: dev suite 118 passed; `bash build.sh` rc=0 (`version: 0.7.1`): core wheel venv 110 passed + 11 skipped (Keycloak and NAT tests need their environment), `wheel[mcp]` venv imports `…/mcp-venv/lib/python3.10/site-packages/rdr/__init__.py`, full suite 118 passed. 0.7.0 was never pushed or deployed, but a 0.7.0 wheel exists locally, so the bug fix moves the version rather than reusing the number.
 
+## Python 3.12 standalone
+
+The platform CI's two 3.12 jobs were cancelled at the 15-minute job cap, so the suite was reproduced locally on python-build-standalone 3.12.11 (checksum-verified download; the suite runs from `src`, as the platform jobs do). Two independent defects kept it from passing:
+
+| Defect | Root cause | Fix | Evidence |
+|---|---|---|---|
+| Every PTY terminal failed | this build's `os.posix_spawn` raises `NotImplementedError: posix_spawn: setsid unavailable on this platform` for `setsid=True` (compiled against a spawn.h without `POSIX_SPAWN_SETSID`) | `_PosixPty._spawn_through_helper`: spawn a fresh interpreter that calls `setsid()`, opens the slave as its controlling terminal and execs the shell; the slave is passed through file actions so the master never has zero slave holders, and the helper reports `setsid` through a pipe so the returned pid is already a process-group leader | `PtySetsidFallbackTest` forces the fallback on every POSIX platform and asserts a real `/dev` tty, `pgid == sid ==` foreground pid, default SIGPIPE (the pipeline prints no `Broken pipe`), and that close kills and reaps the group; a second test fails the helper and asserts closed fds and no zombie. Each assertion was mutation-checked: removing the signal reset, the ready-byte wait or the failure cleanup makes the named test fail. Dev suite 120 passed on 3.12.11 and on 3.10 |
+| `test_new_client_reports_unsupported_on_old_server` hung | asyncio 3.12 `Server.wait_closed()` waits for open connections; the stand-in old-server handler returned without closing its writer | the handler closes its writer in `finally` | that test passes on 3.12 and 3.10 |
+
+The first fallback attempt showed why both handshakes are needed: without the slave held via file actions, the master read `EIO` before the helper opened the slave and `_PosixPty.readable` stopped reading (gdb wrote its prompt to nobody); without the ready-byte handshake, `terminate_process_group` could call `killpg(pid)` before the helper ran `setsid`, get `ESRCH`, and leave `sleep 30` running until the executor thread's `waitpid` returned 30 s later.
+
+An independent reviewer of the first version found one blocking problem — the test used `ps -o sid`, which macOS `ps` does not have; the test now reports the ids from the child's own interpreter — and three defects fixed here: SIGPIPE stayed ignored in the exec'd shell on the fallback path; a failed fallback spawn leaked fds and an unreaped child; and `select.select` would fail once the ready fd reached `FD_SETSIZE` (now `selectors`). The helper runs with `-I`, so client-supplied `PYTHONHOME`/`PYTHONPATH` cannot break its startup.
+
 ## Local external-environment evidence (0.7.1)
 
 Two environments that the earlier pass could not run were built locally; neither needs a cloud account.
