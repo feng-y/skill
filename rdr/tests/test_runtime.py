@@ -121,7 +121,8 @@ class RuntimeTest(unittest.IsolatedAsyncioTestCase):
             elif header.get("type") == "terminal.exit":
                 break
 
-        self.assertIn(b"/dev/pts/", output)
+        # Linux allocates /dev/pts/N, macOS /dev/ttysNNN.
+        self.assertRegex(bytes(output), rb"/dev/(pts/\d+|ttys\d+)")
         self.assertIn(b"tail-marker", output)
 
     async def test_client_cancellation_stops_remote_exec(self) -> None:

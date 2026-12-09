@@ -226,14 +226,18 @@ class _ConPty:
 
     async def wait(self, on_data: Callable[[bytes], None]) -> tuple[int | None, int | None]:
         exited_at = None
+        deadline = None
         while not self._eof.is_set():
-            if exited_at is None and not self.pty.isalive():
-                exited_at = time.monotonic()
+            # get_exitstatus() is authoritative; isalive() and iseof() can lag on Windows.
+            if exited_at is None and (self.pty.get_exitstatus() is not None or not self.pty.isalive()):
+                exited_at = deadline = time.monotonic()
             # pywinpty >= 3.1.2 reaches EOF after exit; bound the wait in case it does not.
-            if exited_at is not None and time.monotonic() - exited_at > _CONPTY_EOF_GRACE:
+            if deadline is not None and time.monotonic() - deadline > _CONPTY_EOF_GRACE:
                 break
             await asyncio.sleep(0.05)
-        while self.pty.isalive():
+        if deadline is None:
+            deadline = time.monotonic() + _CONPTY_EOF_GRACE
+        while self.pty.isalive() and time.monotonic() < deadline:
             await asyncio.sleep(0.05)
         status = self.pty.get_exitstatus()
         if not self._eof.is_set():

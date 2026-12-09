@@ -387,7 +387,8 @@ RDR should also remain in a failure domain that survives the failures it is expe
 | `rdr` CLI/SDK, `rdr-mcp`, `rdr-gateway`, `rdr-relay` | verified | expected (pure Python), not run | imports checked with POSIX modules removed; not run |
 | Runtime: one-shot exec, runtime-owned processes | verified (`bash -lc`, new session, group TERM→KILL) | same POSIX code path, not run | `%COMSPEC% /c` in a new process group, cancel by `taskkill /T /F`; not run |
 | Runtime: PTY terminals (`terminal.*`) | verified | POSIX PTY code path, not run | ConPTY through pywinpty (`pip install 'rdr-runtime[windows]'`, pywinpty ≥ 3.1.2, MIT); same `TerminalHandle` history/attach/read/resize/close; Ctrl-C is sent as input, other signals end the tree; API contract checked on Linux, **not run on Windows** |
-| `rdr server start/stop` (managed) | verified | `ps` fallback for the `/proc` check, not run | not supported |
+| MCP file tools and searches (`read_file`, `write_file`, `edit_block`, `start_search`, …) | verified | expected, not run | **not supported**: the device helper runs through `exec … "$VAR"`, a POSIX-shell construct, and the runtime's Windows shell is `cmd.exe`; process and terminal tools still work |
+| `rdr server start/stop` (managed) | verified | `ps` fallback for the `/proc` check, not run | not supported (the pid probe uses `tasklist`; signals and managed start are POSIX-only) |
 
 "Verified" means the suite and `build.sh` ran on that platform. The workflow `.github/workflows/rdr-platforms.yml` runs the full suite on Linux and macOS and `tests/test_platform.py` (processes through `cmd.exe`, tree cancel, a ConPTY terminal round trip) on Windows, each against the installed package. Do not treat macOS or Windows as supported until that workflow has passed.
 

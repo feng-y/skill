@@ -122,7 +122,10 @@ def _partial_tail(data: bytes) -> int:
 def _text(meta: dict[str, Any], data: bytes) -> dict[str, Any]:
     """Decode one page; a character split by the page end is left for the next read."""
     cut = 0 if meta.get("eof") else _partial_tail(data)
-    if 0 < cut < len(data):
+    if cut == len(data) and data:
+        # The whole page is one unfinished character: return nothing rather than replacements.
+        return {**meta, "text": "", "replaced_invalid_utf8": False, "next": meta["start"]}
+    if cut:
         data, meta = data[:-cut], {**meta, "next": meta["next"] - cut}
     text = data.decode("utf-8", "replace")
     return {**meta, "text": text, "replaced_invalid_utf8": "�" in text}
@@ -610,6 +613,8 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
+            if len(json.dumps(args)) > _MAX_ENV_ARG:
+                raise RDRClientError("search arguments too large for the device helper", "invalid")
             python = (client.identity or {}).get("executable") or "python3"
             record = await client.start_process(
                 f'exec {shlex.quote(python)} -c "$RDR_FS_HELPER"',

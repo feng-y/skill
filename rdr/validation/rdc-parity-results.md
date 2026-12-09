@@ -158,6 +158,19 @@ This run found a real gateway defect: after a control session was replaced, a re
 
 Evidence logs: `/tmp/rdr-evidence/build-071.log`; NAT output is printed by the script.
 
+## RDC comparison (A4, measured)
+
+`validation/e2e/rdc_cmp.py` runs the same three tasks against DesktopCommanderMCP (RDC, pinned upstream `d8a8b11`, the commit the taskbook names) and RDR, both as real MCP stdio servers on this host, with the official MCP Python client. One run, loopback; order-of-magnitude only.
+
+| Task | RDR | RDC | Both correct |
+|---|---|---|---|
+| 200,000 stdout lines read to completion (RDR byte cursor: 2 calls; RDC line pages: 20 calls) | 0.70 s | 2.04 s | yes (200,000 lines, last `200000`) |
+| content search, 2,000 files, 20 hits, read to completion | 0.57 s | 0.22 s | yes (20) |
+| one 500-line file, single `read_file` | 0.49 s | 0.03 s | yes |
+| MCP server peak RSS (VmHWM) | 58 MB (Python adapter) | 195 MB (Node) | — |
+
+The taskbook forbids a performance-win claim without measurement; this is the measurement, and it does not support a general claim: RDR is faster reading large streams by cursor, slower at single file reads because each read runs a fresh helper process, and its adapter uses about a third of the RSS. Semantics differ too (RDR reads are resumable from any cursor; RDC pages consume output), so the numbers compare user-visible completion time, not equivalent internals. The harness is not part of CI; RDC's checkout and build are not vendored.
+
 ## Environment gaps (not blocking the code)
 
 | Gap | What exists | What is still owed |

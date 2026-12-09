@@ -50,6 +50,10 @@ def default_log_file() -> Path:
 
 
 def _pid_alive(pid: int) -> bool:
+    if os.name == "nt":
+        # os.kill(pid, 0) calls TerminateProcess on Windows: probing would kill the server.
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
+        return str(pid) in out
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

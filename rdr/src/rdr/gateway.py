@@ -191,7 +191,7 @@ class RelayDevices:
             future = asyncio.get_running_loop().create_future()
             link.pending[channel] = future
             try:
-                await link.send({"type": "relay.dial", "channel": channel})
+                await asyncio.wait_for(link.send({"type": "relay.dial", "channel": channel}), self.dial_timeout)
                 reader, writer = await asyncio.wait_for(future, self.dial_timeout)
             except (OSError, asyncio.TimeoutError) as exc:
                 raise self._offline(f"{name} relay dial failed: {type(exc).__name__}: {exc}") from exc

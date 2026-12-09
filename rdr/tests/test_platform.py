@@ -74,7 +74,13 @@ class PlatformProcessTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_cancel_kills_the_process_tree(self) -> None:
         await self.client.start_process(shell(sys.executable, "-c", PARENT), execution_id="tree")
-        meta, data = await self.client.read_process("tree", stream="stdout", cursor=0, wait=10)
+        for _ in range(30):  # startup can be slow on a loaded CI runner
+            meta, data = await self.client.read_process("tree", stream="stdout", cursor=0, wait=10)
+            if data.strip() or meta["eof"]:
+                break
+        if not data.strip():
+            record = await self.client.get_process("tree")
+            self.fail(f"no child pid; record={record}, stderr={await self.read_all('tree', 'stderr')!r}")
         child = int(data.split()[0])
         self.assertTrue(pid_alive(child))
         record = await self.client.cancel_process("tree")
@@ -102,8 +108,15 @@ class PlatformProcessTest(unittest.IsolatedAsyncioTestCase):
                 break
             meta, output = await self.client.read_terminal("plat-pty", cursor=0, wait=5)
         self.assertIn(b"got:hello", output)
-        record = await self.client.get_terminal("plat-pty")
-        self.assertEqual((record["state"], record["exit_code"]), ("exited", 6))
+        states = []
+        for _ in range(80):  # ConPTY publishes exit after its reader reaches EOF
+            record = await self.client.get_terminal("plat-pty")
+            states.append(record["state"])
+            if record["state"] == "exited":
+                break
+            await asyncio.sleep(0.25)
+        self.assertEqual((record["state"], record["exit_code"]), ("exited", 6),
+                         f"states={states[-5:]}, record={record}, output={output[-200:]!r}")
 
 
 if __name__ == "__main__":
