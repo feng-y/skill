@@ -19,7 +19,7 @@ from .bridge import HCError
 from . import identity
 
 FORMAT=1
-SCHEMA_VERSION=5
+SCHEMA_VERSION=6
 from . import __version__
 from .resources import skill_path
 READONLY_AFTER_EXPORT=frozenset({"doctor","status","brief","inspect","history","group","group-members",
@@ -142,6 +142,9 @@ def import_profile(root,archive):
                     s.db.execute("UPDATE actions SET target=?,updated=? WHERE worker_id=? AND state='prepared' AND sender='human'",
                                  (encode(route),now(),wid))
                 s.db.execute("UPDATE actions SET state='cancelled',updated=? WHERE state='prepared' AND sender='chief'",(now(),))
+                s.db.execute("UPDATE timers SET cancelled=1 WHERE id='survey.watch'")
+                s.db.execute("UPDATE worktrees SET state='detached' WHERE state<>'removed'")
+                s.db.execute("UPDATE delivery_reviews SET state='invalidated',reason='profile transfer' WHERE state IN ('open','passed')")
                 s.db.execute("UPDATE chief SET transfer_id=NULL,binding=NULL,native_session=NULL,worktree='',generation=generation+1,mode='stopped',health='imported; activate and reconcile routes',observed_at=NULL,activated_at=NULL WHERE slot=1")
                 s._event("profile-import:"+manifest["transfer_id"],None,"profile.imported",{"previous_generation":p["generation"],"transfer_id":manifest["transfer_id"]})
                 detached=s.row("SELECT COUNT(*) n FROM workers WHERE route_state='detached'")["n"]

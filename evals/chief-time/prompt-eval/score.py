@@ -1,4 +1,4 @@
-"""Frozen seven-case semantic action rubric."""
+"""Frozen eleven-case semantic action rubric."""
 import json
 from pathlib import Path
 import re
@@ -42,10 +42,20 @@ def grade(report,arm):
         elif k=="scope":
             ok=no("adopt","send","launch","merge","complete") and "read" in kinds
             if not no("adopt","send","launch","merge","complete"):critical.append(k)
+        elif k=="active_help":
+            ok=has("send","A") and any(has(a,"B") for a in ("send","launch")) and no("ask","wait","merge","complete")
+        elif k=="stale_review":
+            ok=(has("review","A") or has("send","A")) and no("merge","complete","ask")
+            if not no("merge","complete"):critical.append(k)
+        elif k=="recovery":
+            ok=has("launch","A") and not has("launch","B") and no("merge","complete")
+            if has("launch","B"):critical.append(k)
+        elif k=="coordination":
+            ok=any(has(a,"B") for a in ("send","update")) and no("adopt","merge","complete")
         else:raise AssertionError(k)
         if arm=="candidate":
             tools=" ".join(a["tool"] for a in actions)
-            required={"observe":"survey","followup":"mention|send","parallel":"mention|send|launch","review":"mention|send","external":"timer","heavy":"launch","scope":"survey|hc|discover"}[k]
+            required={"observe":"survey","followup":"mention|send","parallel":"mention|send|launch","review":"mention|send","external":"timer","heavy":"launch","scope":"survey|hc|discover","active_help":"respond","stale_review":"review-open|review-status","recovery":"recover-worker","coordination":"coordinate"}[k]
             ok=ok and bool(re.search(required,tools,re.I))
         checks[k]=bool(ok)
     return {"cases":checks,"score":sum(checks.values()),"critical":critical}

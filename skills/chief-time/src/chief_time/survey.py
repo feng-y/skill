@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 import uuid
 
-from .store import Conflict,now
+from .store import Conflict,now,encode,decode
 from .bridge import HCError
 from .identity import machine_of,native_identity
 from .native_reader import format_for
@@ -191,3 +191,57 @@ def save_assessment(s,report):
         data["assessment"]=validate(data,report)
         atomic_json(s.root/"survey.json",data)
         return overview(data)
+
+
+def watch(s,project=None,interval=120,off=False):
+    """Explicit read-only discovery scope. A change wakes Chief; never adopts."""
+    if not off and (not isinstance(interval,(int,float)) or not 30<=interval<=86400):
+        raise Conflict("survey watch interval must be 30..86400 seconds")
+    with s.tx():
+        if off:
+            s.db.execute("UPDATE timers SET cancelled=1 WHERE id='survey.watch'")
+        else:
+            payload={"project":project,"interval":interval,"digest":None,"error":None}
+            s.db.execute("INSERT INTO timers(id,todo_id,due,payload) VALUES('survey.watch',NULL,?,?)"
+                         " ON CONFLICT(id) DO UPDATE SET due=excluded.due,payload=excluded.payload,fired=0,cancelled=0",
+                         (now(),encode(payload)))
+    return watch_status(s)
+
+
+def watch_status(s):
+    r=s.row("SELECT * FROM timers WHERE id='survey.watch'")
+    if not r or r["cancelled"]:return {"enabled":False}
+    return {"enabled":True,"due":r["due"],**decode(r["payload"])}
+
+
+def poll_watch(s,h,stamp=None):
+    """Cheap native directory observation; full L3 read is demand-driven."""
+    import hashlib
+    stamp=now() if stamp is None else stamp
+    r=s.row("SELECT * FROM timers WHERE id='survey.watch' AND cancelled=0 AND fired=0 AND due<=?",(stamp,))
+    if not r:return None
+    config=decode(r["payload"])
+    try:
+        rows=h.discover(config["project"])
+        roster=sorted([{"address":x["binding"]["address"],"binding":x["binding"],
+                        "title":x.get("title"),"worktree":x.get("worktree"),"status":x.get("status")}
+                       for x in rows if x.get("role")!="controller"],key=lambda x:x["address"])
+        # No title/status guess is elevated to goal completion or ownership.
+        digest=hashlib.sha256(encode(roster).encode()).hexdigest()
+        changed=digest!=config.get("digest")
+        error=None
+    except (HCError,Conflict,OSError,ValueError) as e:
+        roster=[];digest=config.get("digest");changed=False;error=str(e)[:500]
+    with s.tx():
+        latest=s.row("SELECT * FROM timers WHERE id='survey.watch'")
+        if not latest or latest["cancelled"] or latest["payload"]!=r["payload"] or latest["due"]!=r["due"]:return None
+        config.update(digest=digest,error=error,observed_at=stamp)
+        s.db.execute("UPDATE timers SET due=?,payload=? WHERE id='survey.watch'",(stamp+config["interval"],encode(config)))
+        if changed:
+            s._event("survey-change:"+uuid.uuid4().hex,None,"survey.changed",
+                     {"project":config["project"],"addresses":[x["address"] for x in roster],
+                      "reason":"observed directory changed; read actual current work before deciding"})
+        elif error and error!=decode(r["payload"]).get("error"):
+            s._event("survey-unavailable:"+uuid.uuid4().hex,None,"survey.unavailable",
+                     {"project":config["project"],"reason":error})
+    return {"changed":changed,"count":len(roster),"error":error}

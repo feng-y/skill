@@ -11,7 +11,7 @@ Use mode manual/stopped to pause/stop; workers continue. Resume via mode auto (h
 ## Manage goals and handoffs
 
 - discover [--project /path] lists real live reporting agents, their current worktree, identity and existing ownership. Read actual repository/worker evidence before proposing adoption. bind TODO ADDRESS is an explicit user-authorized adoption of one identified worker. unbind TODO ADDRESS releases the association without stopping the terminal; reconcile unknown actions first. A Worker cannot be bound to two goals. Automatic launches associate by exact action/profile/Todo labels and native identity.
-- add ID GOAL --acceptance REF --project PROJECT --spec-ref PATH --priority N --depends-on ID --allow send --allow launch --auto creates a goal. All optional fields are omitted when not relevant. Do not manufacture approval or acceptance requirements. Keep canonical engineering specs as references, not duplicate documents. A dependency must already exist, and the graph cannot be cyclic. Only completed prerequisites release dependent automatic work.
+- add ID GOAL --acceptance REF --project PROJECT --spec-ref PATH --priority N --depends-on ID --allow send --allow launch --auto creates a goal. Separate worktree and merge scopes are available for explicitly delegated lifecycle and GitLab delivery. All optional fields are omitted when not relevant. Do not manufacture approval or acceptance requirements. Keep canonical engineering specs as references, not duplicate documents. A dependency must already exist, and the graph cannot be cyclic. Only completed prerequisites release dependent automatic work.
 - update ID --revision N is a user-authorized edit. It can change goal, acceptance, spec-ref, project, priority, mode and dependencies (repeat --depends-on; --clear-dependencies empties them). Automatic Chief progress edits require --generation G, and cannot change those user-scope fields. Set --status and --next-action and repeat --evidence for concrete artifact/test/version pointers. A completed goal requires evidence and no unresolved dependency, decision or action. A user's substantive goal change invalidates the previous completion and decision.
 - Use ask TODO QUESTION --basis IMPACT_AND_RECOMMENDATION --generation G --revision N for a genuine user decision. Only that goal is blocked. Present the exact pending question and recommendation; accept a response only through answer TODO DECISION_ID ANSWER --revision N after actual user input. It records a versioned answer, releases the gate, and emits a continuation event. Do not generate your own approval. Goal/contract changes supersede old pending decisions.
 - Human takeover of a specific goal: update TODO --revision N --mode manual or paused. The driver can continue to observe, but new automatic effects are fenced. After human input resume the goal using --mode auto and re-observe actual hc/repository state.
@@ -34,7 +34,7 @@ note ID preference|project|lesson SCOPE BODY SOURCE records a sourced durable no
 
 brief gives management overview; inspect and history provide evidence, not estimates. page writes the private local HTML snapshot at <profile>/page.html. It groups pending decisions, managed goals, dependency/paused work, results, action history and memory indexes. It shows the last actual observation separate from the snapshot time. ack OUTBOX_ID [...] marks results read; do not claim user delivery before actual acknowledgement. No public upload or new Chat/Terminal service.
 
-This is a cooperative single-user harness, not an OS authorization sandbox. The user may operate hc directly; automatic controls are fenced through the mediated CLI. hc 0.1.23 has no atomic --if done or exactly-once terminal input. Before intervention recheck the real identity/status; do not bypass the ledger, or interpret any transport receipt as a completed goal. No automatic merge/deploy authority is introduced by this version.
+This is a cooperative single-user harness, not an OS authorization sandbox. The user may operate hc directly; automatic controls are fenced through the mediated CLI. hc 0.1.23 has no atomic --if done or exactly-once terminal input. Before intervention recheck the real identity/status; do not bypass the ledger, or interpret any transport receipt as a completed goal. Merge is a separate explicit scope for a registered GitLab MR; deployment is not a mediated capability.
 
 ## Verification
 
@@ -117,7 +117,7 @@ On a recovered Chief, inspect the current brief, unresolved actions and
 relevant Memory before continuing. A recovered Worker must receive current
 goal/acceptance references and necessary deltas before a new automatic
 implementation action if its native session changed. No automatic merge,
-push or deploy authorization follows from a conversation or a completed
+push or deploy authorization follows from a Worker report or a completed
 Worker turn. Use existing GitLab/Rook Kanban tools only within the user's
 actual authorization; they are optional task/evidence references, not
 Chief's supervisor state.
@@ -154,3 +154,112 @@ Refresh before decisions when evidence is stale. This latest observation cache i
 not Memory, is not a second Todo system, and is intentionally not exported as
 durable authority during profile migration. Only after explicit delegation can
 the Chief register and bind the matching Todo(s).
+
+
+## Managed Worker mailbox and coordination
+
+In the first task/handoff to a locally bound Worker include the actual profile
+root and this short command (replace ROOT with the Chief's real private root):
+\`chief-time --root ROOT post @chief MESSAGE --kind help\`.
+Other post kinds are progress, decision, complete and review. Run it from that
+Worker's native hc terminal. It records a real Worker message and a worker.post
+event, without knowing Chief's physical address or stopping the current turn.
+A stable 32-hex --message-id deduplicates retries; --reply-to ACTION links a
+follow-up to a previously delivered or in-flight instruction. Do not use say
+as a Worker. For remote Workers that cannot access this local mailbox, use
+the existing native reply capture; cross-host active mailbox is not yet a
+verified transport.
+
+On worker.post, read the exact record using group-message MESSAGE_ID. Decide
+whether to assist, ask the user, request evidence or continue. Respond to a
+specific post with C respond POST_ID MESSAGE --generation G --revision N
+--wake WAKE. Update the goal's progress before queuing the reply. The Worker
+can read C mail --request POST_ID while working; it should handle each action
+ID only once. If it ends its turn instead, the Driver sends the same queued
+response via hc when idle/done. Both paths share one action receipt. A queued
+response is not a delivered instruction. Changed generation, authority, Todo
+revision or physical binding fences an uninvoked reply; inspect and revalidate
+instead of blindly resending it. An uncertain transport remains uncertain.
+group --thread post:POST_ID displays the original request and linked replies.
+A Worker message is evidence, never user approval. A blocked decision may
+receive new evidence, but effects still require the actual goal gate.
+
+C coordinate SOURCE_MESSAGE_ID TARGET_TODO FINDING --generation G --revision N
+--wake WAKE links an actual Worker observation to another delegated goal. It
+creates a deduplicated event, not a new dependency, authorization or Todo.
+Only record relevant findings with a concrete next action; do not create
+recursive notification chatter. Continue independent eligible goals.
+
+## Discovery and managed lifecycle
+
+A human enables scoped discovery with C survey-watch [--project PATH]
+[--interval SECONDS] (30..86400; default 120), disables with --off. The Driver
+compares actual observed session-directory changes and emits survey.changed.
+On that event read the new survey and assess it, preserving the difference
+between observation and authority. It does not auto-adopt. C survey-watch-status
+shows the current scope and freshness. A migrated profile disables this
+host-specific watch until configured again.
+
+C adopt FILE applies a human-authorized batch plan to the exact current survey.
+The JSON shape is {"survey_id":"...","todos":[{"id":"goal","goal":"...",
+"acceptance":"...","authority":["send","launch"],"priority":1,"project":"...",
+"spec_ref":"","depends_on":[],"addresses":["t7"],"auto":true}]}. It preflights
+the actual sessions, creates the existing canonical Todos and binds selected
+Workers in one Store transaction, then applies the native labels. A partial
+label failure is visible and must be reconciled before dispatch. Propose a
+single concrete plan when the user delegates existing work; the human applies
+the plan from their terminal. Do not treat an L3 assessment or a Worker message
+as adoption authority.
+
+C worktree-create TODO REPO EXACT_COMMIT NAME creates an owned local branch and
+worktree below the private profile. C worktrees [--todo TODO] lists ownership.
+C worktree-cleanup PATH INTEGRATED_REF removes only a verified owned, clean,
+integrated checkout with no live terminal using it and no unresolved effects.
+It never forces removal or deletes the branch. For automated create/cleanup
+use explicit worktree authority and --generation G --revision N --wake WAKE;
+perform cleanup before closing a goal, or use a human-authorized cleanup after
+completion. Local managed checkout ownership is detached on profile transfer.
+Release the association with unbind; the user's native terminal is not killed.
+
+C recover-plan LOGICAL_MEMBER --profile NAME classifies real runtime status.
+A disconnected core, identity mismatch, unresolved launch or unverified
+native continuity is not proof of death. For a proven missing/finished Worker
+with launch authority and verified worktree, C recover-worker LOGICAL_MEMBER
+--profile NAME --generation G --revision N --wake WAKE uses the same launch
+ledger, bounded recovery attempts and stable member association. Read its
+actual readiness and hand off current evidence; no replay of old instructions.
+Blocked/error/provider problems need actual diagnosis first, not blind restart.
+Native hc/session reconciliation remains the owner of physical identity.
+Automatic recovery of an entire rebooted host is not established by this
+Worker recovery path.
+
+## Version-bound GitLab review and delivery
+
+A human registers an exact target using C delivery-target TODO HOST
+NAMESPACE/PROJECT MR_IID --check JOB [--check JOB]. This only registers the
+target and named required CI jobs; it does not authorize merge. A separate
+explicit merge scope on that Todo is required for automated merge. Choose a
+distinct authorized independent review goal and bound reviewer, not an
+implementation Worker or the same native conversation relabeled.
+
+C review-open TODO REVIEWER_HANDLE --generation G --wake WAKE reads the actual
+remote candidate SHA, target branch, base and goal contract, and returns an
+exact review request. Use mention/send on the independent review goal to
+dispatch that request; do not execute implementation in Chief. The reviewer
+returns its actual findings and the requested final verdict marker for that
+review ID and SHA, either via original native reply or post --kind review.
+The Driver captures the reviewer message and records its verdict. C
+review-status TODO --refresh re-reads the actual MR and invalidates stale
+review evidence. A failed review cannot be shopped to a different reviewer
+on the same candidate/contract; correct the candidate first.
+
+For an authorized delivery, C delivery-merge TODO --generation G --revision N
+--wake WAKE verifies a passed review against the actual remote MR and named
+required jobs, checks GitLab's mergeable state, then uses the existing
+action ledger and an exact-SHA conditional GitLab merge through the configured
+glab. The receipt must prove the actual merge and resulting commit. Unknown
+results use delivery-reconcile ACTION to read the remote MR, not a claimed
+success or blind retry. A merge-authorized goal cannot auto-complete without
+a matching confirmed merge receipt. An unavailable or incompatible GitLab
+API is a real blocker; do not weaken its gates. No deployment or push
+authorization is inferred.

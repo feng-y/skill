@@ -132,10 +132,13 @@ class Store:
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
-        self.db.executescript(SCHEMA)
+        from . import lifecycle, delivery
+        if self.db.execute("PRAGMA user_version").fetchone()[0]>6:
+            raise Conflict("state schema is newer than this Chief")
+        self.db.executescript(SCHEMA+lifecycle.DDL+delivery.DDL)
         with self.tx(allow_frozen=True):
             version=self.db.execute("PRAGMA user_version").fetchone()[0]
-            if version>5:
+            if version>6:
                 raise Conflict("state schema is newer than this Chief")
             if version==0:
                 # Preserve profiles from the initial prototype. New databases
@@ -201,6 +204,7 @@ class Store:
                     if column not in {r[1] for r in self.db.execute("PRAGMA table_info("+table+")")}:
                         self.db.execute("ALTER TABLE "+table+" ADD COLUMN "+column+" "+decl)
                 self.db.execute("PRAGMA user_version=5")
+            if version<6:self.db.execute("PRAGMA user_version=6")
             self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS workers_logical_id ON workers(worker_id)")
             self.db.execute("INSERT OR IGNORE INTO chief(slot,id,mode) VALUES(1,?,'stopped')",
                             (uuid.uuid4().hex,))
@@ -395,18 +399,22 @@ class Store:
             self._event(event_id, todo_id, kind, payload)
 
     def create_todo(self, todo_id, goal, acceptance, authority, priority=0, auto=False, project="",spec_ref="",depends_on=None):
+        with self.tx():
+            return self._create_todo(todo_id,goal,acceptance,authority,priority,auto,project,spec_ref,depends_on)
+
+    def _create_todo(self, todo_id, goal, acceptance, authority, priority=0, auto=False, project="",spec_ref="",depends_on=None):
+        """Same canonical create operation, callable inside a batch transaction."""
         if not goal.strip() or not acceptance.strip():
             raise Conflict("goal and acceptance are required")
-        if not set(authority) <= {"send", "launch"}:
+        if not set(authority) <= {"send", "launch", "worktree", "merge"}:
             raise Conflict("unknown automatic action scope")
-        with self.tx():
-            deps=self._dependencies(todo_id,depends_on or [])
-            self.db.execute(
-                "INSERT INTO todos(id,goal,acceptance,priority,status,mode,authority,next_action,updated,project,spec_ref,depends_on)"
-                " VALUES(?,?,?,?,'pending',?,?,?,?,?,?,?)",
-                (todo_id, goal, acceptance, priority, "auto" if auto else "manual", encode(authority),
-                 "inspect current facts", now(),project,spec_ref,encode(deps)))
-            self._event("todo:"+todo_id+":1", todo_id, "todo.changed", {"revision": 1})
+        deps=self._dependencies(todo_id,depends_on or [])
+        self.db.execute(
+            "INSERT INTO todos(id,goal,acceptance,priority,status,mode,authority,next_action,updated,project,spec_ref,depends_on)"
+            " VALUES(?,?,?,?,'pending',?,?,?,?,?,?,?)",
+            (todo_id, goal, acceptance, priority, "auto" if auto else "manual", encode(authority),
+             "inspect current facts", now(),project,spec_ref,encode(deps)))
+        self._event("todo:"+todo_id+":1", todo_id, "todo.changed", {"revision": 1})
         return self.todo(todo_id)
 
     def change_todo(self, todo_id, expected, *, generation=None, mode=None, status=None,
@@ -426,9 +434,12 @@ class Store:
                     raise Conflict("automatic chief cannot change user authority or goal; use ask for decisions")
                 if not self.ready(t):
                     raise Conflict("Todo awaits dependency or user decision")
-            if authority is not None and not set(authority) <= {"send","launch"}:
+            if authority is not None and not set(authority) <= {"send","launch","worktree","merge"}:
                 raise Conflict("unknown automatic action scope")
             if status == "completed":
+                if generation is not None and "merge" in t["authority"]:
+                    from .delivery import completion_ready
+                    completion_ready(self,t)
                 if t["decision"] or t["unmet_dependencies"]:
                     raise Conflict("resolve dependencies and decisions before completion")
                 if not evidence or not all(isinstance(e,str) and e.strip() for e in evidence):
@@ -508,31 +519,34 @@ class Store:
         """The caller has verified unique hc-session or managed-label continuity.
         Preserve logical ownership; historical effects retain the actual target."""
         with self.tx():
-            w=self.row("SELECT * FROM workers WHERE worker_id=?",(worker_id,))
-            if not w or decode(w["binding"])!=expected:return False
-            t=self.todo(w["todo_id"])
-            if t["status"] in ("completed","cancelled"):return False
-            other=self.row("SELECT worker_id FROM workers WHERE address=?",(binding["address"],))
-            p=self.profile()
-            if (other and other["worker_id"]!=worker_id) or (p["binding"] and p["binding"]["address"]==binding["address"]):
-                raise Conflict("replacement address is already managed")
-            native_session=native_key(native_session)
-            if expected==binding and w["native_session"]==native_session:return False
-            if w["route_state"]=="bound":
-                self._archive_binding(worker_id,w["todo_id"],expected,w["native_session"],w["joined_at"],reason)
-            binding={**binding,"route_epoch":uuid.uuid4().hex}
-            joined=w["joined_at"] if native_session and native_session==w["native_session"] else now()
-            self.db.execute("UPDATE workers SET address=?,binding=?,native_session=?,observed=NULL,progress_at=?,joined_at=?,route_state='bound',worktree=? WHERE worker_id=?",
-                            (binding["address"],encode(binding),native_session,now(),joined,w["worktree"] if worktree is None else worktree,worker_id))
-            # Only never-invoked or positively not-sent human mail follows the
-            # same logical member. Unknown/confirmed effects never retarget.
-            self.db.execute("UPDATE actions SET target=?,native_session=?,updated=? WHERE worker_id=? AND state='prepared' AND sender='human'",
-                            (encode(binding),native_session,now(),worker_id))
-            self.db.execute("UPDATE actions SET state='cancelled',receipt=?,updated=? WHERE worker_id=? AND state='prepared' AND sender='chief'",
-                            (encode({"reason":"physical Worker binding changed; revalidate goal"}),now(),worker_id))
-            self._event("rebound:"+uuid.uuid4().hex,w["todo_id"],"worker.rebound",
-                        {"worker_id":worker_id,"previous":expected["address"],"address":binding["address"],"same_native_session":bool(native_session and native_session==w["native_session"]),"reason":reason})
-            return True
+            return self._rebind_worker(worker_id,expected,binding,native_session,reason,worktree)
+
+    def _rebind_worker(self,worker_id,expected,binding,native_session,reason,worktree=None):
+        w=self.row("SELECT * FROM workers WHERE worker_id=?",(worker_id,))
+        if not w or decode(w["binding"])!=expected:return False
+        t=self.todo(w["todo_id"])
+        if t["status"] in ("completed","cancelled"):return False
+        other=self.row("SELECT worker_id FROM workers WHERE address=?",(binding["address"],))
+        p=self.profile()
+        if (other and other["worker_id"]!=worker_id) or (p["binding"] and p["binding"]["address"]==binding["address"]):
+            raise Conflict("replacement address is already managed")
+        native_session=native_key(native_session)
+        if expected==binding and w["native_session"]==native_session:return False
+        if w["route_state"]=="bound":
+            self._archive_binding(worker_id,w["todo_id"],expected,w["native_session"],w["joined_at"],reason)
+        binding={**binding,"route_epoch":uuid.uuid4().hex}
+        joined=w["joined_at"] if native_session and native_session==w["native_session"] else now()
+        self.db.execute("UPDATE workers SET address=?,binding=?,native_session=?,observed=NULL,progress_at=?,joined_at=?,route_state='bound',worktree=? WHERE worker_id=?",
+                        (binding["address"],encode(binding),native_session,now(),joined,w["worktree"] if worktree is None else worktree,worker_id))
+        # Only never-invoked or positively not-sent human mail follows the
+        # same logical member. Unknown/confirmed effects never retarget.
+        self.db.execute("UPDATE actions SET target=?,native_session=?,updated=? WHERE worker_id=? AND state='prepared' AND sender='human'",
+                        (encode(binding),native_session,now(),worker_id))
+        self.db.execute("UPDATE actions SET state='cancelled',receipt=?,updated=? WHERE worker_id=? AND state='prepared' AND sender='chief'",
+                        (encode({"reason":"physical Worker binding changed; revalidate goal"}),now(),worker_id))
+        self._event("rebound:"+uuid.uuid4().hex,w["todo_id"],"worker.rebound",
+                    {"worker_id":worker_id,"previous":expected["address"],"address":binding["address"],"same_native_session":bool(native_session and native_session==w["native_session"]),"reason":reason})
+        return True
 
     def rebind_chief(self,expected,binding,native_session,reason):
         """Recover an existing authorized Chief; fence the old controller."""
@@ -598,7 +612,16 @@ class Store:
                 self.db.execute("UPDATE actions SET association='ignored' WHERE id=?",(action_id,))
                 return False
             if binding is not None:
-                self._bind(a["todo_id"],binding,worktree)
+                intent=decode(a["intent"])
+                recovering=intent.get("recover_worker")
+                if recovering:
+                    old=self.row("SELECT * FROM workers WHERE worker_id=? AND todo_id=?",(recovering,a["todo_id"]))
+                    if not old or decode(old["binding"])!=intent.get("previous_binding"):
+                        raise Conflict("recovery binding changed; inspect the launched Worker")
+                    if not self._rebind_worker(recovering,decode(old["binding"]),binding,binding.get("session"),
+                                               "verified recovery launch",worktree):
+                        raise Conflict("recovery Worker did not establish a new binding")
+                else:self._bind(a["todo_id"],binding,worktree)
                 result="bound"
                 kind="worker.ready" if native_status in ("idle","done") else "worker.associated"
                 payload={"action":action_id,"address":binding["address"],"worktree":worktree,"status":native_status}
@@ -644,6 +667,7 @@ class Store:
                 self._event("hc:"+digest,todo_id,kind,{"address":address,**observed})
 
     def timer(self, timer_id, todo_id, due, payload):
+        if timer_id=="survey.watch":raise Conflict("use survey-watch for recurring discovery")
         with self.tx():
             if todo_id and self.todo(todo_id)["status"] in ("completed","cancelled"):
                 raise Conflict("cannot schedule terminal todo")
@@ -654,7 +678,7 @@ class Store:
 
     def fire_timers(self, stamp=None):
         with self.tx():
-            rs=self.rows("SELECT * FROM timers WHERE fired=0 AND cancelled=0 AND due<=?",(now() if stamp is None else stamp,))
+            rs=self.rows("SELECT * FROM timers WHERE fired=0 AND cancelled=0 AND id<>'survey.watch' AND due<=?",(now() if stamp is None else stamp,))
             for r in rs:
                 self._event("timer:"+r["id"],r["todo_id"],"timer.due",decode(r["payload"]))
                 self.db.execute("UPDATE timers SET fired=1 WHERE id=?",(r["id"],))
@@ -687,9 +711,10 @@ class Store:
                 return None
             # Paused/manual/terminal tasks remain visible but do not trigger
             # autonomous work; pending events can be handled after resume.
-            events=[e for e in self.rows("SELECT i.id,i.todo_id FROM inbox i LEFT JOIN todos t ON t.id=i.todo_id"
+            events=[e for e in self.rows("SELECT i.id,i.todo_id,i.kind FROM inbox i LEFT JOIN todos t ON t.id=i.todo_id"
                              " WHERE i.settled=0 AND i.wake_id IS NULL ORDER BY COALESCE(t.priority,0) DESC,i.created,i.id")
-                    if e["todo_id"] is None or self.ready(self.todo(e["todo_id"]))]
+                    if e["todo_id"] is None or self.ready(self.todo(e["todo_id"])) or
+                       (e["kind"]=="worker.post" and self.todo(e["todo_id"])["mode"]=="auto" and self.todo(e["todo_id"])["status"] not in ("completed","cancelled"))]
             if not events:
                 return None
             wake_id=uuid.uuid4().hex
@@ -776,7 +801,7 @@ class Store:
             self.db.execute("UPDATE actions SET state='cancelled',receipt=?,updated=? WHERE id=? AND state='prepared'",
                             (encode({"reason":reason}),now(),action_id))
 
-    def prepare_action(self, generation, todo_id, revision, action_id, kind, target, intent, wake_id=None):
+    def prepare_action(self, generation, todo_id, revision, action_id, kind, target, intent, wake_id=None, reply_to=None):
         with self.tx():
             self.check_generation(generation)
             t=self.todo(todo_id)
@@ -790,6 +815,14 @@ class Store:
                 if not bound or decode(bound["binding"])!=target:
                     raise Conflict("worker identity is not bound to this todo")
                 wid=bound["worker_id"];sid=bound["native_session"]
+            association=None
+            if reply_to:
+                if kind!="send" or intent.get("reply_to")!=reply_to or not wake_id:
+                    raise Conflict("a queued reply must be a claimed, scoped send")
+                post=self.row("SELECT * FROM group_native WHERE id=? AND kind='worker_post'",(reply_to,))
+                if not post or post["todo_id"]!=todo_id or post["worker_id"]!=wid:
+                    raise Conflict("reply must target the original Worker and Todo")
+                association="reply:"+reply_to
             if wake_id:
                 w=self.row("SELECT * FROM wakes WHERE id=?",(wake_id,))
                 if not w or w["generation"]!=generation or w["state"]!="running":
@@ -810,12 +843,12 @@ class Store:
                     raise Conflict("action id already belongs to different intent")
                 if previous["state"] not in ("absent","cancelled"):
                     raise Conflict("action already recorded: "+previous["state"])
-                self.db.execute("UPDATE actions SET generation=?,revision=?,wake_id=?,state='prepared',receipt=NULL,target=?,native_session=?,updated=? WHERE id=?",
-                                (generation,revision,wake_id,encode(target),sid,now(),action_id))
+                self.db.execute("UPDATE actions SET generation=?,revision=?,wake_id=?,state='prepared',receipt=NULL,target=?,native_session=?,updated=?,association=? WHERE id=?",
+                                (generation,revision,wake_id,encode(target),sid,now(),association,action_id))
             else:
-                self.db.execute("INSERT INTO actions(id,wake_id,todo_id,generation,revision,kind,target,intent,state,updated,created,worker_id,native_session)"
-                                " VALUES(?,?,?,?,?,?,?,?,'prepared',?,?,?,?)",
-                                (action_id,wake_id,todo_id,generation,revision,kind,encode(target),encode(intent),now(),now(),wid,sid))
+                self.db.execute("INSERT INTO actions(id,wake_id,todo_id,generation,revision,kind,target,intent,state,updated,created,worker_id,native_session,association)"
+                                " VALUES(?,?,?,?,?,?,?,?,'prepared',?,?,?,?,?)",
+                                (action_id,wake_id,todo_id,generation,revision,kind,encode(target),encode(intent),now(),now(),wid,sid,association))
 
     def begin_action(self, action_id, generation):
         with self.tx():
@@ -835,6 +868,12 @@ class Store:
                 bound=self.row("SELECT binding FROM workers WHERE todo_id=? AND address=? AND route_state='bound'",(a["todo_id"],target["address"]))
                 if not bound or decode(bound["binding"])!=target:
                     raise Conflict("worker identity no longer bound")
+            if a["kind"]=="launch":
+                intent=decode(a["intent"])
+                if intent.get("recover_worker"):
+                    bound=self.row("SELECT binding,route_state FROM workers WHERE worker_id=? AND todo_id=?",(intent["recover_worker"],a["todo_id"]))
+                    if not bound or bound["route_state"]!="bound" or decode(bound["binding"])!=intent.get("previous_binding"):
+                        raise Conflict("recovery binding changed before launch admission")
             # This commit is the boundary at which the external call is in
             # flight. A later takeover cannot recall an already started call.
             self.db.execute("UPDATE actions SET state='unknown',updated=? WHERE id=?",(now(),action_id))
@@ -918,6 +957,114 @@ class Store:
             self.db.execute("UPDATE actions SET state='prepared',receipt=?,updated=? WHERE id=? AND sender='human' AND state='unknown'",
                             (encode({"reason":reason}),now(),aid))
 
+    def post_worker(self,member,message_id,body,kind,relation):
+        """A verified member submits evidence, never a grant of authority."""
+        if kind not in ("progress","help","decision","complete","review") or not body.strip() or len(body)>16000:
+            raise Conflict("post requires a supported kind and 1..16000 characters")
+        with self.tx():
+            self._current_member(member)
+            if self.todo(member["todo_id"])["status"] in ("completed","cancelled"):
+                raise Conflict("Worker's goal has ended")
+            if relation:
+                a=self.row("SELECT * FROM actions WHERE id=? AND kind='send'",(relation,))
+                if (not a or a["worker_id"]!=member["member_id"] or a["todo_id"]!=member["todo_id"]
+                        or a["state"] not in ("confirmed","unknown")
+                        or not (decode(a["target"])==member["binding"] or
+                                (a["native_session"] and a["native_session"]==member["native_session"]))):
+                    raise Conflict("post reply-to is not a delivered or in-flight instruction for this Worker")
+            source="worker post / "+kind
+            linked="chief-msg:"+relation if relation else None
+            old=self.row("SELECT * FROM group_native WHERE id=?",(message_id,))
+            if old:
+                if (old["kind"],old["worker_id"],old["todo_id"],old["body"],old["source"],old["relation"])!=(
+                    "worker_post",member["member_id"],member["todo_id"],body,source,linked):
+                    raise Conflict("message id belongs to different content")
+                return message_id
+            stamp=now()
+            self.db.execute("INSERT INTO group_native(id,member,todo_id,role,address,session_id,kind,body,source,relation,created,captured,worker_id)"
+                            " VALUES(?,?,?,'worker',?,?, 'worker_post',?,?,?,?,?,?)",
+                            (message_id,member["key"],member["todo_id"],member["address"],member["native_session"],
+                             body,source,linked,stamp,stamp,member["member_id"]))
+            self._event("post:"+message_id,member["todo_id"],"worker.post",
+                        {"message_id":message_id,"worker_id":member["member_id"],"address":member["address"],"kind":kind,"relation":linked})
+            return message_id
+
+    def _current_member(self,member):
+        w=self.row("SELECT * FROM workers WHERE worker_id=? AND route_state='bound'",(member["member_id"],))
+        if not w or decode(w["binding"])!=member["binding"] or w["todo_id"]!=member["todo_id"]:
+            raise Conflict("Worker membership changed")
+        return w
+
+    def queued_replies(self):
+        return [{**r,"target":decode(r["target"]),"intent":decode(r["intent"])} for r in self.rows(
+            "SELECT * FROM actions WHERE kind='send' AND sender='chief' AND state='prepared' AND association LIKE 'reply:%' ORDER BY created,id")]
+
+    def admit_reply(self,aid,member=None,read_mail=False):
+        """Exactly one path claims a queued reply: native send or Worker pull.
+        A pull receipt is retrievable again after a lost CLI response.
+        """
+        with self.tx():
+            a=self.row("SELECT * FROM actions WHERE id=? AND kind='send' AND sender='chief' AND association LIKE 'reply:%'",(aid,))
+            if not a:return None
+            t=self.todo(a["todo_id"]);b=decode(a["target"])
+            w=self.row("SELECT * FROM workers WHERE worker_id=? AND route_state='bound'",(a["worker_id"],))
+            if member:
+                self._current_member(member)
+                if a["worker_id"]!=member["member_id"] or a["todo_id"]!=member["todo_id"]:raise Conflict("reply belongs to another Worker")
+            p=self.profile()
+            receipt=decode(a["receipt"]) or {}
+            # Do not surface an old instruction as new work after scope changes.
+            valid=(p["mode"]=="auto" and p["generation"]==a["generation"] and t["revision"]==a["revision"]
+                   and self.ready(t) and "send" in t["authority"] and w and decode(w["binding"])==b)
+            if a["state"]=="confirmed":
+                if read_mail and valid and receipt.get("mail_read"):
+                    return {**a,"target":b,"intent":decode(a["intent"]),"receipt":receipt}
+                return None
+            if a["state"]!="prepared":return None
+            if not valid:
+                self.db.execute("UPDATE actions SET state='cancelled',receipt=?,updated=? WHERE id=?",
+                                (encode({"reason":"queued reply no longer has current authority or binding"}),now(),aid))
+                return None
+            if self.row("SELECT id FROM actions WHERE todo_id=? AND state='unknown' LIMIT 1",(a["todo_id"],)):return None
+            if read_mail:
+                if not member:raise Conflict("verified Worker required")
+                receipt={"mail_read":True,"worker_id":a["worker_id"],"address":member["address"]}
+                self.db.execute("UPDATE actions SET state='confirmed',receipt=?,updated=? WHERE id=?",(encode(receipt),now(),aid))
+                a["state"]="confirmed"
+            else:
+                self.db.execute("UPDATE actions SET state='unknown',updated=? WHERE id=?",(now(),aid))
+                a["state"]="unknown"
+            return {**a,"target":b,"intent":decode(a["intent"]),"receipt":receipt}
+
+    def defer_reply(self,aid,reason):
+        with self.tx():
+            self.db.execute("UPDATE actions SET state='prepared',receipt=?,updated=? WHERE id=? AND association LIKE 'reply:%' AND state='unknown'",
+                            (encode({"reason":reason}),now(),aid))
+
+    def coordinate(self,generation,wake,source_id,target,expected,note):
+        """Persist a cross-goal observation, not an implicit dependency/authority edit."""
+        if not note.strip() or len(note)>4000:raise Conflict("coordination requires a bounded specific finding")
+        with self.tx():
+            self.check_generation(generation)
+            w=self.open_wake()
+            if not w or w["id"]!=wake or w["state"]!="running" or w["generation"]!=generation:
+                raise Conflict("coordination requires the current claimed wake")
+            src=self.row("SELECT * FROM group_native WHERE id=? AND role='worker' AND kind IN ('worker_post','native_reply')",(source_id,))
+            if not src or not src["todo_id"] or src["todo_id"]==target:raise Conflict("coordinate from actual evidence in another goal")
+            t=self.todo(target)
+            if t["revision"]!=expected or not self.ready(t) or "send" not in t["authority"]:
+                raise Conflict("target goal is not currently delegated")
+            import hashlib
+            ident="coord:"+hashlib.sha256(encode([source_id,target]).encode()).hexdigest()
+            payload={"source_message":source_id,"source_todo":src["todo_id"],"finding":note}
+            old=self.row("SELECT payload FROM inbox WHERE id=?",(ident,))
+            if old:
+                if decode(old["payload"])!=payload:raise Conflict("coordination already recorded for this evidence")
+                return ident
+            self._event(ident,target,"goal.coordination",payload)
+            self._publish(ident,target,"coordination","From "+src["todo_id"]+" / "+source_id+": "+note)
+            return ident
+
     def capture_group(self,member,records,stream=None):
         """Atomically persist actual native records and their worker wake events."""
         with self.tx():
@@ -998,7 +1145,7 @@ class Store:
             w=self.row("SELECT * FROM wakes WHERE id=?",(wake_id,))
             if not w or w["generation"]!=generation or w["state"]!="running":
                 raise Conflict("wake not running")
-            if self.row("SELECT id FROM actions WHERE wake_id=? AND state='prepared' LIMIT 1",(wake_id,)):
+            if self.row("SELECT id FROM actions WHERE wake_id=? AND state='prepared' AND COALESCE(association,'') NOT LIKE 'reply:%' LIMIT 1",(wake_id,)):
                 raise Conflict("prepared actions remain")
             unknown=self.rows("SELECT id,todo_id FROM actions WHERE wake_id=? AND state='unknown'",(wake_id,))
             if unknown and not defer_unknown:

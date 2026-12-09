@@ -1,0 +1,379 @@
+"""Version-bound independent review and authorized GitLab delivery.
+
+Remote GitLab owns MR head/target/check/merge facts; group_native owns the
+reviewer's words; the actions ledger owns the merge effect. This module only
+binds them together and adds no second merge engine or effect state machine.
+"""
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import uuid
+from urllib.parse import quote, urlparse
+
+from .store import Conflict, now, encode, decode
+from .bridge import action_key
+
+DDL = """
+CREATE TABLE IF NOT EXISTS delivery_targets (
+  todo_id TEXT PRIMARY KEY REFERENCES todos(id),
+  host TEXT NOT NULL, project TEXT NOT NULL, mr INTEGER NOT NULL CHECK(mr>0),
+  required_checks TEXT NOT NULL, registered REAL NOT NULL,
+  UNIQUE(host,project,mr)
+);
+CREATE TABLE IF NOT EXISTS delivery_reviews (
+  id TEXT PRIMARY KEY, todo_id TEXT NOT NULL REFERENCES todos(id),
+  target TEXT NOT NULL, head_sha TEXT NOT NULL, target_branch TEXT NOT NULL,
+  base_sha TEXT NOT NULL, contract TEXT NOT NULL, reviewer TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('open','passed','failed','invalidated')),
+  message_id TEXT, reason TEXT, created REAL NOT NULL, updated REAL NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_live_review ON delivery_reviews(todo_id)
+ WHERE state IN ('open','passed');
+"""
+
+SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+HOST = re.compile(r"(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+")
+PROJECT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)+")
+VERDICT = re.compile(r"\[chief-review:([0-9a-f]{32}) sha=([0-9a-f]{40}(?:[0-9a-f]{24})?) verdict=(pass|fail)\]")
+# GitLab rejects these before merging; anything else after the call is unknown.
+REJECTED = {401, 403, 404, 405, 406, 409, 422}
+
+
+class TransportError(RuntimeError):
+    pass
+
+
+class GlabTransport:
+    """Reads and the one merge call through the user's installed, authenticated glab."""
+
+    def __init__(self, executable=None):
+        self.executable = executable or shutil.which("glab") or "glab"
+
+    def _run(self, host, args, timeout):
+        return subprocess.run([self.executable, "api", "--hostname", host, *args],
+                              capture_output=True, text=True, timeout=timeout)
+
+    def _get(self, host, path, *extra):
+        try:
+            p = self._run(host, [path, *extra], 60)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise TransportError(str(e)) from e
+        if p.returncode:
+            raise TransportError((p.stderr or p.stdout or "glab failed").strip()[-300:])
+        try:
+            return json.loads(p.stdout)
+        except ValueError as e:
+            raise TransportError("glab returned non-JSON") from e
+
+    def mr(self, host, project, iid):
+        return self._get(host, f"projects/{quote(project, safe='')}/merge_requests/{iid}")
+
+    def jobs(self, host, project, pipeline_id):
+        return self._get(host, f"projects/{quote(project, safe='')}/pipelines/{pipeline_id}/jobs?per_page=100", "--paginate")
+
+    def merge(self, host, project, iid, sha):
+        """Return (HTTP status or None, body). None means no status was observed."""
+        try:
+            p = self._run(host, ["-i", "-X", "PUT", f"projects/{quote(project, safe='')}/merge_requests/{iid}/merge",
+                                 "-f", "sha=" + sha], 120)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return None, {"error": str(e)}
+        m = re.match(r"HTTP/[\d.]+ (\d{3})", p.stdout)
+        if not m:
+            return None, {"error": (p.stderr or p.stdout or "no HTTP status").strip()[-300:]}
+        parts = re.split(r"\r?\n\r?\n", p.stdout, maxsplit=1)
+        try:
+            body = json.loads(parts[1]) if len(parts) > 1 else None
+        except ValueError:
+            body = None
+        return int(m.group(1)), body
+
+
+def contract(t):
+    return hashlib.sha256(encode([t["goal"], t["acceptance"], t["spec_ref"]]).encode()).hexdigest()
+
+
+def register_target(s, todo_id, host, project, mr, required_checks):
+    """Human-only: bind one Todo to one exact MR and its required check names.
+
+    Registration is not merge authority; that is the Todo's separate "merge" scope.
+    """
+    if not isinstance(host, str) or not HOST.fullmatch(host):
+        raise Conflict("host must be an exact lower-case hostname")
+    if not isinstance(project, str) or not PROJECT.fullmatch(project) or ".." in project:
+        raise Conflict("project must be an exact namespace/project path")
+    if not isinstance(mr, int) or isinstance(mr, bool) or mr <= 0:
+        raise Conflict("mr must be a positive MR iid")
+    if (not isinstance(required_checks, list) or not required_checks or
+            any(not isinstance(c, str) or not c.strip() for c in required_checks) or
+            len(set(required_checks)) != len(required_checks)):
+        raise Conflict("required checks must be a nonempty list of distinct job names")
+    with s.tx():
+        s.todo(todo_id)
+        if s.row("SELECT id FROM actions WHERE todo_id=? AND kind='merge' AND state IN ('prepared','unknown')",(todo_id,)):
+            raise Conflict("reconcile the current merge before changing its target")
+        old = s.row("SELECT 1 FROM delivery_targets WHERE todo_id=?", (todo_id,)) and _target_ref(s, todo_id)
+        other = s.row("SELECT todo_id FROM delivery_targets WHERE host=? AND project=? AND mr=?", (host, project, mr))
+        if other and other["todo_id"] != todo_id:
+            raise Conflict("this MR is registered to another Todo")
+        s.db.execute("INSERT INTO delivery_targets(todo_id,host,project,mr,required_checks,registered) VALUES(?,?,?,?,?,?)"
+                     " ON CONFLICT(todo_id) DO UPDATE SET host=excluded.host,project=excluded.project,mr=excluded.mr,"
+                     "required_checks=excluded.required_checks,registered=excluded.registered",
+                     (todo_id, host, project, mr, encode(required_checks), now()))
+        if old != _target_ref(s, todo_id):
+            _invalidate(s, todo_id, None, "delivery target changed")
+    return target(s, todo_id)
+
+
+def target(s, todo_id):
+    r = s.row("SELECT * FROM delivery_targets WHERE todo_id=?", (todo_id,))
+    if not r:
+        raise Conflict("no user-registered delivery target for this Todo")
+    return {"host": r["host"], "project": r["project"], "mr": r["mr"], "required_checks": decode(r["required_checks"])}
+
+
+def _target_ref(s, todo_id):
+    return encode(target(s, todo_id))
+
+
+def _remote_mr(transport, tgt):
+    try:
+        mr = transport.mr(tgt["host"], tgt["project"], tgt["mr"])
+    except Exception as e:
+        raise Conflict("blocked: cannot read remote MR: " + str(e)) from e
+    if not isinstance(mr, dict):
+        raise Conflict("blocked: remote MR response is not an object")
+    url = urlparse(str(mr.get("web_url", "")))
+    if (mr.get("iid") != tgt["mr"] or url.hostname != tgt["host"] or
+            url.path != f"/{tgt['project']}/-/merge_requests/{tgt['mr']}"):
+        raise Conflict("blocked: remote MR is not the registered host/project/MR")
+    refs = mr.get("diff_refs") or {}
+    if not SHA.fullmatch(str(mr.get("sha"))) or not SHA.fullmatch(str(refs.get("base_sha"))) or not mr.get("target_branch"):
+        raise Conflict("blocked: remote MR lacks an exact head/base SHA or target branch")
+    return mr
+
+
+def _binding(t, tgt_ref, mr):
+    return {"target": tgt_ref, "head_sha": mr["sha"], "target_branch": mr["target_branch"],
+            "base_sha": mr["diff_refs"]["base_sha"], "contract": contract(t)}
+
+
+def _same(r, b):
+    return all(r[k] == v for k, v in b.items())
+
+
+def _invalidate(s, todo_id, binding, reason):
+    """Inside a tx: void live reviews that do not bind `binding` (all of them when None)."""
+    for r in s.rows("SELECT * FROM delivery_reviews WHERE todo_id=? AND state IN ('open','passed')", (todo_id,)):
+        if binding and _same(r, binding):
+            continue
+        s.db.execute("UPDATE delivery_reviews SET state='invalidated',reason=?,updated=? WHERE id=?", (reason, now(), r["id"]))
+        s._event("review-void:" + r["id"], todo_id, "review.invalidated", {"review": r["id"], "reason": reason})
+
+
+def refresh(s, transport, todo_id):
+    """Read the actual remote MR and void any live review it no longer matches."""
+    tgt = target(s, todo_id)
+    mr = _remote_mr(transport, tgt)
+    with s.tx():
+        if _target_ref(s,todo_id)!=encode(tgt):raise Conflict("delivery target changed during observation")
+        b = _binding(s.todo(todo_id), encode(tgt), mr)
+        _invalidate(s, todo_id, b, "candidate head, target or contract changed")
+    return mr
+
+
+def _check_independent(s, todo_id, reviewer):
+    w = s.row("SELECT * FROM workers WHERE worker_id=? AND route_state='bound'", (reviewer,))
+    if not w:
+        raise Conflict("reviewer must be a currently bound Worker")
+    rt=s.todo(w["todo_id"])
+    if not s.ready(rt) or "send" not in rt["authority"]:
+        raise Conflict("reviewer must belong to a currently delegated review goal")
+    members = s.rows("SELECT worker_id AS id,binding,native_session FROM workers WHERE todo_id=?"
+                     " UNION ALL SELECT member_id,binding,native_session FROM binding_history WHERE todo_id=?",
+                     (todo_id, todo_id))
+    rb = decode(w["binding"])
+    process = lambda b: (b.get("core"), b.get("created_ms"), b.get("pid"))
+    if (w["todo_id"] == todo_id or any(m["id"] == reviewer or process(decode(m["binding"])) == process(rb) or
+                                       (w["native_session"] and m["native_session"] == w["native_session"]) for m in members)):
+        raise Conflict("reviewer is an implementation member of this Todo")
+
+
+def open_review(s, transport, todo_id, reviewer):
+    """Bind a review to the actual remote candidate and an independent bound Worker.
+
+    Returns the review with `request`, the text to deliver through the existing send action.
+    """
+    tgt = target(s, todo_id)
+    mr = _remote_mr(transport, tgt)
+    if mr.get("state") != "opened":
+        raise Conflict("blocked: remote MR is " + str(mr.get("state")))
+    with s.tx():
+        t = s.todo(todo_id)
+        if _target_ref(s,todo_id)!=encode(tgt):raise Conflict("delivery target changed during review opening")
+        _check_independent(s, todo_id, reviewer)
+        b = _binding(t, encode(tgt), mr)
+        _invalidate(s, todo_id, b, "candidate head, target or contract changed")
+        if any(_same(r, b) for r in s.rows("SELECT * FROM delivery_reviews WHERE todo_id=? AND state='failed'", (todo_id,))):
+            raise Conflict("this candidate failed independent review; a new head or contract is required")
+        live = s.row("SELECT * FROM delivery_reviews WHERE todo_id=? AND state IN ('open','passed')", (todo_id,))
+        if live and live["reviewer"] != reviewer:
+            raise Conflict("a live review already binds this candidate to another reviewer")
+        if not live:
+            rid = uuid.uuid4().hex
+            s.db.execute("INSERT INTO delivery_reviews(id,todo_id,target,head_sha,target_branch,base_sha,contract,reviewer,state,created,updated)"
+                         " VALUES(?,?,?,?,?,?,?,?,'open',?,?)",
+                         (rid, todo_id, b["target"], b["head_sha"], b["target_branch"], b["base_sha"], b["contract"], reviewer, now(), now()))
+            live = s.row("SELECT * FROM delivery_reviews WHERE id=?", (rid,))
+    live["request"] = (
+        f"Independent review {live['id']} for Todo {todo_id}\n"
+        f"MR: {mr['web_url']}\nCandidate SHA: {live['head_sha']} -> {live['target_branch']} (base {live['base_sha']})\n"
+        f"Goal: {t['goal']}\nAcceptance: {t['acceptance']}\n"
+        "Review exactly this SHA against the acceptance. End your reply with one line:\n"
+        f"[chief-review:{live['id']} sha={live['head_sha']} verdict=<pass|fail>]")
+    return live
+
+
+def collect_verdicts(s):
+    """Record pass/fail only from a persisted reviewer message naming the review and candidate SHA."""
+    recorded = []
+    with s.tx():
+        for r in s.rows("SELECT * FROM delivery_reviews WHERE state='open' ORDER BY created,id"):
+            t = s.todo(r["todo_id"])
+            tgt = s.row("SELECT 1 FROM delivery_targets WHERE todo_id=?", (r["todo_id"],))
+            if not tgt or contract(t) != r["contract"] or _target_ref(s, r["todo_id"]) != r["target"]:
+                _invalidate(s, r["todo_id"], None, "contract or delivery target changed")
+                continue
+            for m in s.rows("SELECT id,body FROM group_native WHERE worker_id=? AND role='worker'"
+                            " AND kind IN ('native_reply','worker_post') AND created>=? AND instr(body,?)>0 ORDER BY created,id",
+                            (r["reviewer"], r["created"], "[chief-review:" + r["id"])):
+                marks = {(sha, v) for i, sha, v in VERDICT.findall(m["body"]) if i == r["id"]}
+                lines=m["body"].strip().splitlines()
+                if len(marks) != 1 or len(lines)<2 or not VERDICT.fullmatch(lines[-1].strip()):
+                    continue
+                sha, verdict = marks.pop()
+                if sha != r["head_sha"]:
+                    continue
+                state = "passed" if verdict == "pass" else "failed"
+                s.db.execute("UPDATE delivery_reviews SET state=?,message_id=?,updated=? WHERE id=? AND state='open'",
+                             (state, m["id"], now(), r["id"]))
+                s._event("review:" + r["id"], r["todo_id"], "review.verdict",
+                         {"review": r["id"], "state": state, "sha": sha, "message_id": m["id"]})
+                recorded.append({"review": r["id"], "state": state, "message_id": m["id"]})
+                break
+    return recorded
+
+
+def _verify_checks(transport, tgt, mr):
+    if mr.get("detailed_merge_status") != "mergeable":
+        raise Conflict("blocked: GitLab merge status is " + str(mr.get("detailed_merge_status")))
+    p = mr.get("head_pipeline") or {}
+    if not p.get("id") or p.get("sha") != mr["sha"]:
+        raise Conflict("blocked: no head pipeline for the candidate SHA; required checks cannot be verified")
+    try:
+        jobs = transport.jobs(tgt["host"], tgt["project"], p["id"])
+    except Exception as e:
+        raise Conflict("blocked: cannot read required checks: " + str(e)) from e
+    verified = {}
+    for name in tgt["required_checks"]:
+        js = [j for j in jobs or [] if j.get("name") == name]
+        if len(js) != 1:
+            raise Conflict(f"blocked: required check {name!r} is missing or ambiguous")
+        j = js[0]
+        if (j.get("status") != "success" or (j.get("pipeline") or {}).get("id") != p["id"] or
+                (j.get("commit") or {}).get("id") != mr["sha"]):
+            raise Conflict(f"blocked: required check {name!r} is {j.get('status')} for the candidate")
+        verified[name] = j.get("id")
+    return {"pipeline": p["id"], "jobs": verified}
+
+
+def merge(s, transport, generation, todo_id, wake_id=None, expected=None):
+    """Conditionally merge the reviewed exact SHA through the existing actions ledger."""
+    tgt = target(s, todo_id)
+    mr = refresh(s, transport, todo_id)
+    review = s.row("SELECT * FROM delivery_reviews WHERE todo_id=? AND state='passed'", (todo_id,))
+    if not review:
+        raise Conflict("blocked: no passed independent review for the current candidate")
+    if mr.get("state") != "opened":
+        raise Conflict("blocked: remote MR is " + str(mr.get("state")))
+    checks = _verify_checks(transport, tgt, mr)
+    t = s.todo(todo_id)
+    if expected is not None and t["revision"]!=expected:raise Conflict("Todo revision changed")
+    if not _same(review,_binding(t,encode(tgt),mr)) or _target_ref(s,todo_id)!=encode(tgt):
+        raise Conflict("review no longer binds the current delivery target")
+    ref = {"host": tgt["host"], "project": tgt["project"], "mr": tgt["mr"]}
+    intent = {"sha": review["head_sha"], "review": review["id"]}
+    key = action_key(todo_id, t["revision"], "merge", ref, intent)
+    s.prepare_action(generation, todo_id, t["revision"], key, "merge", ref, intent, wake_id)
+    try:
+        s.begin_action(key, generation)
+    except Conflict:
+        s.cancel_action(key, "admission failed before external invocation")
+        raise
+    try:
+        latest=_remote_mr(transport,tgt)
+        current=s.todo(todo_id)
+        valid=(s.profile()["generation"]==generation and s.profile()["mode"]=="auto"
+               and current["revision"]==t["revision"] and s.ready(current)
+               and "merge" in current["authority"] and _target_ref(s,todo_id)==encode(tgt)
+               and s.row("SELECT state FROM delivery_reviews WHERE id=?",(review["id"],))["state"]=="passed"
+               and _same(review,_binding(current,encode(tgt),latest))
+               and latest.get("state")=="opened" and latest.get("detailed_merge_status")=="mergeable"
+               and (latest.get("head_pipeline") or {}).get("id")==checks["pipeline"])
+    except Conflict:
+        valid=False
+    if not valid:
+        s.action_result(key,"absent",{"reason":"review, authority or actual remote target changed before merge invocation"})
+        raise Conflict("blocked: recheck review and remote target before merging")
+    try:
+        status, body = transport.merge(tgt["host"], tgt["project"], tgt["mr"], review["head_sha"])
+    except Exception as e:
+        status, body = None, {"error": str(e)}
+    body = body if isinstance(body, dict) else {"body": body}
+    if status == 200 and body.get("state") == "merged" and body.get("sha") == review["head_sha"] and (body.get("merge_commit_sha") or body.get("squash_commit_sha")):
+        state = "confirmed"
+        receipt = {"remote": "merge response", "sha": body["sha"], "merge_commit_sha": body.get("merge_commit_sha") or body.get("squash_commit_sha"),
+                   "web_url": body.get("web_url"), "checks": checks}
+    elif status in REJECTED:
+        state, receipt = "absent", {"remote": "merge rejected", "status": status, "message": body.get("message")}
+    else:
+        state, receipt = "unknown", {"status": status, "response": body, "reconcile": "reconcile_merge"}
+    s.action_result(key, state, receipt)
+    return {"action": key, "state": state, "receipt": receipt}
+
+
+def reconcile_merge(s, transport, action_id):
+    """Resolve an unknown merge only from the actual remote MR; otherwise it stays unknown."""
+    a = s.row("SELECT * FROM actions WHERE id=? AND kind='merge'", (action_id,))
+    if not a:
+        raise Conflict("unknown merge action")
+    if a["state"] != "unknown":
+        return {"action": action_id, "state": a["state"], "receipt": decode(a["receipt"])}
+    tgt, intent = decode(a["target"]), decode(a["intent"])
+    mr = _remote_mr(transport, tgt)
+    observed = {"remote": "MR state", "state": mr.get("state"), "sha": mr.get("sha"),
+                "merge_commit_sha": mr.get("merge_commit_sha") or mr.get("squash_commit_sha"), "merged_at": mr.get("merged_at")}
+    if mr.get("state") == "merged" and mr["sha"] == intent["sha"] and observed["merge_commit_sha"]:
+        state = "confirmed"
+    elif mr.get("state") == "closed" or (mr.get("state") in ("opened", "merged") and mr["sha"] != intent["sha"]):
+        state = "absent"  # a sha-conditional merge cannot have merged a different head
+    else:
+        return {"action": action_id, "state": "unknown", "receipt": observed}
+    s.action_result(action_id, state, observed)
+    return {"action": action_id, "state": state, "receipt": observed}
+
+def completion_ready(s,t):
+    """An auto-managed delivery with merge scope needs a matching remote receipt."""
+    if not s.row("SELECT todo_id FROM delivery_targets WHERE todo_id=?",(t["id"],)):
+        raise Conflict("merge-authorized Todo needs an explicitly registered target")
+    tgt=target(s,t["id"]);ref={k:tgt[k] for k in ("host","project","mr")}
+    for a in s.rows("SELECT * FROM actions WHERE todo_id=? AND kind='merge' AND state='confirmed'",(t["id"],)):
+        intent=decode(a["intent"]);receipt=decode(a["receipt"]) or {}
+        r=s.row("SELECT * FROM delivery_reviews WHERE id=? AND state='passed'",(intent.get("review"),))
+        if (r and decode(a["target"])==ref and r["target"]==encode(tgt)
+                and r["contract"]==contract(t) and r["head_sha"]==intent.get("sha")
+                and receipt.get("sha")==r["head_sha"] and receipt.get("merge_commit_sha")):
+            return True
+    raise Conflict("completion requires a confirmed exact-SHA merge receipt for the reviewed current contract")

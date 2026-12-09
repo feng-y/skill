@@ -11,25 +11,25 @@ Python 3.10+、hc、用户已经配置的 Agent Provider 是运行前提。
 
 ```sh
 # 已取得 wheel 时，离线安装，无运行时第三方 Python 依赖
-pipx install ./chief_time-0.1.0rc4-py3-none-any.whl
+pipx install ./chief_time-0.1.0rc5-py3-none-any.whl
 # 或者在已激活的 venv 内：
-python -m pip install ./chief_time-0.1.0rc4-py3-none-any.whl
+python -m pip install ./chief_time-0.1.0rc5-py3-none-any.whl
 chief-time --version
 chief-time doctor
 ```
 
 原生 Skill 由已安装的 Python Package 直接分发，无需 Node.js：
 
-\`\`\`sh
+```sh
 chief-time install-skill
-\`\`\`
+```
 
-默认安装到 Codex 的 \`~/.agents/skills/chief-time\` 和 Claude Code
-的 \`~/.claude/skills/chief-time\`（支持 CLAUDE_CONFIG_DIR）。重复安装更新
+默认安装到 Codex 的 `~/.agents/skills/chief-time` 和 Claude Code
+的 `~/.claude/skills/chief-time`（支持 CLAUDE_CONFIG_DIR）。重复安装更新
 由本包管理且未被本地修改的 Skill 文件；同内容的既有 Skill 可直接接管。
-本地修改默认不覆盖；\`--replace\` 仅用于明确替换 Chief Time 的三个资源文件。
+本地修改默认不覆盖；`--replace` 仅用于明确替换 Chief Time 的资源文件。
 pip 本身只安装包资源，不隐式更改 Agent 用户目录。
-仍可通过 \`npx skills@latest add feng-y/skill --skill chief-time -g\`
+仍可通过 `npx skills@latest add feng-y/skill --skill chief-time -g`
 独立安装仓库中的 Skill（合入后），但这不是运行依赖。
 Skill 仅定义角色和操作契约；所有执行、状态读写均调用已安装的
 `chief-time` CLI。不要从 Skill 目录运行另一份 Python 代码。
@@ -94,7 +94,7 @@ chief-time --root /new/private/profile start --profile native
 
 包升级由 pip/pipx 负责。先停止所有使用该环境的 Profile 和 Driver，
 再安装新版本；SQLite schema 与迁移协议独立于代码路径。升级后重新执行
-\`chief-time install-skill\` 安装匹配 wheel 的 Skill，更新 Herdr Mod。不要在旧 Driver
+`chief-time install-skill` 安装匹配 wheel 的 Skill，更新 Herdr Mod。不要在旧 Driver
 运行期间升级 Python 包。旧 tar 发行保留为历史证据，不作为主安装入口。
 
 `service-spec --platform linux|macos --out PATH` 生成可选 Driver
@@ -123,3 +123,18 @@ chief-time survey-status
 Ask the Chief to understand the current work. It uses the collected sources
 and saves a goal-level assessment with survey-assess, visible in the Todos
 view. This is observation, not authorization or implicit adoption.
+
+
+## P0 管理能力
+
+- `post @chief`、`respond`、`mail --request`：本机 Worker 主动求助与关联回复；同一回执只能经主动领取或 hc 投递之一确认。
+- `survey-watch`、`adopt`：持续观察目录变化，按明确授权的 survey_id 批量接管；观察本身不授予控制权。
+- `worktree-create`、`worktree-cleanup`、`recover-plan`、`recover-worker`：归属明确的 Git 工作区与逻辑 Worker 恢复。
+- `coordinate`：将实际 Worker 消息关联至另一已授权目标。
+- `delivery-target`、`review-open`、`review-status --refresh`、`delivery-merge`、`delivery-reconcile`：GitLab MR 的独立评审、版本校验与授权合入。需要已有 glab 认证、明确 MR 与必要 CI 检查；不自动推断合入授权。
+
+详细命令、权限与恢复边界见 [操作契约](references/operations.md)。
+RC5 使用 schema 6，升级前停止旧 Driver；迁移工作区归属后需重新核对。
+验证范围：102 项本地测试、6 组原生 Claude 决策 Eval（每组 11 个场景）、
+原生 hc 批量接管/主动求助/跨目标协作回放。真实生产 GitLab 合入、
+跨主机主动消息、完整主机重启恢复尚未完成实际验收。

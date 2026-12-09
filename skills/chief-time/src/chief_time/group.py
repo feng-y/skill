@@ -65,6 +65,70 @@ def human_only(s):
         raise Conflict("human group input must come from a separate user terminal, not a managed agent")
 
 
+def current_worker(s,h):
+    """Use the caller's native hc identity; no caller-supplied sender."""
+    from .identity import labels_match
+    term=os.environ.get("HC_TERMINAL_ID")
+    matches=[m for m in members(s) if m["role"]=="worker" and m["route_state"]=="bound" and m["address"]==term]
+    if len(matches)!=1:raise Conflict("run from a currently bound Worker terminal")
+    m=matches[0];t=h.checked(m["binding"])
+    if not labels_match(t.get("labels") or {},s.profile()["id"],m):
+        raise Conflict("Worker ownership is not verified")
+    return m,t
+
+
+def post(s,h,body,kind="progress",message_id=None,reply_to=None):
+    m,t=current_worker(s,h)
+    if message_id is not None and not re.fullmatch(r"[0-9a-f]{32}",message_id):
+        raise Conflict("message id must be 32 lowercase hex characters")
+    ident=key("worker-post",s.profile()["id"],m["member_id"],
+              message_id if message_id else [m["binding"],t.get("turn"),kind,body,reply_to])
+    mid=s.post_worker(m,ident,body,kind,reply_to)
+    event=s.row("SELECT settled FROM inbox WHERE id=?",("post:"+mid,))
+    return {"message_id":mid,"state":"processed" if event and event["settled"] else "queued","target":"Chief","todo":m["todo_id"]}
+
+
+def mail(s,h,request):
+    m,t=current_worker(s,h)
+    row=s.row("SELECT * FROM group_native WHERE id=? AND kind='worker_post'",(request,))
+    if not row or row["worker_id"]!=m["member_id"] or row["todo_id"]!=m["todo_id"]:
+        raise Conflict("request does not belong to this Worker")
+    replies=[]
+    for a in s.rows("SELECT id,state,receipt FROM actions WHERE association=? ORDER BY created,id",("reply:"+request,)):
+        result=s.admit_reply(a["id"],m,read_mail=True)
+        current=s.row("SELECT state,receipt FROM actions WHERE id=?",(a["id"],))
+        item={"action":a["id"],"state":current["state"]}
+        if result:item.update(message=result["intent"]["message"],delivery="worker_mail",request=request)
+        elif (decode(current["receipt"]) or {}).get("started"):item["delivery"]="hc"
+        replies.append(item)
+    return {"request":request,"replies":replies}
+
+
+def deliver_replies(s,h):
+    if s.profile()["mode"]!="auto":return 0
+    count=0
+    for a in s.queued_replies():
+        b=a["target"]
+        try:
+            t=h.checked(b)
+            from .identity import labels_match
+            if not labels_match(t.get("labels") or {},s.profile()["id"],{"role":"worker","member_id":a["worker_id"],"todo_id":a["todo_id"]}):continue
+        except (Conflict,HCError):continue
+        if (t.get("status") or {}).get("state") not in ("idle","done"):continue
+        admitted=s.admit_reply(a["id"])
+        if not admitted:continue
+        try:
+            r=h.send(admitted["target"],marked(admitted["intent"]["message"],"chief-msg",a["id"]))
+            state="confirmed" if isinstance(r,dict) and r.get("started") is True else "unknown"
+            s.action_result(a["id"],state,r or {"reason":"empty receipt"})
+            count+=1
+        except HCError as e:
+            if e.kind=="not_ready_before_call":s.defer_reply(a["id"],str(e))
+            else:s.action_result(a["id"],"unknown",{"error":str(e)})
+        except Conflict as e:s.action_result(a["id"],"absent",{"error":str(e)})
+    return count
+
+
 def say(s,h,mention,body,message_id=None):
     human_only(s)
     if message_id and not re.fullmatch(r"[0-9a-f]{32}",message_id):
@@ -297,7 +361,14 @@ def timeline(s,limit=120,todo=None,thread=None):
     # One canonical copy of each direction: human input, action, native record,
     # management disposition. No model-generated imitation of Worker speech.
     rows=[]
-    if thread:
+    if thread and thread.startswith("post:"):
+        post_id=thread.removeprefix("post:")
+        action_rows=s.rows("SELECT * FROM actions WHERE association=? ORDER BY created",("reply:"+post_id,))
+        native_rows=s.rows("SELECT * FROM group_native WHERE id=? AND kind='worker_post'",(post_id,))
+        for a in action_rows:
+            native_rows+=s.rows("SELECT * FROM group_native WHERE relation=? ORDER BY created DESC LIMIT ?",("chief-msg:"+a["id"],limit))
+        outbox_rows=[];input_rows=[]
+    elif thread:
         aid=thread.removeprefix("action:")
         action_rows=s.rows("SELECT * FROM actions WHERE id=? AND kind='send'",(aid,))
         native_rows=s.rows("SELECT * FROM group_native WHERE relation=? ORDER BY created DESC LIMIT ?",("chief-msg:"+aid,limit))
@@ -317,32 +388,37 @@ def timeline(s,limit=120,todo=None,thread=None):
         rows.append({"id":"input:"+r["id"],"kind":"human_input","speaker":"Human","target":"Chief","body":r["body"],"created":r["created"],"state":"processed" if event and event["settled"] else "queued"})
     for a in action_rows:
         intent=decode(a["intent"]);target=decode(a["target"])
-        reply=s.row("SELECT id FROM group_native WHERE relation=? AND kind='native_reply' LIMIT 1",("chief-msg:"+a["id"],))
+        reply=s.row("SELECT id FROM group_native WHERE relation=? AND kind IN ('native_reply','worker_post') LIMIT 1",("chief-msg:"+a["id"],))
         w=s.row("SELECT address,binding,observed,worker_id FROM workers WHERE worker_id=?",(a["worker_id"],)) if a["worker_id"] else s.row("SELECT address,binding,observed,worker_id FROM workers WHERE todo_id=? AND address=?",(a["todo_id"],target["address"]))
         observed=decode(w["observed"]) if w else None
         # Only linked native evidence makes a message Replied. Working is a
         # recipient observation, not proof that this exact message was read.
         if reply:delivery="replied"
-        elif a["state"]=="prepared":delivery="queued" if a["sender"]=="human" else "prepared"
+        elif a["state"]=="prepared":delivery="queued" if a["sender"]=="human" or (a["association"] or "").startswith("reply:") else "prepared"
         elif a["state"]=="confirmed":delivery="delivered"
         else:delivery=a["state"]
         rows.append({"id":"action:"+a["id"],"kind":"dispatch","speaker":"Human" if a["sender"]=="human" else "Chief","target":target["address"],"current_target":w["address"] if w else None,"member_id":a["worker_id"],"todo":a["todo_id"],
                      "body":intent.get("message",""),"created":a["created"] or a["updated"],"state":delivery,
                      "target_name":a["todo_id"],"runtime_state":(observed or {}).get("status"),"action_state":a["state"],"reply_id":reply["id"] if reply else None,
-                     "source":"hc send / action "+a["id"]})
+                     "thread_id":"post:"+intent["reply_to"] if intent.get("reply_to") else None,
+                     "source":("Worker mailbox / action " if (decode(a["receipt"]) or {}).get("mail_read") else "hc send / action ")+a["id"]})
     for r in native_rows:
         if r["kind"]=="terminal_output" and s.row("SELECT member FROM group_streams WHERE member=?",(r["member"],)):
             continue
         speaker="Chief" if r["role"]=="chief" else r["address"]
         if r["kind"]=="native_input":speaker="Native input"
-        rows.append({"id":"native:"+r["id"],"kind":r["kind"],"speaker":speaker,"display_name":r["todo_id"] if r["role"]=="worker" and r["todo_id"] else speaker,"todo":r["todo_id"],"body":r["body"],"created":r["created"],
-                     "source":r["source"],"relation":r["relation"],"session":r["session_id"],"member_id":r["worker_id"]})
+        item={"id":"native:"+r["id"],"kind":r["kind"],"speaker":speaker,"display_name":r["todo_id"] if r["role"]=="worker" and r["todo_id"] else speaker,"todo":r["todo_id"],"body":r["body"],"created":r["created"],
+              "source":r["source"],"relation":r["relation"],"session":r["session_id"],"member_id":r["worker_id"]}
+        if r["kind"]=="worker_post":
+            event=s.row("SELECT settled FROM inbox WHERE id=?",("post:"+r["id"],))
+            item.update(target="Chief",state="processed" if event and event["settled"] else "queued",thread_id="post:"+r["id"])
+        rows.append(item)
     for r in outbox_rows:
         rows.append({"id":"outbox:"+r["id"],"kind":"decision" if r["kind"]=="decision" else "management_record",
                      "speaker":"Human decision" if r["kind"]=="decision.answered" else "Chief record",
                      "todo":r["todo_id"],"body":r["body"],"created":r["created"],"source":"durable "+r["kind"]})
     if todo:rows=[r for r in rows if r.get("todo")==todo]
-    if thread:
+    if thread and not thread.startswith("post:"):
         aid=thread.removeprefix("action:")
         rows=[r for r in rows if r["id"]=="action:"+aid or r.get("relation")=="chief-msg:"+aid]
     return sorted(rows,key=lambda r:(r["created"],r["id"]))[-limit:]

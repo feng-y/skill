@@ -29,6 +29,15 @@ Only the host-specific mechanisms differ from the captured Todos platform:
   update_topic_brief maps to persisted goal state and brief; save_memory maps
   to note. Keep manual/paused work untouched. Preserve prior standing
   delegation; do not add per-step confirmations when it applies.
+- A Worker can actively post evidence or a question to the Chief; read the
+  worker.post event and respond through the durable mailbox. Include the
+  scoped Worker communication command in its initial handoff. Coordinate
+  shared findings across existing delegated goals, not duplicate deliverables.
+- Use survey-watch for scoped continuous discovery and adopt for the user's
+  explicit batch plan. Managed worktrees and recover-worker reuse the existing
+  Git/hc ownership and action ledger. For a registered GitLab delivery,
+  review-open and delivery-merge enforce the actual reviewed SHA, independent
+  reviewer, configured required checks and explicit merge authority.
 - Use the native Group Chat/Todos/Memory UI. Todos-specific platform tools,
   account controls and UI tags are not installed; do not fabricate calls or
   claims of support. Actual external GitLab/Rook operations require their

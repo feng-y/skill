@@ -103,7 +103,7 @@ export default class ChiefTime extends View {
     if(raw&&!this.folded.has(id))row=row.child(this.button(t,"raw-"+id,"展开原始终端输出",cx=>{this.folded.add(id);cx.notify();}));
     else row=row.child(TextView.markdown("body-"+id,txt(m.body)).raw_html(false).selectable());
     const actions=[];
-    if(m.reply_id||related){actions.push(this.button(t,"thread-"+id,"查看线程",cx=>{this.thread=related||m.id.replace(/^action:/,"");this.tab="group";this.todo="";this.refresh(cx);cx.notify();}));}
+    if(m.reply_id||related||m.thread_id){actions.push(this.button(t,"thread-"+id,"查看线程",cx=>{this.thread=m.thread_id||related||m.id.replace(/^action:/,"");this.tab="group";this.todo="";this.refresh(cx);cx.notify();}));}
     if(m.source)actions.push(this.button(t,"source-"+id,this.folded.has("src-"+id)?"隐藏来源":"来源",cx=>{if(this.folded.has("src-"+id))this.folded.delete("src-"+id);else this.folded.add("src-"+id);cx.notify();}));
     if(actions.length)row=row.child(h_flex().gap(6).children(actions));
     if(this.folded.has("src-"+id))row=row.child(div().text_size(11).text_color(t.dim).child([m.source,m.speaker,m.session,m.relation].filter(Boolean).join("\n")));
@@ -118,6 +118,10 @@ export default class ChiefTime extends View {
       .child(div().text_size(12).child("下一行动："+txt(x.next_action)))
       .child(div().text_color(t.dim).text_size(12).child("验收："+txt(x.acceptance)));
     if(x.spec_ref)card=card.child(div().text_color(t.dim).text_size(11).child("方案："+x.spec_ref));
+    if(x.delivery_target)card=card.child(div().text_size(12).text_color(t.muted).child("交付："+x.delivery_target.project+" !"+x.delivery_target.mr));
+    if(x.latest_review)card=card.child(div().text_size(12).text_color(t.dim).child("最近评审："+x.latest_review.state+" · "+x.latest_review.head_sha.slice(0,12)+"（合入前重新核验）"));
+    for(const w of x.worktrees??[])card=card.child(div().text_size(11).text_color(t.dim).child("Worktree："+w.branch+" · "+w.state));
+
     if(x.unmet_dependencies?.length)card=card.child(div().text_color(t.blocked).child("依赖："+x.unmet_dependencies.join(", ")));
     if(x.decision)card=card.child(v_flex().gap(6).p(8).rounded(6).bg(t.raised)
       .child(div().font_medium().text_color(t.blocked).child("需要你决定"))
@@ -152,6 +156,8 @@ export default class ChiefTime extends View {
     }else if(this.tab==="todos"){
       const scan=d.survey;
       panel=panel.child(div().font_semibold().child("研发工作感知"));
+      if(d.discovery_watch?.enabled)panel=panel.child(div().text_size(11).text_color(t.dim).child("持续发现："+(d.discovery_watch.project||"全部可访问会话")+" · "+d.discovery_watch.interval+"s"+(d.discovery_watch.error?" · 最近读取失败":"")));
+
       panel=panel.child(div().text_size(11).text_color(t.dim).child(scan?("只读观察 · "+date(scan.observed_at)+" · "+scan.sessions.length+" 个会话"):"尚无观测。请在 Chief 群聊要求理解当前研发工作。"));
       if(scan?.assessment)for(const [i,x] of scan.assessment.goals.entries()){
         panel=panel.child(v_flex().id("observed-"+i).gap(5).p(10).rounded(7).border_1().border_color(t.input)

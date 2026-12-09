@@ -13,6 +13,7 @@ def history(s,todo_id=None,limit=20):
 
 
 def brief(s):
+    from . import survey
     todos=[s.todo(r["id"]) for r in s.rows("SELECT id FROM todos ORDER BY priority DESC,updated DESC")]
     active=[t for t in todos if t["status"] not in ("completed","cancelled")]
     workers=s.workers()
@@ -21,6 +22,7 @@ def brief(s):
         "todos":[{**{k:t[k] for k in ("id","project","goal","priority","status","mode","revision","spec_ref","next_action","unmet_dependencies","decision_id","decision")},
                   "eligible":s.ready(t),"workers":[{"address":w["address"],"status":(w["observed"] or {}).get("status")}
                       for w in workers if w["todo_id"]==t["id"]]} for t in active],
+        "discovery_watch":survey.watch_status(s),
         "wake":s.open_wake(),
         "pending_events":s.row("SELECT COUNT(*) AS n FROM inbox WHERE settled=0")["n"],
         "unread":s.row("SELECT COUNT(*) AS n FROM outbox WHERE seen=0")["n"],
@@ -37,7 +39,10 @@ def inspect_todo(s,todo_id):
     return {"todo":t,"eligible":s.ready(t),"workers":[w for w in s.workers(active_only=False) if w["todo_id"]==todo_id],
             "history":history(s,todo_id,12),"timers":s.rows("SELECT id,due,payload FROM timers WHERE todo_id=? AND fired=0 AND cancelled=0 ORDER BY due",(todo_id,)),
             "memory":s.rows("SELECT id,kind,scope,source,updated FROM memory WHERE active=1 AND scope IN ("+marks+") ORDER BY updated DESC LIMIT 30",scopes),
-            "pending_launches":[a for a in s.pending_launches() if a["todo_id"]==todo_id]}
+            "pending_launches":[a for a in s.pending_launches() if a["todo_id"]==todo_id],
+            "worktrees":s.rows("SELECT * FROM worktrees WHERE todo_id=? ORDER BY updated DESC",(todo_id,)),
+            "delivery_target":s.row("SELECT * FROM delivery_targets WHERE todo_id=?",(todo_id,)),
+            "reviews":s.rows("SELECT * FROM delivery_reviews WHERE todo_id=? ORDER BY created DESC LIMIT 10",(todo_id,))}
 
 
 
@@ -61,6 +66,7 @@ def group_section(s):
     for r in rows:
         date=datetime.fromtimestamp(r["created"]).astimezone().strftime("%m-%d %H:%M:%S")
         if r["kind"]=="dispatch":tag="定向指令 · "+r["state"]
+        elif r["kind"]=="worker_post":tag="Worker 主动消息 · "+r["state"]
         elif r["kind"]=="native_reply":tag="原生真实回复"
         elif r["kind"]=="terminal_output":tag="原始终端输出（非正式回复）"
         elif r["kind"]=="native_input":tag="原生输入（发送者未单独验证）"
@@ -174,6 +180,10 @@ def ui_state(s,limit=80,todo=None,thread=None):
     from . import group as g
     from . import survey
     data=s.snapshot()
+    for t in data["todos"]:
+        t["delivery_target"]=s.row("SELECT * FROM delivery_targets WHERE todo_id=?",(t["id"],))
+        t["latest_review"]=s.row("SELECT id,state,head_sha,updated FROM delivery_reviews WHERE todo_id=? ORDER BY created DESC LIMIT 1",(t["id"],))
+        t["worktrees"]=s.rows("SELECT path,branch,state FROM worktrees WHERE todo_id=? ORDER BY updated DESC",(t["id"],))
     profile=data["chief"]
     roster=[]
     for m in g.members(s):
@@ -186,4 +196,4 @@ def ui_state(s,limit=80,todo=None,thread=None):
     return {"profile":{k:profile[k] for k in ("id","mode","health","generation","observed_at")},
             "members":roster,"todos":data["todos"],"memory":data["memory"],
             "messages":g.timeline(s,limit,todo,thread),"unread_outbox":sum(not r["seen"] for r in data["outbox"]),
-             "wake":data["wake"],"uncertain":len(data["uncertain"]),"survey":survey.overview(survey.load(s))}
+             "wake":data["wake"],"uncertain":len(data["uncertain"]),"survey":survey.overview(survey.load(s)),"discovery_watch":survey.watch_status(s)}
