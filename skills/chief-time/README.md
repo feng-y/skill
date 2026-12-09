@@ -11,9 +11,9 @@ Python 3.10+、hc、用户已经配置的 Agent Provider 是运行前提。
 
 ```sh
 # 已取得 wheel 时，离线安装，无运行时第三方 Python 依赖
-pipx install ./chief_time-0.1.0rc5-py3-none-any.whl
+pipx install ./chief_time-0.1.0rc6-py3-none-any.whl
 # 或者在已激活的 venv 内：
-python -m pip install ./chief_time-0.1.0rc5-py3-none-any.whl
+python -m pip install ./chief_time-0.1.0rc6-py3-none-any.whl
 chief-time --version
 chief-time doctor
 ```
@@ -134,7 +134,7 @@ view. This is observation, not authorization or implicit adoption.
 - `delivery-target`、`review-open`、`review-status --refresh`、`delivery-merge`、`delivery-reconcile`：GitLab MR 的独立评审、版本校验与授权合入。需要已有 glab 认证、明确 MR 与必要 CI 检查；不自动推断合入授权。
 
 详细命令、权限与恢复边界见 [操作契约](references/operations.md)。
-RC5 使用 schema 6，升级前停止旧 Driver；迁移工作区归属后需重新核对。
-验证范围：102 项本地测试、6 组原生 Claude 决策 Eval（每组 11 个场景）、
+RC6 使用 schema 6，升级前停止旧 Driver；迁移工作区归属后需重新核对。
+验证范围：113 项本地测试、6 组原生 Claude 决策 Eval（每组 11 个场景）、
 原生 hc 批量接管/主动求助/跨目标协作回放。真实生产 GitLab 合入、
 跨主机主动消息、完整主机重启恢复尚未完成实际验收。
