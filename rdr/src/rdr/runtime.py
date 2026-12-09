@@ -54,7 +54,7 @@ class RDRServer:
             + max_finished_records * max(process_record, terminal_history_bytes)
         )
         self.limits.update(fs_concurrency=FS_CONCURRENCY, fs_read_bytes=MAX_READ_BYTES, fs_write_bytes=MAX_WRITE_BYTES)
-        self.fs_active = 0
+        self.io_active = 0
         self.fs_mutation = asyncio.Lock()
         # Distinguishes this runtime instance; records never survive a restart.
         self.epoch = uuid.uuid4().hex

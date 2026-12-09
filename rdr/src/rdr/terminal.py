@@ -7,6 +7,7 @@ import signal
 import struct
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -370,6 +371,7 @@ class TerminalHandle:
     closed: bool = False
     exit_code: int | None = None
     exit_signal: int | None = None
+    instance: str = field(default_factory=lambda: uuid.uuid4().hex)
     started_at: float = field(default_factory=time.time)
     ended_at: float | None = None
     attachments: dict[LockedFrameWriter, _Attachment] = field(default_factory=dict)
@@ -535,6 +537,7 @@ class TerminalHandle:
         meta, data = await read_history(self.history, cursor, max_bytes, wait)
         return {
             "terminal_id": self.terminal_id,
+            "instance": self.instance,
             "state": "exited" if self.closed else "running",
             "exit_code": self.exit_code,
             "signal": self.exit_signal,
@@ -544,6 +547,7 @@ class TerminalHandle:
     def to_dict(self) -> dict[str, object]:
         return {
             "terminal_id": self.terminal_id,
+            "instance": self.instance,
             "command": self.command,
             "pid": self.pid,
             "state": "exited" if self.closed else "running",

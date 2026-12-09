@@ -452,7 +452,10 @@ class ProcessRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_cancel_kills_whole_process_group(self) -> None:
         client = await self.connect()
         record = await client.start_process("sleep 30 & sleep 30 & wait", execution_id="grp")
-        await asyncio.sleep(0.2)
+        for _ in range(100):
+            if len(live_group_members(record["pid"])) >= 2:
+                break
+            await asyncio.sleep(0.05)
         self.assertGreaterEqual(len(live_group_members(record["pid"])), 2)
         cancelled = await client.cancel_process("grp")
         self.assertEqual(cancelled["state"], "cancelled")

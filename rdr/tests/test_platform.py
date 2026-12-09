@@ -14,7 +14,7 @@ import subprocess
 import sys
 import unittest
 
-from rdr.client import RDRClient
+from rdr.client import RDRClient, RDRClientError
 from rdr.server import RDRServer
 
 WINDOWS = os.name == "nt"
@@ -125,6 +125,71 @@ class PlatformProcessTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.25)
         self.assertEqual((record["state"], record["exit_code"]), ("exited", 6),
                          f"states={states[-5:]}, record={record}, output={output[-200:]!r}")
+
+
+    async def test_detached_terminal_controls_and_instance_check(self) -> None:
+        code = "import sys; print('ready', flush=True); print('got:' + input(), flush=True); sys.exit(6)"
+        record = await self.client.create_terminal("agent-pty", command=shell(sys.executable, "-c", code))
+        self.assertEqual(record["attachments"], 0)
+        identity = {"epoch": record["epoch"], "instance": record["instance"]}
+        fresh = RDRClient(self.client.host, self.client.port, self.client.token)
+        await fresh.connect()
+        self.addAsyncCleanup(fresh.close)
+        observed = await fresh.get_terminal("agent-pty")
+        self.assertEqual((observed["epoch"], observed["instance"]), tuple(identity.values()))
+        with self.assertRaises(RDRClientError) as error:
+            await fresh.control_terminal("agent-pty", **{**identity, "instance": "stale"}, action="close")
+        self.assertEqual(error.exception.code, "stale")
+        with self.assertRaises(RDRClientError) as error:
+            await fresh.control_terminal("agent-pty", **{**identity, "epoch": "stale"}, action="close")
+        self.assertEqual(error.exception.code, "epoch_mismatch")
+        await fresh.control_terminal("agent-pty", **identity, action="resize", rows=30, cols=100)
+
+        cursor, output = 0, b""
+        for _ in range(20):
+            page, data = await fresh.read_terminal("agent-pty", **identity, cursor=cursor, wait=0.5)
+            cursor, output = page["next"], output + data
+            if b"ready" in output:
+                break
+        self.assertIn(b"ready", output)
+        answer = b"hello\r" if WINDOWS else b"hello\n"
+        result = await fresh.control_terminal("agent-pty", **identity, action="write", data=answer)
+        self.assertEqual(result["bytes_written"], len(answer))
+        for _ in range(30):
+            page, data = await fresh.read_terminal("agent-pty", **identity, cursor=cursor, wait=0.5)
+            cursor, output = page["next"], output + data
+            if page["eof"]:
+                break
+        self.assertIn(b"got:hello", output)
+        self.assertEqual((page["state"], page["exit_code"]), ("exited", 6))
+        self.assertEqual((await fresh.get_terminal("agent-pty"))["attachments"], 0)
+
+    async def test_system_process_requires_observed_identity(self) -> None:
+        if "system.process.v1" not in self.client.capabilities:
+            self.skipTest("optional system extra not installed")
+        child = await asyncio.create_subprocess_exec(sys.executable, "-c", "import time; time.sleep(60)")
+        try:
+            page = await self.client.list_system_processes(after_pid=max(0, child.pid - 1), limit=1)
+            self.assertEqual(page["processes"][0]["pid"], child.pid)
+            observed = page["processes"][0]
+            self.assertFalse(observed["managed"])
+            for epoch, started_at, code in (
+                ("stale", observed["started_at"], "epoch_mismatch"),
+                (page["epoch"], observed["started_at"] - 1, "stale"),
+            ):
+                with self.assertRaises(RDRClientError) as error:
+                    await self.client.terminate_system_process(child.pid, epoch=epoch, started_at=started_at)
+                self.assertEqual(error.exception.code, code)
+                self.assertTrue(pid_alive(child.pid))
+            result = await self.client.terminate_system_process(
+                child.pid, epoch=page["epoch"], started_at=observed["started_at"], force=True,
+            )
+            self.assertEqual(result["status"], "signal_sent")
+            await asyncio.wait_for(child.wait(), 5)
+        finally:
+            if child.returncode is None:
+                child.kill()
+                await child.wait()
 
 
 if __name__ == "__main__":
