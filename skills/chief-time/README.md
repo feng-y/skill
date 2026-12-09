@@ -11,9 +11,9 @@ Python 3.10+、hc、用户已经配置的 Agent Provider 是运行前提。
 
 ```sh
 # 已取得 wheel 时，离线安装，无运行时第三方 Python 依赖
-pipx install ./chief_time-0.1.0rc3-py3-none-any.whl
+pipx install ./chief_time-0.1.0rc4-py3-none-any.whl
 # 或者在已激活的 venv 内：
-python -m pip install ./chief_time-0.1.0rc3-py3-none-any.whl
+python -m pip install ./chief_time-0.1.0rc4-py3-none-any.whl
 chief-time --version
 chief-time doctor
 ```
@@ -104,3 +104,22 @@ chief-time --root /new/private/profile start --profile native
 
 - [Chief Skill](SKILL.md)
 - [操作契约](references/operations.md)
+
+
+## Current-work assessment and prompt evaluation
+
+The complete captured Todos Chief role is installed verbatim from
+references/todos-chief-prompt-v2.md. SKILL.md is the native host binding;
+references/operations.md describes actual tool mechanics. The repo's
+evals/chief-time/prompt-eval/check.py rejects changes to the role, bindings
+or operations without matching evaluated artifacts and a passing frozen rubric.
+
+```sh
+chief-time survey
+chief-time survey-read <address>
+chief-time survey-status
+```
+
+Ask the Chief to understand the current work. It uses the collected sources
+and saves a goal-level assessment with survey-assess, visible in the Todos
+view. This is observation, not authorization or implicit adoption.

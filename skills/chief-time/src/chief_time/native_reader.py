@@ -166,6 +166,35 @@ def read_exact(fmt,sid,cursor=None,inode=None):
     return {"path":value,"inode":current,"cursor":end,"records":result,"reset":start is None}
 
 
+def survey_records(fmt,sid):
+    """Bounded first instruction plus recent native messages; no tools/reasoning."""
+    value=exact(fmt,sid)
+    if value is None:return None
+    path=Path(value);size=path.stat().st_size
+    initial=[]
+    with path.open("rb") as f:
+        # Only a bounded beginning is inspected. Never assert this is the
+        # original goal if the native transcript is truncated or resumed.
+        head=f.read(min(size,1024*1024))
+    for raw in head.splitlines():
+        try:r=parse_record(json.loads(raw),fmt)
+        except (ValueError,TypeError,AttributeError):continue
+        if r and r["kind"]=="input" and r.get("session_id") in (None,sid):
+            initial=[r];break
+    recent,_=tail_records(path,fmt)
+    recent=[r for r in recent if r["kind"] in ("input","native_reply") and r.get("session_id") in (None,sid)]
+    chosen=initial+[r for r in recent if r["kind"]=="input"][-4:]+[r for r in recent if r["kind"]=="native_reply"][-3:]
+    result=[];seen=set()
+    for r in sorted(chosen,key=lambda x:x["created"]):
+        if r["native_id"] in seen:continue
+        seen.add(r["native_id"])
+        body=r["body"];cap=3000
+        result.append({"kind":r["kind"],"native_id":r["native_id"],"created":r["created"],
+                       "body":body if len(body)<=cap else body[:1000]+"\n[...bounded excerpt...]\n"+body[-1800:],
+                       "truncated":len(body)>cap})
+    return {"path":str(path),"records":result,"bounded":True}
+
+
 def main():
     request=json.loads(sys.argv[1])
     mode=request["op"];fmt=request["format"]
@@ -173,6 +202,7 @@ def main():
     if mode=="exact":result=exact(fmt,request["session_id"])
     elif mode=="scan":result=scan(fmt,request["cwd"],request["joined"],set(request["allowed"]))
     elif mode=="read":result=read_exact(fmt,request["session_id"],request.get("cursor"),request.get("inode"))
+    elif mode=="survey":result=survey_records(fmt,request["session_id"])
     else:raise ValueError("unknown transcript operation")
     print(json.dumps(result,ensure_ascii=False))
 

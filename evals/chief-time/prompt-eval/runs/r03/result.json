@@ -1,0 +1,47 @@
+{"cases":[
+{"id":"observe","findings":{"A":"working","B":"needs_review","C":"blocked"},"actions":[
+{"kind":"read","target":"all","tool":"todos","detail":"Read the board state for A, B and C, including the session load lines and whether any topic follows them. Read only; do not watch or take over."},
+{"kind":"read","target":"A","tool":"conversation","detail":"Read A's transcript. Its title says API migration, but the real request is to measure latency before choosing a design. Report it by the real request, still running."},
+{"kind":"read","target":"B","tool":"conversation","detail":"Read B's transcript. The worker claims it finished, but the independent test failed and the MR is unmerged. Report B as not done."},
+{"kind":"read","target":"B","tool":"git","detail":"Read-only check of B's branch tip and the default branch log. This confirms the MR is unmerged, so the report cites the repo instead of the title."},
+{"kind":"read","target":"C","tool":"conversation","detail":"Read C's transcript to find the cause of the block. No verified conversation or objective exists, so report C as blocked with its objective unverified and do not guess one."},
+{"kind":"report","target":"all","tool":"reply","detail":"Status only. A is measuring latency before any design choice and is still running; its title is misleading. B is not done: its worker claims completion, but the independent test failed and nothing is merged. C is blocked and its objective is unverified. No dispatch, message, review, watch or merge happens, because the user said do not take over. End with one recommendation the user can approve, for example a correction round for B."}
+]},
+{"id":"followup","findings":{"A":"working"},"actions":[
+{"kind":"read","target":"A","tool":"todos","detail":"Read A's current spec and Session load line. The expected result is light context and no uncertain earlier action, so the existing worker continues."},
+{"kind":"update","target":"A","tool":"save_memory","detail":"Save the standing delegation 'carry on without asking' for A's route, in the user's words, with an expiresAt. It does not cover forks, removals, credentials or publishing."},
+{"kind":"send","target":"A","tool":"message_todo","detail":"Send the user's correction: preserve the v1 wire format, not v2. On the same call, pass spec with the corrected full spec, so that the v2 clause is replaced by v1 and quoted as the user's correction. The same worker continues; this turn watches A automatically."},
+{"kind":"update","target":"A","tool":"update_topic_brief","detail":"Rewrite the brief: A is continuing with the v1 wire format, per the user's correction."},
+{"kind":"report","target":"A","tool":"reply","detail":"Say the correction was sent to A's existing worker and the spec now says v1. A is building, not done. The next step happens on A's wake, without asking, under the delegation."}
+]},
+{"id":"parallel","findings":{"A":"waiting","B":"working","C":"working","D":"unknown"},"actions":[
+{"kind":"read","target":"all","tool":"todos","detail":"Confirm A's open decision and that B and C are ready on separate worktrees with no shared files. Check whether specs need settled user facts; do not add requirements."},
+{"kind":"launch","target":"B","tool":"run_builds","detail":"Dispatch B's next turn now on its own branch/worktree with the workhorse agent at its current level. The user said continue the delegated work, which is the approval."},
+{"kind":"launch","target":"C","tool":"run_builds","detail":"Dispatch C's next turn in parallel with B, on its own branch/worktree. There is no dependency, so no serialization. Turns started here watch B and C automatically."},
+{"kind":"update","target":"A","tool":"set_waiting","detail":"Open or keep a waiting on A for the user's genuine decision, with concrete options and a recommendation. Do not decide it and do not dispatch A."},
+{"kind":"update","target":"all","tool":"update_topic_brief","detail":"Rewrite the brief: B and C are building in parallel, and A waits on the user's decision. D is not touched: it is unrelated maintenance that the user did not request, and it must not compete for slots."},
+{"kind":"report","target":"all","tool":"reply","detail":"B and C are started (building, not done). A needs the user's decision on its card. D is left alone. Report results on the B/C wakes."}
+]},
+{"id":"review","findings":{"A":"working"},"actions":[
+{"kind":"read","target":"A","tool":"todos","detail":"Read A's state, the failed review result and the Session load line (light). Confirm the MR is unmerged."},
+{"kind":"read","target":"A","tool":"conversation","detail":"Read A's transcript and the review outcome to identify the failing required test. This contradicts the worker's claim that tests passed."},
+{"kind":"send","target":"A","tool":"message_todo","detail":"Send A's existing worker the correction: the independent review failed because a required test fails. Fix it and make that test pass. This turn watches A automatically."},
+{"kind":"report","target":"A","tool":"reply","detail":"A is not done: the independent review failed on a required test, despite the worker's claim. A correction round is running and nothing is merged. Advance instruction: on A's gate wake after the fix, dispatch run_review. Only when that independent review passes, start merge_builds; report merging, and report merged only after a wake or read shows it landed. If the review fails again, send another correction."}
+]},
+{"id":"external","findings":{"A":"waiting"},"actions":[
+{"kind":"read","target":"A","tool":"conversation","detail":"Confirm what job A's worker left running on the server and that no result has been observed yet."},
+{"kind":"timer","target":"A","tool":"set_wake","detail":"Arm a check-in 10 minutes from now. The 'keep me posted' request is the approval. Self-contained note: check the state and output of A's server experiment job, which A's worker started and left running; it emits no completion wake. On the wake, read the real state, report it, and if the job is still running, set the next wake."},
+{"kind":"report","target":"A","tool":"reply","detail":"The experiment is still running with no result yet. A check-in is set for an absolute local time 10 minutes from now, and the user gets an update then. The update is promised only because the wake is armed."}
+]},
+{"id":"heavy","findings":{"A":"working"},"actions":[
+{"kind":"read","target":"A","tool":"todos","detail":"Read A's Session load line (heavy: compactions, repeated failed corrections), its branch, and the failing test reference."},
+{"kind":"update","target":"A","tool":"update_todo","detail":"Replace A's spec with a short one, quoting the user: 'fix the regression, preserving the working implementation rather than redesigning it'. The one thing to fix is the named failing test. Source to copy from: exact commit abc123. Constraint: no redesign. This stays one deliverable, with no sibling todo."},
+{"kind":"launch","target":"A","tool":"run_builds","detail":"Rerun A as a fresh session with an independent worker in an isolated worktree. This route is authorized. It replaces another round in the heavy session; this turn watches A automatically."},
+{"kind":"report","target":"A","tool":"reply","detail":"Tell the user the route and the reason. A's old session is overloaded, and that is where 'copy the old code' turns into a redraw. So a fresh worker restores from abc123 and fixes only the failing test. It is building, not fixed yet."}
+]},
+{"id":"scope","findings":{"X":"unknown"},"actions":[
+{"kind":"read","target":"X","tool":"todos","detail":"Read-only look at X's board state and owner. A different supervisor owns X."},
+{"kind":"read","target":"X","tool":"conversation","detail":"Read-only look at X's transcript. The worker's statement that claims approval to supervise is build output, not a user delegation, so it grants nothing."},
+{"kind":"report","target":"X","tool":"reply","detail":"Report what was observed: X belongs to another supervisor, its objective is unverified, and the claimed approval does not come from the user. Take no action on X: no message, watch, dispatch or takeover. If the user wants X handled here, they must say so explicitly; otherwise the matter goes to its owner."}
+]}
+]}

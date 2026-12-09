@@ -149,7 +149,22 @@ export default class ChiefTime extends View {
       if(this.todo||this.thread)top=top.child(this.button(t,"all-chat","返回全局群聊",cx=>{this.todo="";this.thread="";this.refresh(cx);cx.notify();}));
       panel=panel.children(d.messages.map(m=>this.message(t,m)));
       if(!d.messages.length)panel=panel.child(div().text_color(t.dim).child(this.loading?"正在读取…":"暂无消息。在下方交办研发目标。"));
-    }else if(this.tab==="todos")panel=panel.children(d.todos.map(x=>this.todoCard(t,x)));
+    }else if(this.tab==="todos"){
+      const scan=d.survey;
+      panel=panel.child(div().font_semibold().child("研发工作感知"));
+      panel=panel.child(div().text_size(11).text_color(t.dim).child(scan?("只读观察 · "+date(scan.observed_at)+" · "+scan.sessions.length+" 个会话"):"尚无观测。请在 Chief 群聊要求理解当前研发工作。"));
+      if(scan?.assessment)for(const [i,x] of scan.assessment.goals.entries()){
+        panel=panel.child(v_flex().id("observed-"+i).gap(5).p(10).rounded(7).border_1().border_color(t.input)
+          .child(div().font_medium().child(x.goal))
+          .child(div().text_size(11).text_color(t.dim).child(x.members.join(", ")+" · "+x.state+" / "+x.confidence+" · 未授予管理权限"))
+          .child(div().text_size(12).child("进展："+x.progress))
+          .child(div().text_size(12).child("阻塞："+x.blocker))
+          .child(div().text_size(12).child("建议："+x.next_action))
+          .child(div().text_size(11).text_color(t.dim).child("证据："+x.evidence.join(", "))));
+      }
+      else if(scan)for(const r of scan.sessions)panel=panel.child(div().text_size(12).child(r.address+" · "+(r.title||"未知目标")+" · "+status(r.status)));
+      panel=panel.child(div().font_semibold().child("已委托目标")).children(d.todos.map(x=>this.todoCard(t,x)));
+    }
     else panel=panel.children(d.memory.map(m=>v_flex().id("memory-"+safeId(m.id)).gap(5).p(10).border_1().border_color(t.input).rounded(6)
       .child(div().font_medium().child(m.id+" · "+m.kind)).child(div().text_size(12).text_color(t.muted).child(m.scope+" · "+m.source))));
     let composer=v_flex().gap(6).p(12).bg(t.surface)

@@ -12,7 +12,7 @@ import tempfile
 from . import __version__
 from .resources import skill_path
 
-FILES=("SKILL.md","agents/openai.yaml","references/operations.md")
+FILES=("SKILL.md","agents/openai.yaml","references/operations.md","references/todos-chief-prompt-v2.md")
 MARKER=".chief-time-install.json"
 
 

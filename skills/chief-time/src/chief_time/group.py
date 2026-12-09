@@ -9,7 +9,7 @@ import fcntl
 
 from .store import Conflict, now, encode, decode
 from .bridge import HCError
-from .native_reader import (UUID,MARKER,READ_BYTES,text_of,ts,parse_record,roots,format_for,session_id,exact_paths,tail_records,candidates,exact,scan,read_exact)
+from .native_reader import (UUID,MARKER,READ_BYTES,text_of,ts,parse_record,roots,format_for,session_id,exact_paths,tail_records,candidates,exact,scan,read_exact,survey_records)
 
 
 def key(*parts):
@@ -170,6 +170,7 @@ def native_request(h,address,request):
     if op=="exact":return exact(fmt,request["session_id"])
     if op=="scan":return scan(fmt,request["cwd"],request["joined"],set(request["allowed"]))
     if op=="read":return read_exact(fmt,request["session_id"],request.get("cursor"),request.get("inode"))
+    if op=="survey":return survey_records(fmt,request["session_id"])
     raise Conflict("unknown native request")
 
 

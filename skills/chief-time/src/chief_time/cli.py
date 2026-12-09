@@ -264,6 +264,11 @@ def parser():
     cmd("status");cmd("page");cmd("brief");cmd("inspect","id")
     p=cmd("history");p.add_argument("--todo");p.add_argument("--limit",type=int,default=20)
     p=cmd("discover");p.add_argument("--project")
+    p=cmd("survey");p.add_argument("--project")
+    cmd("survey-read","address")
+    cmd("survey-status")
+    p=cmd("survey-assess","file");p.add_argument("--generation",type=int)
+
     p=cmd("group");p.add_argument("--limit",type=int,default=120);p.add_argument("--todo");p.add_argument("--thread")
     cmd("group-sync");cmd("group-members");cmd("group-message","id")
     p=cmd("say","mention","message");p.add_argument("--message-id")
@@ -381,6 +386,16 @@ def main():
         elif c=="inspect":out(inspect_todo(s,a.id))
         elif c=="history":out(history(s,a.todo,max(1,min(a.limit,200))))
         elif c=="discover":out(h.discover(a.project))
+        elif c in ("survey","survey-read","survey-status","survey-assess"):
+            from . import survey
+            if c=="survey":out(survey.refresh(s,h,a.project))
+            elif c=="survey-read":out(survey.read_session(s,a.address))
+            elif c=="survey-status":out(survey.overview(survey.load(s)))
+            else:
+                if a.generation is not None:actor(s,h,a.generation)
+                report=json.load(sys.stdin) if a.file=="-" else json.loads(Path(a.file).read_text())
+                out(survey.save_assessment(s,report));page(s)
+
         elif c=="group":out(group_chat.timeline(s,max(1,min(a.limit,500)),a.todo,a.thread))
         elif c=="group-sync":out({"rebound":identity.reconcile(s,h),"captured":group_chat.sync(s,h),"page":page(s)})
         elif c=="group-members":out(group_chat.members(s))
@@ -532,7 +547,7 @@ def main():
             driver(s,h,a.interval)
         elif c=="start-driver":
             out(deployment.start_driver(s,h))
-        if c not in ("status","brief","inspect","history","discover","profiles","page","tick","driver","notes","note-show","start-driver","group","group-sync","group-members","group-message","chat","ui-state"):
+        if c not in ("status","brief","inspect","history","discover","profiles","page","tick","driver","notes","note-show","start-driver","group","group-sync","group-members", "group-message","chat","ui-state","survey","survey-read","survey-status","survey-assess"):
             page(s)
     except (Conflict,HCError,ValueError,OSError) as e:
         print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr)

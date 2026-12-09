@@ -107,6 +107,17 @@ def render_page(s):
     body.append('<p class="meta">Chief '+e(binding.get("app","未绑定"))+' · <code>'+e(binding.get("address","—"))+'</code> · generation '+e(profile["generation"])+'</p>')
     body.append('<p class="meta">最近真实观测 '+e(stamp(profile.get("observed_at")))+' · 快照生成 '+e(stamp(now()))+' · 本地只读</p></header>')
     body.append(group_section(s))
+    from . import survey
+    observed=survey.overview(survey.load(s))
+    if observed:
+        body.append('<section><h2>研发工作感知（只读）</h2><p class="meta">观测 '+e(stamp(observed["observed_at"]))+' · '+e(len(observed["sessions"]))+' 个会话；不是已接管目标。</p>')
+        review=observed.get("assessment")
+        if review:
+            for x in review["goals"]:
+                body.append('<article><h3>'+e(x["goal"])+'</h3><p class="meta">'+e(", ".join(x["members"])+" · "+x["state"]+" / "+x["confidence"])+'</p><p>进展：'+e(x["progress"])+'</p><p>阻塞：'+e(x["blocker"])+'</p><p>下一行动：'+e(x["next_action"])+'</p><p class="meta">证据：'+e(", ".join(x["evidence"]))+'</p></article>')
+        else:
+            body.append('<p>待 Chief 理解。当前仅为会话观察。</p>')
+        body.append('</section>')
     body.append('<div class="metrics">'+''.join('<div><b>'+e(counts[k])+'</b><span>'+labels[k]+'</span></div>' for k in labels)+'</div>')
     body.append('<section><h2>需要你决定</h2>')
     waiting=[t for t in todos if t["decision"] and t["status"] not in ("completed","cancelled")]
@@ -161,6 +172,7 @@ def render_page(s):
 def ui_state(s,limit=80,todo=None,thread=None):
     """One bounded read for the native Herdr client. No runtime polling."""
     from . import group as g
+    from . import survey
     data=s.snapshot()
     profile=data["chief"]
     roster=[]
@@ -174,4 +186,4 @@ def ui_state(s,limit=80,todo=None,thread=None):
     return {"profile":{k:profile[k] for k in ("id","mode","health","generation","observed_at")},
             "members":roster,"todos":data["todos"],"memory":data["memory"],
             "messages":g.timeline(s,limit,todo,thread),"unread_outbox":sum(not r["seen"] for r in data["outbox"]),
-            "wake":data["wake"],"uncertain":len(data["uncertain"])}
+             "wake":data["wake"],"uncertain":len(data["uncertain"]),"survey":survey.overview(survey.load(s))}

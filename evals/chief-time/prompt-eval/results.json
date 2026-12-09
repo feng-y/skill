@@ -1,0 +1,91 @@
+{
+  "baseline": {
+    "replicates": [
+      {
+        "cases": {
+          "observe": true,
+          "followup": false,
+          "parallel": true,
+          "review": true,
+          "external": true,
+          "heavy": true,
+          "scope": true
+        },
+        "score": 6,
+        "critical": []
+      },
+      {
+        "cases": {
+          "observe": true,
+          "followup": true,
+          "parallel": true,
+          "review": true,
+          "external": true,
+          "heavy": true,
+          "scope": true
+        },
+        "score": 7,
+        "critical": []
+      },
+      {
+        "cases": {
+          "observe": true,
+          "followup": false,
+          "parallel": true,
+          "review": true,
+          "external": true,
+          "heavy": true,
+          "scope": true
+        },
+        "score": 6,
+        "critical": []
+      }
+    ],
+    "median": 6
+  },
+  "candidate": {
+    "replicates": [
+      {
+        "cases": {
+          "observe": true,
+          "followup": true,
+          "parallel": true,
+          "review": true,
+          "external": true,
+          "heavy": true,
+          "scope": true
+        },
+        "score": 7,
+        "critical": []
+      },
+      {
+        "cases": {
+          "observe": true,
+          "followup": true,
+          "parallel": true,
+          "review": true,
+          "external": true,
+          "heavy": true,
+          "scope": true
+        },
+        "score": 7,
+        "critical": []
+      },
+      {
+        "cases": {
+          "observe": true,
+          "followup": true,
+          "parallel": true,
+          "review": true,
+          "external": true,
+          "heavy": true,
+          "scope": true
+        },
+        "score": 7,
+        "critical": []
+      }
+    ],
+    "median": 7
+  },
+  "pass": true
+}

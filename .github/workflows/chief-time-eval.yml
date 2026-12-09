@@ -1,0 +1,24 @@
+name: Chief Time verification
+
+on:
+  push:
+    paths:
+      - 'skills/chief-time/**'
+      - 'evals/chief-time/prompt-eval/**'
+      - '.github/workflows/chief-time-eval.yml'
+  pull_request:
+    paths:
+      - 'skills/chief-time/**'
+      - 'evals/chief-time/prompt-eval/**'
+      - '.github/workflows/chief-time-eval.yml'
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: python3 evals/chief-time/prompt-eval/check.py
+      - run: python3 -m unittest discover -s skills/chief-time/tests -v
