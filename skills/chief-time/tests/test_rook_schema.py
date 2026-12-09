@@ -56,6 +56,38 @@ class RookSchema(unittest.TestCase):
         finally:
             s.close()
 
+    def test_rook_reopening_a_done_task_reopens_the_completed_todo(self):
+        # Unit coverage with rook-chat-shaped replies: the isolated Rook cannot reopen a done collaboration Task.
+        s = Store(self.base / "p")
+        try:
+            s.activate(binding("t1", 1), auto=True)
+            s.db.execute("INSERT INTO rook_account(slot,username,script,node,machine,script_sha,interface_sha,scopes,interval,configured)"
+                         " VALUES(1,'u','/s','/n','','x','y','[]',60,0)")
+            s.db.execute("INSERT INTO timers(id,todo_id,due,payload) VALUES('rook.poll',NULL,0,'{}')")
+            details = {"criteria": ["c"], "plan": "p", "priority": "", "relatedUrl": "", "projectId": "", "evidence": []}
+            remote = {"task": {"id": 7, "title": "t", "description": "", "status": "done", "revision": 5}}
+            def tr(action, **fields):
+                if action == "getTask":
+                    return {"task": dict(remote["task"])}
+                if action == "getTaskDetails":
+                    return {"task": dict(remote["task"]), "details": details, "revision": remote["task"]["revision"]}
+                return {"items": [], "next": None}
+            s.create_todo("RK-7", "goal", "proof", ["rook"])
+            with s.tx():
+                rook._link_row(s, "RK-7", remote["task"])
+                rook._observe(s, "RK-7", tr("getTaskDetails"), confirm=True)
+            s.change_todo("RK-7", 1, status="completed", evidence=["accepted in Rook"])
+            rook.poll(s, tr, force=True)
+            self.assertEqual("completed", s.todo("RK-7")["status"], "no Rook change, no reopen")
+            remote["task"] = {**remote["task"], "status": "in_progress", "revision": 6}
+            rook.poll(s, tr, force=True)
+            rook.poll(s, tr, force=True)
+            self.assertEqual("active", s.todo("RK-7")["status"])
+            self.assertEqual([{"task": "RK-7", "status": "in_progress", "revision": 6}],
+                             [__import__("json").loads(r["payload"]) for r in s.rows("SELECT payload FROM inbox WHERE kind='rook.reopened'")])
+        finally:
+            s.close()
+
 
 if __name__ == "__main__":
     unittest.main()

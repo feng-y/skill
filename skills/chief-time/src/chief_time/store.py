@@ -967,9 +967,13 @@ class Store:
                 self.db.execute("UPDATE todos SET mode='manual',revision=?,updated=? WHERE id=?",(revision,now(),todo_id))
                 self.db.execute("UPDATE actions SET state='cancelled',updated=? WHERE todo_id=? AND state='prepared'",(now(),todo_id))
             aid=message_id or uuid.uuid4().hex
-            self.db.execute("INSERT INTO actions(id,todo_id,generation,revision,kind,target,intent,state,updated,sender,created,worker_id,native_session)"
-                            " VALUES(?,?,?,?,'send',?,?,'prepared',?,'human',?,?,?)",
-                            (aid,todo_id,self.profile()["generation"],revision,encode(binding),encode({"message":body}),now(),now(),w["worker_id"],w["native_session"]))
+            # The user's own message skips the Chief dispatch gate but stays bound to the Rook Spec version it was written against.
+            from .rook import version
+            link=self.row("SELECT * FROM rook_tasks WHERE todo_id=?",(todo_id,))
+            self.db.execute("INSERT INTO actions(id,todo_id,generation,revision,kind,target,intent,state,updated,sender,created,worker_id,native_session,rook_spec)"
+                            " VALUES(?,?,?,?,'send',?,?,'prepared',?,'human',?,?,?,?)",
+                            (aid,todo_id,self.profile()["generation"],revision,encode(binding),encode({"message":body}),now(),now(),w["worker_id"],w["native_session"],
+                             version(link) if link else None))
             self._event("takeover:"+aid,todo_id,"human.takeover",{"action":aid,"address":binding["address"]})
             return aid
 
@@ -991,6 +995,11 @@ class Store:
                     or not w or decode(w["binding"])!=b):
                 self.db.execute("UPDATE actions SET state='cancelled',receipt=?,updated=? WHERE id=?",
                                 (encode({"reason":"user scope or binding changed while queued"}),now(),aid))
+                return False
+            if t["rook"] and a["rook_spec"]!=t["rook"]["spec_version"]:
+                reason="Rook Spec changed from %s to %s after this message was written; read RK and resend"%(a["rook_spec"],t["rook"]["spec_version"])
+                self.db.execute("UPDATE actions SET state='cancelled',receipt=?,updated=? WHERE id=?",(encode({"reason":reason}),now(),aid))
+                self._event("human-send-stale:"+aid,a["todo_id"],"human.send_cancelled",{"action":aid,"reason":reason})
                 return False
             if self.row("SELECT id FROM actions WHERE todo_id=? AND state='unknown' LIMIT 1",(a["todo_id"],)):return False
             # Preserve FIFO and do not send a second message to the same target

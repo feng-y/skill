@@ -19,6 +19,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from chief_time.store import Store, Conflict
 from chief_time import rook, delivery
+from chief_time import group
+from chief_time.bridge import action_key
 
 CHECKOUT = os.environ.get("CHIEF_ROOK_CHECKOUT", "")
 CONFIGURED = bool(CHECKOUT and os.environ.get("ROOK_TEST_MYSQL_SOCKET") and os.environ.get("ROOK_TEST_MYSQL_DATABASE"))
@@ -205,6 +207,46 @@ class RookRealApi(unittest.TestCase):
             self.launch_gate(todo_id)
         rook.confirm_spec(self.s, self.g, todo_id, v3)
         self.launch_gate(todo_id)
+
+    def test_spec_change_rejects_queued_reply_and_binds_human_composer_to_its_version(self):
+        todo_id, task = self.delegate("Chief 旧答复 " + uuid.uuid4().hex[:6])
+        self.s.bind(todo_id, binding("t2", 200))
+        member = next(m for m in group.members(self.s) if m["address"] == "t2")
+        post = self.s.post_worker(member, uuid.uuid4().hex, "选 A 还是 B？", "help", None)
+        wake = self.s.prepare_wake(self.g)
+        self.s.claim(wake, self.g)
+        t = self.s.todo(todo_id)
+        intent = {"message": "按 Spec 选 A", "reply_to": post}
+        key = action_key(todo_id, t["revision"], "send", {"member_id": member["member_id"]}, intent)
+        with self.as_user(self.chief):
+            rook.refresh(self.s, todo_id, self.tr)
+        self.s.prepare_action(self.g, todo_id, t["revision"], key, "send", member["binding"], intent, wake, reply_to=post)
+        self.edit_plan(task, "用户改了计划：选 B")
+        with self.as_user(self.chief):
+            rook.poll(self.s, self.tr, force=True)
+        self.assertIsNone(self.s.admit_reply(key), "a reply written against the old Spec is not delivered")
+        self.assertEqual("cancelled", self.s.row("SELECT state FROM actions WHERE id=?", (key,))["state"])
+        rook.confirm_spec(self.s, self.g, todo_id, rook.show(self.s, todo_id)["spec_version"])
+        self.assertIsNone(self.s.admit_reply(key), "confirming the new Spec does not revive it")
+        self.s.settle(wake, self.g, "observed")
+        # The user's own composer message is not a Chief dispatch: an unavailable Rook does not block it.
+        with self.as_user(self.chief, "dns"):
+            rook.poll(self.s, self.tr, force=True)
+        rev = self.s.todo(todo_id)["revision"]
+        sent = self.s.queue_human_send(todo_id, member["binding"], rev, "人工：先停一下")
+        self.assertEqual(sent, self.s.admit_human_send(sent)["id"])
+        self.s.action_result(sent, "confirmed", {"started": True})
+        # But it stays bound to the Spec version it was written against.
+        rev = self.s.todo(todo_id)["revision"]
+        stale = self.s.queue_human_send(todo_id, member["binding"], rev, "人工：按旧计划做")
+        self.edit_plan(task, "用户再次修改计划")
+        with self.as_user(self.chief):
+            rook.poll(self.s, self.tr, force=True)
+        self.assertFalse(self.s.admit_human_send(stale))
+        self.assertEqual(["人工：按旧计划做"], [json.loads(self.s.row("SELECT intent FROM actions WHERE id=?", (e["action"],))["intent"])["message"]
+                                           for e in self.events("human.send_cancelled")])
+        with self.assertRaisesRegex(Conflict, "Spec changed or is unconfirmed"):
+            rook.gate(self.s, self.s.todo(todo_id), "send")
 
     def test_details_patch_readback_distinguishes_not_landed_applied_and_superseded(self):
         todo_id, task = self.delegate("Chief PATCH 读回 " + uuid.uuid4().hex[:6])

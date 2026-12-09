@@ -345,6 +345,13 @@ def _observe(s, todo_id, d, *, cursor=None, confirm=False):
                  + (",cursor=?" if cursor is not None else "") + " WHERE todo_id=?",
                  (d["revision"], d["task"]["status"], encode(d["task"]), encode(d["details"]), sha, rev, confirmed, now(),
                   *([cursor] if cursor is not None else []), todo_id))
+    t = s.row("SELECT status,revision FROM todos WHERE id=?", (todo_id,))
+    if t["status"] == "completed" and r["status"] == "done" and d["task"]["status"] != "done":
+        # Rook owns business status: a reopened Task reopens the local control anchor.
+        s.db.execute("UPDATE todos SET status='active',revision=revision+1,next_action=?,updated=? WHERE id=?",
+                     ("Rook RK-%s reopened as %s; read its activity" % (r["task_id"], d["task"]["status"]), now(), todo_id))
+        s._event("rook-reopened:%s:%s" % (r["task_id"], d["revision"]), todo_id, "rook.reopened",
+                 {"task": "RK-%s" % r["task_id"], "status": d["task"]["status"], "revision": d["revision"]})
     if changed:
         from .delivery import _invalidate
         _invalidate(s, todo_id, None, "Rook Spec changed")
@@ -751,7 +758,7 @@ def poll(s, tr=None, force=False):
     acct = account(s)
     tr = tr or RookChat(acct)
     seen = [_poll_one(s, tr, r) for r in s.rows(
-        "SELECT r.* FROM rook_tasks r JOIN todos t ON t.id=r.todo_id WHERE t.status NOT IN ('completed','cancelled')")]
+        "SELECT r.* FROM rook_tasks r JOIN todos t ON t.id=r.todo_id WHERE t.status<>'cancelled'")]
     with s.tx():
         s.db.execute("UPDATE timers SET due=? WHERE id='rook.poll' AND cancelled=0", (stamp + acct["interval"],))
     return seen
