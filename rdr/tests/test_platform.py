@@ -85,6 +85,26 @@ class PlatformProcessTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.1)
         self.assertFalse(pid_alive(child), f"child {child} survived cancel")
 
+    async def test_terminal_lifecycle(self) -> None:
+        """PTY on POSIX, ConPTY (pywinpty, extra `windows`) on Windows; same TerminalHandle."""
+        code = "import sys; print('ready', flush=True); line = input(); print('got:' + line, flush=True); sys.exit(6)"
+        term = await self.client.open_terminal(command=shell(sys.executable, "-c", code), terminal_id="plat-pty")
+        output = b""
+        for _ in range(100):
+            meta, output = await self.client.read_terminal("plat-pty", cursor=0, wait=0.2)
+            if b"ready" in output:
+                break
+        self.assertIn(b"ready", output)
+        await term.resize(30, 100)
+        await term.write(b"hello\r\n" if WINDOWS else b"hello\n")
+        for _ in range(20):
+            if meta["eof"]:
+                break
+            meta, output = await self.client.read_terminal("plat-pty", cursor=0, wait=5)
+        self.assertIn(b"got:hello", output)
+        record = await self.client.get_terminal("plat-pty")
+        self.assertEqual((record["state"], record["exit_code"]), ("exited", 6))
+
 
 if __name__ == "__main__":
     unittest.main()

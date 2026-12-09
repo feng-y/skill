@@ -28,6 +28,9 @@ classifiers = [
 # MCP adapter (`rdr-mcp`) and remote gateway (`rdr-gateway`); the core runtime,
 # CLI and `rdr-relay` agent stay dependency-free.
 mcp = ["mcp>=1.26,<2"]
+# Windows PTY terminals through ConPTY. pywinpty is MIT; 3.1.2 is the first
+# release whose PTY.iseof() reports EOF, which terminal exit depends on.
+windows = ["pywinpty>=3.1.2,<4; sys_platform == 'win32'"]
 
 [project.urls]
 Homepage = "https://github.com/feng-y/skill"

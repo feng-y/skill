@@ -1,18 +1,23 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import os
 import signal
 import struct
+import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from .history import OutputHistory, read_history
-from .process import parse_signal, terminate_process_group
+from .process import WINDOWS, parse_signal, terminate_process_group
 from .protocol import LockedFrameWriter
 
 _CHUNK = 256 * 1024
 _REPLAY_LIMIT = 4 * 1024 * 1024
+_CONPTY_EOF_GRACE = 2.0
 
 
 @dataclass
@@ -22,62 +27,25 @@ class _Attachment:
     task: asyncio.Task[None] | None = None
 
 
-@dataclass
-class TerminalHandle:
-    terminal_id: str
-    pid: int
-    master_fd: int
-    loop: asyncio.AbstractEventLoop
-    history: OutputHistory
-    command: str | None = None
-    max_attachments: int = 2
-    wait_task: asyncio.Task[None] | None = None
-    closed: bool = False
-    exit_code: int | None = None
-    exit_signal: int | None = None
-    started_at: float = field(default_factory=time.time)
-    ended_at: float | None = None
-    attachments: dict[LockedFrameWriter, _Attachment] = field(default_factory=dict)
-    # Start of output that no attachment has received yet; the next attach
-    # replays from here. None while some attachment is receiving output.
-    replay_cursor: int | None = 0
-    # False when revoke/shutdown discards the terminal instead of archiving it.
-    archive: bool = True
-    attachment_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    input_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+class _PosixPty:
+    """POSIX pseudo-terminal: the child is posix_spawned into a new session."""
+
+    def __init__(self, pid: int, master_fd: int, loop: asyncio.AbstractEventLoop) -> None:
+        self.pid = pid
+        self.master_fd = master_fd
+        self.loop = loop
 
     @classmethod
-    async def open(
-        cls,
-        *,
-        terminal_id: str,
-        command: str | None,
-        cwd: str | None,
-        env: dict[str, str] | None,
-        rows: int,
-        cols: int,
-        max_attachments: int = 2,
-        history_limit: int = _REPLAY_LIMIT,
-    ) -> "TerminalHandle":
-        if os.name != "posix" or not hasattr(os, "posix_spawn"):
-            raise RuntimeError("PTY terminals require POSIX posix_spawn support; there is no Windows ConPTY backend yet")
-        if max_attachments < 1:
-            raise ValueError("max_attachments must be >= 1")
-
-        import fcntl
-        import termios
-
+    def spawn(
+        cls, command: str | None, cwd: str | None, child_env: dict[str, str], rows: int, cols: int
+    ) -> "_PosixPty":
         master_fd, slave_fd = os.openpty()
         try:
             slave_name = os.ttyname(slave_fd)
         finally:
             os.close(slave_fd)
 
-        child_env = os.environ.copy()
-        if env:
-            child_env.update({str(k): str(v) for k, v in env.items()})
         shell = child_env.get("SHELL", "/bin/bash")
-
         if cwd:
             child_env["RDR_CWD"] = cwd
             if command:
@@ -122,16 +90,224 @@ class TerminalHandle:
             raise
 
         os.set_blocking(master_fd, False)
+        device = cls(pid, master_fd, asyncio.get_running_loop())
+        device.resize(rows, cols)
+        return device
+
+    def start(self, on_data: Callable[[bytes], None]) -> None:
+        def readable() -> None:
+            try:
+                data = os.read(self.master_fd, _CHUNK)
+            except BlockingIOError:
+                return
+            except OSError:
+                data = b""
+            if data:
+                on_data(data)
+            else:
+                self._stop_reader()
+
+        self.loop.add_reader(self.master_fd, readable)
+
+    def _stop_reader(self) -> None:
+        try:
+            self.loop.remove_reader(self.master_fd)
+        except Exception:
+            pass
+
+    async def wait(self, on_data: Callable[[bytes], None]) -> tuple[int | None, int | None]:
+        _, status = await asyncio.to_thread(os.waitpid, self.pid, 0)
+        self._stop_reader()
+
+        # Drain bytes that reached the PTY before child exit but not yet the event loop.
+        while True:
+            try:
+                data = os.read(self.master_fd, _CHUNK)
+            except (BlockingIOError, OSError):
+                break
+            if not data:
+                break
+            on_data(data)
+
+        try:
+            os.close(self.master_fd)
+        except OSError:
+            pass
+
+        if os.WIFEXITED(status):
+            return os.WEXITSTATUS(status), None
+        if os.WIFSIGNALED(status):
+            return None, os.WTERMSIG(status)
+        return None, None
+
+    async def write(self, data: bytes) -> None:
+        view = memoryview(data)
+        while view:
+            try:
+                written = os.write(self.master_fd, view)
+                view = view[written:]
+            except BlockingIOError:
+                await asyncio.sleep(0)
+
+    def resize(self, rows: int, cols: int) -> None:
+        import fcntl
+        import termios
+
         fcntl.ioctl(
-            master_fd,
+            self.master_fd,
             termios.TIOCSWINSZ,
             struct.pack("HHHH", rows, cols, 0, 0),
         )
 
+    def send_signal(self, sig: signal.Signals) -> None:
+        try:
+            os.killpg(self.pid, sig)
+        except ProcessLookupError:
+            pass
+
+    async def terminate(self) -> None:
+        await terminate_process_group(self.pid)
+
+
+class _ConPty:
+    """Windows pseudo console through pywinpty's ConPTY backend (extra ``windows``).
+
+    ConPTY speaks text: output arrives as ``str`` and is stored as UTF-8;
+    input bytes are decoded incrementally so a UTF-8 sequence split across
+    writes is not mangled. A blocking reader thread feeds the same history
+    the POSIX backend feeds; exit is published after it reaches EOF.
+    """
+
+    def __init__(self, pty: Any, loop: asyncio.AbstractEventLoop) -> None:
+        self.pty = pty
+        self.pid = int(pty.pid)
+        self.loop = loop
+        self._eof = asyncio.Event()
+        self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
+
+    @classmethod
+    def spawn(
+        cls, command: str | None, cwd: str | None, child_env: dict[str, str], rows: int, cols: int
+    ) -> "_ConPty":
+        try:
+            from winpty import PTY, Backend
+        except ImportError as exc:
+            raise RuntimeError(
+                "Windows terminals need the ConPTY backend: pip install 'rdr-runtime[windows]'"
+            ) from exc
+        pty = PTY(cols, rows, backend=Backend.ConPTY)
+        shell = child_env.get("COMSPEC", r"C:\Windows\System32\cmd.exe")
+        # cmd.exe /s strips the outer quotes and runs the rest verbatim, as subprocess shell=True does.
+        cmdline = f' /d /s /c "{command}"' if command else None
+        block = "\0".join(f"{key}={value}" for key, value in child_env.items()) + "\0"
+        pty.spawn(shell, cmdline=cmdline, cwd=cwd or os.getcwd(), env=block)
+        return cls(pty, asyncio.get_running_loop())
+
+    def start(self, on_data: Callable[[bytes], None]) -> None:
+        def pump() -> None:
+            try:
+                while True:
+                    text = self.pty.read(blocking=True)
+                    if text:
+                        self.loop.call_soon_threadsafe(on_data, text.encode("utf-8", "replace"))
+                    elif self.pty.iseof():
+                        return
+                    else:
+                        time.sleep(0.01)
+            except Exception:
+                return
+            finally:
+                self.loop.call_soon_threadsafe(self._eof.set)
+
+        threading.Thread(target=pump, name=f"rdr-conpty-{self.pid}", daemon=True).start()
+
+    async def wait(self, on_data: Callable[[bytes], None]) -> tuple[int | None, int | None]:
+        exited_at = None
+        while not self._eof.is_set():
+            if exited_at is None and not self.pty.isalive():
+                exited_at = time.monotonic()
+            # pywinpty >= 3.1.2 reaches EOF after exit; bound the wait in case it does not.
+            if exited_at is not None and time.monotonic() - exited_at > _CONPTY_EOF_GRACE:
+                break
+            await asyncio.sleep(0.05)
+        while self.pty.isalive():
+            await asyncio.sleep(0.05)
+        return self.pty.get_exitstatus(), None
+
+    async def write(self, data: bytes) -> None:
+        text = self._decoder.decode(data)
+        if text:
+            await asyncio.to_thread(self.pty.write, text)
+
+    def resize(self, rows: int, cols: int) -> None:
+        self.pty.set_size(cols, rows)
+
+    def send_signal(self, sig: signal.Signals) -> None:
+        # Consoles have no signals: Ctrl-C is input; anything else ends the tree.
+        if sig == signal.SIGINT:
+            self.pty.write("\x03")
+        else:
+            self.loop.create_task(self.terminate())
+
+    async def terminate(self) -> None:
+        await terminate_process_group(self.pid)
+
+
+@dataclass
+class TerminalHandle:
+    terminal_id: str
+    pid: int
+    device: Any  # _PosixPty or _ConPty
+    loop: asyncio.AbstractEventLoop
+    history: OutputHistory
+    command: str | None = None
+    max_attachments: int = 2
+    wait_task: asyncio.Task[None] | None = None
+    closed: bool = False
+    exit_code: int | None = None
+    exit_signal: int | None = None
+    started_at: float = field(default_factory=time.time)
+    ended_at: float | None = None
+    attachments: dict[LockedFrameWriter, _Attachment] = field(default_factory=dict)
+    # Start of output that no attachment has received yet; the next attach
+    # replays from here. None while some attachment is receiving output.
+    replay_cursor: int | None = 0
+    # False when revoke/shutdown discards the terminal instead of archiving it.
+    archive: bool = True
+    attachment_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    input_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    @classmethod
+    async def open(
+        cls,
+        *,
+        terminal_id: str,
+        command: str | None,
+        cwd: str | None,
+        env: dict[str, str] | None,
+        rows: int,
+        cols: int,
+        max_attachments: int = 2,
+        history_limit: int = _REPLAY_LIMIT,
+    ) -> "TerminalHandle":
+        if WINDOWS:
+            backend: Any = _ConPty
+        elif os.name == "posix" and hasattr(os, "posix_spawn"):
+            backend = _PosixPty
+        else:
+            raise RuntimeError("PTY terminals need POSIX posix_spawn or Windows ConPTY")
+        if max_attachments < 1:
+            raise ValueError("max_attachments must be >= 1")
+
+        child_env = os.environ.copy()
+        if env:
+            child_env.update({str(k): str(v) for k, v in env.items()})
+        device = backend.spawn(command, cwd, child_env, rows, cols)
+
         handle = cls(
             terminal_id=terminal_id,
-            pid=pid,
-            master_fd=master_fd,
+            pid=device.pid,
+            device=device,
             loop=asyncio.get_running_loop(),
             history=OutputHistory(history_limit),
             command=command,
@@ -141,28 +317,10 @@ class TerminalHandle:
         return handle
 
     def _start(self) -> None:
-        def readable() -> None:
-            try:
-                data = os.read(self.master_fd, _CHUNK)
-            except BlockingIOError:
-                return
-            except OSError:
-                data = b""
-            if data:
-                # Never blocks on readers: history is bounded and each
-                # attachment drains it at its own pace.
-                self.history.append(data)
-            else:
-                self._stop_reader()
-
-        self.loop.add_reader(self.master_fd, readable)
+        # Never blocks on readers: history is bounded and each attachment
+        # drains it at its own pace.
+        self.device.start(self.history.append)
         self.wait_task = asyncio.create_task(self._wait_for_exit())
-
-    def _stop_reader(self) -> None:
-        try:
-            self.loop.remove_reader(self.master_fd)
-        except Exception:
-            pass
 
     @property
     def attachment_count(self) -> int:
@@ -215,28 +373,7 @@ class TerminalHandle:
             self.replay_cursor = attachment.cursor
 
     async def _wait_for_exit(self) -> None:
-        _, status = await asyncio.to_thread(os.waitpid, self.pid, 0)
-        self._stop_reader()
-
-        # Drain bytes that reached the PTY before child exit but not yet the event loop.
-        while True:
-            try:
-                data = os.read(self.master_fd, _CHUNK)
-            except (BlockingIOError, OSError):
-                break
-            if not data:
-                break
-            self.history.append(data)
-
-        try:
-            os.close(self.master_fd)
-        except OSError:
-            pass
-
-        if os.WIFEXITED(status):
-            self.exit_code = os.WEXITSTATUS(status)
-        elif os.WIFSIGNALED(status):
-            self.exit_signal = os.WTERMSIG(status)
+        self.exit_code, self.exit_signal = await self.device.wait(self.history.append)
         self.ended_at = time.time()
         self.closed = True
         # Exit is published after the final bytes; attachments send it once drained.
@@ -315,35 +452,18 @@ class TerminalHandle:
         if self.closed:
             raise RuntimeError("terminal is closed")
         async with self.input_lock:
-            view = memoryview(data)
-            while view:
-                try:
-                    written = os.write(self.master_fd, view)
-                    view = view[written:]
-                except BlockingIOError:
-                    await asyncio.sleep(0)
+            await self.device.write(data)
 
     def resize(self, rows: int, cols: int) -> None:
-        import fcntl
-        import termios
-
-        fcntl.ioctl(
-            self.master_fd,
-            termios.TIOCSWINSZ,
-            struct.pack("HHHH", rows, cols, 0, 0),
-        )
+        self.device.resize(rows, cols)
 
     def send_signal(self, value: str | int) -> None:
-        sig = parse_signal(value)
-        try:
-            os.killpg(self.pid, sig)
-        except ProcessLookupError:
-            pass
+        self.device.send_signal(parse_signal(value))
 
     async def close(self) -> None:
         if self.closed:
             return
-        await terminate_process_group(self.pid)
+        await self.device.terminate()
         if self.wait_task is not None:
             try:
                 await asyncio.wait_for(asyncio.shield(self.wait_task), timeout=2.0)
