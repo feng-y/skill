@@ -272,6 +272,16 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(("finished",None),(p["diagnosis"],p["launch"]))
         self.assertIn("t7",p["steps"][-1])
 
+    def test_finished_worker_is_not_relaunched_over_unidentified_live_agent_in_worktree(self):
+        # hc 0.1.23 + hc-session report no native session id, so continuity is unverified.
+        self.h.terminals["t5"].update(state="finished",status=None,exit_code=0,reason="exited")
+        self.h.add(binding("t7",7),str(self.path/"sub"))
+        p=self.plan()
+        self.assertEqual(("finished",None),(p["diagnosis"],p["launch"]))
+        self.assertTrue(any("t7" in x for x in p["steps"]))
+        self.h.terminals["t7"]["state"]="finished"
+        self.assertTrue(self.plan()["launch"])
+
     def test_recovery_launch_rebinds_existing_logical_member(self):
         self.h.terminals.pop("t5")
         plan=self.plan()

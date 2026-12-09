@@ -245,6 +245,17 @@ def _inside(cwd,path):
     return bool(cwd) and (cwd==str(path) or cwd.startswith(str(path)+"/"))
 
 
+def _live_in(h,path,machine="*"):
+    """Addresses of live terminals (on machine; "*" = every machine) whose cwd is inside path. hc errors propagate: unverifiable is not empty."""
+    found=[]
+    for r in h.call("ls","--json")["terminals"]:
+        if r.get("state")!="live" or machine!="*" and identity.machine_of(r["address"])!=machine:continue
+        t=h.read(r["address"])
+        if t.get("state")=="live" and any(_inside(c,path) for c in ((t.get("foreground") or {}).get("cwd"),t.get("cwd"))):
+            found.append(r["address"])
+    return found
+
+
 def cleanup_worktree(s,h,path,ref,*,authorization=None,generation=None,revision=None,wake=None):
     """Remove an owned, clean worktree whose HEAD is integrated into ref. Keeps the branch; never forces."""
     path=Path(path)
@@ -259,14 +270,10 @@ def cleanup_worktree(s,h,path,ref,*,authorization=None,generation=None,revision=
     for w in s.workers():
         if _inside(w["worktree"],path):raise Conflict("Worker "+w["worker_id"]+" is still bound to this worktree; release it first")
     # Any live terminal in the path blocks removal, bound or not; unverifiable means refuse.
-    try:
-        for r in h.call("ls","--json")["terminals"]:
-            if r.get("state")!="live":continue
-            t=h.read(r["address"])
-            if t.get("state")=="live" and any(_inside(c,path) for c in ((t.get("foreground") or {}).get("cwd"),t.get("cwd"))):
-                raise Conflict("live terminal "+r["address"]+" is in this worktree")
+    try:occupants=_live_in(h,path)
     except (HCError,KeyError,TypeError) as e:
         raise Conflict("cannot verify that no live terminal uses this worktree: "+str(e))
+    if occupants:raise Conflict("live terminal "+occupants[0]+" is in this worktree")
     if s.row("SELECT id FROM actions WHERE todo_id=? AND state IN ('prepared','unknown') LIMIT 1",(row["todo_id"],)):
         raise Conflict("reconcile unresolved effects on this Todo first")
     facts=checkout_facts(top,path)
@@ -351,6 +358,11 @@ def recovery_plan(s,h,worker_id,profile):
     try:facts=survey.repo_facts(h,w["address"],cwd) if cwd else None
     except (OSError,ValueError,HCError,subprocess.TimeoutExpired):facts=None
     if not facts or facts.get("root")!=cwd:blockers.append("Recorded worktree "+repr(cwd)+" is not a verified checkout; choose one explicitly.")
+    # Without verified native session continuity, any live agent in the worktree may be this Worker resumed elsewhere.
+    if cwd:
+        try:occupants=_live_in(h,cwd,machine)
+        except (HCError,KeyError,TypeError):occupants=["(hc listing unverifiable)"]
+        if occupants:blockers.append("Live terminal "+", ".join(occupants)+" is in the recorded worktree; identify it (bind/reconcile) before any relaunch.")
     managed=s.row("SELECT state FROM worktrees WHERE path=?",(cwd,)) if s.row("SELECT name FROM sqlite_master WHERE name='worktrees'") else None
     if managed and managed["state"]!="owned":blockers.append("Managed worktree is "+managed["state"]+"; it cannot host a relaunch.")
     if blockers:
