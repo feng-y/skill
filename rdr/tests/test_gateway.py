@@ -26,6 +26,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+import rdr
+
 try:
     import httpx
     import jwt
@@ -35,7 +37,9 @@ try:
 except ImportError:  # optional extra
     ClientSession = None
 
-SRC = str(Path(__file__).resolve().parents[1] / "src")
+# Children import the same rdr as this process: src in a dev run, site-packages in build.sh.
+PACKAGE = Path(rdr.__file__).resolve().parent
+PACKAGE_ROOT = str(PACKAGE.parent)
 AUDIENCE = "rdr-gateway-test"
 RUNTIME_TOKEN = {"a": "runtime-secret-a", "b": "runtime-secret-b"}
 
@@ -116,7 +120,7 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
 
     def env(self, **extra: str) -> dict[str, str]:
         env = {k: v for k, v in os.environ.items() if k not in ("RDR_TOKEN", "RDR_DEVICE_TOKEN")}
-        return {**env, "PYTHONPATH": SRC, **extra}
+        return {**env, "PYTHONPATH": PACKAGE_ROOT, **extra}
 
     def device_cli(self, *args: str) -> str:
         return subprocess.run(
@@ -234,6 +238,7 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         marker = self.dir / "late-side-effect"
         async with self.session() as mcp:
             devices = await self.until(mcp, ready)
+            self.assertEqual((await self.call(mcp, "get_config"))["rdr_package"], str(PACKAGE))
             self.assertEqual((devices["a"]["alias"], devices["b"]["alias"]), ("lab-a", "lab-b"))
             self.assertNotEqual(devices["a"]["epoch"], devices["b"]["epoch"])
 

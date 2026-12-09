@@ -28,7 +28,7 @@ from typing import Any, Literal, Protocol
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 
-from . import fs_helper
+from . import __version__, fs_helper
 from .client import RDRClient, RDRClientError
 
 logger = logging.getLogger("rdr.mcp")
@@ -264,6 +264,8 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
         """Show the adapter's device list and tool limits (no secrets)."""
         return {
             "devices": [name for name in tools.devices.names() if tools.allowed(name)],
+            "rdr_version": __version__,
+            "rdr_package": str(Path(fs_helper.__file__).resolve().parent),
             "helper_timeout_seconds": _HELPER_TIMEOUT,
             "max_inline_argument_bytes": _MAX_ENV_ARG,
         }
@@ -271,7 +273,9 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
     @mcp.tool()
     async def get_usage_stats() -> dict[str, Any]:
         """Call counts, failures by category and reconnects since the adapter started."""
-        return tools.usage.stats()
+        stats = tools.usage.stats()
+        stats["reconnects"] = {d: n for d, n in stats["reconnects"].items() if tools.allowed(d)}
+        return stats
 
     @mcp.tool()
     async def get_recent_tool_calls(limit: int = 20) -> dict[str, Any]:

@@ -136,7 +136,7 @@ class RelayAgent:
         beat: asyncio.Task[None] | None = None
         try:
             await write_frame(writer, self._hello("control"))
-            header, _ = await asyncio.wait_for(read_frame(reader), _CONNECT_TIMEOUT)
+            header, _ = await asyncio.wait_for(read_frame(reader, max_payload_bytes=0), _CONNECT_TIMEOUT)
             if header.get("type") == "relay.denied":
                 raise Denied(header.get("error") or "denied")
             if header.get("type") != "relay.welcome":
@@ -150,7 +150,7 @@ class RelayAgent:
 
             beat = asyncio.create_task(heartbeat())
             while True:
-                read = asyncio.create_task(read_frame(reader))
+                read = asyncio.create_task(read_frame(reader, max_payload_bytes=0))
                 done, _ = await asyncio.wait({read, beat}, timeout=self.heartbeat * 3,
                                              return_when=asyncio.FIRST_COMPLETED)
                 if beat in done:

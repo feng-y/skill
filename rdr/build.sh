@@ -24,6 +24,10 @@ echo "== clean =="
 rm -rf build dist src/*.egg-info
 find src tests -name '__pycache__' -type d -exec rm -rf {} +
 
+# Every test below must import the installed artifact, never the source tree.
+unset PYTHONPATH
+export RDR_EXPECT_INSTALLED=1
+
 workdir="$(mktemp -d)"
 trap 'rm -rf "$workdir"' EXIT
 
@@ -73,7 +77,16 @@ fi
 grep -q "rdr-runtime\[mcp\]" "$workdir/mcp-missing.txt"
 "$PYTHON" -m venv "$workdir/mcp-venv"
 "$workdir/mcp-venv/bin/pip" install --quiet pytest "$wheel[mcp]"
-"$workdir/mcp-venv/bin/python" -m pytest tests/test_mcp.py tests/test_gateway.py -q
+"$workdir/mcp-venv/bin/python" -c "import rdr; print('mcp venv imports', rdr.__file__)"
+# Full suite with the extra: MCP stdio and gateway E2E spawn children that
+# import the same installed package (asserted through get_config).
+"$workdir/mcp-venv/bin/python" -m pytest tests -q
+"$workdir/mcp-venv/bin/python" - <<'PYEOF'
+from importlib.metadata import requires
+windows = [r for r in requires("rdr-runtime") if 'extra == "windows"' in r]
+assert windows and windows[0].startswith("pywinpty") and "win32" in windows[0], windows
+print("windows extra:", windows[0])
+PYEOF
 echo "mcp extra ok"
 
 echo "== managed server e2e: configured token =="

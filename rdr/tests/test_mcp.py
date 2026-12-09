@@ -14,9 +14,12 @@ try:
 except ImportError:  # optional extra
     ClientSession = None
 
+import rdr
 from rdr.server import RDRServer
 
-SRC = str(Path(__file__).resolve().parents[1] / "src")
+# Children import the same rdr as this process: src in a dev run, site-packages in build.sh.
+PACKAGE = Path(rdr.__file__).resolve().parent
+PACKAGE_ROOT = str(PACKAGE.parent)
 
 
 @unittest.skipIf(ClientSession is None, "optional MCP dependency not installed")
@@ -34,7 +37,7 @@ class StdioMCPTest(unittest.IsolatedAsyncioTestCase):
 
     @asynccontextmanager
     async def session(self, *devices: str):
-        env = {**os.environ, "RDR_TOKEN": "mcp-secret", "PYTHONPATH": SRC}
+        env = {**os.environ, "RDR_TOKEN": "mcp-secret", "PYTHONPATH": PACKAGE_ROOT}
         argv = ["-m", "rdr.mcp_adapter"]
         for device in devices or (f"lab=127.0.0.1:{self.port}",):
             argv += ["--device", device]
@@ -64,6 +67,8 @@ class StdioMCPTest(unittest.IsolatedAsyncioTestCase):
                 {"start_process", "read_process_output", "force_terminate", "edit_block", "start_search"},
                 names,
             )
+            config = await self.call(mcp, "get_config")
+            self.assertEqual(config["rdr_package"], str(PACKAGE))  # the adapter runs the artifact under test
             devices = (await self.call(mcp, "list_devices"))["devices"]
             self.assertEqual(
                 [(d["device"], d["online"], d["ready"]) for d in devices], [("lab", True, True)]

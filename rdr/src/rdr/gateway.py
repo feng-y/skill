@@ -276,7 +276,7 @@ class RelayDevices:
         try:
             await link.send({"type": "relay.welcome"})
             while True:
-                header, _ = await asyncio.wait_for(read_frame(reader), self.heartbeat * 3)
+                header, _ = await asyncio.wait_for(read_frame(reader, max_payload_bytes=0), self.heartbeat * 3)
                 if header.get("type") == "relay.status":
                     was_ready = link.status.get("ready")
                     link.status = {k: header.get(k) for k in ("ready", "error", "identity", "epoch")}
