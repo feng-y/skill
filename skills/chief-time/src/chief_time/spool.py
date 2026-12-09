@@ -1,8 +1,3 @@
-"""Remote Worker spool: one JSON record per message on the Worker's own machine.
-
-Stdlib only and import-free of the package: the Chief runs this file's source
-on the Worker's machine as `hc exec --on M -- python3 -B -c SOURCE PROFILE MEMBER`.
-"""
 import json
 import os
 from pathlib import Path

@@ -55,7 +55,6 @@ def inspect_todo(s,todo_id):
 
 
 def claim_context(s,wake_id,events):
-    """What a claimed wake needs first: each touched Topic's change since its cursor, and the Charter."""
     topics=[]
     for tid in dict.fromkeys(e["topic_id"] for e in events if e.get("topic_id")):
         t=s.topic(tid)

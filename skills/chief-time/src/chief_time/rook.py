@@ -650,7 +650,6 @@ def _desired(spec):
     return {"message": spec["message"], "title": spec["title"], "description": fields["description"], "projectId": project,
             "labelIds": labels, "details": {**details, "projectId": project}, "authority": authority,
             "priority": int(spec.get("priority", 0)), "depends_on": list(spec.get("depends_on") or []),
-            # Present only when named, so an intent persisted before Topics keeps its requestId.
             **({"topic": spec["topic"]} if spec.get("topic") is not None else {})}
 
 
@@ -660,7 +659,8 @@ def create(s, generation, spec, tr, wake_id=None):
     user = account(s)["username"]
     request = {"title": desired["title"], "description": desired["description"], "status": "planning",
                "projectId": desired["projectId"], **({"labelIds": desired["labelIds"]} if desired["labelIds"] is not None else {})}
-    intent_id = request_id(user, "createTask", desired)
+    # topic routes locally and never reaches Rook; a retry under another Topic is the same create.
+    intent_id = request_id(user, "createTask", {k: v for k, v in desired.items() if k != "topic"})
     request["requestId"] = intent_id
     with s.tx():
         s.check_generation(generation)

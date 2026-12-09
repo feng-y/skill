@@ -64,7 +64,6 @@ class RookCliEndToEnd(unittest.TestCase):
         return json.loads(p.stderr.strip().splitlines()[-1])["error"]
 
     def mcp(self, *calls, chief=True):
-        """One stdio MCP session against the real server, as the given hc terminal."""
         env = {**os.environ, "PYTHONPATH": SRC, "HC_TERMINAL_ID": self.chief if chief else os.environ.get("HC_TERMINAL_ID", "")}
         lines = [{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}]
         lines += [{"jsonrpc": "2.0", "id": i, "method": m, "params": p} for i, (m, p) in enumerate(calls, 1)]

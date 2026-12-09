@@ -518,7 +518,7 @@ def main():
             if a.generation is not None:actor(s,h,a.generation)
             elif a.wake:raise Conflict("a wake-scoped Topic read needs --generation")
             elif a.advance:group_chat.human_only(s)
-            out({**s.topic(a.id),"events":s.topic_events(a.id,a.advance,a.wake,a.generation)})
+            out({**s.topic(a.id),"events":s.read_topic_in_wake(a.id,a.wake,a.generation) if a.generation is not None and a.advance else s.topic_events(a.id,a.advance)})
         elif c=="topics":out(s.topics())
         elif c=="add":out(s.create_todo(a.id,a.goal,a.acceptance,a.allow,a.priority,a.auto,a.project,a.spec_ref,a.depends_on,a.topic))
         elif c=="ask":
@@ -526,6 +526,7 @@ def main():
         elif c=="answer":out(s.answer(a.id,a.revision,a.decision_id,a.answer))
         elif c=="update":
             if a.generation is not None:actor(s,h,a.generation)
+            else:group_chat.human_only(s)
             out(s.change_todo(a.id,a.revision,generation=a.generation,mode=a.mode,status=a.status,
                               next_action=a.next_action,evidence=a.evidence,goal=a.goal,acceptance=a.acceptance,authority=a.allow,
                               priority=a.priority,project=a.project,spec_ref=a.spec_ref,topic=a.topic,
@@ -647,13 +648,14 @@ def main():
             elif c=="rook-reconcile":out(rook.reconcile(s,a.action,tr))
         elif c=="timer":
             if a.generation is not None:actor(s,h,a.generation);s.check_generation(a.generation)
+            else:group_chat.human_only(s)
             seconds=float(a.seconds)
             if not 0<=seconds<31536000:raise Conflict("invalid timer delay")
             s.timer(a.id,None if a.todo=="-" else a.todo,now()+seconds,{"reason":a.reason},a.topic);out({"timer":a.id})
         elif c=="wait":
             actor(s,h,a.generation);out(s.set_wait(a.id,a.revision,a.generation,a.condition,a.due,a.wake))
         elif c=="wait-close":
-            actor(s,h,a.generation);out(s.close_wait(a.id,a.generation,a.reason,a.message))
+            actor(s,h,a.generation);out(s.answer_from_chat(a.id,a.generation,a.message) if a.message else s.close_wait(a.id,a.generation,a.reason))
         elif c=="watch":
             if a.generation is None:group_chat.human_only(s)
             else:actor(s,h,a.generation)
@@ -752,6 +754,7 @@ def main():
             s.action_result(a.action,a.state,{"evidence":a.evidence});out({"action":a.action,"state":a.state})
         elif c=="note":
             if a.generation is not None:actor(s,h,a.generation)
+            else:group_chat.human_only(s)
             s.note(a.id,a.kind,a.scope,a.body,a.source);out({"note":a.id})
         elif c=="notes":
             out(s.rows("SELECT id,kind,scope,source,updated FROM memory WHERE active=1"+(" AND scope=?" if a.scope else "")+" ORDER BY updated DESC",(a.scope,) if a.scope else ()))

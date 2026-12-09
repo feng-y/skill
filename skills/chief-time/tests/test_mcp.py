@@ -66,7 +66,6 @@ class McpTests(unittest.TestCase):
             "t1":terminal("t1",{"chief.profile":self.pid,"chief.role":"controller","chief.member":self.pid}),
             "t2":terminal("t2",{"chief.profile":self.pid,"chief.role":"worker","chief.member":self.wa,"chief.todo":"a"},pid=200),
             "t5":terminal("t5",{}),
-            # The remote Worker reads itself as w9; its Chief reads it as m1/w9.
             "w9":terminal("w9",{"chief.profile":self.pid,"chief.role":"worker","chief.member":self.wb,"chief.todo":"b"},created=7,pid=77),
             "m1/w9":terminal("w9",{"chief.profile":self.pid,"chief.role":"worker","chief.member":self.wb,"chief.todo":"b"},created=7,pid=77)}
         self.save()
@@ -127,7 +126,6 @@ class McpTests(unittest.TestCase):
         self.assertIn("spooled",self.rpc("w9","tools/list",root=other)["tools"][0]["description"])
         self.assertEqual([],self.names("t5"))
         self.assertEqual(mcp.INSTRUCTIONS[None],self.rpc("t5","initialize")["instructions"])
-        # A controller label on a terminal that is not the Store binding is not the Chief.
         self.terminals["t6"]=self.terminals["t1"];self.save()
         self.assertEqual([],self.names("t6"))
 
@@ -162,7 +160,10 @@ class McpTests(unittest.TestCase):
                          argv("update_todo",todo="a",revision=2,generation=4,evidence=["e1","e2"]))
         self.assertEqual([(["inspect","--","RK-1"],None),(["rook-show","--refresh","--","RK-1"],None)],argv("read_todo",todo="RK-1",refresh_rook=True))
         r=mcp.call(self.root,tools["claim_wake"],{"wake":"w1"},run)
-        self.assertEqual({"content":[{"type":"text","text":"missing or invalid argument: 'generation'"}],"isError":True},r)
+        self.assertEqual({"content":[{"type":"text","text":"missing required argument: generation"}],"isError":True},r)
+        self.assertEqual({"content":[{"type":"text","text":"missing required argument: generation"}],"isError":True},
+                         mcp.call(self.root,tools["update_todo"],{"todo":"a","revision":1,"generation":None,"status":"cancelled"},run),
+                         "a null generation never reaches the CLI's user path")
 
     def test_read_todo_returns_both_reads(self):
         r=self.call_cli("t1","read_todo",todo="a")
@@ -206,7 +207,6 @@ class McpTests(unittest.TestCase):
         self.assertEqual(("Remote evidence","b"),(posts[0]["body"],posts[0]["todo_id"]))
         self.assertEqual("m1/w9",json.loads(posts[0]["payload"])["address"])
         self.assertEqual(1,len(self.sync()))
-        # The same text from the same turn is the same message.
         again=self.call_cli("w9","message_chief",root=other,message="Remote evidence",kind="progress")
         self.assertEqual(spooled["message_id"],json.loads(again["content"][0]["text"])["message_id"])
         with patch.dict(os.environ,{"HOME":str(self.home)}):

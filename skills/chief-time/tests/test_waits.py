@@ -1,4 +1,3 @@
-"""Explicit waiting: a named external condition with a due check, quiet until something real changes."""
 import sys
 import tempfile
 import time
@@ -104,13 +103,18 @@ class WaitTests(unittest.TestCase):
         early = self.s.group_input("unrelated earlier line")
         t = self.s.ask("a", self.s.todo("a")["revision"], self.g, "Ship on Friday?", "release risk")
         with self.assertRaises(Conflict):
-            self.s.close_wait("a", self.g, message_id=early)
+            self.s.answer_from_chat("a", self.g, early)
         reply = self.s.group_input("yes, Friday")
-        out = self.s.close_wait("a", self.g, message_id=reply)
+        out = self.s.answer_from_chat("a", self.g, reply)
         self.assertEqual({"todo": "a", "closed": "decision", "source": reply}, out)
         after = self.s.todo("a")
         self.assertEqual(("active", None, "yes, Friday"), (after["status"], after["decision"], after["decision_answer"]["answer"]))
         self.assertEqual(1, self.s.row("SELECT seen FROM outbox WHERE id=?", ("decision:" + t["decision_id"],))["seen"])
+        self.assertEqual("yes, Friday", self.s.row("SELECT body FROM outbox WHERE id=?", ("answer:" + t["decision_id"],))["body"])
+        self.s.create_todo("b", "other", "proof", ["send"], auto=True)
+        self.s.ask("b", self.s.todo("b")["revision"], self.g, "Which region?", "latency")
+        with self.assertRaises(Conflict):
+            self.s.answer_from_chat("b", self.g, reply)
 
     def test_completing_the_todo_closes_its_wait(self):
         self.wait()
@@ -170,8 +174,8 @@ class WatchAndTopicCursorTests(unittest.TestCase):
         context = claim_context(self.s, wake, events)
         self.assertEqual([("T1", {"todo.changed": 1})], [(t["id"], t["since"]) for t in context["topics"]])
         with self.assertRaises(Conflict):
-            self.s.topic_events("T1", advance=True, generation=self.g)
-        self.assertEqual(["e1"], [e["id"] for e in self.s.topic_events("T1", True, wake, self.g)])
+            self.s.read_topic_in_wake("T1", "not-a-wake", self.g)
+        self.assertEqual(["e1"], [e["id"] for e in self.s.read_topic_in_wake("T1", wake, self.g)])
         self.assertEqual(["e1"], [e["id"] for e in self.s.topic_events("T1")], "unsettled read keeps the cursor")
         self.s.settle(wake, self.g, "handled")
         self.assertEqual([], self.s.topic_events("T1"))
@@ -181,7 +185,7 @@ class WatchAndTopicCursorTests(unittest.TestCase):
         self.s.event("e1", "a", "todo.changed", {})
         wake = self.s.prepare_wake(self.g)
         self.s.claim(wake, self.g)
-        self.s.topic_events("T1", True, wake, self.g)
+        self.s.read_topic_in_wake("T1", wake, self.g)
         self.s.recover_running(wake, self.g, "turn ended without settle")
         self.assertEqual(["e1"], [e["id"] for e in self.s.topic_events("T1")])
 
@@ -230,6 +234,14 @@ class DelegationTopicTests(unittest.TestCase):
             self.topic_for("no-such-message")
         with self.assertRaises(Conflict):
             self.topic_for(mid, {"goal": "Chief-authored direction"})
+
+    def test_a_create_intent_without_a_topic_keeps_its_pre_topic_request_id(self):
+        from chief_time import rook
+        spec = {"message": "m1", "title": "t", "description": "d", "projectId": "P1", "authority": ["send"],
+                "details": {"criteria": ["c"], "plan": "p", "priority": "high", "relatedUrl": "", "evidence": []}}
+        self.assertEqual("6ccfe7e5-1578-446b-90e9-8a455bddf06c",
+                         rook.request_id("chiefiso", "createTask", rook._desired(spec)),
+                         "the requestId cc554a2 computed for this spec; a change would duplicate a replayed Rook Task")
 
 
 if __name__ == "__main__":

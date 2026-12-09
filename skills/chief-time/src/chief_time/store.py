@@ -143,10 +143,7 @@ CREATE TABLE IF NOT EXISTS topic_reads (
 );
 """
 
-# An explicit external wait is answered by its due check or a real change. These routine
-# observations of an unchanged wait are recorded for the Topic history but never wake the Chief.
 WAIT_QUIET={"worker.inspect","rook.unavailable"}
-# A user's input, a Spec version change or the due check releases the wait it answers.
 WAIT_RELEASE={"decision.answered","todo.changed","rook.spec_changed","human.takeover","wait.due"}
 
 
@@ -266,7 +263,6 @@ class Store:
                                     " WHERE topic_id IS NULL")
                 self.db.execute("PRAGMA user_version=9")
             if version<10:
-                # v10: explicit waits/watches, Topic provenance and a settle-guarded cursor, Topic check-ins, notices.
                 for table,column,decl in (("topics","source","TEXT"),("topics","cursor_wake","TEXT"),
                                           ("timers","topic_id","TEXT REFERENCES topics(id)"),("outbox","notice","TEXT")):
                     if column not in {r[1] for r in self.db.execute("PRAGMA table_info("+table+")")}:
@@ -344,39 +340,32 @@ class Store:
                             (t["goal"] if goal is None else goal, t["brief"] if brief is None else brief, now(), topic_id))
         return self.topic(topic_id)
 
-    def topic_events(self, topic_id, advance=False, wake_id=None, generation=None):
-        """Since last turn: this Topic's inbox events after its persisted cursor.
-
-        A human read advances the cursor at once. An automatic Chief's read inside a claimed wake
-        only records how far it read; settling that wake is the evidence that moves the cursor, so a
-        turn that dies before settling sees the same events again.
-        """
+    def topic_events(self, topic_id, advance=False):
         t = self.topic(topic_id)
         rows = self.rows("SELECT i.rowid AS seq,i.* FROM inbox i WHERE i.topic_id=? AND i.rowid>? ORDER BY i.rowid",
                          (topic_id, t["cursor"]))
         for r in rows:
             r["payload"] = decode(r["payload"])
-        if advance and (generation is not None or wake_id):
-            with self.tx():
-                self.check_generation(generation)
-                w = self.row("SELECT * FROM wakes WHERE id=?", (wake_id,)) if wake_id else None
-                if not w or w["generation"] != generation or w["state"] != "running":
-                    raise Conflict("an automatic Topic read advances only inside the current claimed wake")
-                if rows:
-                    self.db.execute("INSERT INTO topic_reads(wake_id,topic_id,upto) VALUES(?,?,?)"
-                                    " ON CONFLICT(wake_id,topic_id) DO UPDATE SET upto=MAX(upto,excluded.upto)",
-                                    (wake_id, topic_id, rows[-1]["seq"]))
-        elif advance and rows:
+        if advance and rows:
             with self.tx():
                 self.db.execute("UPDATE topics SET cursor=?,cursor_wake='human' WHERE id=?", (rows[-1]["seq"], topic_id))
         return rows
 
-    def delegation_topic(self, message_id, topic=None):
-        """Inside a tx. The Topic a delegated goal is filed under.
+    def read_topic_in_wake(self, topic_id, wake_id, generation):
+        """The cursor moves to what this wake read only when settle() of this same wake commits."""
+        rows = self.topic_events(topic_id)
+        with self.tx():
+            self.check_generation(generation)
+            w = self.row("SELECT * FROM wakes WHERE id=?", (wake_id,))
+            if not w or w["generation"] != generation or w["state"] != "running":
+                raise Conflict("an automatic Topic read advances only inside the current claimed wake")
+            if rows:
+                self.db.execute("INSERT INTO topic_reads(wake_id,topic_id,upto) VALUES(?,?,?)"
+                                " ON CONFLICT(wake_id,topic_id) DO UPDATE SET upto=MAX(upto,excluded.upto)",
+                                (wake_id, topic_id, rows[-1]["seq"]))
+        return rows
 
-        A named existing Topic is associated. Otherwise the user's own delegation message is the
-        direction: the same message always maps to the same Topic, and the Chief never invents one.
-        """
+    def delegation_topic(self, message_id, topic=None):
         if isinstance(topic, str):
             if not self.row("SELECT id FROM topics WHERE id=?", (topic,)):
                 raise Conflict("unknown topic: " + topic)
@@ -555,7 +544,6 @@ class Store:
             t = self.todo(todo_id)
             terminal = t["status"] in ("completed","cancelled")
             if topic is None:
-                # The Topic that armed the latest watch on this Todo owns its follow-ups.
                 watch = self.row("SELECT topic_id FROM watches WHERE todo_id=?", (todo_id,))
                 topic = watch["topic_id"] if watch else t["topic_id"]
         added = self.db.execute("INSERT OR IGNORE INTO inbox(id,todo_id,topic_id,kind,payload,created,settled,disposition) VALUES(?,?,?,?,?,?,?,?)",
@@ -575,11 +563,6 @@ class Store:
         return self.row("SELECT * FROM waits WHERE todo_id=? AND closed IS NULL", (todo_id,))
 
     def set_wait(self, todo_id, expected, generation, condition, due_seconds, wake_id=None):
-        """An explicit external wait: work outside a build turn that fires no wake of its own.
-
-        The due check is the promise to look again; until then routine observations of the
-        unchanged Todo are recorded without waking the Chief. Re-arming the same condition is a no-op.
-        """
         if not isinstance(condition, str) or not condition.strip() or len(condition) > 2000:
             raise Conflict("a wait needs a self-contained condition naming what to check (<=2000 chars)")
         if not 30 <= due_seconds <= 30 * 86400:
@@ -602,40 +585,43 @@ class Store:
             topic = watch["topic_id"] if watch else t["topic_id"]
             self.db.execute("INSERT INTO waits(id,todo_id,topic_id,condition,due,generation,wake_id,opened) VALUES(?,?,?,?,?,?,?,?)",
                             (wid, todo_id, topic, condition.strip(), now() + due_seconds, generation, wake_id, now()))
-            # The due check replaces the generic follow-up; it is the one promise to look again.
             self.db.execute("UPDATE timers SET cancelled=1 WHERE todo_id=? AND fired=0 AND id LIKE 'watch:%'", (todo_id,))
             self.db.execute("INSERT INTO timers(id,todo_id,due,payload,topic_id) VALUES(?,?,?,?,?)",
                             ("wait:" + wid, todo_id, now() + due_seconds, encode({"wait": wid, "condition": condition.strip()}), topic))
             return self.open_wait(todo_id)
 
-    def close_wait(self, todo_id, generation, reason=None, message_id=None):
-        """Close the Todo's waiting: an external wait the Chief saw resolved, or a user decision the
-        user settled in the group chat (message_id is that verbatim user input, never a Chief answer)."""
+    def close_wait(self, todo_id, generation, reason):
+        if not reason or not reason.strip():
+            raise Conflict("closing a wait needs the observed reason")
         with self.tx():
             self.check_generation(generation)
-            t = self.todo(todo_id)
-            if message_id:
-                if not t["decision"]:
-                    raise Conflict("this Todo has no pending user decision")
-                asked = self.row("SELECT created FROM outbox WHERE id=?", ("decision:" + t["decision_id"],))
-                m = self.row("SELECT body,created FROM group_inputs WHERE id=?", (message_id,))
-                if not m or (asked and m["created"] < asked["created"]):
-                    raise Conflict("a user decision closes only on the user's own group message sent after the question")
-                result = {"id": t["decision_id"], "question": t["decision"], "answer": m["body"],
-                          "source": "user group message " + message_id}
-                self.db.execute("UPDATE todos SET decision=NULL,decision_answer=?,status='active',next_action='apply user decision',revision=revision+1,updated=? WHERE id=?",
-                                (encode(result), now(), todo_id))
-                self.db.execute("UPDATE outbox SET seen=1 WHERE id=?", ("decision:" + t["decision_id"],))
-                self._event("answer:" + t["decision_id"], todo_id, "decision.answered", result)
-                return {"todo": todo_id, "closed": "decision", "source": message_id}
-            if not reason or not reason.strip():
-                raise Conflict("closing a wait needs the observed reason")
             if not self._close_wait(todo_id, "chief: " + reason.strip()):
                 raise Conflict("this Todo has no open wait")
             return {"todo": todo_id, "closed": "wait", "reason": reason.strip()}
 
+    def answer_from_chat(self, todo_id, generation, message_id):
+        with self.tx():
+            self.check_generation(generation)
+            t = self.todo(todo_id)
+            if not t["decision"]:
+                raise Conflict("this Todo has no pending user decision")
+            asked = self.row("SELECT created FROM outbox WHERE id=?", ("decision:" + t["decision_id"],))
+            m = self.row("SELECT body,created FROM group_inputs WHERE id=?", (message_id,))
+            if not asked or not m or m["created"] < asked["created"]:
+                raise Conflict("a user decision closes only on the user's own group message sent after the question")
+            if (self.row("SELECT id FROM topics WHERE source=?", (message_id,)) or
+                    self.row("SELECT id FROM todos WHERE decision_answer LIKE ?", ('%"user group message ' + message_id + '"%',))):
+                raise Conflict("that group message is already a delegation or another decision's answer")
+            result = {"id": t["decision_id"], "question": t["decision"], "answer": m["body"],
+                      "source": "user group message " + message_id}
+            self.db.execute("UPDATE todos SET decision=NULL,decision_answer=?,status='active',next_action='apply user decision',revision=revision+1,updated=? WHERE id=?",
+                            (encode(result), now(), todo_id))
+            self.db.execute("UPDATE outbox SET seen=1 WHERE id=?", ("decision:" + t["decision_id"],))
+            self._event("answer:" + t["decision_id"], todo_id, "decision.answered", result)
+            self._publish("answer:" + t["decision_id"], todo_id, "decision.answered", m["body"])
+            return {"todo": todo_id, "closed": "decision", "source": message_id}
+
     def watch(self, todo_ids, topic_id, generation=None):
-        """watch_todos: this Topic owns the Todos' follow-ups from now on; past events keep their Topic."""
         with self.tx():
             if generation is not None:
                 self.check_generation(generation)
@@ -954,7 +940,6 @@ class Store:
                 if r["id"].startswith("wait:"):
                     self._event("timer:"+r["id"],r["todo_id"],"wait.due",payload)
                 else:
-                    # A check-in set from a Topic wakes that Topic, not the Todo's owner.
                     self._event("timer:"+r["id"],r["todo_id"],"timer.due",payload,r["topic_id"])
                 self.db.execute("UPDATE timers SET fired=1 WHERE id=?",(r["id"],))
         return len(rs)

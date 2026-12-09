@@ -89,7 +89,6 @@ def post(s,h,body,kind="progress",message_id=None,reply_to=None):
 
 
 def post_remote(h,body,kind="progress",message_id=None,reply_to=None):
-    """A Worker on another hc machine spools a post; its Chief's driver pulls it through hc exec."""
     from . import spool
     term=os.environ.get("HC_TERMINAL_ID")
     if not term:raise Conflict("run from a Worker's hc terminal")
@@ -110,7 +109,6 @@ def post_remote(h,body,kind="progress",message_id=None,reply_to=None):
 
 
 def ingest_remote(s,h):
-    """Accept a spooled post only when it names the exact bound remote identity; never fabricate one."""
     from . import spool
     profile=s.profile()["id"];source=Path(spool.__file__).read_text();count=0
     for m in members(s):
@@ -119,9 +117,9 @@ def ingest_remote(s,h):
         try:records=json.loads(h.exec_text(["python3","-B","-c",source,profile,m["member_id"]],machine))
         except (HCError,ValueError):continue
         for r in records if isinstance(records,list) else ():
-            t=r.get("terminal") or {}
-            if ((t.get("address"),t.get("created_ms"),t.get("pid"),t.get("member"),t.get("profile"))!=
-                    (address,b["created_ms"],b["pid"],m["member_id"],profile) or
+            t=r.get("terminal") if isinstance(r,dict) else None
+            if (not isinstance(t,dict) or (t.get("address"),t.get("created_ms"),t.get("pid"),t.get("foreground_pid"),t.get("member"),t.get("profile"))!=
+                    (address,b.get("created_ms"),b.get("pid"),b.get("foreground_pid"),m["member_id"],profile) or
                     not isinstance(r.get("body"),str) or not isinstance(r.get("reply_to"),(str,type(None))) or
                     not re.fullmatch(r"[0-9a-f]{32}",str(r.get("message_id")))):continue
             ident=key("worker-post",profile,m["member_id"],r["message_id"])
