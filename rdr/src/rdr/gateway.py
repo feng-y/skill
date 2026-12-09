@@ -162,7 +162,9 @@ class RelayDevices:
         self.dial_timeout = dial_timeout
         self.links: dict[str, DeviceLink] = {}
         self.sessions: Counter[str] = Counter()
-        self._clients: dict[str, RDRClient] = {}
+        # Each client belongs to the control link it was dialed on; a client whose
+        # link is gone must be redialed even if its socket has not reported the loss.
+        self._clients: dict[str, tuple[DeviceLink, RDRClient]] = {}
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._dialed: set[str] = set()
         self._unauthenticated = 0
@@ -178,10 +180,10 @@ class RelayDevices:
             raise PermissionError(f"device {name} is revoked")
         async with self._locks[name]:
             current = self._clients.get(name)
-            if current is not None and current.connected:
-                return current
-            if current is not None:  # its channel ended (e.g. runtime restart): release it
-                self.drop(name, current)
+            if current is not None and current[0] is self.links.get(name) and current[1].connected:
+                return current[1]
+            if current is not None:  # its link ended or its channel closed: release it
+                self.drop(name, current[1])
             link = self.links.get(name)
             if link is None:
                 raise self._offline(f"{name} has no relay connection")
@@ -206,7 +208,7 @@ class RelayDevices:
             if name in self._dialed:
                 self.usage.reconnects[name] += 1
             self._dialed.add(name)
-            self._clients[name] = client
+            self._clients[name] = (link, client)
             return client
 
     async def status(self, name: str) -> dict[str, Any]:
@@ -231,7 +233,7 @@ class RelayDevices:
         return status
 
     def drop(self, name: str, client: RDRClient) -> None:
-        if self._clients.get(name) is client:
+        if (entry := self._clients.get(name)) is not None and entry[1] is client:
             del self._clients[name]
         task = asyncio.get_running_loop().create_task(client.close())
         self._closing.add(task)  # the loop holds tasks only weakly
@@ -310,14 +312,14 @@ class RelayDevices:
         finally:
             if self.links.get(device) is link:
                 del self.links[device]
-                self._forget_client(device)
+            self._forget_client(device, link)
             link.close()
         event("gateway.device_offline", device=device, reason=reason)
 
-    def _forget_client(self, device: str) -> None:
-        client = self._clients.get(device)
-        if client is not None:
-            self.drop(device, client)
+    def _forget_client(self, device: str, link: DeviceLink | None = None) -> None:
+        entry = self._clients.get(device)
+        if entry is not None and (link is None or entry[0] is link):
+            self.drop(device, entry[1])
 
     async def watch_registry(self, interval: float = 1.0) -> None:
         while True:

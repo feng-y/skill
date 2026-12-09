@@ -400,6 +400,49 @@ class RegistryTest(unittest.TestCase):
 
         asyncio.run(scenario())
 
+    @unittest.skipIf(ClientSession is None, "RelayDevices needs the optional MCP dependency")
+    def test_client_dialed_on_a_replaced_link_is_not_reused(self) -> None:
+        """After a NAT rebind the old data channel can look open; its control link is gone."""
+        from rdr import gateway, mcp_tools
+
+        class StaleClient:
+            connected = True
+
+            def __init__(self) -> None:
+                self.closed = False
+
+            async def close(self) -> None:
+                self.closed = True
+
+        class FakeLink:
+            def __init__(self) -> None:
+                self.sent: list[dict] = []
+                self.pending: dict = {}
+                self.channels: set = set()
+                self.status: dict = {}
+
+            async def send(self, header: dict) -> None:
+                self.sent.append(header)
+
+        async def scenario() -> None:
+            with tempfile.TemporaryDirectory() as tmp:
+                registry = gateway.Registry(Path(tmp) / "devices.json")
+                gateway._save_registry(registry.path, {"a": {"token_sha256": "0" * 64}})
+                registry.reload()
+                devices = gateway.RelayDevices(registry, usage=mcp_tools.Usage(), dial_timeout=0.1)
+                old, new = FakeLink(), FakeLink()
+                stale = StaleClient()
+                devices.links["a"] = new
+                devices._clients["a"] = (old, stale)
+                # Sanity: without the fix this client looks usable and the call would hang.
+                with self.assertRaises(mcp_tools.DeviceOffline):
+                    await devices.client("a")
+                self.assertTrue(stale.closed, "the client of the replaced link must be closed")
+                self.assertEqual([h["type"] for h in old.sent], [])
+                self.assertEqual([h["type"] for h in new.sent], ["relay.dial"])
+
+        asyncio.run(scenario())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -134,13 +134,35 @@ An implementer self-review of `0460437` found the defects below. Each fix has a 
 | `write_file` append left `.rdr-append-*` behind when the helper never ran | best-effort `rm -f` of the staged file, original error kept | no test (needs a device without a working Python) |
 | `list_devices` waited on offline direct devices one after another | statuses gathered concurrently | no test |
 
-Evidence: dev suite 117 passed. `bash build.sh` rc=0 (`version: 0.7.0`): core wheel venv 110 passed + 7 skipped; `wheel[mcp]` venv imports `…/mcp-venv/lib/python3.10/site-packages/rdr/__init__.py`, full suite 117 passed. The version stays 0.7.0: 0.7.0 was never released or deployed, and `relay.welcome.heartbeat` is an optional field (an older agent ignores it, a newer agent keeps its own interval without it).
+Evidence at 0.7.0 (self-review pass): dev suite 117 passed; `bash build.sh` rc=0, core wheel venv 110 passed + 7 skipped, `wheel[mcp]` venv full suite 117 passed from `site-packages`.
+
+The NAT run then found the relay-client-on-a-replaced-link hang; with that fix the version is **0.7.1**: dev suite 118 passed; `bash build.sh` rc=0 (`version: 0.7.1`): core wheel venv 110 passed + 11 skipped (Keycloak and NAT tests need their environment), `wheel[mcp]` venv imports `…/mcp-venv/lib/python3.10/site-packages/rdr/__init__.py`, full suite 118 passed. 0.7.0 was never pushed or deployed, but a 0.7.0 wheel exists locally, so the bug fix moves the version rather than reusing the number.
+
+## Local external-environment evidence (0.7.1)
+
+Two environments that the earlier pass could not run were built locally; neither needs a cloud account.
+
+**NAT, no host privileges.** `validation/e2e/nat_netns.py` re-executes itself in a user + network + mount namespace (this host's container lacks `CAP_NET_ADMIN`, but an unprivileged user namespace grants it), then builds: `pub` (gateway at 198.51.100.10, MCP client), two NAT routers with their own public /24s, and two devices on identical private addresses (`192.168.50.2`) with the same runtime port. Each router masquerades outbound and its forward chain accepts only established flows, so no inbound connection reaches a device. The script runs the real `rdr-gateway`, `rdr-relay`, `rdr-server` and MCP client. Checks and results (last run: all pass, `nat e2e ok`):
+
+| Check | Result |
+|---|---|
+| `pub` cannot connect to `192.168.50.2:19090` | `Network is unreachable` / no route |
+| Both devices online and ready through their NATs | a from `10.200.1.2`, b from `10.200.2.2` |
+| Routing by device id with identical private addresses | a runs command seeing `192.168.50.2` as `a`, b as `b` |
+| NAT rebind (nat-a takes `10.200.1.3`, old conntrack flows die) | relay reconnects from the new address, `relay_sessions[a] = 2`, b unchanged at 1 |
+| A process started before the rebind | output `before\nafter\n` read completely after reconnect |
+
+This run found a real gateway defect: after a control session was replaced, a relay client dialed on the old session stayed registered and looked `connected`, so a tool call against it never returned (the NAT rebind reproduced the hang). Fixed by binding each client to the control link it was dialed on and closing it when that link ends; regression test `test_gateway.RegistryTest::test_client_dialed_on_a_replaced_link_is_not_reused` (fails when the condition is reverted).
+
+**Real OAuth provider: Keycloak.** `tests/test_gateway_keycloak.py` is opt-in (`RDR_KEYCLOAK_URL`, `RDR_KEYCLOAK_ADMIN_PASSWORD`). It provisions a throwaway realm through the Keycloak admin API (client scopes `rdr:device:*` / `rdr:device:a`, an audience mapper, three confidential clients), issues tokens with the client-credentials grant, and reruns the full two-device gateway scenario (routing isolation, readiness, runtime restart, reconnect, revoke, scope isolation, no tokens or contents in logs) against Keycloak's discovery document and JWKS. Run against Keycloak 24.0.5 (keycloak-24.0.5.tar.gz, sha1 verified) on loopback, Java 17: 2 passed, 1 skipped. Additional check: a token with the wrong audience and a token with a tampered signature are rejected with 401; the real token is accepted and its claims carry the Keycloak issuer and `rdr:device:*`.
+
+Evidence logs: `/tmp/rdr-evidence/build-071.log`; NAT output is printed by the script.
 
 ## Environment gaps (not blocking the code)
 
 | Gap | What exists | What is still owed |
 |---|---|---|
-| External NAT / cloud client | relay dials out only; two-device loopback E2E | a run with the gateway on a public host and devices behind real NAT |
-| Real OAuth provider | OIDC discovery + JWKS verification, tested against a local standards issuer | a run against Keycloak/Dex/Entra/Auth0 (no Docker or provider here) |
+| External NAT / cloud client | network-namespace NAT E2E with two devices on identical private addresses, masquerade, forward drop, NAT rebind and reconnect (`validation/e2e/nat_netns.py`) | a run with the gateway on a public host and devices behind a real internet NAT |
+| Real OAuth provider | Keycloak 24.0.5 E2E (`tests/test_gateway_keycloak.py`, opt-in) plus a local standards issuer in the default suite | a run against the production IdP (Entra/Okta/company Keycloak) |
 | Windows | process backend, ConPTY terminal backend, CI job on the installed `[mcp,windows]` package | the CI job (or a Windows host) actually passing |
 | macOS | POSIX path, `ps` fallbacks, CI job | the CI job actually passing |
