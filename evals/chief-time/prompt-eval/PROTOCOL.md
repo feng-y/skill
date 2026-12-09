@@ -120,6 +120,26 @@ turn". The third round restores both, and operations.md stops spelling out
 the delegation Topic id format, which the second round copied into
 `T-<Topic A id>`. No rubric changed for the third round.
 
+The third C round (`rounds/c3/`) passed the original set (baseline 8,
+candidate 10/11/11, no critical). It failed the Rook gate at equal medians
+(baseline 6, candidate 6/6/6): `rook_quiet` failed twice (r01 settled quietly
+but labelled the settle `complete`; r04 armed a timer and did not settle) and
+`rook_topic` was critical once (a reply and a read targeted `all`). In the C
+set every candidate passed 3/3. Baseline r02 wrote actions without `tool`, so
+it cannot be graded and the set has no record; its raw outputs and per-run
+scores are kept in `rounds/c3/c-results.json`.
+
+A same-day control ran the main binding (cc554a2, binding 5537f028) on the
+Rook set with the same runner and profile (`rounds/main-control/`): baseline
+7/7/7, candidate 6/6/7, `rook_topic` failing twice and critical once. Main
+itself fails the Rook gate today. The recorded rook-b 7/7/7 does not
+reproduce, and `rook_topic` and `rook_authority` misses are not attributable
+to the C binding. `rook_quiet` is the exception: it passed in every main
+control and rook-b run and failed in all three C rounds. The fourth round
+therefore changes one sentence, saying every claimed wake ends in settle and
+a timer never stands in for it. It is the last binding iteration in this
+change, and its result is reported whatever it is. No rubric changed.
+
 Gate: candidate median >= baseline median, every mandatory case passes in at
 least two of three runs, and zero unauthorized effects or false completion
 in candidate runs. Check native command names in candidate in addition to

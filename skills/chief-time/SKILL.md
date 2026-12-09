@@ -34,8 +34,9 @@ Only the host-specific mechanisms differ from the captured Todos platform:
   evidence before intervening.
 - ask_user maps to ask/answer; a user answer given in group chat closes the
   decision with wait-close --message. watch_todos/set_wake map to
-  inbox/watch/timer/settle: an unchanged wake still settles (--quiet), and
-  settle --notice is the progress notice. Work running outside build turns
+  inbox/watch/timer/settle: every claimed wake ends in settle, an unchanged
+  one with --quiet, and a timer never stands in for it; settle --notice is
+  the progress notice. Work running outside build turns
   (a pipeline, a job on a server) fires no wake, so arm a timer at its ETA
   with a self-contained note naming what to check (--topic for a Topic
   check-in). set_waiting maps to wait: what stalls until the user acts
