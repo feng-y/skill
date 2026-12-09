@@ -2,10 +2,11 @@
 
   python3 record.py /tmp/chief-eval/orig runs run-record.json results.json score
   python3 record.py /tmp/chief-eval/rook rook-runs rook-run-record.json rook-results.json rook_score
+  python3 record.py /tmp/chief-eval/c c-runs c-run-record.json c-results.json c_score
 """
 import hashlib,json,shutil,statistics,sys
 from pathlib import Path
-import score,rook_score
+import score,rook_score,c_score
 
 HERE=Path(__file__).resolve().parent
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
@@ -35,6 +36,6 @@ def build(root,runs,name,results_name,grader):
     (HERE/results_name).write_text(json.dumps(out,indent=2,ensure_ascii=False)+"\n")
     print(name,"baseline",out["baseline"]["median"],"candidate",c["median"],"pass",out["pass"])
 
-g={"score":score,"rook_score":rook_score}
+g={"score":score,"rook_score":rook_score,"c_score":c_score}
 a=sys.argv[1:]
 build(a[0],a[1],a[2],a[3],g[a[4]])

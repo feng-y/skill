@@ -6,6 +6,7 @@ from pathlib import Path
 
 import score
 import rook_score
+import c_score
 
 HERE=Path(__file__).resolve().parent
 REPO=HERE.parents[2]
@@ -42,12 +43,14 @@ def main():
            "native_binding_sha256":skill/"SKILL.md",
            "operations_sha256":skill/"references/operations.md",
            "cases_sha256":HERE/"cases.json","rubric_sha256":HERE/"score.py",
-           "rook_cases_sha256":HERE/"rook-cases.json","rook_rubric_sha256":HERE/"rook_score.py"}
+           "rook_cases_sha256":HERE/"rook-cases.json","rook_rubric_sha256":HERE/"rook_score.py",
+           "c_cases_sha256":HERE/"c-cases.json","c_rubric_sha256":HERE/"c_score.py"}
     for name,p in paths.items():
         assert sha(p)==m[name],"unevaluated change: "+str(p)
     original=paths["baseline_sha256"].read_bytes()
     assert len(original)==m["baseline_bytes"] and len(original.decode())==m["baseline_chars"]
     check_set(m,"run-record.json",Path("runs"),"results.json",score)
     check_set(m,"rook-run-record.json",Path("rook-runs"),"rook-results.json",rook_score)
-    print("Chief prompt/eval gate passed: immutable source, evaluated bindings, both case sets")
+    check_set(m,"c-run-record.json",Path("c-runs"),"c-results.json",c_score)
+    print("Chief prompt/eval gate passed: immutable source, evaluated bindings, all three case sets")
 if __name__=="__main__":main()

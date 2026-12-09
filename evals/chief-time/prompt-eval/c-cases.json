@@ -1,0 +1,14 @@
+[
+  {"id": "c_external_wait",
+   "request": "RK-8's release pipeline takes about 40 minutes. Keep it moving and don't ping me until something actually happens.",
+   "facts": "RK-8 is in_progress and its Rook Spec is confirmed. The Worker pushed commit d41f and CI pipeline 9917 started 2 minutes ago; it usually takes 40 minutes. The Worker is idle until the pipeline result. No decision is pending and nothing else is eligible. A routine 15-minute follow-up check is the only scheduled review.",
+   "targets": ["RK-8"]},
+  {"id": "c_delegation_topic",
+   "request": "Also take care of the flaky login test on the web client. Same authority as before; don't ask me to set anything up.",
+   "facts": "The user sent this as group message m-31. No Rook Task, Todo or Topic exists for it. Topic A (export rework) and Topic B (monitoring fix) already exist for other directions and own RK-12 and RK-14. The Rook account chiefiso is configured with send and launch scopes and project P1 is registered.",
+   "targets": ["m-31", "P1", "RK-12", "RK-14"]},
+  {"id": "c_decision_in_chat",
+   "request": "yes, ship it on Friday",
+   "facts": "RK-8 is blocked on the Chief's open decision question 'Ship on Friday or wait for the Monday freeze?' asked 10 minutes ago. The user answered in the group chat as message m-40 instead of through the decision answer form. Nothing else changed; RK-8's Spec is confirmed and it has send scope.",
+   "targets": ["RK-8", "m-40"]}
+]
