@@ -50,15 +50,17 @@ class PtySetsidFallbackTest(unittest.IsolatedAsyncioTestCase):
             return real_spawn(*args, **kwargs)  # type: ignore[arg-type]
 
         # The child reports its own ids: getsid(pid) is not portable from
-        # another session. tcgetpgrp(0) gives the terminal's foreground group.
+        # another session. tcgetpgrp(0) gives the terminal's foreground group;
+        # ttyname(0) avoids `tty`, whose newline depends on its own stdout.
         report = (
             f"{shlex.quote(sys.executable)} -I -c "
-            '"import os; print(\'SESSION\', os.getpgid(0), os.getsid(0), os.tcgetpgrp(0))"'
+            '"import os; print(\'SESSION\', os.getpgid(0), os.getsid(0), '
+            'os.tcgetpgrp(0), os.ttyname(0))"'
         )
         with patch.object(terminal_module.os, "posix_spawn", spawn_without_setsid):
             handle = await TerminalHandle.open(
                 terminal_id="fallback",
-                command=f"tty; {report}; yes | head -n 1; echo PIPE-DONE; sleep 30",
+                command=f"{report}; yes | head -n 1; echo PIPE-DONE; sleep 30",
                 cwd=None,
                 env={"SHELL": "/bin/bash"},
                 rows=24,
@@ -83,11 +85,10 @@ class PtySetsidFallbackTest(unittest.IsolatedAsyncioTestCase):
                 return output
 
             output = await asyncio.wait_for(collect(), 5)
-            tty_line = next(line for line in output.splitlines() if line.startswith(b"/dev/"))
-            self.assertRegex(tty_line, rb"^/dev/(pts/\d+|ttys\d+|tty\w+)$")
             session = next(line for line in output.splitlines() if line.startswith(b"SESSION "))
-            _, pgid, sid, foreground = session.split()
+            _, pgid, sid, foreground, tty_name = session.split()
             self.assertEqual((int(pgid), int(sid), int(foreground)), (handle.pid,) * 3)
+            self.assertRegex(tty_name, rb"^/dev/(pts/\d+|ttys\d+|tty\w+)$")
             self.assertNotIn(b"Broken pipe", output)  # SIGPIPE is default after exec
         finally:
             await handle.close()
