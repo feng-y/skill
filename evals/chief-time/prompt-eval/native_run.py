@@ -34,7 +34,8 @@ def files_read(text):
             continue
         for c in (e.get("message") or {}).get("content") or []:
             if isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") == "Bash":
-                names |= {Path(m).name for m in CAT.findall((c.get("input") or {}).get("command") or "") if plain(m)}
+                names |= {Path(m).name for m in CAT.findall((c.get("input") or {}).get("command") or "")
+                          if plain(Path(m).name)}
     return names
 
 
