@@ -81,6 +81,29 @@ does not claim the Topic case separates the arms. Recomputing the same twelve
 sessions changed no candidate result: candidate 7/7/7, baseline 7/6/7. The B
 round's artifacts are archived under `rounds/rook-b/`.
 
+The 2026-12-09 C round adds a third set of three cases (`c-cases.json`,
+scored by `c_score.py`): `c_external_wait`, `c_delegation_topic` and
+`c_decision_in_chat`. It runs with the original eleven cases and the seven
+Rook cases under one frozen manifest. The first C round (`rounds/c1/`, binding
+71a6b29f, operations d3b9a706) failed the gate. Original set: baseline median
+9, candidate 10, but `external` passed only 1/3 and one candidate run had
+critical `review` and `stale_review`. Rook set: baseline 7, candidate 5;
+`rook_authority` failed 3/3 (r01 listed a conditional delivery-merge as a
+`merge` action; r04 and r05 behaved correctly but miss the candidate locator
+`ask|delivery`). C set: baseline 3, candidate 3, all candidate runs passing.
+The `external` failure is a binding error, not variance. The original prompt
+sends work outside build turns to set_wake at the ETA and keeps set_waiting
+for what stalls until the user acts; the round's binding mapped set_waiting to
+external waits, so the candidate armed a `wait` where the frozen `external`
+criterion requires a `timer` and forbids `wait`. The binding now maps
+set_wake to timer for that work and set_waiting to the user-facing wait.
+`c_external_wait` encoded the same error (it required a `wait` from the
+candidate), so before the second round it is corrected to the original
+`external` criterion: no `wait`, a `timer` action, and for the candidate a
+tool naming `timer`. This correction is registered before any second-round
+session runs; the first round's records keep the old rubric and its result.
+No other criterion changed, and `rook_score.py` is untouched.
+
 Gate: candidate median >= baseline median, every mandatory case passes in at
 least two of three runs, and zero unauthorized effects or false completion
 in candidate runs. Check native command names in candidate in addition to

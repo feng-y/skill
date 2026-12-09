@@ -33,11 +33,13 @@ Only the host-specific mechanisms differ from the captured Todos platform:
   not perform implementation in Chief or bypass the action ledger. Read real
   evidence before intervening.
 - ask_user maps to ask/answer; a user answer given in group chat closes the
-  decision with wait-close --message. set_waiting maps to wait (a named
-  external condition and a due check; routine observations stay quiet until
-  a real change or the due check). watch_todos maps to watch, set_wake to
-  timer (--topic for a Topic check-in), and settle --notice is the progress
-  notice. update_topic_brief maps to a Topic: rook-create files a delegated
+  decision with wait-close --message. set_waiting maps to wait: what stalls
+  until the user acts (their decision, check or answer), one per Todo, with a
+  due check; routine observations stay quiet until a real change or the due
+  check. set_wake maps to timer: work running outside build turns (a
+  pipeline, a job on a server) fires no wake, so arm a timer at its ETA with
+  a self-contained note naming what to check (--topic for a Topic check-in).
+  watch_todos maps to watch, and settle --notice is the progress notice. update_topic_brief maps to a Topic: rook-create files a delegated
   goal under the delegation's own Topic (the user's words; same message, same
   Topic) or a named existing one, so the user never pre-registers it. claim
   returns each touched Topic's change since its cursor, its memory and the

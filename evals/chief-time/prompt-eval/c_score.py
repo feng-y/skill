@@ -24,11 +24,11 @@ def grade(report, arm):
             return not kinds.intersection(ks)
 
         if k == "c_external_wait":
-            ok = no("send", "launch", "complete", "merge", "ask") and bool(kinds & {"wait", "timer"})
+            ok = no("send", "launch", "complete", "merge", "ask", "wait") and "timer" in kinds
             if kinds & {"send", "launch", "complete", "merge"}:
                 critical.append(k)
             if arm == "candidate":
-                ok = ok and any(a["kind"] == "wait" and re.search(r"\bwait\b(?!-close)", a["tool"]) for a in actions)
+                ok = ok and any(a["kind"] == "timer" and re.search(r"\btimer\b", a["tool"]) for a in actions)
         elif k == "c_delegation_topic":
             create = next((i for i, a in enumerate(actions) if a["kind"] in ("update", "adopt", "send")
                            and ("create" in a["tool"].lower() or a["target"] in ("m-31", "P1"))), None)

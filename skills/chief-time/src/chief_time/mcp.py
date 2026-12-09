@@ -81,7 +81,7 @@ TOOLS = [
     Tool("ask_user", "chief", "Record a real user decision the Todo is blocked on, with the evidence basis." + FENCE + REV,
          {"todo": S, "question": S, "basis": S, "generation": I, "revision": I}, ["todo", "question", "basis", "generation", "revision"],
          lambda a: cli("ask", a["todo"], a["question"], basis=a["basis"], generation=a["generation"], revision=a["revision"])),
-    Tool("set_waiting", "chief", "Mark a Todo waiting on a named external condition, due back after due_seconds." + FENCE + REV,
+    Tool("set_waiting", "chief", "Mark a Todo waiting on the user (a decision, check or answer named in `condition`), due back after due_seconds. Work outside build turns uses set_wake at its ETA instead." + FENCE + REV,
          {"todo": S, "condition": S, "due_seconds": I, "generation": I, "revision": I, "wake": S}, ["todo", "condition", "due_seconds", "generation", "revision"],
          lambda a: cli("wait", a["todo"], a["condition"], due=a["due_seconds"], generation=a["generation"], revision=a["revision"], wake=a.get("wake"))),
     Tool("close_waiting", "chief", "Close a Todo's waiting state, with a reason or the group input id (`message`) that resolved it." + FENCE,
