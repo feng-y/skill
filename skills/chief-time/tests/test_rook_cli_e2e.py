@@ -63,6 +63,22 @@ class RookCliEndToEnd(unittest.TestCase):
         self.assertNotEqual(0, p.returncode, p.stdout)
         return json.loads(p.stderr.strip().splitlines()[-1])["error"]
 
+    def mcp(self, *calls, chief=True):
+        """One stdio MCP session against the real server, as the given hc terminal."""
+        env = {**os.environ, "PYTHONPATH": SRC, "HC_TERMINAL_ID": self.chief if chief else os.environ.get("HC_TERMINAL_ID", "")}
+        lines = [{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}]
+        lines += [{"jsonrpc": "2.0", "id": i, "method": m, "params": p} for i, (m, p) in enumerate(calls, 1)]
+        p = subprocess.run([sys.executable, "-m", "chief_time", "--root", self.root, "mcp"], env=env, timeout=300,
+                           input="".join(json.dumps(x) + "\n" for x in lines), capture_output=True, text=True)
+        replies = {r["id"]: r for r in map(json.loads, p.stdout.splitlines())}
+        self.assertEqual("2025-06-18", replies[0]["result"]["protocolVersion"])
+        return [replies[i] for i in range(1, len(calls) + 1)]
+
+    def tool(self, name, **arguments):
+        r = self.mcp(("tools/call", {"name": name, "arguments": arguments}))[0]["result"]
+        self.assertFalse(r["isError"], r)
+        return json.loads(r["content"][0]["text"])
+
     def rook_as_user(self, action, **fields):
         payload = json.dumps({"action": action, "expectedUsername": self.user, **fields})
         p = subprocess.run([self.env["nodes"][self.user], self.env["script"]], input=payload, capture_output=True, text=True)
@@ -180,12 +196,15 @@ class RookCliEndToEnd(unittest.TestCase):
         self.assertEqual([e["id"] for e in read], [e["id"] for e in self.run_cli("topic-show", topic)["events"]],
                          "the cursor waits for the settle")
         rev = self.run_cli("inspect", todo)["todo"]["revision"]
+        self.assertEqual([], self.mcp(("tools/list", {}), chief=False)[0]["result"]["tools"], "a non-member terminal gets no tools")
+        listed = [t["name"] for t in self.mcp(("tools/list", {}))[0]["result"]["tools"]]
+        self.assertEqual(22, len(listed))
         self.assertIn("run from the bound Chief terminal",
                       self.run_cli("wait", todo, "CI 流水线完成", "--due", "600", "--revision", str(rev), "--generation", str(g), ok=False))
-        opened = self.run_cli("wait", todo, "CI 流水线完成", "--due", "600", "--revision", str(rev), "--generation", str(g),
-                              "--wake", wake, chief=True)
+        opened = self.tool("set_waiting", todo=todo, condition="CI 流水线完成", due_seconds=600, revision=rev, generation=g, wake=wake)
         self.assertEqual("CI 流水线完成", opened["condition"])
-        self.run_cli("settle", wake, "已建任务并等待 CI", "--notice", "等待 CI", "--generation", str(g), chief=True)
+        self.assertEqual({"topic": topic, "watching": [todo]}, self.tool("watch_todos", todos=[todo], topic=topic, generation=g))
+        self.tool("settle_wake", wake=wake, summary="已建任务并等待 CI", notice="等待 CI", generation=g)
         self.assertEqual([], [e for e in self.run_cli("topic-show", topic)["events"] if e["id"] in {x["id"] for x in read}])
 
         self.run_cli("rook-sync")
@@ -194,7 +213,7 @@ class RookCliEndToEnd(unittest.TestCase):
         self.assertIsNone(s.prepare_wake(g), "an unchanged board and a routine observation do not wake a waiting goal")
         s.close()
         self.assertEqual("等待 CI", [m for m in self.run_cli("group") if m.get("notice")][-1]["notice"])
-        self.assertEqual("wait", self.run_cli("wait-close", todo, "--reason", "流水线已绿", "--generation", str(g), chief=True)["closed"])
+        self.assertEqual("wait", self.tool("close_waiting", todo=todo, reason="流水线已绿", generation=g)["closed"])
 
 
 if __name__ == "__main__":

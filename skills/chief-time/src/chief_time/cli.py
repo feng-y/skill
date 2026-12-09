@@ -351,7 +351,7 @@ def parser():
     p.add_argument("--generation",type=int,required=True);p.add_argument("--wake")
     p=cmd("wait-close","id");p.add_argument("--generation",type=int,required=True)
     g=p.add_mutually_exclusive_group(required=True);g.add_argument("--reason");g.add_argument("--message")
-    p=cmd("watch","topic");p.add_argument("todos",nargs="+");p.add_argument("--generation",type=int)
+    p=cmd("watch");p.add_argument("todos",nargs="+");p.add_argument("--topic",required=True);p.add_argument("--generation",type=int)
     p=cmd("claim","wake");p.add_argument("--generation",type=int,required=True)
     p=cmd("settle","wake","summary");p.add_argument("--generation",type=int,required=True);p.add_argument("--defer-unknown",action="store_true");p.add_argument("--quiet",action="store_true");p.add_argument("--notice")
     p=cmd("recover-wake","wake","evidence");p.add_argument("--generation",type=int,required=True)

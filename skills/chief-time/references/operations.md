@@ -25,7 +25,7 @@ A Topic is one direction of work and owns a brief, its Todos and an event cursor
 - topic-add ID GOAL [--brief TEXT] creates a standing direction by hand; topic-update ID [--brief TEXT] [--goal TEXT] edits it. An automatic Chief needs --generation G and may change the brief only; the direction is the user's, so ask instead.
 - add ID GOAL ... --topic TOPIC files a goal under the Topic. update ID --revision N --topic TOPIC files an unassigned Todo; the user may also move or clear it (--topic ""). The automatic Chief cannot move or clear an existing assignment.
 - topic-show ID [--advance] prints the Topic, its Todos and the inbox events since the Topic cursor. In a wake use topic-show ID --advance --generation G --wake WAKE: it records how far this wake read, and the cursor moves only when that exact wake settles, so a turn that dies before settle reads the same events again. A human --advance moves the cursor at once. An event keeps the Topic it had when it happened; a later move never replays it into another Topic.
-- watch TOPIC TODO... [--generation G] makes this Topic own the Todos' later events (watch_todos); earlier events keep their Topic. timer ID TODO|- SECONDS REASON --topic TOPIC is a check-in that wakes that Topic.
+- watch TODO... --topic TOPIC [--generation G] makes this Topic own the Todos' later events (watch_todos); earlier events keep their Topic. timer ID TODO|- SECONDS REASON --topic TOPIC is a check-in that wakes that Topic.
 - claim returns the claimed events plus, for each Topic they touch, its goal, brief, Todos, the event kinds since its cursor and its topic:TOPIC memory notes, and the Charter (global preference notes). Read them before brief.
 - brief lists each Topic with its active Todos and pending-event count; topics lists the directions alone.
 
@@ -165,9 +165,9 @@ Worker claims and proposed actions, and avoid inventing acceptance criteria.
 Save a goal-level assessment to a temporary JSON file, then use C survey-assess
 FILE (or stdin with -). Format:
 
-\`\`\`json
+```json
 {"survey_id":"current snapshot id","goals":[{"members":["t7"],"goal":"observed objective","state":"needs_review","confidence":"partial","progress":"fact versus claim","blocker":"actual blocker or not established","next_action":"specific proposed verification or intervention","evidence":["t7:hc","t7:native","t7:git"]}]}
-\`\`\`
+```
 
 States: working, needs_review, blocked, waiting, settled_observed, unknown.
 Confidence: grounded, partial, unknown. Cover every observed session exactly once;
@@ -186,26 +186,26 @@ the Chief register and bind the matching Todo(s).
 
 In the first task/handoff to a locally bound Worker include the actual profile
 root and this short command (replace ROOT with the Chief's real private root):
-\`chief-time --root ROOT post @chief MESSAGE --kind help\`.
+`chief-time --root ROOT post @chief MESSAGE --kind help`.
 Other post kinds are progress, decision, complete and review. Run it from that
 Worker's native hc terminal. It records a real Worker message and a worker.post
 event, without knowing Chief's physical address or stopping the current turn.
 A stable 32-hex --message-id deduplicates retries; --reply-to ACTION links a
 follow-up to a previously delivered or in-flight instruction. Do not use say
 as a Worker. A Worker on another hc machine runs
-\`chief-time post-remote MESSAGE --kind K\` instead: it verifies its own hc
+`chief-time post-remote MESSAGE --kind K` instead: it verifies its own hc
 labels and spools the record on its own machine. The driver pulls each bound
 remote Worker's spool through hc exec and records a worker.post only when the
 record names the exact bound terminal (address, created_ms, pid, member and
 profile). Replies reach a remote Worker by hc send when it is idle or done;
 mail is local only.
 
-\`chief-time [--root R] mcp\` serves these commands as stdio MCP tools. The
+`chief-time [--root R] mcp` serves these commands as stdio MCP tools. The
 catalog follows the caller's verified hc labels: the bound Chief gets the
 Todos-named Chief tools, a local Worker gets message_chief and read_mail, a
 remote Worker gets message_chief, anyone else gets none. Every tool runs the
 CLI, so the CLI's checks stay the only authorization.
-\`chief-time install-mcp --runtime claude|codex [--root R] [--dry-run]\`
+`chief-time install-mcp --runtime claude|codex [--root R] [--dry-run]`
 registers it through that runtime's own CLI.
 
 On worker.post, read the exact record using group-message MESSAGE_ID. Decide
