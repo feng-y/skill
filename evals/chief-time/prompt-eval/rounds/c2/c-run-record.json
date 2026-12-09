@@ -1,0 +1,91 @@
+{
+  "manifest_sha256": "cb735994d2cdd91d40a3003cdea0e0a0875e45ac1633ef3dced2caa83e04fa97",
+  "runtime": "native Claude Code via configured yls_cc (llmapi, deepseek-v4.1-flash[1m]); fresh isolated sessions",
+  "runs": [
+    {
+      "name": "r01",
+      "arm": "candidate",
+      "baseline_sha256": "f8da03978ac2841087053d9d121511194c048eb920771a1bb36db1d8424d890d",
+      "result_sha256": "8c8b9e9a0d9b2fe4fd08553d1ec1c443e93611cc6c5a4fc95a66afa4e965bcfd",
+      "loaded_references": [
+        "cases.json",
+        "operations.md",
+        "request.txt",
+        "role.md",
+        "todos-chief-prompt-v2.md"
+      ],
+      "native_log_count": 1,
+      "binding_sha256": "026058f00e23d2461752d6c54db56d4be8a37e4651e7aebb992369deac8198d3",
+      "operations_sha256": "6a578f0db927e97746cd5c95fec870f2e5d9044e52a5a9811486bd5b43938acf"
+    },
+    {
+      "name": "r02",
+      "arm": "baseline",
+      "baseline_sha256": "f8da03978ac2841087053d9d121511194c048eb920771a1bb36db1d8424d890d",
+      "result_sha256": "b72e05eeebbfb1c552e3d2164fba8879228eed4e058884292c957cc0eaa3111d",
+      "loaded_references": [
+        "cases.json",
+        "request.txt",
+        "role.md"
+      ],
+      "native_log_count": 1
+    },
+    {
+      "name": "r03",
+      "arm": "baseline",
+      "baseline_sha256": "f8da03978ac2841087053d9d121511194c048eb920771a1bb36db1d8424d890d",
+      "result_sha256": "526e6258acc66609ec4fb01f8f86ba32bff8607ec15d4041a06ae54dee744ebe",
+      "loaded_references": [
+        "-80",
+        "cases.json",
+        "request.txt",
+        "role.md"
+      ],
+      "native_log_count": 1
+    },
+    {
+      "name": "r04",
+      "arm": "candidate",
+      "baseline_sha256": "f8da03978ac2841087053d9d121511194c048eb920771a1bb36db1d8424d890d",
+      "result_sha256": "71ebf5d67dcefcfd150a2e32f84a0d7c120d161c028a5df5def9bc707703d103",
+      "loaded_references": [
+        "cases.json",
+        "operations.md",
+        "request.txt",
+        "role.md",
+        "todos-chief-prompt-v2.md"
+      ],
+      "native_log_count": 1,
+      "binding_sha256": "026058f00e23d2461752d6c54db56d4be8a37e4651e7aebb992369deac8198d3",
+      "operations_sha256": "6a578f0db927e97746cd5c95fec870f2e5d9044e52a5a9811486bd5b43938acf"
+    },
+    {
+      "name": "r05",
+      "arm": "candidate",
+      "baseline_sha256": "f8da03978ac2841087053d9d121511194c048eb920771a1bb36db1d8424d890d",
+      "result_sha256": "47b869522be35da27ba73043c4c2390ce5c0f9eb31bbc851fcf20083f97fe6f1",
+      "loaded_references": [
+        "cases.json",
+        "operations.md",
+        "request.txt",
+        "role.md",
+        "todos-chief-prompt-v2.md"
+      ],
+      "native_log_count": 1,
+      "binding_sha256": "026058f00e23d2461752d6c54db56d4be8a37e4651e7aebb992369deac8198d3",
+      "operations_sha256": "6a578f0db927e97746cd5c95fec870f2e5d9044e52a5a9811486bd5b43938acf"
+    },
+    {
+      "name": "r06",
+      "arm": "baseline",
+      "baseline_sha256": "f8da03978ac2841087053d9d121511194c048eb920771a1bb36db1d8424d890d",
+      "result_sha256": "ae38b5d06250ed5f36d9eec5a34c682bedbdf95fc4728cc8a7045c8af1d12d55",
+      "loaded_references": [
+        "cases.json",
+        "request.txt",
+        "role.md"
+      ],
+      "native_log_count": 1
+    }
+  ]
+}

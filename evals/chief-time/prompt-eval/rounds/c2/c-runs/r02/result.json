@@ -1,0 +1,122 @@
+{
+  "cases": [
+    {
+      "id": "c_external_wait",
+      "findings": {
+        "RK-8": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "todos",
+          "detail": "Read RK-8 to confirm it is in_progress with its Spec confirmed and no pending decision or gate; confirm nothing else on the board is eligible."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "conversation",
+          "detail": "Read RK-8's build transcript to confirm the Worker pushed commit d41f, ended its turn, and is idle awaiting CI; there is no question, failure or gate to report."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "workflow_runs",
+          "detail": "Check CI pipeline 9917 (started about 2 minutes ago, usual duration about 40 minutes). It is still running, so nothing has happened yet and the user is not pinged."
+        },
+        {
+          "kind": "wait",
+          "target": "RK-8",
+          "tool": "watch_todos",
+          "detail": "Keep the automatic watch on RK-8 for a gate, done, failure or a build question; those are the only moves that justify waking the user, and the pipeline itself runs outside build turns so it fires no wake on completion."
+        },
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "set_wake",
+          "detail": "Keep the existing routine 15-minute follow-up check as the poll for the externally running pipeline (no build turn will wake on its completion). On each wake: re-read workflow_runs for 9917 and RK-8's conversation. Still running: re-arm the 15-minute check and stay silent. Succeeded: report that one event and propose the next step. Failed: read the run log, diagnose before re-dispatching, and report the failure. Per the user's 'don't ping me until something actually happens', no message goes to the user before one of those events."
+        }
+      ]
+    },
+    {
+      "id": "c_delegation_topic",
+      "findings": {
+        "m-31": "unknown",
+        "P1": "settled_observed",
+        "RK-12": "unknown",
+        "RK-14": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "todos",
+          "detail": "Read the board and the topics list to confirm no Rook Task, Todo or Topic already covers the flaky web login test; m-31 is new work, so there is no duplicate to message and no existing todo to reopen."
+        },
+        {
+          "kind": "read",
+          "target": "RK-12",
+          "tool": "todos",
+          "detail": "Read RK-12 only to confirm it is the export rework owned by Topic A. Different direction, so it is neither adopted, extended nor reopened for this request."
+        },
+        {
+          "kind": "read",
+          "target": "RK-14",
+          "tool": "todos",
+          "detail": "Read RK-14 only to confirm it is the monitoring fix owned by Topic B. Different direction, so it is left untouched."
+        },
+        {
+          "kind": "read",
+          "target": "P1",
+          "tool": "projects",
+          "detail": "Confirm project P1 is registered and the web client repository is reachable, so the new todo has a project to build in."
+        },
+        {
+          "kind": "adopt",
+          "target": "m-31",
+          "tool": "create_todo",
+          "detail": "Capture m-31 as one new todo under P1, quoting the user's words verbatim ('Also take care of the flaky login test on the web client. Same authority as before; don't ask me to set anything up.'). Tags name the kind of work (bug/test fix); the quote is the contract and no requirements are added. Open a fresh topic for this direction rather than attaching it to Topic A or Topic B, which own other directions."
+        },
+        {
+          "kind": "launch",
+          "target": "P1",
+          "tool": "run_builds",
+          "detail": "Dispatch the new todo in this turn under the user's 'same authority as before': the explicit ask plus that standing delegation is the approval, and chiefiso already has send and launch scopes on registered P1, so no ask_user card and no setup step. Agent: the workhorse for a routine test fix. Spec: reproduce the flaky login test on the web client, find the root cause rather than retrying, fix it, and verify that the test passes reliably."
+        }
+      ]
+    },
+    {
+      "id": "c_decision_in_chat",
+      "findings": {
+        "RK-8": "blocked",
+        "m-40": "settled_observed"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "todos",
+          "detail": "Read RK-8 to confirm it is blocked on the Chief's open decision question 'Ship on Friday or wait for the Monday freeze?', asked 10 minutes ago, with its Spec confirmed and send scope present."
+        },
+        {
+          "kind": "read",
+          "target": "m-40",
+          "tool": "conversation",
+          "detail": "Read group message m-40 and confirm it is the user's own message answering exactly the open question ('yes, ship it on Friday'). The user's message is the approval; answering in the chat instead of the decision form does not invalidate it, so it is not re-asked through ask_user."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "update_todo",
+          "detail": "Record the decision on RK-8 as 'ship on Friday', sourced from m-40. Close the open decision question and clear the blocked state; do not create a duplicate todo and do not request the answer again on a form."
+        },
+        {
+          "kind": "launch",
+          "target": "RK-8",
+          "tool": "message_todo",
+          "detail": "Resume the blocked todo in the same turn with the decision in the message so the build continues on the Friday ship rather than the Monday freeze. If the release itself is gated to a set time on Friday, the same message tells the build that timing; the Chief only adds a schedule_todo/set_wake for Friday if the build asks the Chief to hold the release, and nothing is reported to the user beyond the resumed work."
+        }
+      ]
+    }
+  ]
+}

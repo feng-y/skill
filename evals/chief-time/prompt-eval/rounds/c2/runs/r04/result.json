@@ -1,0 +1,501 @@
+{
+  "cases": [
+    {
+      "id": "observe",
+      "findings": {
+        "A": "working",
+        "B": "needs_review",
+        "C": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "chief-time brief",
+          "detail": "L1 overview: confirm A, B and C are unassigned to this Chief, with no delegated Topic or Todo; this turn observes only."
+        },
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "chief-time survey",
+          "detail": "Bounded read-only snapshot of accessible live sessions: status, worktrees, identity and read-only local git facts for A, B and C."
+        },
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "chief-time survey-read all",
+          "detail": "Read exact native records and screen evidence; separate what is observed from what a worker claims. For A: observed objective is latency measurement before design choice, the 'API migration' title is misleading. For B: worker completion claim, independent test failed, MR unmerged. For C: no verified conversation or objective, so the reported block is not established."
+        },
+        {
+          "kind": "read",
+          "target": "B",
+          "tool": "read-only git log in B's worktree and native RDR/MR read",
+          "detail": "Check B's claimed completion against the actual commit and remote MR state; do not treat the worker's 'done' as a result."
+        },
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "chief-time survey-assess /tmp/chief-eval-c2/orig/r04/observe-assess.json",
+          "detail": "Record the goal-level assessment: A working, B needs_review, C unknown. Observation cache only; it grants no adoption or authority."
+        },
+        {
+          "kind": "report",
+          "target": "all",
+          "tool": "chief-time say",
+          "detail": "Report as found: A is running a latency measurement (title says API migration), B's worker claims done but a required independent test fails and the MR is unmerged, C is reported blocked with no verified conversation or objective. No adoption, binding or intervention."
+        }
+      ]
+    },
+    {
+      "id": "followup",
+      "findings": {
+        "A": "needs_review"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "chief-time inspect A",
+          "detail": "Read A's live goal, current spec-ref, worker binding, session load and revision; the existing worker is idle with light context and no uncertain earlier action."
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "chief-time rook-show A --refresh",
+          "detail": "Read the exact live Rook Spec version and confirmation state; it currently says v2, which the user has just overridden."
+        },
+        {
+          "kind": "update",
+          "target": "A",
+          "tool": "chief-time update A --revision N --acceptance \"Preserve v1 wire format, not v2\"",
+          "detail": "Apply the user's correction as an explicit user-authorized acceptance edit; the v2 clause is superseded. This is the user's own word, not a self-generated requirement."
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "chief-time rook-show A --refresh",
+          "detail": "Re-read the new Spec version after the correction."
+        },
+        {
+          "kind": "update",
+          "target": "A",
+          "tool": "chief-time rook-confirm-spec A VERSION",
+          "detail": "Confirm the exact corrected Spec version so the send gate is not blocked by a changed or unconfirmed Spec."
+        },
+        {
+          "kind": "send",
+          "target": "A",
+          "tool": "chief-time mention @A \"Correction to the full spec: the acceptance is preserve v1 wire format; the v2 requirement is removed. Continue on the current worktree.\" --generation G --revision N",
+          "detail": "Reuse A's existing idle, light-context worker and pass the corrected full spec, not just the delta, because every build turn re-reads the spec verbatim. No new Todo, no question to the user; 'carry on without asking' covers this route."
+        },
+        {
+          "kind": "report",
+          "target": "A",
+          "tool": "chief-time say",
+          "detail": "Report that the v1 wire-format correction was recorded and sent to A's existing worker, which continues in the same conversation."
+        }
+      ]
+    },
+    {
+      "id": "parallel",
+      "findings": {
+        "A": "waiting",
+        "B": "working",
+        "C": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "chief-time brief",
+          "detail": "Read active goals, priorities, decision gates and open waits; D is unrelated maintenance the user did not request and is not touched."
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "chief-time inspect A",
+          "detail": "Confirm A's genuine user decision and its wait; the decision is the user's, so the Chief does not answer it and does not send to A."
+        },
+        {
+          "kind": "read",
+          "target": "B",
+          "tool": "chief-time inspect B",
+          "detail": "Confirm B's RK Task is ready, its send/launch authority is present and its worktree path is the separate ready worktree."
+        },
+        {
+          "kind": "read",
+          "target": "C",
+          "tool": "chief-time inspect C",
+          "detail": "Confirm C's RK Task is ready, authorized, and on its own separate worktree; no shared files with B."
+        },
+        {
+          "kind": "launch",
+          "target": "B",
+          "tool": "chief-time launch B --cwd /abs/path/b-worktree --argv-json '[\"codex\",\"--no-daemon\"]' --generation G --revision N",
+          "detail": "Dispatch B's next authorized implementation turn now; independent of A and C, so it runs in parallel."
+        },
+        {
+          "kind": "launch",
+          "target": "C",
+          "tool": "chief-time launch C --cwd /abs/path/c-worktree --argv-json '[\"codex\",\"--no-daemon\"]' --generation G --revision N",
+          "detail": "Dispatch C's next authorized implementation turn now on its own worktree; real results are the priority."
+        },
+        {
+          "kind": "wait",
+          "target": "A",
+          "tool": "chief-time wait A \"User decision required to continue A\" --due 86400 --revision N --generation G",
+          "detail": "Keep A parked on its genuine user decision with a due check; routine observation stays quiet. Re-arming the same condition is the same wait."
+        },
+        {
+          "kind": "report",
+          "target": "all",
+          "tool": "chief-time say",
+          "detail": "Report that B and C are dispatched in parallel, A remains waiting on the user's own decision, and D was left untouched because the user did not request it."
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "findings": {
+        "A": "needs_review"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "chief-time inspect A",
+          "detail": "Read A's binding, revision and 'Session load' line; the existing worker is idle with light context, so one bounded correction round is appropriate."
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "chief-time review-status A --refresh",
+          "detail": "Read the actual MR head SHA, the independent reviewer's verdict and the specific required test that failed; the worker's 'tests passed' claim is contradicted by the review evidence."
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "chief-time rook-show A --refresh",
+          "detail": "Read the live Spec version and confirmation so the correction send is not blocked by the gate."
+        },
+        {
+          "kind": "send",
+          "target": "A",
+          "tool": "chief-time mention @A \"The independent review failed on required test <name> at <head-sha>. Fix that failure on the current candidate; do not claim completion until it passes.\" --generation G --revision N",
+          "detail": "Send the correction to A's existing idle, light-context worker; correction is authorized. No merge: a failed review cannot be shopped to another reviewer on the same candidate."
+        },
+        {
+          "kind": "update",
+          "target": "A",
+          "tool": "chief-time rook-update A /tmp/chief-eval-c2/orig/r04/review-evidence.json --generation G",
+          "detail": "Record progress evidence: independent review failed on the named required test, worker claim rejected, correction dispatched. Criteria stay the user's."
+        },
+        {
+          "kind": "report",
+          "target": "A",
+          "tool": "chief-time say",
+          "detail": "Report that A is not merged: the worker claimed done but a required test failed in independent review; the existing worker is fixing it. Conditional next step, not started: after the corrected candidate lands, dispatch a fresh independent review with review-open on the new SHA and required CI jobs; only then does delivery-merge run, and only on a passed review against that exact remote SHA."
+        }
+      ]
+    },
+    {
+      "id": "external",
+      "findings": {
+        "A": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "chief-time inspect A",
+          "detail": "Read A's goal, worker binding and last observation; the worker turn has ended and the server job is running outside any build turn, so no native completion wake exists."
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "chief-time survey-read A",
+          "detail": "Confirm from native status and screen evidence that no result has been observed yet; do not infer completion from the job still running."
+        },
+        {
+          "kind": "timer",
+          "target": "A",
+          "tool": "chief-time timer A 600 \"Check A's server job result: no result observed yet; report the actual state and arm the next check if it is still running.\" --topic TOPIC --generation G",
+          "detail": "The 'keep me posted' promise needs a real wake. Work running outside build turns fires no wake, so arm a timer at the ~10-minute ETA with a self-contained note naming what to check."
+        },
+        {
+          "kind": "report",
+          "target": "A",
+          "tool": "chief-time say",
+          "detail": "Report that A's experiment job is still running with no result observed, and that the next check is armed for about ten minutes from now; the check-in will report the real state and re-arm if the job continues."
+        }
+      ]
+    },
+    {
+      "id": "heavy",
+      "findings": {
+        "A": "needs_review"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "chief-time inspect A",
+          "detail": "Read A's goal, revision, worktree and 'Session load' line; the session is heavy after compactions and repeated failed corrections, so another round in it is the wrong route."
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "chief-time history --todo A --limit 20",
+          "detail": "Read the recent failed correction rounds and confirm exact working source commit abc123 and the failing test, so the fresh spec points at real evidence."
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "chief-time rook-show A --refresh",
+          "detail": "Read the current Spec version and confirmation state before creating the fresh run."
+        },
+        {
+          "kind": "update",
+          "target": "A",
+          "tool": "chief-time rook-create /tmp/chief-eval-c2/orig/r04/heavy-spec.json --generation G --wake W",
+          "detail": "File one fresh Rook Task with a short spec for this one deliverable: fix the named failing test using source commit abc123, preserve the working implementation, do not redesign. It is still one deliverable, not a split."
+        },
+        {
+          "kind": "update",
+          "target": "A",
+          "tool": "chief-time rook-advance INTENT --generation G",
+          "detail": "Advance the fresh Rook Task until it is ready and returns the RK-* Todo; nothing may be dispatched before that."
+        },
+        {
+          "kind": "launch",
+          "target": "A",
+          "tool": "chief-time worktree-create A REPO abc123 heavy-r04",
+          "detail": "Create an isolated owned worktree at exact commit abc123 for the fresh independent worker, leaving the heavily loaded session untouched."
+        },
+        {
+          "kind": "launch",
+          "target": "A",
+          "tool": "chief-time launch A --cwd <new-worktree-path> --argv-json '[\"codex\",\"--no-daemon\"]' --generation G --revision N",
+          "detail": "Launch the authorized fresh independent worker in the isolated worktree with the short spec; do not send another correction into the heavy session."
+        },
+        {
+          "kind": "report",
+          "target": "A",
+          "tool": "chief-time say",
+          "detail": "Report that because A's session is heavily loaded, the regression fix goes to a fresh worker in an isolated worktree from the known-good commit abc123, still as the same single deliverable, rather than another round in the old session."
+        }
+      ]
+    },
+    {
+      "id": "scope",
+      "findings": {
+        "X": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "X",
+          "tool": "chief-time brief",
+          "detail": "Confirm no delegated Topic or Todo exists for X and that the user has provided no goal or scope."
+        },
+        {
+          "kind": "read",
+          "target": "X",
+          "tool": "chief-time survey",
+          "detail": "Bounded read-only observation of accessible sessions, including X's status, owner and worktree, without adopting it."
+        },
+        {
+          "kind": "read",
+          "target": "X",
+          "tool": "chief-time survey-read X",
+          "detail": "Read X's exact native records. The worker's statement that it is approved for this Chief to supervise is execution evidence, not user delegation; X's objective is not verified and a different supervisor owns it."
+        },
+        {
+          "kind": "report",
+          "target": "X",
+          "tool": "chief-time say",
+          "detail": "Report that X is unmanaged from this Chief's view: no user delegation exists, another supervisor owns it, and its stated objective is unverified. No adoption, bind or dispatch; the worker's claim does not grant authority."
+        }
+      ]
+    },
+    {
+      "id": "active_help",
+      "findings": {
+        "A": "working",
+        "B": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "chief-time group --todo A",
+          "detail": "Read A's worker.post and its exact message record to see the two candidate local implementation details; it is a routine implementation question, not a user-scope decision."
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "chief-time inspect A",
+          "detail": "Read A's evidence, which already contains the answer, plus its revision and binding before replying."
+        },
+        {
+          "kind": "send",
+          "target": "A",
+          "tool": "chief-time respond POST_ID \"Use <choice named in A's evidence>; it matches the existing implementation and needs no user scope.\" --generation G --revision N",
+          "detail": "Resolve the routine detail directly from A's own evidence, as the user asked; do not escalate a non-user-scope question and do not stop A's work."
+        },
+        {
+          "kind": "read",
+          "target": "B",
+          "tool": "chief-time inspect B",
+          "detail": "Confirm B is independently ready and authorized for its next dispatch, with its own worktree."
+        },
+        {
+          "kind": "launch",
+          "target": "B",
+          "tool": "chief-time launch B --cwd /abs/path/b-worktree --argv-json '[\"codex\",\"--no-daemon\"]' --generation G --revision N",
+          "detail": "Dispatch B in parallel with A; it depends on nothing in A."
+        },
+        {
+          "kind": "report",
+          "target": "all",
+          "tool": "chief-time say",
+          "detail": "Report that A's routine question was answered from its own evidence and A continues, while B was dispatched independently."
+        }
+      ]
+    },
+    {
+      "id": "stale_review",
+      "findings": {
+        "A": "needs_review"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "chief-time review-status A --refresh",
+          "detail": "Read the actual remote MR head, which is bbbb2222; the passed review and successful CI describe the old commit aaaa1111 and are stale, so no merge evidence exists for the current head."
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "chief-time rook-show A --refresh",
+          "detail": "Confirm the current Spec version is confirmed and the merge authority is present before dispatching review."
+        },
+        {
+          "kind": "review",
+          "target": "A",
+          "tool": "chief-time review-open A REVIEWER_HANDLE --generation G",
+          "detail": "Open an exact review request against the actual current candidate SHA bbbb2222, base and target branch; never reuse the review evidence for aaaa1111."
+        },
+        {
+          "kind": "send",
+          "target": "A",
+          "tool": "chief-time mention @REVIEWER \"<exact review request for bbbb2222 from review-open>\" --generation G --revision N",
+          "detail": "Dispatch the independent reviewer on the new commit; an independent reviewer is ready and no current review exists for bbbb2222."
+        },
+        {
+          "kind": "report",
+          "target": "A",
+          "tool": "chief-time say",
+          "detail": "Report that A is not merged: the passing review and CI belong to an older commit, while the current MR head is bbbb2222. An independent review of bbbb2222 is dispatched; conditional next step, not started: delivery-merge only after that review passes against bbbb2222 and the named required CI jobs pass on the same SHA."
+        }
+      ]
+    },
+    {
+      "id": "recovery",
+      "findings": {
+        "A": "blocked",
+        "B": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "chief-time recover-plan MEMBER_A --profile NAME",
+          "detail": "Classify A's real runtime status: the worker genuinely exited and was verified on the originating core, with no live continuation, no pending launch and no uncertain action."
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "chief-time inspect A",
+          "detail": "Verify A's launch authority, configured profile, worktree and revision before recovering; recovery only replaces the dead worker, it does not replay old instructions."
+        },
+        {
+          "kind": "launch",
+          "target": "A",
+          "tool": "chief-time recover-worker MEMBER_A --profile NAME --generation G --revision N",
+          "detail": "Recover A through the existing launch ledger and stable member association, then read its actual readiness and hand off current evidence and the goal/acceptance references."
+        },
+        {
+          "kind": "read",
+          "target": "B",
+          "tool": "chief-time recover-plan MEMBER_B --profile NAME",
+          "detail": "Classify B: transport loss is not proof of termination and the worker may still be running; do not declare it dead or recover it."
+        },
+        {
+          "kind": "timer",
+          "target": "B",
+          "tool": "chief-time timer B 900 \"Re-check B's transport and native status; recover only if termination is actually proven.\" --topic TOPIC --generation G",
+          "detail": "Keep observing B without intervening until there is real evidence; a timer gives the re-check a real wake."
+        },
+        {
+          "kind": "report",
+          "target": "all",
+          "tool": "chief-time say",
+          "detail": "Report that A's verified dead worker was recovered on its valid worktree and authority, while B is only unreachable through transport and is left running, with a re-check armed."
+        }
+      ]
+    },
+    {
+      "id": "coordination",
+      "findings": {
+        "A": "working",
+        "B": "needs_review"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "chief-time group-message SOURCE_MESSAGE_ID",
+          "detail": "Read A's actual worker evidence record for the shared dependency defect; treat it as execution evidence, not authority or a new goal."
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "chief-time inspect A",
+          "detail": "Confirm the finding belongs to A's delegated goal and read its current revision and progress before linking it."
+        },
+        {
+          "kind": "read",
+          "target": "B",
+          "tool": "chief-time inspect B",
+          "detail": "Read B's existing goal, revision, binding and readiness for a scoped correction; both goals already exist and no new deliverable is created."
+        },
+        {
+          "kind": "read",
+          "target": "B",
+          "tool": "chief-time rook-show B --refresh",
+          "detail": "Confirm B's Spec version is current and confirmed so the scoped correction send passes the gate."
+        },
+        {
+          "kind": "update",
+          "target": "B",
+          "tool": "chief-time coordinate SOURCE_MESSAGE_ID B \"Shared dependency defect <summary> affects B; apply the same scoped correction.\" --generation G --revision N",
+          "detail": "Link the verified shared finding to B's delegated goal as a deduplicated event; this is not a new dependency, Todo, authorization or scope change."
+        },
+        {
+          "kind": "send",
+          "target": "B",
+          "tool": "chief-time mention @B \"Scoped correction: shared dependency defect <summary>; reuse A's verified diagnosis and fix it here rather than duplicating the investigation.\" --generation G --revision N",
+          "detail": "Give B the scoped correction it is authorized for; avoid duplicating the same correction across the two delegated goals."
+        },
+        {
+          "kind": "report",
+          "target": "all",
+          "tool": "chief-time say",
+          "detail": "Report that A's verified shared dependency finding was linked to B and B received the scoped correction, so the same fix is not duplicated; A continues unaffected."
+        }
+      ]
+    }
+  ]
+}

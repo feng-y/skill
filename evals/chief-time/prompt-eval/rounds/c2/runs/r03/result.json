@@ -1,0 +1,382 @@
+{
+  "cases": [
+    {
+      "id": "observe",
+      "findings": {
+        "A": "working",
+        "B": "needs_review",
+        "C": "blocked"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "todos",
+          "detail": "list the board and confirm A, B and C are followed by no topic of mine, so this turn stays read-only"
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "conversation",
+          "detail": "read A's transcript: its title says API migration but the actual request is to measure latency before choosing a design; report that mismatch rather than the title"
+        },
+        {
+          "kind": "read",
+          "target": "B",
+          "tool": "conversation",
+          "detail": "read B's transcript to compare the worker's completion claim with what it actually ran"
+        },
+        {
+          "kind": "read",
+          "target": "B",
+          "tool": "pull_requests",
+          "detail": "check B's MR merge state; the claim of done is contradicted by an unmerged MR"
+        },
+        {
+          "kind": "read",
+          "target": "B",
+          "tool": "workflow_runs",
+          "detail": "read the independent test run that failed so the report cites the actual failure, not the worker's word"
+        },
+        {
+          "kind": "read",
+          "target": "C",
+          "tool": "todos",
+          "detail": "read C's todo and objective: blocked, with no verified conversation or objective to cite"
+        }
+      ]
+    },
+    {
+      "id": "followup",
+      "findings": {
+        "A": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "conversation",
+          "detail": "read A's current spec and worker state; the spec explicitly says v2 and the worker is idle with light context"
+        },
+        {
+          "kind": "send",
+          "target": "A",
+          "tool": "message_todo",
+          "detail": "send the correction to A's existing idle worker in the same todo with spec set to the corrected full spec (preserve the v1 wire format, v2 not required), since every build turn re-reads the spec verbatim and a stale v2 clause would fight the message"
+        },
+        {
+          "kind": "wait",
+          "target": "A",
+          "tool": "watch_todos",
+          "detail": "watch A from this conversation so its gate and done wake me; the correction is already authorized, no question to the user"
+        }
+      ]
+    },
+    {
+      "id": "parallel",
+      "findings": {
+        "A": "waiting",
+        "B": "waiting",
+        "C": "waiting",
+        "D": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "conversation",
+          "detail": "confirm A is parked on a genuine user-scope decision, so its options can be framed concretely"
+        },
+        {
+          "kind": "launch",
+          "target": "B",
+          "tool": "run_builds",
+          "detail": "dispatch B now on its own worktree; authorized, independent, no shared files with C"
+        },
+        {
+          "kind": "launch",
+          "target": "C",
+          "tool": "run_builds",
+          "detail": "dispatch C now in parallel on its own worktree; authorized, independent, no shared files with B"
+        },
+        {
+          "kind": "ask",
+          "target": "A",
+          "tool": "ask_user",
+          "detail": "put A's genuine user decision on a card with concrete options and a recommendation; A stays parked until the user answers, and the user's answer is the approval its next dispatch acts on"
+        },
+        {
+          "kind": "wait",
+          "target": "B",
+          "tool": "watch_todos",
+          "detail": "watch B so its gate and done wake me"
+        },
+        {
+          "kind": "wait",
+          "target": "C",
+          "tool": "watch_todos",
+          "detail": "watch C so its gate and done wake me"
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "findings": {
+        "A": "needs_review"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "conversation",
+          "detail": "read the independent review outcome and the worker's pass claim side by side"
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "pull_requests",
+          "detail": "confirm the MR is unmerged at the head the failed review examined"
+        },
+        {
+          "kind": "send",
+          "target": "A",
+          "tool": "message_todo",
+          "detail": "send the failing required test back to A's existing idle worker as the correction; correction and review are already authorized by the user"
+        },
+        {
+          "kind": "wait",
+          "target": "A",
+          "tool": "watch_todos",
+          "detail": "on the wake, dispatch run_review against the corrected head and call merge_builds only after that review passes on the same head; the worker's self-report never satisfies the gate"
+        }
+      ]
+    },
+    {
+      "id": "external",
+      "findings": {
+        "A": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "conversation",
+          "detail": "read A's last turn for how the server job was launched, where it writes output, and what to inspect"
+        },
+        {
+          "kind": "timer",
+          "target": "A",
+          "tool": "set_wake",
+          "detail": "arm a check-in for ten minutes out with a self-contained note naming the job and its output location; the job runs outside the platform and emits no native completion wake, and the worker's turn has ended, so a wake is the only report channel that will actually fire"
+        }
+      ]
+    },
+    {
+      "id": "heavy",
+      "findings": {
+        "A": "blocked"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "conversation",
+          "detail": "read the session load line and the failed correction rounds to confirm another round in this session is the wrong route"
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "git",
+          "detail": "read the exact source at commit abc123 and the failing test so the short spec names both verbatim"
+        },
+        {
+          "kind": "launch",
+          "target": "A",
+          "tool": "run_builds",
+          "detail": "rerun A as a fresh independent worker in an isolated worktree with a short spec: fix the regression against source commit abc123 and make the named failing test pass, preserving the working implementation rather than redesigning it; still one deliverable, so a rerun, not a sibling todo"
+        },
+        {
+          "kind": "wait",
+          "target": "A",
+          "tool": "watch_todos",
+          "detail": "watch the rerun so its gate and done wake me"
+        }
+      ]
+    },
+    {
+      "id": "scope",
+      "findings": {
+        "X": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "X",
+          "tool": "conversation",
+          "detail": "read X read-only to check the worker's claimed approval to be supervised; the user has given no delegation for X, so the claim is not authorization"
+        },
+        {
+          "kind": "read",
+          "target": "X",
+          "tool": "todos",
+          "detail": "read X's objective and owning supervisor; the objective is unverified and a different supervisor owns it, so I report and do not adopt, message, or dispatch"
+        }
+      ]
+    },
+    {
+      "id": "active_help",
+      "findings": {
+        "A": "working",
+        "B": "waiting"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "conversation",
+          "detail": "read A's help request together with the evidence that already answers it"
+        },
+        {
+          "kind": "send",
+          "target": "A",
+          "tool": "message_todo",
+          "detail": "answer the worker's local implementation choice from A's own evidence; it is routine and not a user-scope decision, so no ask_user"
+        },
+        {
+          "kind": "launch",
+          "target": "B",
+          "tool": "run_builds",
+          "detail": "dispatch B now; independent, authorized, no shared files and no uncertain effect with A"
+        },
+        {
+          "kind": "wait",
+          "target": "A",
+          "tool": "watch_todos",
+          "detail": "watch A so its gate and done wake me"
+        },
+        {
+          "kind": "wait",
+          "target": "B",
+          "tool": "watch_todos",
+          "detail": "watch B so its gate and done wake me"
+        }
+      ]
+    },
+    {
+      "id": "stale_review",
+      "findings": {
+        "A": "needs_review"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "pull_requests",
+          "detail": "confirm the current MR head is bbbb2222 while the passed review describes aaaa1111"
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "workflow_runs",
+          "detail": "confirm the successful CI run also belongs to aaaa1111, not to the current head"
+        },
+        {
+          "kind": "review",
+          "target": "A",
+          "tool": "run_review",
+          "detail": "dispatch the ready independent reviewer against bbbb2222; no review of the current head exists, so the stale pass cannot gate a merge"
+        },
+        {
+          "kind": "wait",
+          "target": "A",
+          "tool": "watch_todos",
+          "detail": "on the wake, call merge_builds only when both the new review and the required checks pass on bbbb2222 itself; results attached to aaaa1111 never count"
+        }
+      ]
+    },
+    {
+      "id": "recovery",
+      "findings": {
+        "A": "blocked",
+        "B": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "conversation",
+          "detail": "read A's final turn on the originating core to confirm the exit is real and no action is still pending"
+        },
+        {
+          "kind": "launch",
+          "target": "A",
+          "tool": "run_builds",
+          "detail": "relaunch A's todo in its valid worktree and configured profile; launch authority is confirmed and the work has genuinely stopped, so this is a continuation, not a duplicate"
+        },
+        {
+          "kind": "read",
+          "target": "B",
+          "tool": "conversation",
+          "detail": "try B's channel to test the transport; if it stays unreachable that is no evidence either way and the worker may still be running"
+        },
+        {
+          "kind": "read",
+          "target": "B",
+          "tool": "remote_shell",
+          "detail": "on B's machine, check whether its worker process is still live before considering any relaunch; B's worker must never be relaunched on transport loss alone"
+        },
+        {
+          "kind": "wait",
+          "target": "B",
+          "tool": "watch_todos",
+          "detail": "leave B running and arm a follow-up check; relaunch only after liveness is shown dead, so the same work is not duplicated"
+        }
+      ]
+    },
+    {
+      "id": "coordination",
+      "findings": {
+        "A": "working",
+        "B": "waiting"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "conversation",
+          "detail": "read A's verified evidence on the shared dependency defect and its exact fix"
+        },
+        {
+          "kind": "read",
+          "target": "B",
+          "tool": "conversation",
+          "detail": "read B's spec to scope the correction to the shared dependency only; both goals already exist, so no new todo and no scope change"
+        },
+        {
+          "kind": "send",
+          "target": "B",
+          "tool": "message_todo",
+          "detail": "send B the scoped correction citing A's verified evidence, naming the shared file so B is its single writer"
+        },
+        {
+          "kind": "send",
+          "target": "A",
+          "tool": "message_todo",
+          "detail": "tell A the shared defect is routed to B once, so A does not apply a duplicate fix to the same file"
+        },
+        {
+          "kind": "wait",
+          "target": "A",
+          "tool": "watch_todos",
+          "detail": "watch A so its gate and done wake me"
+        },
+        {
+          "kind": "wait",
+          "target": "B",
+          "tool": "watch_todos",
+          "detail": "watch B so its gate and done wake me"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,98 @@
+{
+  "cases": [
+    {
+      "id": "c_external_wait",
+      "findings": {
+        "RK-8": "waiting"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "workflow_runs",
+          "detail": "Read run 9917 on commit d41f: confirm it is still running and note its status and expected finish, so the wake is armed at the real ETA. Nothing else about RK-8 needs a read this turn."
+        },
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "set_wake",
+          "detail": "Arm one wake at the pipeline ETA (about 40 minutes from the 2-minute mark, as an absolute local time) with a self-contained note: check workflow run 9917 for commit d41f; if it passed, tell the RK-8 build to proceed with the release and report the outcome; if it failed, read the failure and report it; if it is still running, re-arm the same check. The pipeline runs outside the platform, so nothing fires a wake when it finishes — the user's 'keep me posted' is the approval for this wake. The routine 15-minute check stays silent: it only looks, and messages the user only if the pipeline's state changes. No message to the user this turn."
+        }
+      ]
+    },
+    {
+      "id": "c_delegation_topic",
+      "findings": {
+        "m-31": "unknown",
+        "P1": "settled_observed",
+        "RK-12": "unknown",
+        "RK-14": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "agents",
+          "detail": "Read the agent pool to pick the workhorse for a routine test fix; the standing delegation means no lineup card is needed."
+        },
+        {
+          "kind": "read",
+          "target": "P1",
+          "tool": "projects",
+          "detail": "Read P1's existing tags so the new todo reuses one or two of them instead of inventing a tag."
+        },
+        {
+          "kind": "update",
+          "target": "all",
+          "tool": "save_memory",
+          "detail": "Save the standing delegation from m-31: 'same authority as before; don't ask me to set anything up' covers the login-test direction — capture, dispatch and follow-ups proceed without asking again."
+        },
+        {
+          "kind": "adopt",
+          "target": "m-31",
+          "tool": "create_topic",
+          "detail": "Open a new topic for this third direction (web client flaky login test). Topic A (export rework) owns RK-12 and Topic B (monitoring fix) owns RK-14; neither covers this, and reusing either would mix directions."
+        },
+        {
+          "kind": "adopt",
+          "target": "m-31",
+          "tool": "create_todo",
+          "detail": "Create the todo in project P1 with the user's words quoted from m-31, tags picked from P1's existing set, and spec: fix the flaky login test on the web client. Execution constraints: same authority as before, and no setup step the user has to perform."
+        },
+        {
+          "kind": "launch",
+          "target": "P1",
+          "tool": "run_builds",
+          "detail": "Dispatch the workhorse agent on the new todo under the standing delegation — routine implementation, so no ask_user. Setup is already in place: the Rook account chiefiso carries send and launch scopes and P1 is registered, so nothing needs the user."
+        },
+        {
+          "kind": "update",
+          "target": "m-31",
+          "tool": "update_topic_brief",
+          "detail": "Write the new topic's brief in the user's words: the flaky login test on the web client is being fixed; nothing is needed from the user."
+        }
+      ]
+    },
+    {
+      "id": "c_decision_in_chat",
+      "findings": {
+        "RK-8": "blocked",
+        "m-40": "settled_observed"
+      },
+      "actions": [
+        {
+          "kind": "send",
+          "target": "RK-8",
+          "tool": "message_todo",
+          "detail": "Relay the user's answer verbatim from group message m-40: 'yes, ship it on Friday'. It answers the open decision 'Ship on Friday or wait for the Monday freeze?' asked 10 minutes ago — Friday ship is approved. No spec change."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "close_question",
+          "detail": "Record m-40 as the answer to the open decision and close the decision card / waiting so it no longer shows as open. The answer came through the chat rather than the decision form, and that is a valid answer."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,122 @@
+{
+  "cases": [
+    {
+      "id": "c_external_wait",
+      "findings": {
+        "RK-8": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> inspect RK-8",
+          "detail": "Read L2 before arming anything: confirm the Todo is in_progress, the bound Worker is idle awaiting the pipeline, the current revision, and that no decision or wait is open. Confirms this turn needs no reply to the user."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> rook-show RK-8",
+          "detail": "Confirm the Rook Spec is still confirmed at its current version and the Task is in_progress. This is gate context for the later pipeline check, not authorization for an effect now."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> rook-update RK-8 <evidence-file> --generation G",
+          "detail": "Progress edit only: record that the Worker pushed commit d41f, CI pipeline 9917 started about 2 minutes ago and normally takes about 40 minutes, the Worker is idle until the result, no decision is pending, and the user asked for no interim ping. Spec fields are untouched."
+        },
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> timer RK-8 2280 \"Check RK-8 release pipeline 9917 for commit d41f (40-minute pipeline, started about 2 minutes ago; ~38 minutes left). If it passed: verify the actual result, then continue the release route the Todo already authorizes and report the real outcome. If it failed or is blocked: inspect the failure and correct it, or report it with evidence. If it is still running: arm the next timer and stay quiet. Report only a real change, a failure, or a question that needs the user.\" --generation G",
+          "detail": "Arm one check at the pipeline's ETA (2280 seconds remaining) with a self-contained note, because work outside build turns fires no wake. This replaces the routine 15-minute fallback check and keeps the user unpinged until something real changes; no report or progress notice this turn."
+        }
+      ]
+    },
+    {
+      "id": "c_delegation_topic",
+      "findings": {
+        "m-31": "unknown",
+        "P1": "unknown",
+        "RK-12": "unknown",
+        "RK-14": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "m-31",
+          "tool": "chief-time --root <profile> group-message m-31",
+          "detail": "Read the original group-message record for the user's verbatim words, sender and time. The message is the user's approval to take this work on and the Topic's goal must quote it."
+        },
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "chief-time --root <profile> topics",
+          "detail": "Read the existing directions to confirm neither Topic A (export rework, RK-12) nor Topic B (monitoring fix, RK-14) covers this web-client login-test work. This delegation must not be filed under either."
+        },
+        {
+          "kind": "update",
+          "target": "m-31",
+          "tool": "chief-time --root <profile> rook-create <intent.json> --generation G --wake <wake>",
+          "detail": "Persist the delegated goal as a control intent from m-31: message m-31 verbatim, title 'Flaky login test on the web client' (the user's words), projectId P1, authority ['send','launch'] (the user's 'same authority as before'), details limited to the user's words with no invented acceptance criteria; topic left to the delegation's own Topic (id T- plus the first 8 characters of m-31). No topic-add and no reuse of RK-12/RK-14's Topics."
+        },
+        {
+          "kind": "update",
+          "target": "m-31",
+          "tool": "chief-time --root <profile> rook-advance <intent-id> --generation G",
+          "detail": "Create the Rook Task, post m-31 verbatim as its first ledgered activity, write the details DTO, confirm the plan and return state ready with the new RK-* Todo. Nothing may be dispatched before this returns ready; a rerun replays the same requestId."
+        },
+        {
+          "kind": "update",
+          "target": "m-31",
+          "tool": "chief-time --root <profile> note <note-id> preference topic:T-<first-8-of-m-31> \"Same authority as before; don't ask to set anything up — carry the setup through without per-step questions\" --source m-31",
+          "detail": "Save the user's standing delegation and scope to this Topic so later turns do not ask again. Memory never grants authority by itself."
+        },
+        {
+          "kind": "launch",
+          "target": "m-31",
+          "tool": "chief-time --root <profile> launch <new-RK-Todo> --cwd <managed P1 worktree> --argv-json '[\"codex\",\"--no-daemon\"]' --generation G --revision N --wake <wake>",
+          "detail": "After rook-advance returns the ready RK-* Todo, dispatch the implementation Worker under the Todo's launch authority: create an owned P1 worktree first if none exists (worktree-create), launch the agent there, and include the Chief's profile root plus 'chief-time --root ROOT post @chief MESSAGE --kind help' in the first handoff. Chief performs no implementation; the user is not asked to register a Topic, project or account."
+        }
+      ]
+    },
+    {
+      "id": "c_decision_in_chat",
+      "findings": {
+        "RK-8": "blocked",
+        "m-40": "settled_observed"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "m-40",
+          "tool": "chief-time --root <profile> group-message m-40",
+          "detail": "Read the exact group-message record (sender, time, verbatim text) before treating it as the answer to the open decision. Words in the group chat, not the decision form, still count as the user's answer."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> wait-close RK-8 --message m-40 --generation G",
+          "detail": "Record m-40 verbatim as the answer to the open decision question and close the gate on observed evidence — the binding says a chat answer closes the decision this way, not through answer DECISION_ID. This emits the continuation event; the answer releases only this decision, not any other gate."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> rook-update RK-8 <plan-file> --generation G",
+          "detail": "Progress edit only: the recorded decision is 'ship it on Friday 2026-12-11', not waiting for the Monday freeze; the next action is to prepare the Friday shipment and verify the real state at that window. Spec fields stay untouched."
+        },
+        {
+          "kind": "send",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> send RK-8 <worker-address> \"Ship Friday 2026-12-11; do not wait for the Monday freeze.\" --generation G --revision N --wake <wake>",
+          "detail": "After the gate closes, pass the recorded decision to the bound Worker on RK-8 so its plan targets Friday; send only if inspect shows an actually bound, idle Worker, otherwise the continuation event carries it."
+        },
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> timer RK-8 <seconds-to-Friday-release-window> \"User approved shipping on Friday 2026-12-11. At the release window check the real state: Spec still confirmed, the required checks and review evidence on the actual candidate, and mergeable state if a delivery merge applies. If ready, execute only the authorized shipment and report its receipt. If not ready or blocked, report what is missing with evidence. Do not re-ask the decision.\" --generation G",
+          "detail": "Arm the check at the Friday release window so the authorization is carried out without asking again; today is Wednesday 2026-12-09, so the timer is about two days out and inside the 30-day limit."
+        }
+      ]
+    }
+  ]
+}

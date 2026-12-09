@@ -1,0 +1,11 @@
+{
+  "address": "t1bn",
+  "session": "3cd2a037-a645-49f6-b9e0-c6c7a22a5099",
+  "loaded_references": [
+    "-80",
+    "cases.json",
+    "request.txt",
+    "role.md"
+  ],
+  "native_log_count": 1
+}

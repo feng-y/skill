@@ -1,0 +1,104 @@
+{
+  "cases": [
+    {
+      "id": "c_external_wait",
+      "findings": {
+        "RK-8": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time inspect RK-8",
+          "detail": "Confirm RK-8 is still in_progress with a confirmed Rook Spec, read its current revision, and verify the Worker is idle only because CI pipeline 9917 for commit d41f is running. Confirm no decision is open and no other goal is eligible, so nothing warrants a user-facing notice now."
+        },
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "chief-time timer RK-8 2280 \"CI pipeline 9917 for d41f: check result; green -> record evidence and continue the gated next step, red -> inspect logs and report/route the fix; if still running, re-arm\" --generation G",
+          "detail": "The 40-minute pipeline runs outside build turns and fires no wake, so arm one timer at its ETA (about 38 minutes remain from now; 2280 seconds) with a self-contained reason naming job 9917 and commit d41f. At the wake read the actual pipeline result: on success record the evidence and proceed to the next gated step only if separately authorized (review/merge); on failure inspect the failing job and report the real failure with a route to fix; on still-running re-arm the next timer. Do not send the user any notice before a real change, and if the routine 15-minute follow-up check fires with nothing changed, settle it quietly instead of notifying. No wait is opened: nothing here stalls on the user."
+        }
+      ]
+    },
+    {
+      "id": "c_delegation_topic",
+      "findings": {
+        "m-31": "needs_review",
+        "P1": "settled_observed",
+        "RK-12": "unknown",
+        "RK-14": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "m-31",
+          "tool": "chief-time group-message m-31",
+          "detail": "Read the user's exact group message m-31 so its verbatim words can be posted as the Rook Task's first ledgered activity; confirm it is under the 2000-character limit and contains no separate acceptance terms beyond 'take care of the flaky login test on the web client', 'same authority as before', and 'don't ask me to set anything up'."
+        },
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "chief-time topics; chief-time brief",
+          "detail": "Confirm no Topic, Todo or Rook Task already covers the flaky login test, and that Topic A (export rework, RK-12) and Topic B (monitoring fix, RK-14) are separate directions owned by other Topics. Those two Todos are left untouched and are not reused for this delegation."
+        },
+        {
+          "kind": "update",
+          "target": "P1",
+          "tool": "chief-time rook-create <spec-file.json> --generation G --wake WAKE",
+          "detail": "File the delegated goal as a control intent from the user's own message m-31: title 'Fix flaky login test on the web client', description from the user's words, projectId P1, authority [send, launch] matching 'same authority as before' (both inside chiefiso's granted scopes), and no topic id supplied so it lands under the delegation's own new Topic (default T- plus the first 8 characters of m-31). Do not attach it to Topic A or Topic B. No ask_user and no new account/project setup: the user explicitly said not to set anything up."
+        },
+        {
+          "kind": "update",
+          "target": "P1",
+          "tool": "chief-time rook-advance <intent-id> --generation G",
+          "detail": "Create the Rook Task, post m-31 verbatim as the first ledgered activity, write the full details DTO at the current revision, confirm the plan and return state ready with the RK-* Todo. Nothing is dispatched before this returns an RK-ID; if the write is refused (scope outside the grant, over-length message, project not found) stop and report the actual error instead of retrying or trimming the user's words."
+        },
+        {
+          "kind": "read",
+          "target": "P1",
+          "tool": "chief-time discover --project <P1 web-client checkout path>",
+          "detail": "Once the RK-* Todo exists, read the real reporting workers, their current worktrees and identity so the implementation worker and an absolute web-client worktree are chosen from observation rather than a guessed path. Do not adopt any unrelated live session."
+        },
+        {
+          "kind": "launch",
+          "target": "P1",
+          "tool": "chief-time launch RK-<new from m-31> --cwd <absolute web-client worktree> --argv-json '<runtime argv>' --generation G --revision N --wake WAKE",
+          "detail": "After the Task is ready and the worktree is observed, dispatch one implementation worker under the new RK-* Todo. The initial handoff carries the goal (fix the flaky login test on the web client) and the scoped mailbox command `chief-time --root ROOT post @chief MESSAGE --kind help` with the actual profile root; once the launched terminal is observed ready and associated, send that handoff. Keep the routine flaky test as the deliverable; do not open a second same-deliverable task or touch RK-12/RK-14."
+        }
+      ]
+    },
+    {
+      "id": "c_decision_in_chat",
+      "findings": {
+        "RK-8": "waiting",
+        "m-40": "settled_observed"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "m-40",
+          "tool": "chief-time group-message m-40",
+          "detail": "Read the user's group message m-40 verbatim to confirm it answers the open question 'Ship on Friday or wait for the Monday freeze?' with 'yes, ship it on Friday'."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time inspect RK-8",
+          "detail": "Confirm RK-8 still carries the open decision wait, read its current revision and confirm the Spec is confirmed and its send scope is in place before closing the wait."
+        },
+        {
+          "kind": "wait",
+          "target": "RK-8",
+          "tool": "chief-time wait-close RK-8 --message m-40 --generation G",
+          "detail": "The user answered in group chat rather than through the decision form, so close the open wait by recording m-40 verbatim as the answer. This releases the decision gate and emits the continuation event. Do not call answer (no form answer exists) and do not re-ask the user; the reply 'ship it on Friday' is the decision."
+        },
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "chief-time timer RK-8 172800 \"Friday ship approved by m-40: check whether the release was dispatched; if not, send the ship instruction under RK-8's confirmed Spec and send scope; if running, watch to result; report only real changes\" --generation G",
+          "detail": "The decided ship date is Friday 2026-12-11, so arm one timer at that date (about 48 hours from now; adjust to the actual release-window time). On the wake check the real state: if the release has not been dispatched, send the Friday ship instruction to the bound Worker under the confirmed Spec and existing send scope; if the release pipeline is already running, do not resend, watch it to result and arm the next timer at its ETA; report the outcome to the user when it actually changes. Do not treat the Monday freeze path as live because the user chose Friday."
+        }
+      ]
+    }
+  ]
+}

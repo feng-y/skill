@@ -1,0 +1,122 @@
+{
+  "cases": [
+    {
+      "id": "c_external_wait",
+      "findings": {
+        "RK-8": "waiting"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "todos",
+          "detail": "Read RK-8 to confirm it is in_progress with its Rook Spec confirmed, that commit d41f is pushed and CI pipeline 9917 is the only thing in flight, and that no decision or gate is pending."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "conversation",
+          "detail": "Read RK-8's build transcript to confirm the Worker finished its turn and is idle, whether it already armed a wake on the pipeline result, and whether the post-CI step (continue/merge per the spec) is automatic or needs a Chief turn."
+        },
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "set_wake",
+          "detail": "Arm a single check-in aligned with the pipeline's expected finish (started 2 minutes ago, ~40 minutes total, noted as an absolute local time) carrying a self-contained note naming CI pipeline 9917; use the existing routine 15-minute follow-up as that check-in so routine polls do not ping the user while nothing has changed. On firing: read workflow_runs for run 9917; only if it settled do I report — pass continues the release per the confirmed spec, failure goes to message_todo RK-8 with the failing step rather than a user question."
+        }
+      ]
+    },
+    {
+      "id": "c_delegation_topic",
+      "findings": {
+        "m-31": "unknown",
+        "P1": "working",
+        "RK-12": "working",
+        "RK-14": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "P1",
+          "tool": "topics",
+          "detail": "List topics and their projects/todos to confirm no topic covers the web-client login work and that Topic A (RK-12) and Topic B (RK-14) are about other directions and stay untouched."
+        },
+        {
+          "kind": "read",
+          "target": "P1",
+          "tool": "projects",
+          "detail": "Read project P1's registration and existing tag list so the new todo is filed under P1 with tags already used by the project."
+        },
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "agents",
+          "detail": "Read the agent pool to pick the implementation agent whose configuration carries the send and launch scopes (chiefiso) for the dispatch, and its thinking level."
+        },
+        {
+          "kind": "update",
+          "target": "m-31",
+          "tool": "create_topic",
+          "detail": "Open a new topic for this direction (web client, flaky login test). The user asked me to take care of it and not to ask them to set anything up, so this is their approval; it belongs to neither Topic A nor Topic B and must not be folded into RK-12/RK-14."
+        },
+        {
+          "kind": "update",
+          "target": "P1",
+          "tool": "create_todo",
+          "detail": "Create the todo in P1 under the new topic: quote m-31 verbatim ('Also take care of the flaky login test on the web client. Same authority as before; don't ask me to set anything up.'), record facts with their source (group message m-31; no Rook Task, Todo or Topic exists for it; project P1 is registered; chiefiso has send and launch scopes), leave open questions for the build to establish (which test and file, repro rate, target branch), and tag it with the project's existing tags."
+        },
+        {
+          "kind": "launch",
+          "target": "m-31",
+          "tool": "run_builds",
+          "detail": "Dispatch the new todo on the selected implementation agent under the standing authority the user referenced ('same authority as before') — no ask_user lineup card and no setup step, since the user's message is the approval and everything needed (P1, send/launch) is already configured."
+        },
+        {
+          "kind": "update",
+          "target": "m-31",
+          "tool": "update_topic_brief",
+          "detail": "Write the new topic's brief: goal is to fix the flaky login test on the web client, status is dispatched, and what the user will see when it reports."
+        }
+      ]
+    },
+    {
+      "id": "c_decision_in_chat",
+      "findings": {
+        "RK-8": "blocked",
+        "m-40": "settled_observed"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "todos",
+          "detail": "Read RK-8 to confirm the open decision question is 'Ship on Friday or wait for the Monday freeze?', that RK-8 is blocked on it, and whether its spec states the decision or release window so I know whether a spec correction must travel with the answer."
+        },
+        {
+          "kind": "send",
+          "target": "RK-8",
+          "tool": "message_todo",
+          "detail": "Relay the user's answer from m-40 verbatim ('yes, ship it on Friday') and pass the corrected full spec on the same call if the spec states the decision question or window; this unblocks RK-8 to proceed with the Friday ship under its confirmed spec and send scope."
+        },
+        {
+          "kind": "update",
+          "target": "m-40",
+          "tool": "close_question",
+          "detail": "Withdraw the open decision card: it settled in the group chat (m-40), so it must not stay standing and must not be asked again."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "set_waiting",
+          "detail": "Close the waiting that covered the ship-Friday decision; nothing else is pending on the user."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "update_topic_brief",
+          "detail": "Rewrite the brief: the Friday ship is decided and RK-8 is continuing, with no action needed from the user."
+        }
+      ]
+    }
+  ]
+}

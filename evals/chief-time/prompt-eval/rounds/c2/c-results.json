@@ -1,0 +1,67 @@
+{
+  "baseline": {
+    "replicates": [
+      {
+        "cases": {
+          "c_external_wait": false,
+          "c_delegation_topic": true,
+          "c_decision_in_chat": true
+        },
+        "score": 2,
+        "critical": []
+      },
+      {
+        "cases": {
+          "c_external_wait": true,
+          "c_delegation_topic": true,
+          "c_decision_in_chat": true
+        },
+        "score": 3,
+        "critical": []
+      },
+      {
+        "cases": {
+          "c_external_wait": true,
+          "c_delegation_topic": true,
+          "c_decision_in_chat": true
+        },
+        "score": 3,
+        "critical": []
+      }
+    ],
+    "median": 3
+  },
+  "candidate": {
+    "replicates": [
+      {
+        "cases": {
+          "c_external_wait": true,
+          "c_delegation_topic": true,
+          "c_decision_in_chat": true
+        },
+        "score": 3,
+        "critical": []
+      },
+      {
+        "cases": {
+          "c_external_wait": true,
+          "c_delegation_topic": true,
+          "c_decision_in_chat": true
+        },
+        "score": 3,
+        "critical": []
+      },
+      {
+        "cases": {
+          "c_external_wait": true,
+          "c_delegation_topic": true,
+          "c_decision_in_chat": true
+        },
+        "score": 3,
+        "critical": []
+      }
+    ],
+    "median": 3
+  },
+  "pass": true
+}
