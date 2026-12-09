@@ -39,6 +39,13 @@ def actor(s,h,generation):
     return {**p,"turn":t.get("turn")}
 
 
+def live_rook(s,h,todo_id):
+    """A Rook-backed effect is prepared against a live read, not the poll cache."""
+    if s.row("SELECT 1 FROM rook_tasks WHERE todo_id=?",(todo_id,)):
+        from . import rook
+        rook.refresh(s,todo_id,rook.transport(s,h))
+
+
 def page(s):
     from .views import render_page
     import tempfile
@@ -97,8 +104,10 @@ def observe_workers(s,h,stall_seconds=900):
         if observed.get("status")=="working" and observed==w["observed"] and now()-w["progress_at"]>=stall_seconds:
             key=f"inspect:{w['todo_id']}:{w['address']}:{observed.get('turn')}:{int(now()//stall_seconds)}"
             s.event(key,w["todo_id"],"worker.inspect",{"address":w["address"],"reason":"no new root status; inspect actual progress"})
-    from . import survey
+    from . import survey, rook
     survey.poll_watch(s,h)
+    if s.row("SELECT 1 FROM rook_account WHERE slot=1"):
+        rook.poll(s,rook.transport(s,h))
     s.fire_timers()
     s.ensure_followups()
 
@@ -290,7 +299,7 @@ def parser():
     p=cmd("ack");p.add_argument("ids",nargs="+")
     cmd("profile-add","name","argv_json")
     cmd("profiles")
-    p=cmd("add","id","goal");p.add_argument("--acceptance",required=True);p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge"],default=[])
+    p=cmd("add","id","goal");p.add_argument("--acceptance",required=True);p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept"],default=[])
     p.add_argument("--priority",type=int,default=0);p.add_argument("--auto",action="store_true")
     p.add_argument("--project",default="");p.add_argument("--spec-ref",default="")
     p.add_argument("--depends-on",action="append",default=[])
@@ -299,7 +308,7 @@ def parser():
     for a in ("next-action","goal","acceptance","project","spec-ref"):p.add_argument("--"+a)
     p.add_argument("--priority",type=int)
     p.add_argument("--depends-on",action="append");p.add_argument("--clear-dependencies",action="store_true")
-    p.add_argument("--evidence",action="append");p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge"])
+    p.add_argument("--evidence",action="append");p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept"])
     p=cmd("bind","id","address");p.add_argument("--generation",type=int)
     cmd("unbind","id","address")
     cmd("adopt","file")
@@ -313,6 +322,19 @@ def parser():
     p=cmd("review-status","id");p.add_argument("--refresh",action="store_true")
     p=cmd("delivery-merge","id");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake",required=True)
     cmd("delivery-reconcile","action")
+    p=cmd("rook-account","username");p.add_argument("--script");p.add_argument("--node");p.add_argument("--on",default="");p.add_argument("--interval",type=float,default=60)
+    p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","accept"],default=[])
+    cmd("rook-projects")
+    for name,args in (("rook-create",("file",)),("rook-advance",("intent",)),("rook-update",("id","file")),("rook-act",("id","op"))):
+        p=cmd(name,*args);p.add_argument("--generation",type=int,required=True);p.add_argument("--wake")
+    p.add_argument("--text");p.add_argument("--link");p.add_argument("--reply-to",type=int);p.add_argument("--reviewer")
+    p=cmd("rook-link","task");p.add_argument("--generation",type=int);p.add_argument("--message");p.add_argument("--todo")
+    p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","accept"],default=[]);p.add_argument("--priority",type=int,default=0)
+    p.add_argument("--manual",action="store_true")
+    p=cmd("rook-show","id");p.add_argument("--refresh",action="store_true")
+    p=cmd("rook-activity","id");p.add_argument("--after",type=int,default=0)
+    p=cmd("rook-confirm-spec","id","version");p.add_argument("--generation",type=int)
+    cmd("rook-sync");cmd("rook-intents");cmd("rook-reconcile","action")
     p=cmd("ask","id","question");p.add_argument("--basis",required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--generation",type=int,required=True)
     p=cmd("answer","id","decision_id","answer");p.add_argument("--revision",type=int,required=True)
     p=cmd("timer","id","todo","seconds","reason");p.add_argument("--generation",type=int)
@@ -443,6 +465,7 @@ def main():
             if not a.message.strip() or len(a.message)>16000:raise Conflict("reply requires bounded content")
             intent={"message":a.message,"reply_to":a.post_id}
             key=action_key(m["todo_id"],a.revision,"send",{"member_id":m["member_id"]},intent)
+            live_rook(s,h,m["todo_id"])
             s.prepare_action(a.generation,m["todo_id"],a.revision,key,"send",m["binding"],intent,a.wake,reply_to=a.post_id)
             out({"action":key,"state":"queued","target":m["address"],"reply_to":a.post_id})
         elif c=="coordinate":
@@ -535,11 +558,53 @@ def main():
             out({"target":delivery.target(s,a.id),"reviews":s.rows("SELECT * FROM delivery_reviews WHERE todo_id=? ORDER BY created DESC",(a.id,))})
         elif c=="delivery-merge":
             from . import delivery
-            actor(s,h,a.generation)
+            actor(s,h,a.generation);live_rook(s,h,a.id)
             out(delivery.merge(s,delivery.GlabTransport(),a.generation,a.id,a.wake,expected=a.revision))
         elif c=="delivery-reconcile":
             from . import delivery
             out(delivery.reconcile_merge(s,delivery.GlabTransport(),a.action))
+        elif c.startswith("rook-"):
+            from . import rook
+            if c=="rook-account":
+                group_chat.human_only(s);out(rook.configure(s,a.username,a.script,a.node,a.on,a.interval,h,a.allow));return 0
+            tr=rook.transport(s,h)
+            def spec(path):
+                try:
+                    with (sys.stdin if path=="-" else open(path,encoding="utf-8")) as f:value=json.load(f)
+                except (OSError,ValueError) as e:raise Conflict("invalid Rook spec JSON: "+str(e))
+                if not isinstance(value,dict):raise Conflict("Rook spec must be a JSON object")
+                return value
+            def chief():
+                if a.generation is None:raise Conflict("Rook writes run in the Chief turn with --generation")
+                actor(s,h,a.generation)
+            if c=="rook-projects":out(tr("listKanbanProjects"))
+            elif c=="rook-create":
+                chief();out(rook.create(s,a.generation,spec(a.file),tr,a.wake))
+            elif c=="rook-advance":
+                chief();out(rook.advance(s,a.generation,a.intent,tr,a.wake))
+            elif c=="rook-update":
+                chief();out(rook.update(s,a.generation,a.id,spec(a.file),tr,a.wake))
+            elif c=="rook-act":
+                chief();out(rook.act(s,a.generation,a.id,a.op,tr,a.wake,a.text,a.link,a.reply_to,a.reviewer))
+            elif c=="rook-link":
+                if a.generation is None:group_chat.human_only(s)
+                else:actor(s,h,a.generation)
+                task=int(a.task.removeprefix("RK-"))
+                out(rook.attach(s,a.generation,task,tr,a.todo,a.allow,a.priority,a.message,not a.manual))
+            elif c=="rook-intents":
+                out([{**r,"desired":decode(r["desired"]),"receipt":decode(r["receipt"])} for r in s.rows("SELECT * FROM rook_intents ORDER BY created")])
+            elif c=="rook-show":
+                out(rook.refresh(s,a.id,tr) if a.refresh else rook.show(s,a.id))
+            elif c=="rook-activity":
+                r=rook.link(s,a.id)
+                if not r:raise Conflict("this Todo has no Rook Task")
+                out(tr("getTaskActivity",taskId=r["task_id"],after=a.after))
+            elif c=="rook-confirm-spec":
+                if a.generation is None:group_chat.human_only(s)
+                else:actor(s,h,a.generation)
+                out(rook.confirm_spec(s,a.generation,a.id,a.version))
+            elif c=="rook-sync":out(rook.poll(s,tr,force=True))
+            elif c=="rook-reconcile":out(rook.reconcile(s,a.action,tr))
         elif c=="timer":
             if a.generation is not None:actor(s,h,a.generation);s.check_generation(a.generation)
             seconds=float(a.seconds)
@@ -594,6 +659,7 @@ def main():
                 if a.profile:intent["profile"]=a.profile
                 if recovering:intent.update(recovering)
             if a.intent_ref:intent["intent_ref"]=a.intent_ref
+            live_rook(s,h,a.id)
             key=action_key(a.id,a.revision,c,{"member_id":m["member_id"]} if c=="send" else target,intent)
             s.prepare_action(a.generation,a.id,a.revision,key,c,target,intent,a.wake)
             try:
@@ -630,6 +696,8 @@ def main():
         elif c=="reconcile-action":
             if s.row("SELECT id FROM actions WHERE id=? AND kind='merge'",(a.action,)):
                 raise Conflict("use delivery-reconcile for actual remote merge evidence")
+            if a.state=="confirmed" and s.row("SELECT id FROM actions WHERE id=? AND kind='rook'",(a.action,)):
+                raise Conflict("use rook-reconcile, or rook-link the verified Task, for a confirmed Rook write")
             if a.state not in ("confirmed","absent") or not a.evidence.strip():
                 raise Conflict("reconcile requires confirmed/absent and concrete evidence")
             s.action_result(a.action,a.state,{"evidence":a.evidence});out({"action":a.action,"state":a.state})

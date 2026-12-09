@@ -1,0 +1,61 @@
+"""The v7 Rook schema fences the RC6 Chief: an older binary refuses the profile instead of bypassing the Rook gate."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from chief_time.store import Store, Conflict
+from chief_time import rook
+
+REPO = Path(__file__).resolve().parents[3]
+RC6 = "acbb176"
+
+
+def binding(address, pid):
+    return {"address": address, "core": "core-test", "created_ms": 1, "pid": pid, "foreground_pid": pid,
+            "app": "claude-code", "session": None}
+
+
+class RookSchema(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def rc6(self, root):
+        src = self.base / "rc6"
+        if not src.exists():
+            src.mkdir()
+            archive = subprocess.run(["git", "-C", str(REPO), "archive", RC6, "skills/chief-time/src"], capture_output=True, check=True).stdout
+            subprocess.run(["tar", "-x", "-C", str(src)], input=archive, check=True)
+        code = "import sys;sys.path.insert(0,sys.argv[1]);from chief_time.store import Store;Store(sys.argv[2]);print('opened')"
+        return subprocess.run([sys.executable, "-I", "-c", code, str(src / "skills/chief-time/src"), str(root)], capture_output=True, text=True)
+
+    def test_rc6_opens_its_own_profile_but_refuses_v7(self):
+        old = self.rc6(self.base / "old")
+        self.assertEqual("opened", old.stdout.strip(), old.stderr)
+        Store(self.base / "old").close()
+        refused = self.rc6(self.base / "old")
+        self.assertIn("state schema is newer than this Chief", refused.stderr)
+
+    def test_v7_gate_blocks_unlinked_dispatch_once_rook_is_configured(self):
+        s = Store(self.base / "p")
+        try:
+            g = s.activate(binding("t1", 1), auto=True)["generation"]
+            s.create_todo("legacy", "goal", "proof", ["launch"], auto=True)
+            s.prepare_action(g, "legacy", 1, "k1", "launch", {"cwd": "/tmp"}, {"argv": ["x"]})
+            s.cancel_action("k1", "probe")
+            s.db.execute("INSERT INTO rook_account(slot,username,script,node,machine,script_sha,interface_sha,scopes,interval,configured)"
+                         " VALUES(1,'u','/s','/n','','x','y','[]',60,0)")
+            with self.assertRaisesRegex(Conflict, "Rook is the Task source"):
+                s.prepare_action(g, "legacy", 1, "k2", "launch", {"cwd": "/tmp"}, {"argv": ["y"]})
+        finally:
+            s.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

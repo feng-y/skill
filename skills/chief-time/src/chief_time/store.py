@@ -12,6 +12,12 @@ class Conflict(RuntimeError):
     pass
 
 
+# rook: create/link/update the Rook Task and its collaboration writes; accept: Rook accept/return.
+AUTHORITY={"send","launch","worktree","merge","rook","accept"}
+# v7 adds Rook links; an RC6 Chief (max 6) refuses to open a v7 profile and so cannot bypass the Rook gate.
+SCHEMA_VERSION=7
+
+
 def now():
     return time.time()
 
@@ -144,13 +150,13 @@ class Store:
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
-        from . import lifecycle, delivery
-        if self.db.execute("PRAGMA user_version").fetchone()[0]>6:
+        from . import lifecycle, delivery, rook
+        if self.db.execute("PRAGMA user_version").fetchone()[0]>SCHEMA_VERSION:
             raise Conflict("state schema is newer than this Chief")
-        self.db.executescript(SCHEMA+lifecycle.DDL+delivery.DDL)
+        self.db.executescript(SCHEMA+lifecycle.DDL+delivery.DDL+rook.DDL)
         with self.tx(allow_frozen=True):
             version=self.db.execute("PRAGMA user_version").fetchone()[0]
-            if version>6:
+            if version>SCHEMA_VERSION:
                 raise Conflict("state schema is newer than this Chief")
             if version==0:
                 # Preserve profiles from the initial prototype. New databases
@@ -217,6 +223,11 @@ class Store:
                         self.db.execute("ALTER TABLE "+table+" ADD COLUMN "+column+" "+decl)
                 self.db.execute("PRAGMA user_version=5")
             if version<6:self.db.execute("PRAGMA user_version=6")
+            if version<7:
+                # v7: Rook link tables (created above) and the Rook Spec version each effect was admitted against.
+                if "rook_spec" not in {r[1] for r in self.db.execute("PRAGMA table_info(actions)")}:
+                    self.db.execute("ALTER TABLE actions ADD COLUMN rook_spec TEXT")
+                self.db.execute("PRAGMA user_version=7")
             self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS workers_logical_id ON workers(worker_id)")
             self.db.execute("INSERT OR IGNORE INTO chief(slot,id,mode) VALUES(1,?,'stopped')",
                             (uuid.uuid4().hex,))
@@ -260,6 +271,8 @@ class Store:
         for k in ("authority", "evidence", "depends_on", "decision_answer"):
             r[k] = decode(r[k])
         r["unmet_dependencies"]=[d for d in r["depends_on"] if self.row("SELECT status FROM todos WHERE id=?",(d,))["status"]!="completed"]
+        from .rook import summary
+        r["rook"]=summary(self.row("SELECT * FROM rook_tasks WHERE todo_id=?",(todo_id,)))
         return r
 
     def ready(self,t):
@@ -418,7 +431,7 @@ class Store:
         """Same canonical create operation, callable inside a batch transaction."""
         if not goal.strip() or not acceptance.strip():
             raise Conflict("goal and acceptance are required")
-        if not set(authority) <= {"send", "launch", "worktree", "merge"}:
+        if not set(authority) <= AUTHORITY:
             raise Conflict("unknown automatic action scope")
         deps=self._dependencies(todo_id,depends_on or [])
         self.db.execute(
@@ -446,12 +459,15 @@ class Store:
                     raise Conflict("automatic chief cannot change user authority or goal; use ask for decisions")
                 if not self.ready(t):
                     raise Conflict("Todo awaits dependency or user decision")
-            if authority is not None and not set(authority) <= {"send","launch","worktree","merge"}:
+            if authority is not None and not set(authority) <= AUTHORITY:
                 raise Conflict("unknown automatic action scope")
             if status == "completed":
                 if generation is not None and "merge" in t["authority"]:
                     from .delivery import completion_ready
                     completion_ready(self,t)
+                if generation is not None:
+                    from .rook import completion_ready as rook_done
+                    rook_done(self,t)
                 if t["decision"] or t["unmet_dependencies"]:
                     raise Conflict("resolve dependencies and decisions before completion")
                 if not evidence or not all(isinstance(e,str) and e.strip() for e in evidence):
@@ -690,7 +706,7 @@ class Store:
 
     def fire_timers(self, stamp=None):
         with self.tx():
-            rs=self.rows("SELECT * FROM timers WHERE fired=0 AND cancelled=0 AND id<>'survey.watch' AND due<=?",(now() if stamp is None else stamp,))
+            rs=self.rows("SELECT * FROM timers WHERE fired=0 AND cancelled=0 AND id NOT IN ('survey.watch','rook.poll') AND due<=?",(now() if stamp is None else stamp,))
             for r in rs:
                 self._event("timer:"+r["id"],r["todo_id"],"timer.due",decode(r["payload"]))
                 self.db.execute("UPDATE timers SET fired=1 WHERE id=?",(r["id"],))
@@ -839,6 +855,8 @@ class Store:
                 raise Conflict("todo changed or not automatically managed")
             if kind not in t["authority"]:
                 raise Conflict("action not authorized for todo")
+            from .rook import gate,gated
+            spec=gate(self,t,kind) if gated(kind,intent) else None
             wid=None;sid=None
             if kind=="send":
                 bound=self.row("SELECT binding,worker_id,native_session FROM workers WHERE todo_id=? AND address=? AND route_state='bound'",(todo_id,target["address"]))
@@ -873,12 +891,12 @@ class Store:
                     raise Conflict("action id already belongs to different intent")
                 if previous["state"] not in ("absent","cancelled"):
                     raise Conflict("action already recorded: "+previous["state"])
-                self.db.execute("UPDATE actions SET generation=?,revision=?,wake_id=?,state='prepared',receipt=NULL,target=?,native_session=?,updated=?,association=? WHERE id=?",
-                                (generation,revision,wake_id,encode(target),sid,now(),association,action_id))
+                self.db.execute("UPDATE actions SET generation=?,revision=?,wake_id=?,state='prepared',receipt=NULL,target=?,native_session=?,updated=?,association=?,rook_spec=? WHERE id=?",
+                                (generation,revision,wake_id,encode(target),sid,now(),association,spec,action_id))
             else:
-                self.db.execute("INSERT INTO actions(id,wake_id,todo_id,generation,revision,kind,target,intent,state,updated,created,worker_id,native_session,association)"
-                                " VALUES(?,?,?,?,?,?,?,?,'prepared',?,?,?,?,?)",
-                                (action_id,wake_id,todo_id,generation,revision,kind,encode(target),encode(intent),now(),now(),wid,sid,association))
+                self.db.execute("INSERT INTO actions(id,wake_id,todo_id,generation,revision,kind,target,intent,state,updated,created,worker_id,native_session,association,rook_spec)"
+                                " VALUES(?,?,?,?,?,?,?,?,'prepared',?,?,?,?,?,?)",
+                                (action_id,wake_id,todo_id,generation,revision,kind,encode(target),encode(intent),now(),now(),wid,sid,association,spec))
 
     def begin_action(self, action_id, generation):
         with self.tx():
@@ -889,6 +907,8 @@ class Store:
             t=self.todo(a["todo_id"])
             if t["revision"]!=a["revision"] or not self.ready(t) or a["kind"] not in t["authority"]:
                 raise Conflict("action lost authority")
+            from .rook import admitted
+            admitted(self,t,a)
             if a["wake_id"]:
                 w=self.row("SELECT * FROM wakes WHERE id=?",(a["wake_id"],))
                 if not w or w["state"]!="running" or w["generation"]!=generation:
@@ -1046,6 +1066,10 @@ class Store:
             # Do not surface an old instruction as new work after scope changes.
             valid=(p["mode"]=="auto" and p["generation"]==a["generation"] and t["revision"]==a["revision"]
                    and self.ready(t) and "send" in t["authority"] and w and decode(w["binding"])==b)
+            if valid and a["state"]=="prepared":
+                from .rook import admitted
+                try:admitted(self,t,a)
+                except Conflict:valid=False
             if a["state"]=="confirmed":
                 if read_mail and valid and receipt.get("mail_read"):
                     return {**a,"target":b,"intent":decode(a["intent"]),"receipt":receipt}

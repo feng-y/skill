@@ -14,12 +14,11 @@ import time
 import uuid
 import zipfile
 
-from .store import Store, Conflict, decode, encode, now
+from .store import Store, Conflict, decode, encode, now, SCHEMA_VERSION
 from .bridge import HCError
 from . import identity
 
 FORMAT=1
-SCHEMA_VERSION=6
 from . import __version__
 from .resources import skill_path
 READONLY_AFTER_EXPORT=frozenset({"doctor","status","brief","inspect","history","group","group-members",
@@ -142,7 +141,9 @@ def import_profile(root,archive):
                     s.db.execute("UPDATE actions SET target=?,updated=? WHERE worker_id=? AND state='prepared' AND sender='human'",
                                  (encode(route),now(),wid))
                 s.db.execute("UPDATE actions SET state='cancelled',updated=? WHERE state='prepared' AND sender='chief'",(now(),))
-                s.db.execute("UPDATE timers SET cancelled=1 WHERE id='survey.watch'")
+                s.db.execute("UPDATE timers SET cancelled=1 WHERE id IN ('survey.watch','rook.poll')")
+                # The Rook cache is from the source host; nothing dispatches until this host reads Rook again.
+                s.db.execute("UPDATE rook_tasks SET error='profile transfer; rook-show --refresh on this host' WHERE error IS NULL")
                 s.db.execute("UPDATE worktrees SET state='detached' WHERE state<>'removed'")
                 s.db.execute("UPDATE delivery_reviews SET state='invalidated',reason='profile transfer' WHERE state IN ('open','passed')")
                 s.db.execute("UPDATE chief SET transfer_id=NULL,binding=NULL,native_session=NULL,worktree='',generation=generation+1,mode='stopped',health='imported; activate and reconcile routes',observed_at=NULL,activated_at=NULL WHERE slot=1")

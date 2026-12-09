@@ -92,7 +92,9 @@ class GlabTransport:
 
 
 def contract(t):
-    return hashlib.sha256(encode([t["goal"], t["acceptance"], t["spec_ref"]]).encode()).hexdigest()
+    # A linked Rook Spec version (content@revision) is part of the reviewed contract; unlinked Todos keep their hash.
+    parts = [t["goal"], t["acceptance"], t["spec_ref"]] + ([t["rook"]["spec_version"]] if t.get("rook") else [])
+    return hashlib.sha256(encode(parts).encode()).hexdigest()
 
 
 def register_target(s, todo_id, host, project, mr, required_checks):
