@@ -1,0 +1,12 @@
+{
+  "address": "t1cb",
+  "session": "b8c2ffee-3886-47f4-a2d1-0ae6bb9b471f",
+  "loaded_references": [
+    "cases.json",
+    "operations.md",
+    "request.txt",
+    "role.md",
+    "todos-chief-prompt-v2.md"
+  ],
+  "native_log_count": 1
+}

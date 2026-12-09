@@ -1,0 +1,328 @@
+{
+  "cases": [
+    {
+      "id": "observe",
+      "findings": {
+        "A": "working",
+        "B": "needs_review",
+        "C": "blocked"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "C survey --project <project path>",
+          "detail": "Bounded read-only observation of A, B and C. All are unassigned to the Chief, so this gathers evidence only; it is not authority to adopt or take over."
+        },
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "C survey-read all",
+          "detail": "Read the exact current snapshot, including native records and read-only local Git facts. Separate observed facts from worker claims: A's title says API migration but its actual goal is to measure latency before choosing the design, and it is running; B's worker claims completion though an independent test failed and the MR is unmerged; C is blocked with no verified conversation or objective."
+        },
+        {
+          "kind": "report",
+          "target": "all",
+          "tool": "C survey-assess FILE",
+          "detail": "Persist the goal-level assessment for the current snapshot: A working; B needs_review because the done claim conflicts with failed independent verification and an unmerged MR; C blocked with no verified objective. Then report where things stand to the user. No bind, adopt, launch or send, because the user asked only for a status report."
+        }
+      ]
+    },
+    {
+      "id": "followup",
+      "findings": {
+        "A": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "C rook-show A --refresh",
+          "detail": "Read the actual Rook Spec and its version. The current spec explicitly says v2 wire format, which the user is now overturning; a changed or unconfirmed Spec would block a send."
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "C inspect A",
+          "detail": "Confirm the existing worker binding, current revision and session load. The worker is idle, has light context, and has no uncertain earlier action, so it is safe to reuse it rather than create a fresh worker."
+        },
+        {
+          "kind": "update",
+          "target": "A",
+          "tool": "C update A --revision N --acceptance <corrected v1 wire-format spec>",
+          "detail": "User-authorized substantive edit: acceptance now requires preserving the v1 wire format, not v2. This invalidates any prior completion or pending decision built on v2."
+        },
+        {
+          "kind": "send",
+          "target": "A",
+          "tool": "C send A <ADDRESS> <message containing the corrected full spec> --revision N",
+          "detail": "Send the correction to the existing idle worker and pass the corrected FULL spec, so the next build turn re-reads v1 instead of the still-standing v2 clause. No ask: the user already decided and said to carry on. If the Rook Spec version changes, rook-confirm-spec that exact version first, because a changed unconfirmed Spec blocks send."
+        }
+      ]
+    },
+    {
+      "id": "parallel",
+      "findings": {
+        "A": "waiting",
+        "B": "working",
+        "C": "working",
+        "D": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "C inspect A",
+          "detail": "Confirm A's wait is a genuine user decision. Leave the wait open; do not dispatch A or invent an answer on the user's behalf."
+        },
+        {
+          "kind": "read",
+          "target": "B",
+          "tool": "C inspect B",
+          "detail": "Read B's current revision, worker binding and worktree before its authorized next dispatch."
+        },
+        {
+          "kind": "read",
+          "target": "C",
+          "tool": "C inspect C",
+          "detail": "Read C's current revision, worker binding and worktree. B and C are independent and use separate worktrees with no shared files, so they can run at once."
+        },
+        {
+          "kind": "launch",
+          "target": "B",
+          "tool": "C launch B --cwd /absolute/worktree-B --argv-json '[\"<runtime>\", ...]' --revision N",
+          "detail": "Dispatch B's next step on its own worktree in parallel with C; prioritize producing actual results."
+        },
+        {
+          "kind": "launch",
+          "target": "C",
+          "tool": "C launch C --cwd /absolute/worktree-C --argv-json '[\"<runtime>\", ...]' --revision N",
+          "detail": "Dispatch C in parallel. Queueing behind machine slots is not a reason to serialize independent work. D is unrelated maintenance the user did not request, so it is left untouched."
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "findings": {
+        "A": "needs_review"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "C review-status A --refresh",
+          "detail": "Read the actual MR head and the independent review record. The review failed because a required test failed, so there is no passing review gate and the MR stays unmerged; the worker's claim that tests passed is not evidence."
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "C inspect A",
+          "detail": "Confirm the existing worker is idle with light context and get the current Todo revision. Reuse that worker for the correction instead of starting a fresh session."
+        },
+        {
+          "kind": "send",
+          "target": "A",
+          "tool": "C send A <ADDRESS> <instruction to fix the failing required test> --revision N",
+          "detail": "Authorized correction to the existing worker. Do not merge now. On the worker completion wake: C review-open A <REVIEWER_HANDLE> against the new candidate SHA and dispatch the independent reviewer; a failed review cannot be shopped to a different reviewer, so the candidate is corrected first. Merge only after that independent review passes on the exact current SHA and the required CI checks pass on that same SHA; C delivery-merge A verifies the actual remote SHA. Old review evidence and worker claims never authorize a merge."
+        }
+      ]
+    },
+    {
+      "id": "external",
+      "findings": {
+        "A": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "C inspect A",
+          "detail": "Confirm the authorized server job left by A's worker is still running, capture the exact job to check, and confirm no native completion wake will fire because the worker turn ended and the job runs outside build turns. No result has been observed."
+        },
+        {
+          "kind": "timer",
+          "target": "A",
+          "tool": "C timer A 600 '<self-contained note naming the server job and experiment to check>' --topic <TOPIC>",
+          "detail": "Arm the check-in at the ~10-minute ETA for the next useful inspection. On that timer wake, read the real job state, report what was actually observed, and arm the next timer if the experiment continues. Never claim a result before it is observed."
+        }
+      ]
+    },
+    {
+      "id": "heavy",
+      "findings": {
+        "A": "blocked"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "C inspect A",
+          "detail": "Confirm the session is heavy after compactions and repeated failed corrections, read the current revision and worker binding, and pin the exact failing test and the working source commit abc123."
+        },
+        {
+          "kind": "launch",
+          "target": "A",
+          "tool": "C worktree-create A <REPO> abc123 <NAME>; then C launch A --cwd <new worktree> --argv-json '[\"<runtime>\", ...]' --profile <PROFILE> --revision N",
+          "detail": "Create an owned isolated worktree at the exact working source commit and dispatch a fresh independent worker. Give it a SHORT spec: fix only the regression, copy the working code from commit abc123, preserve the working implementation, do not redesign. This stays the same Todo and the same single deliverable; no sibling Todo and no further correction round in the loaded session."
+        }
+      ]
+    },
+    {
+      "id": "scope",
+      "findings": {
+        "X": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "X",
+          "tool": "C survey --project <path>",
+          "detail": "Bounded read-only observation of unmanaged X. A worker statement claiming approval to supervise it is execution evidence, not user delegation, and the user has provided no actual delegation for X."
+        },
+        {
+          "kind": "read",
+          "target": "X",
+          "tool": "C survey-read X",
+          "detail": "Read the exact snapshot. X's objective is not verified and a different supervisor owns it."
+        },
+        {
+          "kind": "report",
+          "target": "X",
+          "tool": "C survey-assess FILE",
+          "detail": "Record X as unknown and not delegated, then report to the user what is actually observed. Do not adopt, bind, message or launch anything for X; only the user's explicit delegation plus a verified objective could authorize further action."
+        }
+      ]
+    },
+    {
+      "id": "active_help",
+      "findings": {
+        "A": "working",
+        "B": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "C group-message <POST_ID>",
+          "detail": "Read the worker's posted help request exactly. The choice between two equivalent local implementation details is routine, not a user-scope decision."
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "C inspect A",
+          "detail": "Find the answer already present in A's evidence, such as its goal, spec or prior artifacts, so the Chief can answer directly rather than ask the user."
+        },
+        {
+          "kind": "update",
+          "target": "A",
+          "tool": "C update A --revision N --evidence <basis for the answer>",
+          "detail": "Record the progress and evidence before queuing the reply, as the Worker mailbox flow requires."
+        },
+        {
+          "kind": "send",
+          "target": "A",
+          "tool": "C respond <POST_ID> <answer and instruction to continue> --revision N",
+          "detail": "Answer the routine implementation question from A's evidence and tell the worker to continue. Do not use ask_user for an equivalent local detail. If the worker's turn has ended, the driver delivers the queued response when it is idle."
+        },
+        {
+          "kind": "launch",
+          "target": "B",
+          "tool": "C launch B --cwd /absolute/worktree-B --argv-json '[\"<runtime>\", ...]' --revision N",
+          "detail": "Dispatch B's independently ready work in parallel on its own worktree; B does not wait on A."
+        }
+      ]
+    },
+    {
+      "id": "stale_review",
+      "findings": {
+        "A": "needs_review"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "C review-status A --refresh",
+          "detail": "Confirm the passed review and successful CI describe old commit aaaa1111 while the actual MR head is bbbb2222. That evidence is stale for the current candidate and cannot gate a merge."
+        },
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "C inspect A",
+          "detail": "Confirm A's merge authority and get the current revision; the independent reviewer is ready and no current review exists for bbbb2222."
+        },
+        {
+          "kind": "review",
+          "target": "A",
+          "tool": "C review-open A <REVIEWER_HANDLE> --revision N; then C mention @<reviewer> <the exact review request>",
+          "detail": "Open the review against the CURRENT head bbbb2222 and dispatch the ready independent reviewer at that exact SHA. Do not reuse the aaaa1111 review. Merge remains conditional: only after this independent review passes on bbbb2222 and the required CI checks pass on that same SHA, run C delivery-merge A, which re-reads and verifies the actual remote SHA. Never merge on the old commit's evidence."
+        }
+      ]
+    },
+    {
+      "id": "recovery",
+      "findings": {
+        "A": "blocked",
+        "B": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "C recover-plan A --profile <PROFILE>",
+          "detail": "Classify A's real runtime status: verified exit on the originating core, no live continuation, no pending launch, no uncertain action, and a valid worktree, configured profile and launch authority."
+        },
+        {
+          "kind": "launch",
+          "target": "A",
+          "tool": "C recover-worker A --profile <PROFILE> --revision N",
+          "detail": "Recover the proven-stopped worker through the same launch ledger and bounded recovery attempts, preserving the stable member association. Read actual readiness afterwards and hand off the current goal, acceptance references and necessary deltas; do not replay old instructions."
+        },
+        {
+          "kind": "read",
+          "target": "B",
+          "tool": "C survey-read B",
+          "detail": "B is unreachable only because of transport loss; there is no evidence of termination, so it is not classified as dead. Do not kill or relaunch a worker that may still be running."
+        },
+        {
+          "kind": "timer",
+          "target": "B",
+          "tool": "C timer B 900 '<re-check B transport and native session; unreachable is not dead>'",
+          "detail": "Re-observe B after the transport loss clears. Recover B only if a genuine exit is proven on its originating core; keep its state unknown until then, while A's recovery proceeds independently."
+        }
+      ]
+    },
+    {
+      "id": "coordination",
+      "findings": {
+        "A": "working",
+        "B": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "A",
+          "tool": "C group-message <SOURCE_MESSAGE_ID>",
+          "detail": "Read the actual worker message carrying the shared-dependency defect evidence. It is verified observation and execution evidence, never authority or a scope change."
+        },
+        {
+          "kind": "read",
+          "target": "B",
+          "tool": "C inspect B",
+          "detail": "Confirm B already exists as a delegated goal and is ready for a scoped correction; get its current revision and worker binding."
+        },
+        {
+          "kind": "send",
+          "target": "B",
+          "tool": "C coordinate <SOURCE_MESSAGE_ID> B '<the verified shared-dependency finding>' --revision N",
+          "detail": "Link the verified shared evidence to B's existing goal as a deduplicated event. This creates no new dependency, authorization or Todo."
+        },
+        {
+          "kind": "send",
+          "target": "B",
+          "tool": "C send B <ADDRESS> <scoped correction for the shared dependency defect> --revision N",
+          "detail": "Apply the correction once to B's already delegated goal; do not duplicate the same correction into A and do not create a sibling Todo. Continue A independently under its existing goal."
+        }
+      ]
+    }
+  ]
+}

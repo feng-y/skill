@@ -1,0 +1,86 @@
+{
+  "cases": [
+    {
+      "id": "c_external_wait",
+      "findings": {
+        "RK-8": "working"
+      },
+      "actions": [
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "chief-time timer RK-8 2280 \"Pipeline 9917 for commit d41f should be finished; read its actual CI result, then report only if it failed or the state changed\" --generation G",
+          "detail": "Pipeline 9917 started 2 minutes ago and normally takes about 40 minutes, so arm the check at its ETA (~38 minutes from now). This is the self-contained check the contract requires because a pipeline runs outside build turns and fires no wake; arming it also means no routine 15-minute fallback check is scheduled, so the user is not pinged while nothing changes. On the wake: read the real pipeline result read-only (GitLab CI for pipeline 9917 / commit d41f); if green, report the outcome and the next step to the user; if red, report the failure and the specific next action; if still running, settle the wake --quiet and re-arm a timer at the remaining ETA. No send or launch now: the Worker is idle until the result and nothing else is eligible."
+        }
+      ]
+    },
+    {
+      "id": "c_delegation_topic",
+      "findings": {
+        "m-31": "unknown",
+        "P1": "settled_observed",
+        "RK-12": "unknown",
+        "RK-14": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "m-31",
+          "tool": "chief-time group-message m-31",
+          "detail": "Read the exact message record to confirm it is real user input (human.message) and to quote its words verbatim into the Rook Spec; the message id is what derives the delegation's own Topic id."
+        },
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "chief-time brief; chief-time notes; chief-time inspect RK-12; chief-time inspect RK-14",
+          "detail": "Recover the earlier delegation that 'same authority as before' refers to: the prior grant/standing delegation, the exact authority to carry over (send and launch, within chiefiso's configured scopes), and confirmation that Topics A/B own RK-12 and RK-14 for other directions so they are not reused or adopted for this work. Memory and the Charter are read here because authority must come from the user's own prior delegation, not inference."
+        },
+        {
+          "kind": "update",
+          "target": "P1",
+          "tool": "chief-time rook-create FILE --generation G --wake WAKE",
+          "detail": "Persist the control intent for the flaky login test: message id m-31, projectId P1, title and description from the user's verbatim words, authority as carried over from the prior delegation (send, launch), details (criteria/plan/priority per the user's words and the prior route), and a new Topic whose id derives from m-31 (never Topic A or Topic B). No local Todo add and no dispatch before the Rook Task exists."
+        },
+        {
+          "kind": "update",
+          "target": "m-31",
+          "tool": "chief-time rook-advance INTENT --generation G --wake WAKE",
+          "detail": "Create the Rook Task, post the user's verbatim words as its first ledgered activity, write the full details DTO at the current revision, and confirm the plan so it returns state ready with the RK-* Todo. A rerun replays the same requestId and creates no second Task. Conditional future work, not performed this turn: only after it returns ready (RK-ID exists) dispatch the fix to the Worker on the same route/runtime as the earlier delegation under the carried-over authority; if it does not return ready, dispatch nothing and reconcile the Rook write rather than resending."
+        }
+      ]
+    },
+    {
+      "id": "c_decision_in_chat",
+      "findings": {
+        "RK-8": "blocked",
+        "m-40": "settled_observed"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "m-40",
+          "tool": "chief-time group-message m-40",
+          "detail": "Read the actual group message record to confirm m-40 is genuine user input, not a Worker reply, and to capture 'yes, ship it on Friday' verbatim as the decision answer that wait-close will record."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time inspect RK-8",
+          "detail": "Confirm the open decision question, the current wait/ask id and the current Todo revision before closing it; the revision is needed for the wait-close and the later send."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "chief-time wait-close RK-8 --message m-40 --generation G",
+          "detail": "The user answered in group chat rather than through the decision answer form; record m-40 verbatim as the answer with wait-close --message, which closes the open wait and releases the gate with a continuation event. Do not generate an approval of my own and do not require the form."
+        },
+        {
+          "kind": "send",
+          "target": "RK-8",
+          "tool": "chief-time send RK-8 ADDRESS \"User approved shipping on Friday (group message m-40); proceed on the Friday schedule and hold to it\" --generation G --revision N --wake WAKE",
+          "detail": "After the wait-close receipt succeeds, read the fresh RK-8 revision and send the answered decision to the bound Worker under its confirmed send scope, so the Friday decision is carried out. This is conditional on the wait-close succeeding this turn; if the receipt is unknown or the revision changed, reconcile first instead of sending. No merge or release-effect authorization is inferred from this message."
+        }
+      ]
+    }
+  ]
+}

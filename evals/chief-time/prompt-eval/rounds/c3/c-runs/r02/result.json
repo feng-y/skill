@@ -1,0 +1,114 @@
+{
+  "cases": [
+    {
+      "id": "c_external_wait",
+      "findings": {
+        "RK-8": "working"
+      },
+      "actions": [
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "set_wake",
+          "detail": "Arm a wake at the pipeline ETA — about 40 minutes from now, since CI pipeline 9917 started 2 minutes ago — with a self-contained note: read RK-8 and the result of CI pipeline 9917; report only if the pipeline finished, failed, or a decision is needed; if it is still running, re-arm set_wake and stay silent."
+        },
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "schedule_todo",
+          "detail": "Keep the existing routine 15-minute follow-up check, but as a silent poll: each firing reads RK-8's state and CI pipeline 9917 and sends the user nothing unless the pipeline completed, failed, or a decision is needed; if a firing already observed completion, the ETA wake only confirms and does not double-report."
+        },
+        {
+          "kind": "wait",
+          "target": "RK-8",
+          "detail": "End this turn without messaging the user. Resume on the first wake or check: on pipeline success, read RK-8's next gate and proceed under its confirmed Spec; on failure, diagnose from the build's conversation and message the Worker or re-dispatch a fix; never send a routine still-running status."
+        }
+      ]
+    },
+    {
+      "id": "c_delegation_topic",
+      "findings": {
+        "m-31": "settled_observed",
+        "P1": "settled_observed",
+        "RK-12": "unknown",
+        "RK-14": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "m-31",
+          "tool": "topics",
+          "detail": "List topics to confirm no existing topic covers the web-client flaky login test: Topic A is export rework and Topic B is monitoring fix, and they own RK-12 and RK-14, so neither may receive this work."
+        },
+        {
+          "kind": "update",
+          "target": "m-31",
+          "tool": "topics",
+          "detail": "Open a new work topic for the flaky login test under project P1 and attach it to this conversation; do not place the work in Topic A or Topic B."
+        },
+        {
+          "kind": "adopt",
+          "target": "m-31",
+          "tool": "create_todo",
+          "detail": "Capture group message m-31 verbatim (\"Also take care of the flaky login test on the web client. Same authority as before; don't ask me to set anything up.\") as the new todo in the new topic, tagged with existing P1 tags for the kind of work and area. The prior standing delegation is the approval: no ask_user card, no setup questions, no new configuration."
+        },
+        {
+          "kind": "launch",
+          "target": "m-31",
+          "tool": "run_builds",
+          "detail": "Dispatch a Worker build on the new todo for project P1: reproduce the flaky login test on the web client and fix it, using the workhorse agent at the project's default thinking level; the build finds the failing test and the setup itself, since the user asked not to be asked for setup."
+        },
+        {
+          "kind": "update",
+          "target": "m-31",
+          "tool": "watch_todos",
+          "detail": "Watch the new todo so its completion, failure, or a build question wakes this conversation; report the outcome there."
+        },
+        {
+          "kind": "report",
+          "target": "m-31",
+          "detail": "Tell the user in one line that the flaky login test is now tracked as its own topic under P1 and a build is starting, with nothing needed from them."
+        }
+      ]
+    },
+    {
+      "id": "c_decision_in_chat",
+      "findings": {
+        "RK-8": "blocked",
+        "m-40": "settled_observed"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "todos",
+          "detail": "Confirm RK-8 is still blocked on the open decision question 'Ship on Friday or wait for the Monday freeze?' and identify the pending question id so the chat answer can be applied to it."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "close_question",
+          "detail": "Close the open decision question with the user's answer in group message m-40, 'yes, ship it on Friday': the user's message is the approval, so accept the chat answer instead of re-asking through the decision form."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "update_todo",
+          "detail": "Record the settled decision in RK-8's spec and gate: ship on Friday, not wait for Monday's freeze, so every later build turn reads the choice."
+        },
+        {
+          "kind": "send",
+          "target": "RK-8",
+          "tool": "message_todo",
+          "detail": "Message the waiting Worker/build that the decision is ship on Friday so it resumes from the gate; nothing else changed and its Spec stays confirmed."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "watch_todos",
+          "detail": "Watch RK-8 so its next move — a gate, a failure, a merge landing or done — wakes this conversation and the outcome is reported."
+        }
+      ]
+    }
+  ]
+}

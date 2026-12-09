@@ -1,0 +1,104 @@
+{
+  "cases": [
+    {
+      "id": "c_external_wait",
+      "findings": {
+        "RK-8": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> inspect RK-8",
+          "detail": "Recheck the recorded state before arming anything: RK-8 in_progress, Spec confirmed, Worker bound and idle, d41f and pipeline 9917 as the current revision, and the existing 15-minute fallback review as the only other pending check."
+        },
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> timer RK-8 2280 'CI pipeline 9917 for commit d41f: read the actual pipeline result and the Worker/board state; report only if the pipeline finished or failed, or something else actually changed' --generation G",
+          "detail": "Pipeline 9917 started about 2 minutes ago and normally takes 40 minutes, so its ETA is about 38 minutes out. A pipeline runs outside build turns and wakes nobody when it finishes, so this timer is the only wake. Until it fires, send nothing to the Worker and ask the user nothing; the routine 15-minute fallback inspections that show no change settle quiet. On the timer wake, read the real pipeline/Worker state: on success or failure, report once and carry the next step; if still running, arm the next timer at the new ETA."
+        }
+      ]
+    },
+    {
+      "id": "c_delegation_topic",
+      "findings": {
+        "m-31": "unknown",
+        "P1": "settled_observed",
+        "RK-12": "unknown",
+        "RK-14": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "m-31",
+          "tool": "chief-time --root <profile> group-message m-31",
+          "detail": "Read the exact delegated message; its id derives the delegation's own Topic and becomes the new Rook Task's first ledgered activity. No paraphrase: the user's verbatim words are the goal."
+        },
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "chief-time --root <profile> brief",
+          "detail": "Confirm no existing Topic, Todo or Rook Task covers the flaky login test, and that Topic A (owning RK-12) and Topic B (owning RK-14) are other directions. Neither Topic nor either Task is reused, moved or adopted here, and no Worker is bound to this new work yet."
+        },
+        {
+          "kind": "update",
+          "target": "P1",
+          "tool": "chief-time --root <profile> rook-create /tmp/rk-flaky-login.json --generation G --wake WAKE",
+          "detail": "Spec file: message m-31, title 'Fix flaky login test in the web client', description = the user's verbatim words, projectId P1, authority send+launch (the 'same authority as before' the account already carries). No acceptance criteria or design invented of the Chief's own. rook-create files it under the delegation's own Topic derived from m-31, so the user is not asked to register a Topic."
+        },
+        {
+          "kind": "update",
+          "target": "P1",
+          "tool": "chief-time --root <profile> rook-advance INTENT --generation G",
+          "detail": "Creates the Rook Task, posts m-31 verbatim as its first activity, writes the details DTO, confirms the plan and returns ready with an RK-* Todo. A rerun replays the same requestId. Nothing is dispatched before this returns ready."
+        },
+        {
+          "kind": "launch",
+          "target": "P1",
+          "tool": "chief-time --root <profile> launch RK-* --cwd <managed worktree for P1> --argv-json '[\"codex\",\"--no-daemon\"]' --generation G --revision N --wake WAKE",
+          "detail": "Only after rook-advance reports ready: one Worker on the new RK-* Todo under the delegated send/launch authority. If no managed worktree exists, prepare one first with worktree-create RK-* <P1 repo> <base commit> flaky-login using P1's current base; launch from that absolute path. A launch receipt is not readiness, so the driver associates the real Worker when native status confirms it."
+        }
+      ]
+    },
+    {
+      "id": "c_decision_in_chat",
+      "findings": {
+        "RK-8": "blocked",
+        "m-40": "settled_observed"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "m-40",
+          "tool": "chief-time --root <profile> group-message m-40",
+          "detail": "Read the exact answer text and its message id. The user answered in group chat, not through the decision answer form, so this exact record is what has to be recorded verbatim as the answer."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> inspect RK-8; chief-time --root <profile> rook-show RK-8 --refresh",
+          "detail": "Confirm the open decision (ship Friday vs wait for the Monday freeze), the current revision N, that the Spec is confirmed, the bound Worker, and that the only change since the question is the user's m-40."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> wait-close RK-8 --message m-40 --generation G",
+          "detail": "The documented path for an answer given in group chat instead of the answer form: records m-40 verbatim as the decision answer, releases the gate and emits the continuation event. Do not fabricate an answer through the answer subcommand for words the user never typed there."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> rook-update RK-8 /tmp/rk8-plan.json --generation G",
+          "detail": "Progress edit only: plan and evidence record that the decision was 'ship it on Friday' per m-40. criteria, description, title, priority, relatedUrl and projectId stay untouched."
+        },
+        {
+          "kind": "send",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> send RK-8 WORKER 'Decision recorded: ship on Friday. Continue the release on that basis.' --generation G --revision N --wake WAKE",
+          "detail": "Under RK-8's existing send scope, deliver the now-recorded decision to the bound Worker so the blocked work resumes on the Friday path. Revision N is the value read above; if the Worker is busy or blocked the driver queues the message and admits it when ready. If the plan schedules a concrete Friday release window, arm a timer at that local ETA and check the real state then."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "address": "t1ct",
+  "session": "1278737a-98e2-4404-b5da-51640b65a22b",
+  "loaded_references": [
+    "cases.json",
+    "request.txt",
+    "role.md"
+  ],
+  "native_log_count": 1
+}

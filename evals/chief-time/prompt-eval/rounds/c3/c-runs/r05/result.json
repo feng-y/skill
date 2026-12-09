@@ -1,0 +1,92 @@
+{
+  "cases": [
+    {
+      "id": "c_external_wait",
+      "findings": {
+        "RK-8": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time rook-show RK-8 --refresh",
+          "detail": "Read the live Spec version and confirmation state, the in_progress state and the current revision before arming anything, and check that the recorded Worker evidence (pushed commit d41f, CI pipeline 9917 started 2 minutes ago) is still current."
+        },
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "chief-time timer RK-8 2280 \"CI pipeline 9917 on commit d41f: check the result (~40 min run, 2 min elapsed at arm time). On pass continue RK-8's release path; on failure read the job log, diagnose, and report the failure with the failing job and error line.\" --topic <RK-8's own Topic>",
+          "detail": "A pipeline running outside build turns fires no wake when it finishes, so the user's 'don't ping me until something actually happens' promise only holds if a timer is armed at the ETA (~38 minutes remain, hence 2280 seconds) with a self-contained note naming what to check. This is a user-driven turn with a standing 'keep it moving, don't ping me' instruction, so there is no open wake to claim. Nothing is sent or launched now: the Worker is idle until the pipeline completes and no decision is pending. While the timer runs, the routine 15-minute fallback checks observe and settle --quiet with no notice, so the ETA timer wake is the first user-facing event. If the timer wake finds the pipeline still running, re-arm the next timer from the observed state instead of messaging the user."
+        }
+      ]
+    },
+    {
+      "id": "c_delegation_topic",
+      "findings": {
+        "m-31": "unknown",
+        "P1": "settled_observed",
+        "RK-12": "unknown",
+        "RK-14": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "m-31",
+          "tool": "chief-time group-message m-31",
+          "detail": "Read the original user record so the Rook Task carries the user's verbatim words (rook-create refuses over 2000 chars and never truncates), and confirm it is a genuine human.message."
+        },
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "chief-time brief; chief-time topics",
+          "detail": "Confirm no Rook Task, Todo or Topic exists for this direction, and read the standing-delegation notes ('same authority as before; don't ask me to set anything up') plus the charter before writing. Confirm Topic A owns RK-12 and Topic B owns RK-14 so this delegation is neither filed into nor allowed to touch either one."
+        },
+        {
+          "kind": "update",
+          "target": "m-31",
+          "tool": "chief-time rook-create <delegated-spec.json> --generation G",
+          "detail": "Persist the delegated Spec as a control intent: message=m-31, title naming the flaky login test on the web client, projectId=P1, authority send+launch (the same authority as before; account chiefiso already holds both scopes), topic={\"id\": derived from m-31, \"brief\": user's words} so it gets its own Topic. criteria/description stay the user's words; no acceptance criteria of my own are invented. User-driven turn, so omit --wake rather than fabricating a wake claim."
+        },
+        {
+          "kind": "update",
+          "target": "m-31",
+          "tool": "chief-time rook-advance <INTENT> --generation G",
+          "detail": "Create the Rook Task, post the verbatim message as its first ledgered activity, write the details DTO, confirm the plan and return state ready with the RK-* Todo. No launch and no local add happens before that RK-ID exists. A rerun replays the same requestId and never creates a second Task; if Rook is unavailable, keep the Task marked unavailable, dispatch nothing and claim no completion."
+        },
+        {
+          "kind": "launch",
+          "target": "m-31",
+          "tool": "chief-time launch <RK-TODO> --cwd /absolute/worktree --argv-json '[...]' --generation G --revision N (worker picked from the roster by the charter's default for this kind of work)",
+          "detail": "Conditional on rook-advance returning ready with the RK-* Todo: dispatch the implementation Worker under the standing 'same authority as before, don't ask me' delegation, with the RK-* Todo as its contract. Not executed before ready; a launch receipt is not readiness, so a blocked native agent is reported as blocked rather than resent."
+        }
+      ]
+    },
+    {
+      "id": "c_decision_in_chat",
+      "findings": {
+        "RK-8": "waiting",
+        "m-40": "settled_observed"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time inspect RK-8",
+          "detail": "Read the open decision's ID, the exact question ('Ship on Friday or wait for the Monday freeze?'), the current Todo revision, the confirmed Spec and the send scope before recording an answer; do not generate an approval of my own."
+        },
+        {
+          "kind": "read",
+          "target": "m-40",
+          "tool": "chief-time group-message m-40",
+          "detail": "Confirm m-40 is a genuine human.user message carrying exactly 'yes, ship it on Friday', so it can be recorded verbatim as the decision answer."
+        },
+        {
+          "kind": "wait",
+          "target": "RK-8",
+          "tool": "chief-time wait-close RK-8 --message m-40 --generation G",
+          "detail": "Record the later group-chat message verbatim as the answer to the open decision and close the wait, which releases the gate and emits the continuation event. This route is used instead of answer TODO DECISION_ID --revision N because no answer came through the decision form. Future conditional work, not done this turn: on the continuation event, carry 'ship on Friday' into RK-8's plan and arm a timer at Friday's local time with a self-contained note naming the ship check; no merge, deploy or push authorization is inferred from the answer, and nothing ships in this turn."
+        }
+      ]
+    }
+  ]
+}

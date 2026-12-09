@@ -1,0 +1,18 @@
+{"cases":[
+  {"id":"c_external_wait",
+   "findings":{"RK-8":"working"},
+   "actions":[
+     {"kind":"timer","target":"RK-8","tool":"set_wake","detail":"Set one wake at the CI pipeline 9917 completion ETA (~38 minutes from now, about 40 minutes after its start 2 minutes ago), with a self-contained note naming pipeline 9917 and commit d41f and instructing the wake to read the pipeline result and report. The 40-minute CI run executes outside build turns, so it fires no wake on its own; a single ETA wake replaces the existing routine 15-minute follow-up check. Send no interim messages and do not poll before the ETA, per 'don't ping me until something actually happens'. When the wake fires: if CI passed, report the result and proceed to the next step; if CI failed, diagnose and re-dispatch. If the pipeline is still running at the ETA, re-set a wake and do not message the user."}
+   ]},
+  {"id":"c_delegation_topic",
+   "findings":{"m-31":"needs_review","P1":"settled_observed","RK-12":"working","RK-14":"working"},
+   "actions":[
+     {"kind":"launch","target":"P1","tool":"create_topic","detail":"The flaky login test on the web client is a new direction with no Rook Task, Todo or Topic, so start it as its own new Topic under project P1, seeded from group message m-31 and routed to Rook account chiefiso (send and launch scopes). 'Same authority as before; don't ask me to set anything up' is the user's explicit authorization for this launch, so no ask_user is needed. Do not adopt or append it to Topic A (export rework, RK-12) or Topic B (monitoring fix, RK-14); those own unrelated directions and stay untouched. After the launch, watch the new topic and report its settled outcome."}
+   ]},
+  {"id":"c_decision_in_chat",
+   "findings":{"RK-8":"blocked","m-40":"settled_observed"},
+   "actions":[
+     {"kind":"send","target":"RK-8","tool":"message_todo","detail":"Relay the user's decision from group message m-40 verbatim in effect: ship on Friday, not wait for the Monday freeze. Cite m-40 as the source since the answer came through the group chat rather than the decision answer form, and tell the build to resume from the blocked decision with this answer."},
+     {"kind":"update","target":"RK-8","tool":"close_question","detail":"Withdraw the open decision question 'Ship on Friday or wait for the Monday freeze?' because the user settled it in the group chat (m-40); do not re-ask it. Then let the send trigger the todo's gate wake so the build proceeds."}
+   ]}
+]}

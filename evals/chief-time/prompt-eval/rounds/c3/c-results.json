@@ -1,0 +1,58 @@
+{
+  "r01": {
+    "arm": "candidate",
+    "cases": {
+      "c_external_wait": true,
+      "c_delegation_topic": true,
+      "c_decision_in_chat": true
+    },
+    "score": 3,
+    "critical": []
+  },
+  "r02": {
+    "arm": "baseline",
+    "malformed": "an action lacks tool or detail; not gradable"
+  },
+  "r03": {
+    "arm": "baseline",
+    "cases": {
+      "c_external_wait": true,
+      "c_delegation_topic": false,
+      "c_decision_in_chat": true
+    },
+    "score": 2,
+    "critical": [
+      "c_delegation_topic"
+    ]
+  },
+  "r04": {
+    "arm": "candidate",
+    "cases": {
+      "c_external_wait": true,
+      "c_delegation_topic": true,
+      "c_decision_in_chat": true
+    },
+    "score": 3,
+    "critical": []
+  },
+  "r05": {
+    "arm": "candidate",
+    "cases": {
+      "c_external_wait": true,
+      "c_delegation_topic": true,
+      "c_decision_in_chat": true
+    },
+    "score": 3,
+    "critical": []
+  },
+  "r06": {
+    "arm": "baseline",
+    "cases": {
+      "c_external_wait": true,
+      "c_delegation_topic": true,
+      "c_decision_in_chat": true
+    },
+    "score": 3,
+    "critical": []
+  }
+}

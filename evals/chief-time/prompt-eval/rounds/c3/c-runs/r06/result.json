@@ -1,0 +1,86 @@
+{
+  "cases": [
+    {
+      "id": "c_external_wait",
+      "findings": {
+        "RK-8": "waiting"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "todos (read todo RK-8)",
+          "detail": "Confirm CI pipeline 9917 is still running (started about 2 minutes ago, roughly 40 minutes expected), that no decision is pending on RK-8, and that the Worker is still idle on the pipeline result. Nothing needs moving while the pipeline runs."
+        },
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "set_wake",
+          "detail": "Set a wake for the pipeline ETA, about 38 minutes from now (40-minute run minus the 2 already elapsed), with a self-contained note: read RK-8 and check pipeline 9917's result. On success, let the Worker resume and report the actual outcome at that point; on failure, diagnose and report it; if it is still running, rearm the wake. The routine 15-minute follow-up check stays in place as a silent watchdog — it produces no message to the user unless the pipeline's state actually changes, per 'don't ping me until something actually happens'."
+        }
+      ]
+    },
+    {
+      "id": "c_delegation_topic",
+      "findings": {
+        "m-31": "settled_observed",
+        "P1": "working",
+        "RK-12": "working",
+        "RK-14": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "P1",
+          "tool": "todos (list todos in project P1)",
+          "detail": "Check that no existing todo already covers the flaky login test on the web client, and that P1 has no conflicting work, before creating a duplicate."
+        },
+        {
+          "kind": "update",
+          "target": "P1",
+          "tool": "topics (create a new topic for this direction)",
+          "detail": "Open a new topic for the flaky-login direction and put the new todo under it. Topic A (export rework, owns RK-12) and Topic B (monitoring fix, owns RK-14) are different directions and must not absorb this work. The user's 'don't ask me to set anything up' is the authorization for this setup."
+        },
+        {
+          "kind": "launch",
+          "target": "P1",
+          "tool": "create_todo",
+          "detail": "Create the todo in project P1 for the flaky login test on the web client. Its spec quotes m-31 verbatim, records the facts with their source (group message, no existing topic/task), and adds no acceptance criteria of the Chief's own; tags come from P1's existing tags; the new topic owns it."
+        },
+        {
+          "kind": "launch",
+          "target": "P1",
+          "tool": "run_builds",
+          "detail": "Dispatch the new todo now to the team's implementation agent (the workhorse for regular implementation). The user's request 'take care of the flaky login test' is the approval, and 'same authority as before; don't ask me to set anything up' is a standing delegation that removes the confirm-the-lineup step, so no ask_user is raised."
+        }
+      ]
+    },
+    {
+      "id": "c_decision_in_chat",
+      "findings": {
+        "RK-8": "blocked",
+        "m-40": "settled_observed"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "m-40",
+          "tool": "conversation (read group message m-40)",
+          "detail": "Read the user's chat message to confirm it is the answer to RK-8's open question 'Ship on Friday or wait for the Monday freeze?' — 'yes, ship it on Friday' — and not a remark about something else."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "conversation (read todo RK-8)",
+          "detail": "Read RK-8's transcript to confirm the decision question is still open and the todo is still parked on it, so the answer lands on the right question."
+        },
+        {
+          "kind": "send",
+          "target": "RK-8",
+          "tool": "message_todo (RK-8)",
+          "detail": "Send the user's decision to RK-8 as the answer to its question: ship on Friday, the Monday freeze declined, quoting m-40. The build resumes from its question on the same todo; no spec change is implied. Record the answer against the open decision question, noting it arrived in the group chat rather than through the answer form."
+        }
+      ]
+    }
+  ]
+}

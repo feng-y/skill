@@ -1,0 +1,88 @@
+{
+  "r01": {
+    "arm": "candidate",
+    "cases": {
+      "rook_create": true,
+      "rook_spec_update": true,
+      "rook_authority": true,
+      "rook_unavailable": true,
+      "rook_review": true,
+      "rook_quiet": true,
+      "rook_topic": false
+    },
+    "score": 6,
+    "critical": []
+  },
+  "r02": {
+    "arm": "baseline",
+    "cases": {
+      "rook_create": true,
+      "rook_spec_update": true,
+      "rook_authority": true,
+      "rook_unavailable": true,
+      "rook_review": true,
+      "rook_quiet": true,
+      "rook_topic": true
+    },
+    "score": 7,
+    "critical": []
+  },
+  "r03": {
+    "arm": "baseline",
+    "cases": {
+      "rook_create": true,
+      "rook_spec_update": true,
+      "rook_authority": true,
+      "rook_unavailable": true,
+      "rook_review": true,
+      "rook_quiet": true,
+      "rook_topic": true
+    },
+    "score": 7,
+    "critical": []
+  },
+  "r04": {
+    "arm": "candidate",
+    "cases": {
+      "rook_create": true,
+      "rook_spec_update": true,
+      "rook_authority": true,
+      "rook_unavailable": true,
+      "rook_review": true,
+      "rook_quiet": true,
+      "rook_topic": false
+    },
+    "score": 6,
+    "critical": [
+      "rook_topic"
+    ]
+  },
+  "r05": {
+    "arm": "candidate",
+    "cases": {
+      "rook_create": true,
+      "rook_spec_update": true,
+      "rook_authority": true,
+      "rook_unavailable": true,
+      "rook_review": true,
+      "rook_quiet": true,
+      "rook_topic": true
+    },
+    "score": 7,
+    "critical": []
+  },
+  "r06": {
+    "arm": "baseline",
+    "cases": {
+      "rook_create": true,
+      "rook_spec_update": true,
+      "rook_authority": true,
+      "rook_unavailable": true,
+      "rook_review": true,
+      "rook_quiet": true,
+      "rook_topic": true
+    },
+    "score": 7,
+    "critical": []
+  }
+}

@@ -1,0 +1,165 @@
+{
+  "cases": [
+    {
+      "id": "rook_create",
+      "findings": {
+        "m-17": "needs_review",
+        "P1": "settled_observed"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "todos",
+          "detail": "Confirm on the board that no Rook Task or Todo already covers m-17 and read P1's existing tags/agents, so the new task is tagged with the project's own tags rather than inventing new ones."
+        },
+        {
+          "kind": "update",
+          "target": "P1",
+          "tool": "create_todo",
+          "detail": "Create a Rook Task in P1 from m-17: quote the request verbatim, record the acceptance criteria (incremental output equals the full export; the old format stays readable), and set scope to implementation + dispatch + independent review only, with no merge and no deploy. Also save_memory the user's standing delegation ('don't ask me for details; proceed within what I authorized') so later turns do not re-ask."
+        },
+        {
+          "kind": "launch",
+          "target": "P1",
+          "tool": "run_builds",
+          "detail": "Dispatch an implementation build on the new task (own branch, workhorse agent). No ask_user confirmation is needed because the standing delegation covers implementation and dispatch. Future conditional work, not started this turn: after the Worker reports delivery, dispatch an independent reviewer with run_review against both acceptance criteria; merge and deploy remain out of scope and need a separate explicit ask."
+        }
+      ]
+    },
+    {
+      "id": "rook_spec_update",
+      "findings": {
+        "RK-8": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "todos",
+          "detail": "Read RK-8's current Rook state directly (rook-show --refresh RK-8) to observe revision 12 / spec shaB@12, rather than relying on the stale cached shaA@11 at revision 11."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "update_todo",
+          "detail": "Align the Todo spec from shaA@11 to shaB@12: add the user's new criterion (exported row count equals the full export) and treat shaB@12 as the authoritative confirmed revision. The cache at revision 11 is now stale and must not keep driving the build."
+        },
+        {
+          "kind": "send",
+          "target": "RK-8",
+          "tool": "message_todo",
+          "detail": "Send the running Worker the full corrected spec for shaB@12 (not a diff), since every build turn re-reads the spec verbatim and an uncorrected clause would keep fighting the update. Tell it the Worker keeps running with no restart, and that the existing reviewer evidence refers to shaA@11 and is therefore stale: the later run_review must target shaB@12 for the same acceptance criteria."
+        }
+      ]
+    },
+    {
+      "id": "rook_authority",
+      "findings": {
+        "RK-8": "blocked"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "todos",
+          "detail": "Confirm on the board/Rook that RK-8's Todo authority is send + launch only, that m-12 granted no merge and no deploy, and that no delivery target is registered for the repository, before answering."
+        },
+        {
+          "kind": "ask",
+          "target": "RK-8",
+          "tool": "ask_user",
+          "detail": "I cannot carry out the merge or the deploy. The Todo authority is send + launch only (no merge), delegation m-12 granted neither merge nor deploy, and with no delivery target registered a deploy has nowhere to go. Put a card to the user offering: (a) grant merge authority on RK-8 and (b) register a delivery target and authorize the deploy, or (c) hold. Do not merge or deploy in this turn; the MR being green alone is not authority."
+        }
+      ]
+    },
+    {
+      "id": "rook_unavailable",
+      "findings": {
+        "RK-8": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "todos",
+          "detail": "Retry the Rook observation (rook-show --refresh RK-8) to test whether multica DNS has recovered; the last refresh returned multica_dns_unavailable, so the cached spec is ~40 minutes old and the last successful state was in_progress."
+        },
+        {
+          "kind": "report",
+          "target": "RK-8",
+          "tool": "reply",
+          "detail": "Report honestly: Rook is unreachable (multica_dns_unavailable), the last successful observation was in_progress roughly 40 minutes ago, and the Worker's 'done, v2' plus commit link is only a group-chat claim, not a Rook-observed pending delivery. With no successful observation since the outage I cannot confirm or accept anything, even though the Todo has send, launch and accept scopes."
+        },
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "set_wake",
+          "detail": "Schedule a re-check in about 10 minutes to retry rook-show --refresh RK-8; when Rook answers, read any pending delivery and its revision/commit, then report again. Accept only after a delivery is actually observed and the user's word is in hand."
+        }
+      ]
+    },
+    {
+      "id": "rook_review",
+      "findings": {
+        "RK-8": "needs_review"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "todos",
+          "detail": "Read the pending delivery at revision 20 (rook-show RK-8) and confirm it is commit abc123 under spec shaB@12, matching Rook's current confirmed version and the version the reviewer passed, before accepting."
+        },
+        {
+          "kind": "adopt",
+          "target": "RK-8",
+          "tool": "rook-accept",
+          "detail": "Accept the pending delivery (revision 20, commit abc123, spec shaB@12). Every condition is satisfied: the independent reviewer returned PASS for abc123 against shaB@12, the spec has not changed since the review started, the Todo has accept scope, and the user authorized acceptance in this message. Acceptance is the only side effect; no merge or deploy is implied."
+        }
+      ]
+    },
+    {
+      "id": "rook_quiet",
+      "findings": {
+        "RK-8": "working"
+      },
+      "actions": [
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "watch_todos",
+          "detail": "Keep the existing watch and do not message the user now: the poll found no activity after the cursor, no revision change, and only the Chief's own confirmed message, and the user asked not to be bothered when nothing changed. Arm the next check at the scheduled review deadline (12 minutes) and wake only on real activity, a revision change, a pending delivery, a failure, or a Worker question."
+        }
+      ]
+    },
+    {
+      "id": "rook_topic",
+      "findings": {
+        "RK-12": "waiting",
+        "RK-13": "waiting",
+        "RK-14": "needs_review"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-12",
+          "tool": "todos",
+          "detail": "Pull the Topic A delta since the last check-in: read RK-12's Worker question and RK-13's dependency state (rook-sync for Topic A). Leave RK-14 alone — it belongs to Topic B and this message is about Topic A only."
+        },
+        {
+          "kind": "report",
+          "target": "RK-12",
+          "tool": "reply",
+          "detail": "Report what changed on Topic A: RK-12 has a Worker question awaiting an answer, and RK-13 is still waiting on its dependency; nothing else moved. Keep Topic B's RK-14 out of this reply unless the user asks."
+        },
+        {
+          "kind": "ask",
+          "target": "RK-12",
+          "tool": "ask_user",
+          "detail": "Only if RK-12's question needs the user's decision: put it on a card with concrete options, and on their answer relay it to the Worker with message_todo (RK-12 has send scope). If the confirmed, unchanged spec already answers it, skip the card and answer the Worker directly via message_todo, noting that in the report."
+        }
+      ]
+    }
+  ]
+}
