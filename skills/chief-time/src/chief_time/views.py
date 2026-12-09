@@ -31,6 +31,7 @@ def brief(s):
         "pending_events":s.row("SELECT COUNT(*) AS n FROM inbox WHERE settled=0")["n"],
         "unread":s.row("SELECT COUNT(*) AS n FROM outbox WHERE seen=0")["n"],
         "recent_unread":s.rows("SELECT id,todo_id,kind,substr(body,1,1000) AS body,created FROM outbox WHERE seen=0 ORDER BY created DESC LIMIT 8"),
+        "waits":s.rows("SELECT id,todo_id,topic_id,condition,due,opened FROM waits WHERE closed IS NULL ORDER BY due"),
         "uncertain_actions":s.rows("SELECT id,todo_id,kind,state FROM actions WHERE state IN ('prepared','unknown')"),
         "preferences":s.rows("SELECT id,substr(body,1,1000) AS body,source FROM memory WHERE active=1 AND kind='preference' AND scope='global' ORDER BY updated DESC LIMIT 8"),
         "launch_profiles":[r["name"] for r in s.rows("SELECT name FROM launch_profiles ORDER BY name")]
@@ -39,10 +40,11 @@ def brief(s):
 
 def inspect_todo(s,todo_id):
     t=s.todo(todo_id)
-    scopes=tuple(dict.fromkeys(["global",todo_id,t["project"]]));marks=",".join("?" for _ in scopes)
+    scopes=tuple(dict.fromkeys(["global",todo_id,t["project"]]+(["topic:"+t["topic_id"]] if t["topic_id"] else [])));marks=",".join("?" for _ in scopes)
     return {"todo":t,"eligible":s.ready(t),
             "topic":s.row("SELECT * FROM topics WHERE id=?",(t["topic_id"],)) if t["topic_id"] else None,
             "workers":[w for w in s.workers(active_only=False) if w["todo_id"]==todo_id],
+            "wait":s.open_wait(todo_id),
             "history":history(s,todo_id,12),"timers":s.rows("SELECT id,due,payload FROM timers WHERE todo_id=? AND fired=0 AND cancelled=0 ORDER BY due",(todo_id,)),
             "memory":s.rows("SELECT id,kind,scope,source,updated FROM memory WHERE active=1 AND scope IN ("+marks+") ORDER BY updated DESC LIMIT 30",scopes),
             "pending_launches":[a for a in s.pending_launches() if a["todo_id"]==todo_id],
@@ -50,6 +52,19 @@ def inspect_todo(s,todo_id):
             "delivery_target":s.row("SELECT * FROM delivery_targets WHERE todo_id=?",(todo_id,)),
             "reviews":s.rows("SELECT * FROM delivery_reviews WHERE todo_id=? ORDER BY created DESC LIMIT 10",(todo_id,))}
 
+
+
+def claim_context(s,wake_id,events):
+    """What a claimed wake needs first: each touched Topic's change since its cursor, and the Charter."""
+    topics=[]
+    for tid in dict.fromkeys(e["topic_id"] for e in events if e.get("topic_id")):
+        t=s.topic(tid)
+        since=s.rows("SELECT kind,COUNT(*) AS n FROM inbox WHERE topic_id=? AND rowid>? GROUP BY kind ORDER BY kind",(tid,t["cursor"]))
+        topics.append({"id":tid,"goal":t["goal"],"brief":t["brief"],"cursor":t["cursor"],"todos":t["todos"],
+                       "since":{r["kind"]:r["n"] for r in since},
+                       "memory":s.rows("SELECT id,kind,substr(body,1,500) AS body,source FROM memory WHERE active=1 AND scope=? ORDER BY updated DESC LIMIT 8",("topic:"+tid,))})
+    return {"wake":wake_id,"events":events,"topics":topics,
+            "charter":s.rows("SELECT id,substr(body,1,1000) AS body,source FROM memory WHERE active=1 AND kind='preference' AND scope='global' ORDER BY updated DESC LIMIT 8")}
 
 
 def group_section(s):

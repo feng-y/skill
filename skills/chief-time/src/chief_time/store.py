@@ -15,7 +15,7 @@ class Conflict(RuntimeError):
 # rook: create/link/update the Rook Task and its collaboration writes; accept: Rook accept/return.
 AUTHORITY={"send","launch","worktree","merge","rook","accept"}
 # v7 adds Rook links; an RC6 Chief (max 6) refuses to open a v7 profile and so cannot bypass the Rook gate.
-SCHEMA_VERSION=9
+SCHEMA_VERSION=10
 
 
 def now():
@@ -46,7 +46,8 @@ CREATE TABLE IF NOT EXISTS chief (
 );
 CREATE TABLE IF NOT EXISTS topics (
   id TEXT PRIMARY KEY, goal TEXT NOT NULL, brief TEXT NOT NULL DEFAULT '',
-  cursor INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL
+  cursor INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL,
+  source TEXT, cursor_wake TEXT
 );
 CREATE TABLE IF NOT EXISTS todos (
   id TEXT PRIMARY KEY, goal TEXT NOT NULL, acceptance TEXT NOT NULL,
@@ -82,7 +83,7 @@ CREATE TABLE IF NOT EXISTS inbox (
 CREATE TABLE IF NOT EXISTS timers (
   id TEXT PRIMARY KEY, todo_id TEXT REFERENCES todos(id), due REAL NOT NULL,
   payload TEXT NOT NULL, fired INTEGER NOT NULL DEFAULT 0,
-  cancelled INTEGER NOT NULL DEFAULT 0
+  cancelled INTEGER NOT NULL DEFAULT 0, topic_id TEXT REFERENCES topics(id)
 );
 CREATE TABLE IF NOT EXISTS actions (
   id TEXT PRIMARY KEY, wake_id TEXT REFERENCES wakes(id), todo_id TEXT NOT NULL REFERENCES todos(id),
@@ -96,7 +97,7 @@ CREATE TABLE IF NOT EXISTS actions (
 CREATE TABLE IF NOT EXISTS outbox (
   id TEXT PRIMARY KEY, todo_id TEXT REFERENCES todos(id),
   kind TEXT NOT NULL, body TEXT NOT NULL, created REAL NOT NULL,
-  seen INTEGER NOT NULL DEFAULT 0
+  seen INTEGER NOT NULL DEFAULT 0, notice TEXT
 );
 CREATE TABLE IF NOT EXISTS group_inputs (
   id TEXT PRIMARY KEY, body TEXT NOT NULL, created REAL NOT NULL
@@ -127,7 +128,26 @@ CREATE TABLE IF NOT EXISTS memory (
   body TEXT NOT NULL, source TEXT NOT NULL, updated REAL NOT NULL,
   active INTEGER NOT NULL DEFAULT 1
 );
+CREATE TABLE IF NOT EXISTS waits (
+  id TEXT PRIMARY KEY, todo_id TEXT NOT NULL REFERENCES todos(id), topic_id TEXT REFERENCES topics(id),
+  condition TEXT NOT NULL, due REAL NOT NULL, generation INTEGER NOT NULL, wake_id TEXT,
+  opened REAL NOT NULL, closed REAL, closed_by TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_wait ON waits(todo_id) WHERE closed IS NULL;
+CREATE TABLE IF NOT EXISTS watches (
+  todo_id TEXT PRIMARY KEY REFERENCES todos(id), topic_id TEXT NOT NULL REFERENCES topics(id), armed REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS topic_reads (
+  wake_id TEXT NOT NULL REFERENCES wakes(id), topic_id TEXT NOT NULL REFERENCES topics(id), upto INTEGER NOT NULL,
+  PRIMARY KEY(wake_id,topic_id)
+);
 """
+
+# An explicit external wait is answered by its due check or a real change. These routine
+# observations of an unchanged wait are recorded for the Topic history but never wake the Chief.
+WAIT_QUIET={"worker.inspect","rook.unavailable"}
+# A user's input, a Spec version change or the due check releases the wait it answers.
+WAIT_RELEASE={"decision.answered","todo.changed","rook.spec_changed","human.takeover","wait.due"}
 
 
 # A quiet settlement has no wake outbox entry. Only pure inspection events
@@ -139,7 +159,7 @@ QUIET_PATROL_WAKES = """SELECT w.id FROM wakes w
  AND NOT EXISTS (SELECT 1 FROM actions a WHERE a.wake_id=w.id)
  AND EXISTS (SELECT 1 FROM inbox i WHERE i.wake_id=w.id)
  AND NOT EXISTS (SELECT 1 FROM inbox i WHERE i.wake_id=w.id
-                 AND i.kind NOT IN ('timer.due','worker.inspect'))"""
+                 AND i.kind NOT IN ('timer.due','worker.inspect','wait.due'))"""
 
 
 class Store:
@@ -245,6 +265,13 @@ class Store:
                     self.db.execute("UPDATE inbox SET topic_id=(SELECT topic_id FROM todos WHERE todos.id=inbox.todo_id)"
                                     " WHERE topic_id IS NULL")
                 self.db.execute("PRAGMA user_version=9")
+            if version<10:
+                # v10: explicit waits/watches, Topic provenance and a settle-guarded cursor, Topic check-ins, notices.
+                for table,column,decl in (("topics","source","TEXT"),("topics","cursor_wake","TEXT"),
+                                          ("timers","topic_id","TEXT REFERENCES topics(id)"),("outbox","notice","TEXT")):
+                    if column not in {r[1] for r in self.db.execute("PRAGMA table_info("+table+")")}:
+                        self.db.execute("ALTER TABLE "+table+" ADD COLUMN "+column+" "+decl)
+                self.db.execute("PRAGMA user_version=10")
             self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS workers_logical_id ON workers(worker_id)")
             self.db.execute("INSERT OR IGNORE INTO chief(slot,id,mode) VALUES(1,?,'stopped')",
                             (uuid.uuid4().hex,))
@@ -317,17 +344,61 @@ class Store:
                             (t["goal"] if goal is None else goal, t["brief"] if brief is None else brief, now(), topic_id))
         return self.topic(topic_id)
 
-    def topic_events(self, topic_id, advance=False):
-        """Since last turn: this Topic's inbox events after its persisted cursor."""
+    def topic_events(self, topic_id, advance=False, wake_id=None, generation=None):
+        """Since last turn: this Topic's inbox events after its persisted cursor.
+
+        A human read advances the cursor at once. An automatic Chief's read inside a claimed wake
+        only records how far it read; settling that wake is the evidence that moves the cursor, so a
+        turn that dies before settling sees the same events again.
+        """
         t = self.topic(topic_id)
         rows = self.rows("SELECT i.rowid AS seq,i.* FROM inbox i WHERE i.topic_id=? AND i.rowid>? ORDER BY i.rowid",
                          (topic_id, t["cursor"]))
         for r in rows:
             r["payload"] = decode(r["payload"])
-        if advance and rows:
+        if advance and (generation is not None or wake_id):
             with self.tx():
-                self.db.execute("UPDATE topics SET cursor=? WHERE id=?", (rows[-1]["seq"], topic_id))
+                self.check_generation(generation)
+                w = self.row("SELECT * FROM wakes WHERE id=?", (wake_id,)) if wake_id else None
+                if not w or w["generation"] != generation or w["state"] != "running":
+                    raise Conflict("an automatic Topic read advances only inside the current claimed wake")
+                if rows:
+                    self.db.execute("INSERT INTO topic_reads(wake_id,topic_id,upto) VALUES(?,?,?)"
+                                    " ON CONFLICT(wake_id,topic_id) DO UPDATE SET upto=MAX(upto,excluded.upto)",
+                                    (wake_id, topic_id, rows[-1]["seq"]))
+        elif advance and rows:
+            with self.tx():
+                self.db.execute("UPDATE topics SET cursor=?,cursor_wake='human' WHERE id=?", (rows[-1]["seq"], topic_id))
         return rows
+
+    def delegation_topic(self, message_id, topic=None):
+        """Inside a tx. The Topic a delegated goal is filed under.
+
+        A named existing Topic is associated. Otherwise the user's own delegation message is the
+        direction: the same message always maps to the same Topic, and the Chief never invents one.
+        """
+        if isinstance(topic, str):
+            if not self.row("SELECT id FROM topics WHERE id=?", (topic,)):
+                raise Conflict("unknown topic: " + topic)
+            return topic
+        if topic is not None and (not isinstance(topic, dict) or set(topic) - {"id", "brief"}):
+            raise Conflict("topic is an existing Topic id or {id?, brief?} for this delegation's own Topic")
+        m = self.row("SELECT body FROM group_inputs WHERE id=?", (message_id,))
+        if not m:
+            raise Conflict("a delegation Topic needs the user's group input message")
+        existing = self.row("SELECT id FROM topics WHERE source=?", (message_id,))
+        if existing:
+            return existing["id"]
+        tid = (topic or {}).get("id") or "T-" + message_id[:8]
+        if not isinstance(tid, str) or not tid.strip() or self.row("SELECT id FROM topics WHERE id=?", (tid,)):
+            raise Conflict("topic id %r is already another direction; name it or choose a new id" % tid)
+        brief = (topic or {}).get("brief", "")
+        if not isinstance(brief, str):
+            raise Conflict("topic brief must be text")
+        self.db.execute("INSERT INTO topics(id,goal,brief,cursor,created,updated,source) VALUES(?,?,?,0,?,?,?)",
+                        (tid, m["body"], brief, now(), now(), message_id))
+        self.db.execute("UPDATE inbox SET topic_id=? WHERE id=? AND topic_id IS NULL", (tid, "group:" + message_id))
+        return tid
 
     def todo(self, todo_id):
         r = self.row("SELECT * FROM todos WHERE id=?", (todo_id,))
@@ -478,19 +549,111 @@ class Store:
                         " AND todo_id IN (SELECT id FROM todos WHERE status IN ('completed','cancelled'))",(wake_id,))
         self.db.execute("UPDATE inbox SET wake_id=NULL WHERE wake_id=? AND settled=0",(wake_id,))
 
-    def _event(self, event_id, todo_id, kind, payload):
-        terminal = topic = None
+    def _event(self, event_id, todo_id, kind, payload, topic=None):
+        terminal = None
         if todo_id:
             t = self.todo(todo_id)
             terminal = t["status"] in ("completed","cancelled")
-            topic = t["topic_id"]
-        self.db.execute("INSERT OR IGNORE INTO inbox(id,todo_id,topic_id,kind,payload,created,settled,disposition) VALUES(?,?,?,?,?,?,?,?)",
-                        (event_id, todo_id, topic, kind, encode(payload), now(),int(bool(terminal)),
-                         "terminal todo on event arrival" if terminal else None))
+            # The Topic that armed the latest watch on this Todo owns its follow-ups.
+            watch = self.row("SELECT topic_id FROM watches WHERE todo_id=?", (todo_id,))
+            topic = watch["topic_id"] if watch else t["topic_id"]
+        added = self.db.execute("INSERT OR IGNORE INTO inbox(id,todo_id,topic_id,kind,payload,created,settled,disposition) VALUES(?,?,?,?,?,?,?,?)",
+                                (event_id, todo_id, topic, kind, encode(payload), now(),int(bool(terminal)),
+                                 "terminal todo on event arrival" if terminal else None)).rowcount
+        if added and todo_id and kind in WAIT_RELEASE:
+            self._close_wait(todo_id, kind)
 
-    def event(self, event_id, todo_id, kind, payload):
+    def _close_wait(self, todo_id, by):
+        w = self.row("SELECT id FROM waits WHERE todo_id=? AND closed IS NULL", (todo_id,))
+        if w:
+            self.db.execute("UPDATE waits SET closed=?,closed_by=? WHERE id=?", (now(), by, w["id"]))
+            self.db.execute("UPDATE timers SET cancelled=1 WHERE id=? AND fired=0", ("wait:" + w["id"],))
+        return w
+
+    def open_wait(self, todo_id):
+        return self.row("SELECT * FROM waits WHERE todo_id=? AND closed IS NULL", (todo_id,))
+
+    def _wake_guard(self, generation, wake_id):
+        if wake_id:
+            w = self.row("SELECT * FROM wakes WHERE id=?", (wake_id,))
+            if not w or w["generation"] != generation or w["state"] != "running":
+                raise Conflict("wake is not running")
+
+    def set_wait(self, todo_id, expected, generation, condition, due_seconds, wake_id=None):
+        """An explicit external wait: work outside a build turn that fires no wake of its own.
+
+        The due check is the promise to look again; until then routine observations of the
+        unchanged Todo are recorded without waking the Chief. Re-arming the same condition is a no-op.
+        """
+        if not isinstance(condition, str) or not condition.strip() or len(condition) > 2000:
+            raise Conflict("a wait needs a self-contained condition naming what to check (<=2000 chars)")
+        if not 30 <= due_seconds <= 30 * 86400:
+            raise Conflict("a wait's due check must be 30s..30d away")
         with self.tx():
-            self._event(event_id, todo_id, kind, payload)
+            self.check_generation(generation)
+            t = self.todo(todo_id)
+            if t["revision"] != expected or not self.ready(t):
+                raise Conflict("Todo changed or not eligible for a wait")
+            self._wake_guard(generation, wake_id)
+            old = self.open_wait(todo_id)
+            if old and old["condition"] == condition.strip():
+                return old
+            if old:
+                self._close_wait(todo_id, "replaced")
+            wid = uuid.uuid4().hex
+            watch = self.row("SELECT topic_id FROM watches WHERE todo_id=?", (todo_id,))
+            topic = watch["topic_id"] if watch else t["topic_id"]
+            self.db.execute("INSERT INTO waits(id,todo_id,topic_id,condition,due,generation,wake_id,opened) VALUES(?,?,?,?,?,?,?,?)",
+                            (wid, todo_id, topic, condition.strip(), now() + due_seconds, generation, wake_id, now()))
+            # The due check replaces the generic follow-up; it is the one promise to look again.
+            self.db.execute("UPDATE timers SET cancelled=1 WHERE todo_id=? AND fired=0 AND id LIKE 'watch:%'", (todo_id,))
+            self.db.execute("INSERT INTO timers(id,todo_id,due,payload,topic_id) VALUES(?,?,?,?,?)",
+                            ("wait:" + wid, todo_id, now() + due_seconds, encode({"wait": wid, "condition": condition.strip()}), topic))
+            return self.open_wait(todo_id)
+
+    def close_wait(self, todo_id, generation, reason=None, message_id=None):
+        """Close the Todo's waiting: an external wait the Chief saw resolved, or a user decision the
+        user settled in the group chat (message_id is that verbatim user input, never a Chief answer)."""
+        with self.tx():
+            self.check_generation(generation)
+            t = self.todo(todo_id)
+            if message_id:
+                if not t["decision"]:
+                    raise Conflict("this Todo has no pending user decision")
+                asked = self.row("SELECT created FROM outbox WHERE id=?", ("decision:" + t["decision_id"],))
+                m = self.row("SELECT body,created FROM group_inputs WHERE id=?", (message_id,))
+                if not m or (asked and m["created"] < asked["created"]):
+                    raise Conflict("a user decision closes only on the user's own group message sent after the question")
+                result = {"id": t["decision_id"], "question": t["decision"], "answer": m["body"],
+                          "source": "user group message " + message_id}
+                self.db.execute("UPDATE todos SET decision=NULL,decision_answer=?,status='active',next_action='apply user decision',revision=revision+1,updated=? WHERE id=?",
+                                (encode(result), now(), todo_id))
+                self.db.execute("UPDATE outbox SET seen=1 WHERE id=?", ("decision:" + t["decision_id"],))
+                self._event("answer:" + t["decision_id"], todo_id, "decision.answered", result)
+                return {"todo": todo_id, "closed": "decision", "source": message_id}
+            if not reason or not reason.strip():
+                raise Conflict("closing a wait needs the observed reason")
+            if not self._close_wait(todo_id, "chief: " + reason.strip()):
+                raise Conflict("this Todo has no open wait")
+            return {"todo": todo_id, "closed": "wait", "reason": reason.strip()}
+
+    def watch(self, todo_ids, topic_id, generation=None):
+        """watch_todos: this Topic owns the Todos' follow-ups from now on; past events keep their Topic."""
+        with self.tx():
+            if generation is not None:
+                self.check_generation(generation)
+            self.topic(topic_id)
+            for todo_id in todo_ids:
+                if self.todo(todo_id)["status"] in ("completed", "cancelled"):
+                    raise Conflict("cannot watch a terminal Todo: " + todo_id)
+                self.db.execute("INSERT INTO watches(todo_id,topic_id,armed) VALUES(?,?,?)"
+                                " ON CONFLICT(todo_id) DO UPDATE SET topic_id=excluded.topic_id,armed=excluded.armed",
+                                (todo_id, topic_id, now()))
+        return {"topic": topic_id, "watching": list(todo_ids)}
+
+    def event(self, event_id, todo_id, kind, payload, topic=None):
+        with self.tx():
+            self._event(event_id, todo_id, kind, payload, topic)
 
     def create_todo(self, todo_id, goal, acceptance, authority, priority=0, auto=False, project="",spec_ref="",depends_on=None,topic=""):
         with self.tx():
@@ -588,6 +751,7 @@ class Store:
             self.db.execute("UPDATE actions SET state='cancelled',updated=? WHERE todo_id=? AND state='prepared'",
                             (now(), todo_id))
             if new["status"] in ("completed","cancelled"):
+                self._close_wait(todo_id,"todo "+new["status"])
                 self.db.execute("UPDATE timers SET cancelled=1 WHERE todo_id=? AND fired=0",(todo_id,))
                 self.db.execute("UPDATE inbox SET settled=1,disposition=? WHERE todo_id=? AND settled=0 AND wake_id IS NULL",
                                 ("todo terminal: "+new["status"],todo_id))
@@ -771,21 +935,32 @@ class Store:
                 digest=hashlib.sha256(encode([decode(w["binding"]),w["progress_at"],observed]).encode()).hexdigest()
                 self._event("hc:"+digest,todo_id,kind,{"address":address,**observed})
 
-    def timer(self, timer_id, todo_id, due, payload):
-        if timer_id=="survey.watch":raise Conflict("use survey-watch for recurring discovery")
+    def timer(self, timer_id, todo_id, due, payload, topic=None):
+        if timer_id=="survey.watch" or timer_id.startswith(("wait:","watch:")) or timer_id=="rook.poll":
+            raise Conflict("reserved timer id")
         with self.tx():
             if todo_id and self.todo(todo_id)["status"] in ("completed","cancelled"):
                 raise Conflict("cannot schedule terminal todo")
+            if not todo_id and not topic:
+                raise Conflict("a check-in belongs to a Todo or a Topic")
+            if topic:self.topic(topic)
             if self.row("SELECT id FROM timers WHERE id=?", (timer_id,)):
                 raise Conflict("timer id already used")
-            self.db.execute("INSERT INTO timers(id,todo_id,due,payload) VALUES(?,?,?,?)",
-                            (timer_id,todo_id,due,encode(payload)))
+            self.db.execute("INSERT INTO timers(id,todo_id,due,payload,topic_id) VALUES(?,?,?,?,?)",
+                            (timer_id,todo_id,due,encode(payload),topic))
 
     def fire_timers(self, stamp=None):
         with self.tx():
             rs=self.rows("SELECT * FROM timers WHERE fired=0 AND cancelled=0 AND id NOT IN ('survey.watch','rook.poll') AND due<=?",(now() if stamp is None else stamp,))
             for r in rs:
-                self._event("timer:"+r["id"],r["todo_id"],"timer.due",decode(r["payload"]))
+                payload=decode(r["payload"])
+                if r["id"].startswith("wait:"):
+                    self._event("timer:"+r["id"],r["todo_id"],"wait.due",payload)
+                else:
+                    # A check-in set from a Topic wakes that Topic, not the Todo's owner.
+                    self._event("timer:"+r["id"],r["todo_id"],"timer.due",payload,r["topic_id"])
+                    if r["topic_id"]:
+                        self.db.execute("UPDATE inbox SET topic_id=? WHERE id=?",(r["topic_id"],"timer:"+r["id"]))
                 self.db.execute("UPDATE timers SET fired=1 WHERE id=?",(r["id"],))
         return len(rs)
 
@@ -820,7 +995,7 @@ class Store:
                 if not self.ready(t):continue
                 if self.row("SELECT id FROM inbox WHERE todo_id=? AND settled=0 LIMIT 1",(t["id"],)):continue
                 if self.row("SELECT id FROM timers WHERE todo_id=? AND fired=0 AND cancelled=0 LIMIT 1",(t["id"],)):continue
-                if self.waiting_after_quiet_patrol(t):continue
+                if self.waiting_after_quiet_patrol(t) or self.open_wait(t["id"]):continue
                 key="watch:"+uuid.uuid4().hex
                 self.db.execute("INSERT INTO timers(id,todo_id,due,payload) VALUES(?,?,?,?)",
                                 (key,t["id"],stamp+delay,encode({"reason":"unresolved goal periodic reconciliation; inspect evidence, do not merely repeat prompts"})))
@@ -838,6 +1013,14 @@ class Store:
                              " WHERE i.settled=0 AND i.wake_id IS NULL ORDER BY COALESCE(t.priority,0) DESC,i.created,i.id")
                     if e["todo_id"] is None or self.ready(self.todo(e["todo_id"])) or
                        (e["kind"]=="worker.post" and self.todo(e["todo_id"])["mode"]=="auto" and self.todo(e["todo_id"])["status"] not in ("completed","cancelled"))]
+            quiet=[]
+            for e in events:
+                w=e["todo_id"] and self.open_wait(e["todo_id"])
+                if w and e["kind"] in WAIT_QUIET:
+                    quiet.append((e["id"],w["id"]))
+            for event_id,wait_id in quiet:
+                self.db.execute("UPDATE inbox SET settled=1,disposition=? WHERE id=?",("recorded during wait "+wait_id+"; no wake",event_id))
+            events=[e for e in events if e["id"] not in {q[0] for q in quiet}]
             if not events:
                 return None
             wake_id=uuid.uuid4().hex
@@ -1277,9 +1460,11 @@ class Store:
             self.db.execute("UPDATE actions SET state=?,receipt=?,updated=? WHERE id=?",
                             (state,encode(receipt),now(),action_id))
 
-    def settle(self, wake_id, generation, summary, defer_unknown=False, quiet=False):
+    def settle(self, wake_id, generation, summary, defer_unknown=False, quiet=False, notice=None):
         if not summary.strip():
             raise Conflict("settlement requires a disposition")
+        if notice is not None and (quiet or not notice.strip() or len(notice)>80 or "\n" in notice):
+            raise Conflict("a notice is one line of at most 80 characters on a visible settlement")
         with self.tx():
             self.check_generation(generation,auto=False)
             w=self.row("SELECT * FROM wakes WHERE id=?",(wake_id,))
@@ -1296,8 +1481,10 @@ class Store:
             if quiet and self.row("SELECT id FROM actions WHERE wake_id=? LIMIT 1",(wake_id,)):
                 raise Conflict("a wake with external actions must have a visible disposition")
             if not quiet:
-                self.db.execute("INSERT INTO outbox(id,kind,body,created) VALUES(?,'wake',?,?)",
-                                ("wake:"+wake_id,summary,now()))
+                self.db.execute("INSERT INTO outbox(id,kind,body,created,notice) VALUES(?,'wake',?,?,?)",
+                                ("wake:"+wake_id,summary,now(),notice.strip() if notice else None))
+            for r in self.rows("SELECT topic_id,upto FROM topic_reads WHERE wake_id=?",(wake_id,)):
+                self.db.execute("UPDATE topics SET cursor=MAX(cursor,?),cursor_wake=? WHERE id=?",(r["upto"],wake_id,r["topic_id"]))
             self.db.execute("UPDATE inbox SET settled=1,disposition=? WHERE wake_id=?",("wake:"+wake_id,wake_id))
             self.db.execute("UPDATE wakes SET state='settled',summary=?,updated=? WHERE id=?",(summary,now(),wake_id))
 

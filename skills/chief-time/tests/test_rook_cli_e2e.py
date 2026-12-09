@@ -147,6 +147,55 @@ class RookCliEndToEnd(unittest.TestCase):
         reply = [x for x in self.rook_as_user("getTaskActivity", taskId=task, after=0)["items"] if x["kind"] == "reply"][-1]
         self.assertEqual(question["id"], reply["replyTo"])
 
+    def test_bound_chief_files_the_delegation_under_its_topic_and_waits_quietly(self):
+        sys.path.insert(0, SRC)
+        from chief_time.store import Store
+        g = self.run_cli("activate", "--terminal", self.chief, "--auto")["generation"]
+        self.run_cli("rook-account", self.user, "--script", self.env["script"], "--node", self.env["nodes"][self.user],
+                     "--allow", "send", "--allow", "launch")
+        self.run_cli("note", "charter-1", "preference", "global", "发布前先跑回归", "user")
+        goal = "用户原话：把报表导出改成异步 " + uuid.uuid4().hex[:6]
+        message = self.run_cli("say", "@chief", goal)["message_id"]
+        self.assertIn("ask the user", self.run_cli("topic-add", "T-chief", "Chief 自拟方向", "--generation", str(g), chief=True, ok=False))
+        spec = {"message": message, "title": "异步导出 " + uuid.uuid4().hex[:6], "description": goal,
+                "projectId": self.env["projectId"], "authority": ["send"],
+                "details": {"criteria": ["导出不阻塞请求"], "plan": "先读现状", "priority": "high", "relatedUrl": "", "evidence": []}}
+        spec_file = Path(self.tmp.name) / "spec.json"
+        spec_file.write_text(json.dumps(spec, ensure_ascii=False))
+        done = self.run_cli("rook-create", str(spec_file), "--generation", str(g), chief=True)
+        self.assertEqual("ready", done["state"], done)
+        todo, topic = done["todo"], "T-" + message[:8]
+        self.assertEqual(topic, self.run_cli("inspect", todo)["todo"]["topic_id"])
+        self.assertEqual(goal, self.run_cli("topic-show", topic)["goal"])
+
+        s = Store(self.root)
+        wake = s.prepare_wake(g)
+        s.close()
+        claimed = self.run_cli("claim", wake, "--generation", str(g), chief=True)
+        self.assertEqual([topic], [t["id"] for t in claimed["topics"]])
+        self.assertEqual(["charter-1"], [n["id"] for n in claimed["charter"]])
+        self.assertIn("needs --generation", self.run_cli("topic-show", topic, "--advance", "--wake", wake, ok=False))
+        read = self.run_cli("topic-show", topic, "--advance", "--generation", str(g), "--wake", wake, chief=True)["events"]
+        self.assertIn("group:" + message, [e["id"] for e in read])
+        self.assertEqual([e["id"] for e in read], [e["id"] for e in self.run_cli("topic-show", topic)["events"]],
+                         "the cursor waits for the settle")
+        rev = self.run_cli("inspect", todo)["todo"]["revision"]
+        self.assertIn("run from the bound Chief terminal",
+                      self.run_cli("wait", todo, "CI 流水线完成", "--due", "600", "--revision", str(rev), "--generation", str(g), ok=False))
+        opened = self.run_cli("wait", todo, "CI 流水线完成", "--due", "600", "--revision", str(rev), "--generation", str(g),
+                              "--wake", wake, chief=True)
+        self.assertEqual("CI 流水线完成", opened["condition"])
+        self.run_cli("settle", wake, "已建任务并等待 CI", "--notice", "等待 CI", "--generation", str(g), chief=True)
+        self.assertEqual([], [e for e in self.run_cli("topic-show", topic)["events"] if e["id"] in {x["id"] for x in read}])
+
+        self.run_cli("rook-sync")
+        s = Store(self.root)
+        s.event("obs-quiet", todo, "worker.inspect", {"status": "busy"})
+        self.assertIsNone(s.prepare_wake(g), "an unchanged board and a routine observation do not wake a waiting goal")
+        s.close()
+        self.assertEqual("等待 CI", [m for m in self.run_cli("group") if m.get("notice")][-1]["notice"])
+        self.assertEqual("wait", self.run_cli("wait-close", todo, "--reason", "流水线已绿", "--generation", str(g), chief=True)["closed"])
+
 
 if __name__ == "__main__":
     unittest.main()

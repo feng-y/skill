@@ -389,6 +389,26 @@ class RookRealApi(unittest.TestCase):
         done = self.s.change_todo(todo_id, rev, generation=self.g, status="completed", evidence=["RK accept " + accepted["action"]])
         self.assertEqual("completed", done["status"])
 
+    def test_a_delegation_files_its_rook_tasks_under_the_users_own_topic(self):
+        words = "用户原话：把导出重构拆成两个任务完成"
+        first = self.spec("Split A " + uuid.uuid4().hex[:6], words=words)
+        second = {**self.spec("Split B " + uuid.uuid4().hex[:6], words="unused"), "message": first["message"]}
+        with self.as_user(self.chief):
+            a = rook.create(self.s, self.g, first, self.tr)
+            b = rook.create(self.s, self.g, second, self.tr)
+        topic = "T-" + first["message"][:8]
+        self.assertEqual([topic, topic], [self.s.todo(x["todo"])["topic_id"] for x in (a, b)])
+        t = self.s.topic(topic)
+        self.assertEqual((words, first["message"]), (t["goal"], t["source"]))
+        self.s.create_topic("T-existing", "the user's standing direction")
+        named = {**self.spec("Named " + uuid.uuid4().hex[:6]), "topic": "T-existing"}
+        with self.as_user(self.chief):
+            c = rook.create(self.s, self.g, named, self.tr)
+        self.assertEqual("T-existing", self.s.todo(c["todo"])["topic_id"])
+        with self.as_user(self.chief), self.assertRaisesRegex(Conflict, "unknown topic"):
+            rook.create(self.s, self.g, {**self.spec("Bad " + uuid.uuid4().hex[:6]), "topic": "T-invented"}, self.tr)
+        self.assertEqual(3, self.s.row("SELECT COUNT(*) AS n FROM rook_tasks")["n"], "a refused Topic never reaches Rook")
+
     def test_rook_activity_wakes_only_its_own_topic_and_reply_links_to_the_question(self):
         a, task_a = self.delegate("Topic A " + uuid.uuid4().hex[:6])
         b, task_b = self.delegate("Topic B " + uuid.uuid4().hex[:6])
@@ -483,7 +503,7 @@ class RookRealApi(unittest.TestCase):
     def test_schema_v7_fences_rc6_and_survives_export_import(self):
         todo_id, _ = self.delegate("Chief 迁移 " + uuid.uuid4().hex[:6])
         db = sqlite3.connect(Path(self.tmp.name) / "chief.db")
-        self.assertEqual(9, db.execute("PRAGMA user_version").fetchone()[0])
+        self.assertEqual(10, db.execute("PRAGMA user_version").fetchone()[0])
         db.close()
         from chief_time import deployment
         base = Path(tempfile.mkdtemp(prefix="chief-rook-move-"))

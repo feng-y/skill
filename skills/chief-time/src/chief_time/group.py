@@ -427,7 +427,8 @@ def timeline(s,limit=120,todo=None,thread=None,include_patrol=False):
     for r in outbox_rows:
         rows.append({"id":"outbox:"+r["id"],"kind":"decision" if r["kind"]=="decision" else "management_record",
                      "speaker":"Human decision" if r["kind"]=="decision.answered" else "Chief record",
-                     "todo":r["todo_id"],"body":r["body"],"created":r["created"],"source":"durable "+r["kind"]})
+                     "todo":r["todo_id"],"body":r["body"],"created":r["created"],"source":"durable "+r["kind"],
+                     **({"notice":r["notice"]} if r.get("notice") else {})})
     if todo:rows=[r for r in rows if r.get("todo")==todo]
     if thread and not thread.startswith("post:"):
         aid=thread.removeprefix("action:")

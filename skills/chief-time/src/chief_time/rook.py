@@ -429,12 +429,12 @@ def _new_todo(s, task, source, desired):
     authority = sorted(set(desired.get("authority") or []) | {"rook"})
     s._create_todo(todo_id, source, "Rook RK-%s acceptance criteria (Rook is the source)" % task["id"], authority,
                    desired.get("priority", 0), desired.get("auto", True), task.get("projectId") or "",
-                   "https://multica.bilibili.co/chat?kanban=%s" % task["id"], [])
+                   "https://multica.bilibili.co/chat?kanban=%s" % task["id"], [], desired.get("topic_id") or "")
     _link_row(s, todo_id, task)
     return todo_id
 
 
-def attach(s, generation, task_id, tr, todo_id=None, authority=(), priority=0, message_id=None, auto=True):
+def attach(s, generation, task_id, tr, todo_id=None, authority=(), priority=0, message_id=None, auto=True, topic=None):
     """Associate an existing Rook Task.
 
     Without todo_id it becomes the formal Todo RK-n: the Chief needs the user's delegation message, the
@@ -459,8 +459,11 @@ def attach(s, generation, task_id, tr, todo_id=None, authority=(), priority=0, m
         if s.row("SELECT todo_id FROM rook_tasks WHERE task_id=?", (d["task"]["id"],)):
             raise Conflict("RK-%s is already linked" % d["task"]["id"])
         if todo_id is None:
+            topic_id = s.delegation_topic(message_id, topic) if message_id else topic
+            if topic_id and not s.row("SELECT id FROM topics WHERE id=?", (topic_id,)):
+                raise Conflict("unknown topic: " + topic_id)
             todo_id = _new_todo(s, d["task"], source or "Rook RK-%s: %s" % (d["task"]["id"], d["task"]["title"]),
-                                {"authority": list(authority), "priority": priority, "auto": auto})
+                                {"authority": list(authority), "priority": priority, "auto": auto, "topic_id": topic_id})
         else:
             s.todo(todo_id)
             if s.row("SELECT 1 FROM rook_tasks WHERE todo_id=?", (todo_id,)):
@@ -646,7 +649,9 @@ def _desired(spec):
         raise Conflict("message: the user's delegation group input id is required")
     return {"message": spec["message"], "title": spec["title"], "description": fields["description"], "projectId": project,
             "labelIds": labels, "details": {**details, "projectId": project}, "authority": authority,
-            "priority": int(spec.get("priority", 0)), "depends_on": list(spec.get("depends_on") or [])}
+            "priority": int(spec.get("priority", 0)), "depends_on": list(spec.get("depends_on") or []),
+            # Present only when named, so an intent persisted before Topics keeps its requestId.
+            **({"topic": spec["topic"]} if spec.get("topic") is not None else {})}
 
 
 def create(s, generation, spec, tr, wake_id=None):
@@ -666,6 +671,7 @@ def create(s, generation, spec, tr, wake_id=None):
         elif s.open_wake():
             raise Conflict("an open automatic wake must be claimed before acting")
         desired["source"] = delegated(s, desired["message"], desired["authority"])
+        desired["topic_id"] = s.delegation_topic(desired["message"], desired.get("topic"))
         if len(desired["source"]) > ACTIVITY_TEXT_LIMIT:
             raise Conflict("the user's delegation is %d chars; a Rook activity message is limited to %d and is never "
                            "truncated; split the delegation or keep the full text in a canonical https document"
