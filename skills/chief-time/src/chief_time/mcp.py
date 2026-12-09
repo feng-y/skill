@@ -84,7 +84,7 @@ TOOLS = [
     Tool("set_waiting", "chief", "Mark a Todo waiting on the user (a decision, check or answer named in `condition`), due back after due_seconds. Work outside build turns uses set_wake at its ETA instead." + FENCE + REV,
          {"todo": S, "condition": S, "due_seconds": I, "generation": I, "revision": I, "wake": S}, ["todo", "condition", "due_seconds", "generation", "revision"],
          lambda a: cli("wait", a["todo"], a["condition"], due=a["due_seconds"], generation=a["generation"], revision=a["revision"], wake=a.get("wake"))),
-    Tool("close_waiting", "chief", "Close a Todo's waiting state, with a reason or the group input id (`message`) that resolved it." + FENCE,
+    Tool("close_waiting", "chief", "Close a Todo's waiting state, with a reason or the group input id (`message`) that resolved it; `message` needs an open ask on the Todo and records that later group input as its answer." + FENCE,
          {"todo": S, "generation": I, "reason": S, "message": S}, ["todo", "generation"],
          lambda a: cli("wait-close", a["todo"], generation=a["generation"], reason=a.get("reason"), message=a.get("message"))),
     Tool("watch_todos", "chief", "Route the listed Todos' events to a Topic." + FENCE,

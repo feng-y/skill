@@ -59,7 +59,7 @@ def claim_context(s,wake_id,events):
     for tid in dict.fromkeys(e["topic_id"] for e in events if e.get("topic_id")):
         t=s.topic(tid)
         since=s.rows("SELECT kind,COUNT(*) AS n FROM inbox WHERE topic_id=? AND rowid>? GROUP BY kind ORDER BY kind",(tid,t["cursor"]))
-        topics.append({"id":tid,"goal":t["goal"],"brief":t["brief"],"cursor":t["cursor"],"todos":t["todos"],
+        topics.append({"id":tid,"goal":t["goal"],"brief":t["brief"],"cursor":t["cursor"],"todos":t["todos"],"watching":t["watching"],
                        "since":{r["kind"]:r["n"] for r in since},
                        "memory":s.rows("SELECT id,kind,substr(body,1,500) AS body,source FROM memory WHERE active=1 AND scope=? ORDER BY updated DESC LIMIT 8",("topic:"+tid,))})
     return {"wake":wake_id,"events":events,"topics":topics,

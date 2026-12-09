@@ -313,6 +313,9 @@ class Store:
             raise Conflict("unknown topic: " + topic_id)
         r["todos"] = [x["id"] for x in self.rows(
             "SELECT id FROM todos WHERE topic_id=? ORDER BY priority DESC,updated DESC,id", (topic_id,))]
+        r["watching"] = [x["todo_id"] for x in self.rows(
+            "SELECT w.todo_id FROM watches w JOIN todos t ON t.id=w.todo_id WHERE w.topic_id=? AND t.topic_id<>? ORDER BY w.todo_id",
+            (topic_id, topic_id))]
         return r
 
     def create_topic(self, topic_id, goal, brief="", generation=None):
@@ -561,6 +564,14 @@ class Store:
 
     def open_wait(self, todo_id):
         return self.row("SELECT * FROM waits WHERE todo_id=? AND closed IS NULL", (todo_id,))
+
+    def quiet_reason(self, todo_id):
+        w = self.open_wait(todo_id)
+        if w:
+            return "recorded during wait " + w["id"] + "; no wake"
+        eta = self.row("SELECT id FROM timers WHERE todo_id=? AND fired=0 AND cancelled=0 AND id NOT LIKE 'watch:%'"
+                       " AND id NOT LIKE 'wait:%' AND id NOT IN ('survey.watch','rook.poll') ORDER BY due LIMIT 1", (todo_id,))
+        return eta and "recorded before timer " + eta["id"] + "; no wake"
 
     def set_wait(self, todo_id, expected, generation, condition, due_seconds, wake_id=None):
         if not isinstance(condition, str) or not condition.strip() or len(condition) > 2000:
@@ -993,13 +1004,9 @@ class Store:
                              " WHERE i.settled=0 AND i.wake_id IS NULL ORDER BY COALESCE(t.priority,0) DESC,i.created,i.id")
                     if e["todo_id"] is None or self.ready(self.todo(e["todo_id"])) or
                        (e["kind"]=="worker.post" and self.todo(e["todo_id"])["mode"]=="auto" and self.todo(e["todo_id"])["status"] not in ("completed","cancelled"))]
-            quiet=[]
-            for e in events:
-                w=e["todo_id"] and self.open_wait(e["todo_id"])
-                if w and e["kind"] in WAIT_QUIET:
-                    quiet.append((e["id"],w["id"]))
-            for event_id,wait_id in quiet:
-                self.db.execute("UPDATE inbox SET settled=1,disposition=? WHERE id=?",("recorded during wait "+wait_id+"; no wake",event_id))
+            quiet=[(e["id"],r) for e in events if e["kind"] in WAIT_QUIET for r in [e["todo_id"] and self.quiet_reason(e["todo_id"])] if r]
+            for event_id,reason in quiet:
+                self.db.execute("UPDATE inbox SET settled=1,disposition=? WHERE id=?",(reason,event_id))
             events=[e for e in events if e["id"] not in {q[0] for q in quiet}]
             if not events:
                 return None

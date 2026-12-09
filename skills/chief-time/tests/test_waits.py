@@ -45,6 +45,24 @@ class WaitTests(unittest.TestCase):
         self.assertEqual(1, row["settled"])
         self.assertTrue(row["disposition"].startswith("recorded during wait "))
 
+    def test_an_armed_eta_timer_keeps_routine_observations_quiet_until_it_fires(self):
+        self.drain()
+        self.s.timer("pipeline-eta", "a", time.time() + 2400, {"reason": "check pipeline 9917 at its ETA"})
+        self.s.event("obs-2", "a", "worker.inspect", {"status": "idle"})
+        self.assertIsNone(self.s.prepare_wake(self.g))
+        self.assertEqual("recorded before timer pipeline-eta; no wake",
+                         self.s.row("SELECT disposition FROM inbox WHERE id='obs-2'")["disposition"])
+        self.s.event("post-1", "a", "worker.post", {"text": "pipeline failed"})
+        self.assertEqual(["worker.post"], self.drain())
+
+    def test_a_watching_topic_lists_the_todos_it_hears_about(self):
+        self.s.create_topic("T1", "export rework")
+        self.s.create_topic("T2", "release desk")
+        self.s.change_todo("a", self.s.todo("a")["revision"], topic="T1")
+        self.s.watch(["a"], "T2", self.g)
+        self.assertEqual((["a"], []), (self.s.topic("T1")["todos"], self.s.topic("T1")["watching"]))
+        self.assertEqual(([], ["a"]), (self.s.topic("T2")["todos"], self.s.topic("T2")["watching"]))
+
     def test_a_real_change_releases_the_wait_and_wakes(self):
         self.drain()
         self.wait()

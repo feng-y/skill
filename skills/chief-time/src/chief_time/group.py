@@ -59,10 +59,10 @@ def resolve(s,mention,automatic=False):
     return matches[0]
 
 
-def human_only(s):
+def human_only(s,hint=""):
     term=os.environ.get("HC_TERMINAL_ID")
     if term and any(m["address"]==term for m in members(s)):
-        raise Conflict("human group input must come from a separate user terminal, not a managed agent")
+        raise Conflict("human group input must come from a separate user terminal, not a managed agent"+hint)
 
 
 def current_worker(s,h):
