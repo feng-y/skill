@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import re
 import shutil
 import signal
 import sys
+import uuid
 from pathlib import Path
+from typing import Any
 
 from .client import RDRClient, RDRClientError
 from .config import ConfigError, import_installer_token, resolve_access_token
@@ -71,7 +74,9 @@ def build_parser() -> argparse.ArgumentParser:
             "execution shapes:\n"
             "  rdr exec ...      stateless one-shot remote work\n"
             "  rdr connect ...   stateful remote terminal for work whose process "
-            "state must survive multiple interactions or transport reconnects\n\n"
+            "state must survive multiple interactions or transport reconnects\n"
+            "  rdr process ...   runtime-owned command that survives client "
+            "disconnect; rediscover with list/get, read output by cursor\n\n"
             "Use `rdr connect --help` to discover stateful terminal controls."
         ),
     )
@@ -118,6 +123,91 @@ def build_parser() -> argparse.ArgumentParser:
     exec_parser.add_argument("--cwd")
     exec_parser.add_argument("--timeout", type=float)
     _add_access_config(exec_parser)
+
+    process_parser = sub.add_parser(
+        "process",
+        help="runtime-owned processes that survive client disconnect",
+        description=(
+            "Start a non-PTY process owned by the remote runtime, then query it "
+            "from any later client. Output is kept in bounded per-stream history "
+            "addressed by byte cursor; records end when evicted, access is "
+            "revoked, or the server restarts (a new epoch)."
+        ),
+        epilog=(
+            "examples:\n"
+            "  rdr process start HOST:PORT 'make -j8' --id build-1\n"
+            "  rdr process read HOST:PORT build-1 --follow\n"
+            "  rdr process read HOST:PORT build-1 --stream stderr --cursor 0 --json\n"
+            "  rdr process list HOST:PORT\n\n"
+            "If `start` loses its response, run `rdr process get` with the same id;"
+            " repeating `start` with the same id and arguments never runs twice"
+            " while the record is retained."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    process_sub = process_parser.add_subparsers(dest="process_command", required=True)
+
+    def process_command(name: str, help_text: str, *, with_id: bool = True) -> argparse.ArgumentParser:
+        command_parser = process_sub.add_parser(name, help=help_text)
+        command_parser.add_argument("endpoint", type=parse_endpoint, metavar="HOST:PORT")
+        if with_id:
+            command_parser.add_argument("execution_id")
+        _add_access_config(command_parser)
+        return command_parser
+
+    process_start = process_command("start", "start a runtime-owned process", with_id=False)
+    process_start.add_argument("remote_command")
+    process_start.add_argument("--id", help="stable execution id; generated when omitted")
+    process_start.add_argument("--cwd")
+    process_start.add_argument("--timeout", type=float)
+    process_start.add_argument(
+        "--stdin", action="store_true", help="keep stdin open for `rdr process write`"
+    )
+    process_command("get", "show one process record as JSON").add_argument("--epoch")
+    process_command("list", "list retained process records as JSON", with_id=False)
+    process_read = process_command("read", "read process output by byte cursor")
+    process_read.add_argument("--stream", choices=("stdout", "stderr"), default="stdout")
+    process_read.add_argument("--epoch")
+    process_write = process_command("write", "send local stdin bytes to the process stdin")
+    process_write.add_argument("--eof", action="store_true", help="close remote stdin afterwards")
+    process_cancel = process_command("cancel", "terminate the process group")
+    for epoch_parser in (process_write, process_cancel):
+        epoch_parser.add_argument(
+            "--epoch", help="refuse with epoch_mismatch if the runtime restarted since discovery"
+        )
+
+    terminal_parser = sub.add_parser(
+        "terminal",
+        help="discover and read stateful terminals without attaching",
+        description=(
+            "List, inspect and read PTY terminals owned by the remote runtime. "
+            "Reading by cursor neither attaches nor consumes the detached replay "
+            "that `rdr connect --attach` receives. Use `rdr connect` to interact."
+        ),
+    )
+    terminal_sub = terminal_parser.add_subparsers(dest="terminal_command", required=True)
+    terminal_list = terminal_sub.add_parser("list", help="list running and finished terminals")
+    terminal_list.add_argument("endpoint", type=parse_endpoint, metavar="HOST:PORT")
+    _add_access_config(terminal_list)
+    for name, help_text in (("get", "show one terminal record"), ("read", "read terminal output by cursor")):
+        terminal_command = terminal_sub.add_parser(name, help=help_text)
+        terminal_command.add_argument("endpoint", type=parse_endpoint, metavar="HOST:PORT")
+        terminal_command.add_argument("terminal_id")
+        _add_access_config(terminal_command)
+    terminal_read = terminal_command
+
+    for read_parser in (process_read, terminal_read):
+        read_parser.add_argument("--cursor", type=int, default=0)
+        read_parser.add_argument("--max-bytes", type=int)
+        read_parser.add_argument("--wait", type=float, default=0.0, help="seconds to wait for new output")
+        read_parser.add_argument(
+            "--follow", action="store_true", help="keep reading until the output ends; exit with its code"
+        )
+        read_parser.add_argument(
+            "--json",
+            action="store_true",
+            help="print JSON lines with cursor metadata and UTF-8 text instead of raw bytes",
+        )
 
     identity_parser = sub.add_parser("identity", help="show remote runtime identity")
     identity_parser.add_argument("endpoint", type=parse_endpoint, metavar="HOST:PORT")
@@ -248,6 +338,106 @@ async def _run_exec(client: RDRClient, args: argparse.Namespace) -> int:
     return int(result["exit_code"] or 0)
 
 
+def _print_json(value: Any) -> None:
+    print(json.dumps(value, indent=2, ensure_ascii=False), flush=True)
+
+
+async def _run_read(read: Any, args: argparse.Namespace) -> int:
+    cursor = args.cursor
+    while True:
+        meta, data = await read(
+            cursor=cursor,
+            max_bytes=args.max_bytes,
+            wait=max(args.wait, 5.0) if args.follow else args.wait,
+        )
+        if args.json:
+            print(
+                json.dumps({**meta, "text": data.decode("utf-8", "replace")}, ensure_ascii=False),
+                flush=True,
+            )
+        else:
+            sys.stdout.buffer.write(data)
+            sys.stdout.buffer.flush()
+            if meta["truncated"]:
+                print(
+                    f"rdr: {meta['start'] - cursor} bytes before cursor {meta['start']} were evicted",
+                    file=sys.stderr,
+                    flush=True,
+                )
+        cursor = meta["next"]
+        if not args.follow or meta["eof"]:
+            break
+    if not args.json:
+        # Raw bytes own stdout; cursor metadata goes to stderr as one JSON line.
+        print(json.dumps(meta), file=sys.stderr, flush=True)
+    if args.follow:
+        code = meta.get("exit_code")
+        return code if isinstance(code, int) else 1
+    return 0
+
+
+async def _run_process(client: RDRClient, args: argparse.Namespace) -> int:
+    command = args.process_command
+    if command == "start":
+        execution_id = args.id or uuid.uuid4().hex
+        try:
+            record = await client.start_process(
+                args.remote_command,
+                execution_id=execution_id,
+                cwd=args.cwd,
+                timeout=args.timeout,
+                stdin=args.stdin,
+            )
+        except RDRClientError as exc:
+            if exc.code == "connection_closed":
+                host, port = args.endpoint
+                raise RDRClientError(
+                    f"{exc}; start may have happened, check with: "
+                    f"rdr process get {host}:{port} {execution_id}"
+                ) from exc
+            raise
+        _print_json(record)
+        return 0
+    if command == "get":
+        _print_json(await client.get_process(args.execution_id, epoch=args.epoch))
+        return 0
+    if command == "list":
+        _print_json(await client.list_processes())
+        return 0
+    if command == "cancel":
+        _print_json(await client.cancel_process(args.execution_id, epoch=args.epoch))
+        return 0
+    if command == "write":
+        total = 0
+        while chunk := sys.stdin.buffer.read1(256 * 1024):
+            total += await client.write_process(args.execution_id, chunk, epoch=args.epoch)
+        if args.eof:
+            await client.write_process(args.execution_id, b"", eof=True, epoch=args.epoch)
+        print(f"{total} bytes written", file=sys.stderr)
+        return 0
+
+    async def read(**kwargs: Any) -> Any:
+        return await client.read_process(
+            args.execution_id, stream=args.stream, epoch=args.epoch, **kwargs
+        )
+
+    return await _run_read(read, args)
+
+
+async def _run_terminal(client: RDRClient, args: argparse.Namespace) -> int:
+    if args.terminal_command == "list":
+        _print_json(await client.list_terminals())
+        return 0
+    if args.terminal_command == "get":
+        _print_json(await client.get_terminal(args.terminal_id))
+        return 0
+
+    async def read(**kwargs: Any) -> Any:
+        return await client.read_terminal(args.terminal_id, **kwargs)
+
+    return await _run_read(read, args)
+
+
 async def _run_connect(client: RDRClient, args: argparse.Namespace) -> int:
     if os.name != "posix" or not sys.stdin.isatty() or not sys.stdout.isatty():
         raise RDRClientError("interactive connect requires a POSIX TTY")
@@ -369,6 +559,10 @@ async def run(args: argparse.Namespace) -> int:
             return await _run_connect(client, args)
         if args.command == "exec":
             return await _run_exec(client, args)
+        if args.command == "process":
+            return await _run_process(client, args)
+        if args.command == "terminal":
+            return await _run_terminal(client, args)
         if args.command == "get":
             assert remote_path is not None
             size = await client.download(remote_path, args.local_path)

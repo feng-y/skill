@@ -16,7 +16,9 @@ OutputCallback = Callable[[bytes], None | Awaitable[None]]
 
 
 class RDRClientError(RuntimeError):
-    pass
+    def __init__(self, message: str, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 def _md5_prefix(path: Path, length: int) -> str:
@@ -120,15 +122,34 @@ class RDRClient:
         self.writer: asyncio.StreamWriter | None = None
         self.sender: LockedFrameWriter | None = None
         self.identity: dict[str, Any] | None = None
+        self.capabilities: frozenset[str] = frozenset()
+        self.epoch: str | None = None
+        self.limits: dict[str, Any] = {}
         self._reader_task: asyncio.Task[None] | None = None
         self._request_queues: dict[str, asyncio.Queue[tuple[dict[str, Any], bytes]]] = {}
         self._terminal_queues: dict[str, asyncio.Queue[tuple[dict[str, Any], bytes]]] = {}
         self._closed = False
 
+    @property
+    def connected(self) -> bool:
+        return not self._closed and self._reader_task is not None and not self._reader_task.done()
+
     async def connect(self) -> dict[str, Any]:
-        self.reader, self.writer = await asyncio.open_connection(self.host, self.port)
+        reader, writer = await asyncio.open_connection(self.host, self.port)
+        return await self.connect_streams(reader, writer)
+
+    async def connect_streams(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        *,
+        authenticate: bool = True,
+    ) -> dict[str, Any]:
+        """Handshake over open streams; a relay that already authenticated passes authenticate=False."""
+        self.reader, self.writer = reader, writer
         self.sender = LockedFrameWriter(self.writer)
-        await self.sender.send({"type": "auth", "token": self.token, "protocol": 1})
+        if authenticate:
+            await self.sender.send({"type": "auth", "token": self.token, "protocol": 1})
         header, _ = await read_frame(self.reader)
         if header.get("type") == "auth.error":
             await self.close()
@@ -137,6 +158,9 @@ class RDRClient:
             await self.close()
             raise RDRClientError(f"unexpected handshake response: {header.get('type')}")
         self.identity = header.get("identity")
+        self.capabilities = frozenset(header.get("capabilities") or ())
+        self.epoch = header.get("epoch")
+        self.limits = header.get("limits") or {}
         self._reader_task = asyncio.create_task(self._reader_loop())
         return self.identity or {}
 
@@ -168,15 +192,15 @@ class RDRClient:
         except (asyncio.IncompleteReadError, ConnectionResetError, BrokenPipeError):
             pass
         finally:
-            if not self._closed:
-                error = (
-                    {"type": "connection.closed", "error": "RDR connection closed"},
-                    b"",
-                )
-                for queue in self._request_queues.values():
-                    queue.put_nowait(error)
-                for queue in self._terminal_queues.values():
-                    queue.put_nowait(error)
+            # Also on local close(): pending exec/request callers must not wait forever.
+            error = (
+                {"type": "connection.closed", "error": "RDR connection closed"},
+                b"",
+            )
+            for queue in self._request_queues.values():
+                queue.put_nowait(error)
+            for queue in self._terminal_queues.values():
+                queue.put_nowait(error)
 
     async def _send(self, header: dict[str, Any], payload: bytes = b"") -> None:
         if self.sender is None:
@@ -187,6 +211,146 @@ class RDRClient:
         queue: asyncio.Queue[tuple[dict[str, Any], bytes]] = asyncio.Queue()
         self._request_queues[request_id] = queue
         return queue
+
+    async def _call(
+        self, capability: str, header: dict[str, Any], payload: bytes = b""
+    ) -> tuple[dict[str, Any], bytes]:
+        """Send one request and return its single response frame."""
+        if capability not in self.capabilities:
+            raise RDRClientError(
+                f"server does not support {capability}; upgrade rdr-server",
+                code="unsupported",
+            )
+        request_id = uuid.uuid4().hex
+        queue = self._request_queue(request_id)
+        try:
+            await self._send({**header, "request_id": request_id}, payload)
+            frame, data = await queue.get()
+        finally:
+            self._request_queues.pop(request_id, None)
+        frame_type = frame.get("type")
+        if frame_type == "connection.closed":
+            raise RDRClientError(frame.get("error", "connection closed"), "connection_closed")
+        if frame_type != f"{header['type']}.result":
+            raise RDRClientError(frame.get("error", f"{header['type']} failed"), frame.get("code"))
+        return frame, data
+
+    async def start_process(
+        self,
+        command: str,
+        *,
+        execution_id: str | None = None,
+        cwd: str | None = None,
+        env: dict[str, str] | None = None,
+        timeout: float | None = None,
+        stdin: bool = False,
+    ) -> dict[str, Any]:
+        """Start a runtime-owned process that outlives this connection.
+
+        Starting is idempotent per execution_id while the record is retained.
+        If the response is lost (code ``connection_closed``), reconnect and
+        call get_process or repeat start_process with the same id and
+        parameters; never retry under a new id.
+        """
+        header: dict[str, Any] = {
+            "type": "process.start",
+            "execution_id": execution_id or uuid.uuid4().hex,
+            "command": command,
+            "stdin": stdin,
+        }
+        if cwd is not None:
+            header["cwd"] = cwd
+        if env:
+            header["env"] = env
+        if timeout is not None:
+            header["timeout"] = timeout
+        frame, _ = await self._call("process.v1", header)
+        return {**frame["process"], "reused": frame.get("reused", False)}
+
+    async def get_process(self, execution_id: str, *, epoch: str | None = None) -> dict[str, Any]:
+        header = {"type": "process.get", "execution_id": execution_id}
+        if epoch is not None:
+            header["epoch"] = epoch
+        frame, _ = await self._call("process.v1", header)
+        return frame["process"]
+
+    async def list_processes(self) -> list[dict[str, Any]]:
+        frame, _ = await self._call("process.v1", {"type": "process.list"})
+        return frame["processes"]
+
+    async def read_process(
+        self,
+        execution_id: str,
+        *,
+        stream: str = "stdout",
+        cursor: int = 0,
+        max_bytes: int | None = None,
+        wait: float = 0,
+        epoch: str | None = None,
+    ) -> tuple[dict[str, Any], bytes]:
+        """Read one stream from `cursor`; resume at the returned `next`.
+
+        `start > cursor` (``truncated``) means older bytes were evicted.
+        """
+        header: dict[str, Any] = {
+            "type": "process.read",
+            "execution_id": execution_id,
+            "stream": stream,
+            "cursor": cursor,
+            "wait": wait,
+        }
+        if max_bytes is not None:
+            header["max_bytes"] = max_bytes
+        if epoch is not None:
+            header["epoch"] = epoch
+        return await self._call("process.v1", header)
+
+    async def write_process(
+        self, execution_id: str, data: bytes, *, eof: bool = False, epoch: str | None = None
+    ) -> int:
+        """Pass the epoch the id was discovered under; after a restart the
+        server answers ``epoch_mismatch`` instead of touching a reused id."""
+        header: dict[str, Any] = {"type": "process.write", "execution_id": execution_id, "eof": eof}
+        if epoch is not None:
+            header["epoch"] = epoch
+        frame, _ = await self._call("process.v1", header, data)
+        return int(frame["bytes"])
+
+    async def cancel_process(self, execution_id: str, *, epoch: str | None = None) -> dict[str, Any]:
+        header: dict[str, Any] = {"type": "process.cancel", "execution_id": execution_id}
+        if epoch is not None:
+            header["epoch"] = epoch
+        frame, _ = await self._call("process.v1", header)
+        return frame["process"]
+
+    async def list_terminals(self) -> list[dict[str, Any]]:
+        frame, _ = await self._call("terminal.query.v1", {"type": "terminal.list"})
+        return frame["terminals"]
+
+    async def get_terminal(self, terminal_id: str) -> dict[str, Any]:
+        frame, _ = await self._call(
+            "terminal.query.v1", {"type": "terminal.get", "terminal_id": terminal_id}
+        )
+        return frame["terminal"]
+
+    async def read_terminal(
+        self,
+        terminal_id: str,
+        *,
+        cursor: int = 0,
+        max_bytes: int | None = None,
+        wait: float = 0,
+    ) -> tuple[dict[str, Any], bytes]:
+        """Read PTY history by cursor without attaching or consuming replay."""
+        header: dict[str, Any] = {
+            "type": "terminal.read",
+            "terminal_id": terminal_id,
+            "cursor": cursor,
+            "wait": wait,
+        }
+        if max_bytes is not None:
+            header["max_bytes"] = max_bytes
+        return await self._call("terminal.query.v1", header)
 
     async def get_identity(self) -> dict[str, Any]:
         request_id = uuid.uuid4().hex

@@ -24,6 +24,10 @@ echo "== clean =="
 rm -rf build dist src/*.egg-info
 find src tests -name '__pycache__' -type d -exec rm -rf {} +
 
+# Every test below must import the installed artifact, never the source tree.
+unset PYTHONPATH
+export RDR_EXPECT_INSTALLED=1
+
 workdir="$(mktemp -d)"
 trap 'rm -rf "$workdir"' EXIT
 
@@ -51,7 +55,8 @@ import zipfile
 
 wheel = glob.glob("dist/*.whl")[0]
 names = zipfile.ZipFile(wheel).namelist()
-assert any(name == "rdr/server.py" for name in names), "runtime modules missing"
+for module in ("server", "history", "fs_helper", "mcp_tools", "mcp_adapter", "relay", "gateway"):
+    assert f"rdr/{module}.py" in names, f"rdr/{module}.py missing from wheel"
 assert not any(name.startswith("tests/") for name in names), "tests leaked into wheel"
 print("wheel contents ok")
 EOF
@@ -59,7 +64,30 @@ EOF
 "$verify_python" -c "import rdr; print('version:', rdr.__version__)"
 "$rdr_bin" --help > /dev/null
 "$workdir/verify-venv/bin/rdr-server" --help > /dev/null
+"$workdir/verify-venv/bin/rdr-relay" --help > /dev/null
+"$workdir/verify-venv/bin/rdr-gateway" --help > /dev/null
 echo "entry points ok"
+
+echo "== optional MCP extra =="
+# Core install must not pull MCP; rdr-mcp must say how to get it.
+if "$workdir/verify-venv/bin/rdr-mcp" --device x=127.0.0.1:1 2>"$workdir/mcp-missing.txt"; then
+    echo "error: rdr-mcp ran without the mcp extra" >&2
+    exit 1
+fi
+grep -q "rdr-runtime\[mcp\]" "$workdir/mcp-missing.txt"
+"$PYTHON" -m venv "$workdir/mcp-venv"
+"$workdir/mcp-venv/bin/pip" install --quiet pytest "$wheel[mcp]"
+"$workdir/mcp-venv/bin/python" -c "import rdr; print('mcp venv imports', rdr.__file__)"
+# Full suite with the extra: MCP stdio and gateway E2E spawn children that
+# import the same installed package (asserted through get_config).
+"$workdir/mcp-venv/bin/python" -m pytest tests -q
+"$workdir/mcp-venv/bin/python" - <<'PYEOF'
+from importlib.metadata import requires
+windows = [r for r in requires("rdr-runtime") if 'extra == "windows"' in r]
+assert windows and windows[0].startswith("pywinpty") and "win32" in windows[0], windows
+print("windows extra:", windows[0])
+PYEOF
+echo "mcp extra ok"
 
 echo "== managed server e2e: configured token =="
 e2e_port=$((20000 + RANDOM % 10000))

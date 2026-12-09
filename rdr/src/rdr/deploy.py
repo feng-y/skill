@@ -50,6 +50,10 @@ def default_log_file() -> Path:
 
 
 def _pid_alive(pid: int) -> bool:
+    if os.name == "nt":
+        # os.kill(pid, 0) calls TerminateProcess on Windows: probing would kill the server.
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
+        return str(pid) in out
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -60,6 +64,9 @@ def _pid_alive(pid: int) -> bool:
 
 
 def _is_rdr_server(pid: int) -> bool:
+    if not Path("/proc/self").exists():  # macOS/BSD have no procfs
+        result = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True)
+        return result.returncode == 0 and (b"rdr.server" in result.stdout or b"rdr-server" in result.stdout)
     try:
         cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
     except OSError:

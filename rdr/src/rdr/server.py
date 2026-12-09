@@ -31,6 +31,51 @@ def env_terminal_max_attachments() -> int:
     return value
 
 
+_SIZE_UNITS = {"": 1, "K": 1 << 10, "M": 1 << 20, "G": 1 << 30}
+
+# (flag, env var, default, parser, RDRServer keyword)
+_LIMITS = (
+    ("--process-history-bytes", "RDR_PROCESS_HISTORY_BYTES", "1M", "size", "process_history_bytes"),
+    ("--terminal-history-bytes", "RDR_TERMINAL_HISTORY_BYTES", "4M", "size", "terminal_history_bytes"),
+    ("--max-active-processes", "RDR_MAX_ACTIVE_PROCESSES", "16", "int", "max_active_processes"),
+    ("--max-terminals", "RDR_MAX_TERMINALS", "32", "int", "max_terminals"),
+    ("--max-finished-records", "RDR_MAX_FINISHED_RECORDS", "16", "int", "max_finished_records"),
+    ("--finished-ttl-seconds", "RDR_FINISHED_TTL_SECONDS", "3600", "float", "finished_ttl_seconds"),
+)
+
+
+def parse_size(value: str) -> int:
+    """Parse a positive byte count with an optional K/M/G (binary) suffix."""
+    raw = value.strip().upper().removesuffix("IB").removesuffix("B")
+    unit = raw[-1:] if raw[-1:] in _SIZE_UNITS else ""
+    try:
+        number = int(raw[: len(raw) - len(unit)]) * _SIZE_UNITS[unit]
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid size: {value!r}") from exc
+    if number <= 0:
+        raise argparse.ArgumentTypeError(f"size must be > 0: {value!r}")
+    return number
+
+
+def _positive(kind: str) -> object:
+    def parse(value: str) -> float | int:
+        if kind == "size":
+            return parse_size(value)
+        try:
+            number = int(value) if kind == "int" else float(value)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(f"invalid number: {value!r}") from exc
+        if number <= 0:
+            raise argparse.ArgumentTypeError(f"must be > 0: {value!r}")
+        return number
+
+    return parse
+
+
+def runtime_limits(args: argparse.Namespace) -> dict[str, float | int]:
+    return {keyword: getattr(args, keyword) for *_, keyword in _LIMITS}
+
+
 async def run_server(args: argparse.Namespace) -> None:
     watcher = AccessConfigWatcher(
         args.access_config,
@@ -48,6 +93,7 @@ async def run_server(args: argparse.Namespace) -> None:
         args.port,
         policy.tokens,
         terminal_max_attachments=args.terminal_max_attachments,
+        **runtime_limits(args),
     )
     stop_event = asyncio.Event()
 
@@ -69,8 +115,10 @@ async def run_server(args: argparse.Namespace) -> None:
     )
     print(
         f"RDR server ready on {bound} (pid={os.getpid()}, "
-        f"uid={os.getuid()}, tokens={len(policy.tokens)}, "
-        f"terminal-max-attachments={args.terminal_max_attachments}); "
+        f"uid={getattr(os, 'getuid', lambda: None)()}, tokens={len(policy.tokens)}, "
+        f"terminal-max-attachments={args.terminal_max_attachments}, "
+        f"worst-case output memory="
+        f"{server.limits['worst_case_output_bytes'] / (1 << 20):.0f} MiB); "
         f"verify with: rdr identity <host>:<port>",
         flush=True,
     )
@@ -126,6 +174,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="optional shared access config JSON on the mounted bucket",
     )
     parser.add_argument("--access-poll-seconds", type=float, default=30.0)
+    limits = parser.add_argument_group(
+        "output memory limits",
+        "Worst case = active processes x 2 x process history + terminals x terminal "
+        "history + finished records x the larger record. Defaults bound it to 224 MiB; "
+        "memory is only used as output arrives. Low-memory hosts can set e.g. "
+        "RDR_TERMINAL_HISTORY_BYTES=1M (also caps detached replay).",
+    )
+    for flag, env, default, kind, keyword in _LIMITS:
+        try:
+            initial = _positive(kind)(os.environ.get(env, default))
+        except argparse.ArgumentTypeError as exc:
+            raise SystemExit(f"{env}: {exc}") from exc
+        limits.add_argument(
+            flag, dest=keyword, type=_positive(kind), default=initial,
+            help=f"default: {env} or {default}",
+        )
     parser.add_argument("-v", "--verbose", action="count", default=0)
     return parser
 

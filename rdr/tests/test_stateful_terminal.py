@@ -99,13 +99,13 @@ class StatefulTerminalTest(unittest.IsolatedAsyncioTestCase):
     async def test_detached_output_is_replayed_on_attach(self) -> None:
         client = await self.connect()
         terminal_id = "buffered-shell"
-        await client.open_terminal(
-            command="sleep 0.2; printf 'buffered-marker\\n'; sleep 30",
-            terminal_id=terminal_id,
-        )
-        await client.close()
+        terminal = await client.open_terminal(command="bash -s 2>/dev/null", terminal_id=terminal_id)
+        # Anchor to output the shell has already produced, not to its startup.
+        await terminal.write(b"echo READY; sleep 0.6; echo buffered-marker\n")
+        await self.read_until(terminal, b"READY")
+        await terminal.detach()
         await self.wait_detached(terminal_id)
-        await asyncio.sleep(0.35)
+        await asyncio.sleep(1.5)
 
         reconnected = await self.connect()
         attached = await reconnected.attach_terminal(terminal_id)

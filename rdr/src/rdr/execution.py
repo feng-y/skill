@@ -5,7 +5,7 @@ import os
 import time
 from dataclasses import dataclass
 
-from .process import terminate_process_group
+from .process import spawn_shell, terminate_process_group
 from .protocol import LockedFrameWriter
 
 _CHUNK = 256 * 1024
@@ -35,15 +35,12 @@ async def run_exec(
     timed_out = False
     process: asyncio.subprocess.Process | None = None
     try:
-        process = await asyncio.create_subprocess_exec(
-            "/bin/bash",
-            "-lc",
+        process = await spawn_shell(
             command,
             cwd=cwd,
             env=child_env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
         )
         handle.process = process
         await sender.send(

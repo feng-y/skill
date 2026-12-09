@@ -42,7 +42,7 @@ Server 与 Client 都需要 Python 3.10+。推荐安装同一个 wheel：
 
 ```bash
 python3 -m venv /opt/rdr/venv
-/opt/rdr/venv/bin/python -m pip install /path/to/rdr_runtime-0.6.0-py3-none-any.whl
+/opt/rdr/venv/bin/python -m pip install /path/to/rdr_runtime-0.7.1-py3-none-any.whl
 ```
 
 RDR 核心 runtime 无第三方依赖，但目标环境需要自行提供实际使用的系统工具，例如：

@@ -24,6 +24,14 @@ classifiers = [
     "Topic :: System :: Monitoring",
 ]
 
+[project.optional-dependencies]
+# MCP adapter (`rdr-mcp`) and remote gateway (`rdr-gateway`); the core runtime,
+# CLI and `rdr-relay` agent stay dependency-free.
+mcp = ["mcp>=1.26,<2"]
+# Windows PTY terminals through ConPTY. pywinpty is MIT; 3.1.2 is the first
+# release whose PTY.iseof() reports EOF, which terminal exit depends on.
+windows = ["pywinpty>=3.1.2,<4; sys_platform == 'win32'"]
+
 [project.urls]
 Homepage = "https://github.com/feng-y/skill"
 Documentation = "https://github.com/feng-y/skill/tree/main/rdr"
@@ -31,6 +39,9 @@ Documentation = "https://github.com/feng-y/skill/tree/main/rdr"
 [project.scripts]
 rdr = "rdr.cli:main"
 rdr-server = "rdr.server:main"
+rdr-mcp = "rdr.mcp_adapter:main"
+rdr-relay = "rdr.relay:main"
+rdr-gateway = "rdr.gateway:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

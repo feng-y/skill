@@ -1,0 +1,228 @@
+"""Stdlib-only file helper executed on the device as ``python -c <source>``.
+
+Arguments arrive as JSON in ``RDR_FS_ARGS`` so paths never pass through a
+shell. Each operation prints one JSON object, except ``search``, which prints
+one JSON line per match and a final ``{"done": ...}`` line so callers can page
+through results by byte cursor while it runs.
+"""
+
+import fnmatch
+import json
+import os
+import re
+import shutil
+import stat
+import sys
+import tempfile
+
+SNIFF_BYTES = 8192
+
+
+def _path(value):
+    return os.path.abspath(os.path.expanduser(value))
+
+
+def _is_binary(path):
+    with open(path, "rb") as f:
+        return b"\0" in f.read(SNIFF_BYTES)
+
+
+def _atomic_write(path, data):
+    directory = os.path.dirname(path) or "."
+    mode = stat.S_IMODE(os.stat(path).st_mode) if os.path.exists(path) else None
+    fd, temp = tempfile.mkstemp(prefix=".rdr-", dir=directory)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        if mode is not None:
+            os.chmod(temp, mode)
+        os.replace(temp, path)
+    except BaseException:
+        if os.path.exists(temp):
+            os.unlink(temp)
+        raise
+
+
+def op_read(args):
+    path = _path(args["path"])
+    max_bytes = int(args.get("max_bytes", 1 << 20))
+    size = os.path.getsize(path)
+    if _is_binary(path):
+        return {"path": path, "binary": True, "size": size}
+    with open(path, "rb") as f:
+        raw = f.read(max_bytes + 1)
+    clipped = len(raw) > max_bytes
+    text = raw[:max_bytes].decode("utf-8", "replace")
+    lines = text.splitlines(keepends=True)
+    offset = int(args.get("offset", 0))
+    length = args.get("length")
+    start = max(0, len(lines) + offset) if offset < 0 else offset
+    end = len(lines) if length is None else start + int(length)
+    return {
+        "path": path,
+        "binary": False,
+        "size": size,
+        "total_lines": len(lines),
+        "start_line": start,
+        "text": "".join(lines[start:end]),
+        "clipped_at_bytes": max_bytes if clipped else None,
+        "replaced_invalid_utf8": "�" in text,
+    }
+
+
+def op_append(args):
+    path, source = _path(args["path"]), _path(args["source"])
+    try:
+        with open(source, "rb") as src, open(path, "ab") as dst:
+            shutil.copyfileobj(src, dst)
+    finally:
+        os.unlink(source)
+    return {"path": path, "size": os.path.getsize(path)}
+
+
+def op_list(args):
+    root = _path(args["path"])
+    depth = int(args.get("depth", 2))
+    limit = int(args.get("max_entries", 1000))
+    entries = []
+
+    def walk(directory, level):
+        try:
+            names = sorted(os.listdir(directory))
+        except OSError as exc:
+            entries.append({"path": directory, "error": exc.strerror})
+            return
+        for name in names:
+            if len(entries) >= limit:
+                return
+            full = os.path.join(directory, name)
+            is_dir = os.path.isdir(full) and not os.path.islink(full)
+            try:
+                size = None if is_dir else os.lstat(full).st_size
+            except OSError:
+                size = None
+            entries.append({"path": os.path.relpath(full, root), "type": "dir" if is_dir else "file", "size": size})
+            if is_dir and level < depth:
+                walk(full, level + 1)
+
+    walk(root, 1)
+    return {"path": root, "entries": entries, "truncated": len(entries) >= limit}
+
+
+def op_info(args):
+    path = _path(args["path"])
+    st = os.lstat(path)
+    kind = "dir" if stat.S_ISDIR(st.st_mode) else "symlink" if stat.S_ISLNK(st.st_mode) else "file"
+    info = {"path": path, "type": kind, "size": st.st_size, "mode": oct(stat.S_IMODE(st.st_mode)), "mtime": st.st_mtime, "uid": st.st_uid}
+    if kind == "file" and st.st_size <= (1 << 20) and not _is_binary(path):
+        with open(path, "rb") as f:
+            info["lines"] = f.read().count(b"\n")
+    return info
+
+
+def op_resolve(args):
+    return {"path": _path(args["path"])}
+
+
+def op_mkdir(args):
+    path = _path(args["path"])
+    os.makedirs(path, exist_ok=True)
+    return {"path": path}
+
+
+def op_move(args):
+    source, dest = _path(args["source"]), _path(args["destination"])
+    if os.path.lexists(dest):
+        raise FileExistsError(f"destination exists: {dest}")
+    shutil.move(source, dest)
+    return {"source": source, "destination": dest}
+
+
+def op_edit(args):
+    path = _path(args["path"])
+    old, new = args["old"], args["new"]
+    expected = int(args.get("expected", 1))
+    if not old:
+        raise ValueError("old_string must not be empty")
+    with open(path, "rb") as f:
+        text = f.read().decode("utf-8")
+    count = text.count(old)
+    if count != expected:
+        raise ValueError(f"expected {expected} occurrence(s) of old_string, found {count}; nothing changed")
+    _atomic_write(path, text.replace(old, new).encode("utf-8"))
+    return {"path": path, "replacements": count}
+
+
+def op_search(args):
+    root = _path(args["path"])
+    pattern = args["pattern"]
+    flags = re.IGNORECASE if args.get("ignore_case", True) else 0
+    regex = re.compile(re.escape(pattern) if args.get("literal", True) else pattern, flags)
+    content = args.get("search_type", "files") == "content"
+    file_glob = args.get("file_pattern")
+    limit = int(args.get("max_results", 1000))
+    count = 0
+
+    def emit(record):
+        sys.stdout.write(json.dumps(record) + "\n")
+        sys.stdout.flush()
+
+    for directory, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in (".git", "node_modules", "__pycache__"))
+        names = sorted(files) if content else sorted(files + dirs)
+        for name in names:
+            if count >= limit:
+                emit({"done": True, "count": count, "limited": True})
+                return None
+            full = os.path.join(directory, name)
+            if file_glob and not fnmatch.fnmatch(name, file_glob):
+                continue
+            if not content:
+                if regex.search(name):
+                    count += 1
+                    emit({"path": full})
+                continue
+            try:
+                if _is_binary(full):
+                    continue
+                with open(full, "r", encoding="utf-8", errors="replace") as f:
+                    for number, line in enumerate(f, 1):
+                        if regex.search(line):
+                            count += 1
+                            emit({"path": full, "line": number, "text": line.rstrip("\n")[:500]})
+                            if count >= limit:
+                                break
+            except OSError:
+                continue
+    emit({"done": True, "count": count, "limited": False})
+    return None
+
+
+OPS = {
+    "read": op_read,
+    "append": op_append,
+    "list": op_list,
+    "info": op_info,
+    "mkdir": op_mkdir,
+    "resolve": op_resolve,
+    "move": op_move,
+    "edit": op_edit,
+    "search": op_search,
+}
+
+
+def main():
+    args = json.loads(os.environ["RDR_FS_ARGS"])
+    try:
+        result = OPS[args["op"]](args)
+    except Exception as exc:
+        sys.stdout.write(json.dumps({"error": f"{type(exc).__name__}: {exc}"}) + "\n")
+        sys.exit(2)
+    if result is not None:
+        sys.stdout.write(json.dumps(result) + "\n")
+
+
+if __name__ == "__main__":
+    main()

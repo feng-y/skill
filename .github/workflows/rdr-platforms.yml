@@ -1,0 +1,49 @@
+name: rdr platform matrix
+on:
+  pull_request:
+    paths:
+      - 'rdr/**'
+      - '.github/workflows/rdr-platforms.yml'
+permissions:
+  contents: read
+jobs:
+  posix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ['3.10', '3.12']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: rdr
+    env:
+      # tests/conftest.py fails the session unless rdr comes from the installed package.
+      RDR_EXPECT_INSTALLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install pytest '.[mcp]'
+      - name: Full suite against the installed package (runtime, PTY, MCP stdio, gateway)
+        run: python -m pytest -q
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: rdr
+    env:
+      RDR_EXPECT_INSTALLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pytest '.[mcp,windows]'
+      - name: Entry points import from the installed package
+        run: python -c "import rdr.cli, rdr.mcp_adapter, rdr.mcp_tools, rdr.relay, rdr.gateway, rdr.server, winpty; print(rdr.cli.__file__, winpty.__version__)"
+      - name: Processes (cmd.exe, taskkill tree cancel) and ConPTY terminal lifecycle
+        run: python -m pytest -q tests/test_platform.py
