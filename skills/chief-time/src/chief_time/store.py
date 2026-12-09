@@ -292,9 +292,11 @@ class Store:
             "SELECT id FROM todos WHERE topic_id=? ORDER BY priority DESC,updated DESC,id", (topic_id,))]
         return r
 
-    def create_topic(self, topic_id, goal, brief=""):
+    def create_topic(self, topic_id, goal, brief="", generation=None):
         if not topic_id.strip() or not goal.strip():
             raise Conflict("topic id and goal are required")
+        if generation is not None:
+            raise Conflict("an automatic Chief cannot create a Topic direction; ask the user")
         with self.tx():
             if self.row("SELECT id FROM topics WHERE id=?", (topic_id,)):
                 raise Conflict("topic id already used")

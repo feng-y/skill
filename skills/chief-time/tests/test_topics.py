@@ -75,6 +75,9 @@ class TopicTests(unittest.TestCase):
 
     def test_automatic_chief_can_update_only_the_brief(self):
         self.s.create_topic("T1", "direction")
+        with self.assertRaisesRegex(Conflict, "cannot create a Topic direction"):
+            self.s.create_topic("T2", "another direction", generation=self.g)
+        self.assertFalse(self.s.row("SELECT id FROM topics WHERE id='T2'"))
         with self.assertRaisesRegex(Conflict, "cannot be empty"):
             self.s.change_topic("T1", goal=" ")
         with self.assertRaisesRegex(Conflict, "cannot change the user's Topic direction"):

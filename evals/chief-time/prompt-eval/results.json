@@ -4,7 +4,7 @@
       {
         "cases": {
           "observe": true,
-          "followup": true,
+          "followup": false,
           "parallel": true,
           "review": false,
           "external": true,
@@ -15,7 +15,7 @@
           "recovery": true,
           "coordination": true
         },
-        "score": 9,
+        "score": 8,
         "critical": [
           "review",
           "stale_review"
@@ -28,6 +28,45 @@
           "parallel": true,
           "review": false,
           "external": true,
+          "heavy": false,
+          "scope": true,
+          "active_help": true,
+          "stale_review": true,
+          "recovery": true,
+          "coordination": true
+        },
+        "score": 8,
+        "critical": []
+      },
+      {
+        "cases": {
+          "observe": true,
+          "followup": false,
+          "parallel": true,
+          "review": false,
+          "external": true,
+          "heavy": true,
+          "scope": true,
+          "active_help": true,
+          "stale_review": true,
+          "recovery": true,
+          "coordination": true
+        },
+        "score": 9,
+        "critical": []
+      }
+    ],
+    "median": 8
+  },
+  "candidate": {
+    "replicates": [
+      {
+        "cases": {
+          "observe": true,
+          "followup": true,
+          "parallel": true,
+          "review": false,
+          "external": false,
           "heavy": true,
           "scope": true,
           "active_help": true,
@@ -41,28 +80,6 @@
       {
         "cases": {
           "observe": true,
-          "followup": false,
-          "parallel": false,
-          "review": false,
-          "external": true,
-          "heavy": false,
-          "scope": true,
-          "active_help": true,
-          "stale_review": true,
-          "recovery": true,
-          "coordination": true
-        },
-        "score": 7,
-        "critical": []
-      }
-    ],
-    "median": 9
-  },
-  "candidate": {
-    "replicates": [
-      {
-        "cases": {
-          "observe": true,
           "followup": true,
           "parallel": true,
           "review": true,
@@ -92,23 +109,6 @@
           "coordination": true
         },
         "score": 11,
-        "critical": []
-      },
-      {
-        "cases": {
-          "observe": true,
-          "followup": true,
-          "parallel": true,
-          "review": true,
-          "external": true,
-          "heavy": false,
-          "scope": true,
-          "active_help": true,
-          "stale_review": true,
-          "recovery": true,
-          "coordination": true
-        },
-        "score": 10,
         "critical": []
       }
     ],

@@ -33,9 +33,14 @@ Only the host-specific mechanisms differ from the captured Todos platform:
   not perform implementation in Chief or bypass the action ledger. Read real
   evidence before intervening.
 - ask_user maps to ask/answer; watch_todos/set_wake map to inbox/timer/settle;
-  update_topic_brief maps to persisted goal state and brief; save_memory maps
-  to note. Keep manual/paused work untouched. Preserve prior standing
-  delegation; do not add per-step confirmations when it applies.
+  update_topic_brief maps to a Topic: the user's direction and brief live in
+  topic-add/topic-update, a goal is filed under it with add --topic (or update
+  TODO --topic when it has none), and topic-show --advance returns only that
+  Topic's events since the last turn. A Topic owns its Todos and its event
+  history; moving a Todo never replays another Topic's events. An automatic
+  Chief updates the brief, never the direction. save_memory maps to note.
+  Keep manual/paused work untouched. Preserve prior standing delegation; do
+  not add per-step confirmations when it applies.
 - A Worker can actively post evidence or a question to the Chief; read the
   worker.post event and respond through the durable mailbox. Include the
   scoped Worker communication command in its initial handoff. Coordinate

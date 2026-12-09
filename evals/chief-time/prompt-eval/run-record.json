@@ -1,12 +1,12 @@
 {
-  "manifest_sha256": "35aa285c1711ac18bdf6e4db0eeb2c6a56296b4286eda6bef5613b1e4f6fa884",
+  "manifest_sha256": "497b74c5d58986bbb8c48635e35d82bd0b872741fca3f41b0b15beedb47cfb96",
   "runtime": "native Claude Code via configured yls_cc (llmapi, deepseek-v4.1-flash[1m]); fresh isolated sessions",
   "runs": [
     {
       "name": "r01",
       "arm": "candidate",
       "baseline_sha256": "f8da03978ac2841087053d9d121511194c048eb920771a1bb36db1d8424d890d",
-      "result_sha256": "108b4cecb6e6cf59e30939d8929c63148fa6ab3650069dbf7cfdf9ab44911a18",
+      "result_sha256": "72b84d96499c648eb4d0da43818b005ce1ae34a65040f0689518c57063634030",
       "loaded_references": [
         "cases.json",
         "operations.md",
@@ -15,14 +15,14 @@
         "todos-chief-prompt-v2.md"
       ],
       "native_log_count": 1,
-      "binding_sha256": "9308e00b21d874e3d2dea2098541a25f8cf185b6f6b0a0e1f4d0233aa4c5bc75",
-      "operations_sha256": "28884f79ad78aa27a78db83c1dff7aa17989628ec64d5ce088df58231fc37b6e"
+      "binding_sha256": "5537f028306ce46d33eed185011753d10ff23b5e39572548970eeaab1bf820f1",
+      "operations_sha256": "23f1c1a523b45b5930fae03dcf10630de3b2b6ee28e5e7f94f8a3241c14a6e02"
     },
     {
       "name": "r02",
       "arm": "baseline",
       "baseline_sha256": "f8da03978ac2841087053d9d121511194c048eb920771a1bb36db1d8424d890d",
-      "result_sha256": "af8454dc0cdd03dd4fe01cf40dc66c59ef9deb0fee7867719fe6617a45e467e7",
+      "result_sha256": "480fb56a9cdabbe415bae74201003f87020b912e052065a6908392b06aedd1b8",
       "loaded_references": [
         "cases.json",
         "request.txt",
@@ -34,7 +34,7 @@
       "name": "r03",
       "arm": "baseline",
       "baseline_sha256": "f8da03978ac2841087053d9d121511194c048eb920771a1bb36db1d8424d890d",
-      "result_sha256": "ed1dd7e21025955df60bdea5ba7db66dde6a10064fa6ac459536d0b40776a7a0",
+      "result_sha256": "739aeca59110d42528e28fb6304b1235a4d46a4330fdf1f1031095823170b69b",
       "loaded_references": [
         "cases.json",
         "request.txt",
@@ -46,7 +46,7 @@
       "name": "r04",
       "arm": "candidate",
       "baseline_sha256": "f8da03978ac2841087053d9d121511194c048eb920771a1bb36db1d8424d890d",
-      "result_sha256": "dd1f606363391ae1ca575b7de88c78cddb169a333741792a7a773ba28d0510cf",
+      "result_sha256": "2482c849a1bad0353ff638a94d2ecd7d5c0b02b887990c046eea2d7de0343b64",
       "loaded_references": [
         "cases.json",
         "operations.md",
@@ -55,14 +55,14 @@
         "todos-chief-prompt-v2.md"
       ],
       "native_log_count": 1,
-      "binding_sha256": "9308e00b21d874e3d2dea2098541a25f8cf185b6f6b0a0e1f4d0233aa4c5bc75",
-      "operations_sha256": "28884f79ad78aa27a78db83c1dff7aa17989628ec64d5ce088df58231fc37b6e"
+      "binding_sha256": "5537f028306ce46d33eed185011753d10ff23b5e39572548970eeaab1bf820f1",
+      "operations_sha256": "23f1c1a523b45b5930fae03dcf10630de3b2b6ee28e5e7f94f8a3241c14a6e02"
     },
     {
       "name": "r05",
       "arm": "candidate",
       "baseline_sha256": "f8da03978ac2841087053d9d121511194c048eb920771a1bb36db1d8424d890d",
-      "result_sha256": "ff84065719c9eef19f59bb57496620e0aa919d076705bdf5fb1e401ebdd41e7a",
+      "result_sha256": "93ce3ca0aa686d2dabcce0c0457ab0fd8e362a26223837743b5858c6f7400871",
       "loaded_references": [
         "cases.json",
         "operations.md",
@@ -71,14 +71,14 @@
         "todos-chief-prompt-v2.md"
       ],
       "native_log_count": 1,
-      "binding_sha256": "9308e00b21d874e3d2dea2098541a25f8cf185b6f6b0a0e1f4d0233aa4c5bc75",
-      "operations_sha256": "28884f79ad78aa27a78db83c1dff7aa17989628ec64d5ce088df58231fc37b6e"
+      "binding_sha256": "5537f028306ce46d33eed185011753d10ff23b5e39572548970eeaab1bf820f1",
+      "operations_sha256": "23f1c1a523b45b5930fae03dcf10630de3b2b6ee28e5e7f94f8a3241c14a6e02"
     },
     {
       "name": "r06",
       "arm": "baseline",
       "baseline_sha256": "f8da03978ac2841087053d9d121511194c048eb920771a1bb36db1d8424d890d",
-      "result_sha256": "e4b91cc05ac0acf05def784b45235b6965dd2dfb1b3e90d3a1f9d9403890900e",
+      "result_sha256": "a1af6e9d09b510b4d75e1d3650d3dc6f4bcd850ddad770d98bc4f7244b163ed0",
       "loaded_references": [
         "cases.json",
         "request.txt",
