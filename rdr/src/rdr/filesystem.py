@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import codecs
+import errno
 import hashlib
 import json
 import os
@@ -12,7 +13,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from typing import Any
 
-from .fs_helper import SNIFF_BYTES, _atomic_write, _path, op_info, op_mkdir, op_move, op_resolve
+from .fs_helper import SNIFF_BYTES, _atomic_write, _path, op_mkdir, op_move, op_resolve
 from .protocol import OperationError
 
 MAX_READ_BYTES = 1 << 20
@@ -68,14 +69,42 @@ def _seek_line(src, line: int, stop: threading.Event) -> None:
         line -= count
 
 
-def _line_count(src, stop: threading.Event) -> int:
-    src.seek(0)
-    total, last = 0, b""
-    while block := src.read(_CHUNK):
+def _line_count(src, prefix: bytes, stop: threading.Event, limit: int | None = None) -> tuple[int, bool] | None:
+    total, last = prefix.count(b"\n"), prefix[-1:]
+    remaining = None if limit is None else limit + 1 - len(prefix)
+    while remaining != 0:
         _cancelled(stop)
+        block = src.read(_CHUNK if remaining is None else min(_CHUNK, remaining))
+        if not block:
+            return total, last not in (b"", b"\n")
         total += block.count(b"\n")
         last = block[-1:]
-    return total + int(last not in (b"", b"\n"))
+        if remaining is not None:
+            remaining -= len(block)
+    return None
+
+
+def _read_at_cursor(src, prefix: bytes, cursor: int, limit: int) -> bytes | None:
+    # Some procfs files return EOF after any seek to a nonzero offset.
+    if len(prefix) < SNIFF_BYTES:
+        if cursor <= len(prefix):
+            return prefix[cursor:cursor + limit]
+    else:
+        try:
+            src.seek(cursor)
+            raw = src.read(limit)
+            if raw or cursor == 0:
+                return raw
+            # A seek past EOF can succeed. Check the preceding byte to allow exact EOF.
+            src.seek(cursor - 1)
+            if src.read(1):
+                return raw
+        except (OverflowError, ValueError):
+            pass
+        except OSError as exc:
+            if exc.errno not in (errno.EINVAL, errno.EOVERFLOW):
+                raise
+    return None
 
 
 def _read(args: dict[str, Any], stop: threading.Event) -> dict[str, Any]:
@@ -97,19 +126,29 @@ def _read(args: dict[str, Any], stop: threading.Event) -> dict[str, Any]:
         if args.get("revision") not in (None, revision):
             raise OperationError("conflict", "file changed since the previous read")
         common = {"path": path, "size": st.st_size, "revision": revision}
-        if b"\0" in src.read(SNIFF_BYTES):
+        prefix = src.read(SNIFF_BYTES)
+        if b"\0" in prefix:
             return {**common, "binary": True, "encoding": None, "truncated": False, "next_cursor": None}
 
-        total = _line_count(src, stop) if offset < 0 or st.st_size <= _CHUNK else None
+        count = None
+        if offset < 0:
+            count = _line_count(src, prefix, stop)
+        elif st.st_size <= _CHUNK:
+            count = _line_count(src, prefix, stop, _CHUNK)
+        total = sum(count) if count is not None else None
         start_line = None if cursor is not None else max(0, (total if offset < 0 else 0) + offset)
-        if cursor is None:
+        _cancelled(stop)
+        if start_line:
             _seek_line(src, min(start_line, total) if total is not None else start_line, stop)
+            start = src.tell()
+            raw = src.read(budget + 1)
         else:
-            if cursor > st.st_size:
-                raise OperationError("invalid_cursor", "cursor exceeds file size")
-            src.seek(cursor)
-        start = src.tell()
-        raw = src.read(budget + 1)
+            start = cursor or 0
+            raw = _read_at_cursor(src, prefix, start, budget + 1)
+        if _revision(os.fstat(src.fileno())) != revision:
+            raise OperationError("conflict", "file changed during read")
+        if raw is None:
+            raise OperationError("invalid_cursor", "cursor outside the readable file range")
         end = min(budget, len(raw))
         if length == 0:
             end = 0
@@ -129,16 +168,46 @@ def _read(args: dict[str, Any], stop: threading.Event) -> dict[str, Any]:
             value, invalid = data.decode("utf-8"), False
         except UnicodeDecodeError:
             value, invalid = data.decode("utf-8", "replace"), True
-        if _revision(os.fstat(src.fileno())) != revision:
-            raise OperationError("conflict", "file changed during read")
-        next_cursor = start + end
         return {
             **common, "binary": False, "encoding": "utf-8", "text": value,
             "start_line": start_line, "total_lines": total, "start_cursor": start,
-            "next_cursor": next_cursor if next_cursor < st.st_size and end else None,
+            "next_cursor": start + end if 0 < end < len(raw) else None,
             "truncated": truncated, "clipped_at_bytes": budget if truncated else None,
             "replaced_invalid_utf8": invalid, "bytes": end,
         }
+
+
+def _stat(args: dict[str, Any], stop: threading.Event) -> dict[str, Any]:
+    path = _path(args["path"])
+    st = os.lstat(path)
+    kind = {
+        stat.S_IFREG: "file",
+        stat.S_IFDIR: "dir",
+        stat.S_IFLNK: "symlink",
+        stat.S_IFIFO: "fifo",
+        stat.S_IFSOCK: "socket",
+        stat.S_IFBLK: "block_device",
+        stat.S_IFCHR: "char_device",
+    }.get(stat.S_IFMT(st.st_mode), "other")
+    info = {
+        "path": path, "type": kind, "size": st.st_size, "mode": oct(stat.S_IMODE(st.st_mode)),
+        "mtime": st.st_mtime, "uid": st.st_uid,
+    }
+    if kind != "file":
+        return info
+
+    info["lines_complete"] = False
+    try:
+        with regular_file(path) as src:
+            _cancelled(stop)
+            prefix = src.read(SNIFF_BYTES)
+            if b"\0" not in prefix:
+                count = _line_count(src, prefix, stop, MAX_READ_BYTES)
+                if count is not None and _revision(os.fstat(src.fileno())) == _revision(st):
+                    info.update(lines=count[0], lines_complete=True)
+    except PermissionError:
+        pass
+    return info
 
 
 def _read_many(args: dict[str, Any], stop: threading.Event) -> dict[str, Any]:
@@ -294,10 +363,10 @@ def dispatch_fs(op: str, args: dict[str, Any], data: bytes, stop: threading.Even
                 _checked_path(args.get(key))
             if op == "write":
                 result = _write(args, data, stop)
-            elif op in ("read", "list", "edit"):
-                result = {"read": _read, "list": _list, "edit": _edit}[op](args, stop)
+            elif op in ("read", "stat", "list", "edit"):
+                result = {"read": _read, "stat": _stat, "list": _list, "edit": _edit}[op](args, stop)
             else:
-                result = {"stat": op_info, "mkdir": op_mkdir, "move": op_move, "resolve": op_resolve}[op](args)
+                result = {"mkdir": op_mkdir, "move": op_move, "resolve": op_resolve}[op](args)
     except (OSError, ValueError, OperationError) as exc:
         error = file_error(exc)
         if error is exc:

@@ -28,26 +28,5 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip wheel --no-deps . --wheel-dir dist
       - run: python -m pip install pytest "$(ls dist/rdr_runtime-*.whl)[mcp,system]"
-      - name: Full suite against the installed package (runtime, PTY, MCP stdio, gateway)
-        run: python -m pytest -q
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: rdr
-    env:
-      RDR_EXPECT_INSTALLED: '1'
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m pip wheel --no-deps . --wheel-dir dist
-      - run: |
-          $wheel = (Get-ChildItem dist/rdr_runtime-*.whl).FullName
-          python -m pip install pytest "${wheel}[mcp,system,windows]"
-      - name: Entry points import from the installed package
-        run: python -c "import rdr.cli, rdr.mcp_adapter, rdr.mcp_tools, rdr.relay, rdr.gateway, rdr.server, winpty; print(rdr.cli.__file__, winpty.__version__)"
-      - name: Native filesystem, process identity, ConPTY and MCP workflow from the wheel
-        run: python -m pytest -q tests/test_platform.py tests/test_filesystem.py tests/test_mcp.py
+      - name: POSIX suite against the installed package (runtime, PTY, MCP stdio, gateway)
+        run: python -m pytest -q --ignore=tests/test_conpty_contract.py

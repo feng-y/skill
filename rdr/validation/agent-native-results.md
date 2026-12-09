@@ -2,7 +2,27 @@
 
 The implementation uses baseline `42692e5` (RDR 0.7.1). Local commits `e05275b` and `a8268af` contain native filesystem operations and detached PTY and system process support. The release commit contains the 0.8.0 version, mixed-version measurements, and the fresh-wheel tests. The controller owns [the plan](agent-native-plan.md).
 
-## Installed artifact
+## 0.8.0 pre-merge revalidation
+
+The pre-merge candidate keeps version `0.8.0`. Its supported platforms are Linux and macOS. The [fresh-wheel CI matrix](../../.github/workflows/rdr-platforms.yml) runs the POSIX suite on each platform with Python 3.10 and 3.12. The Windows job and the Windows-only contract check were removed from default CI and build verification. The optional compatibility code remains in the package.
+
+The replacement wheel is `rdr/dist/rdr_runtime-0.8.0-py3-none-any.whl`. Its SHA-256 is `807ae3776aba2611bbc892324b2a51b3f30be1219732a83b0a0db168a3ee47fc`. The sdist SHA-256 is `ad62058440634cc7759b275f551544a5898e1702767de6d9227d601703561157`. The build used `uv build rdr`. The test environments installed that wheel with `[mcp,system]`, cleared `PYTHONPATH`, and set `RDR_EXPECT_INSTALLED=1`. The wheel and sdist are archived in `.scratch/rdr-agent-native/premerge-final-dist/`.
+
+| Environment | Result | Raw record under `.scratch/rdr-agent-native/` |
+|---|---|---|
+| Linux x86_64, Python 3.10.12, with the opt-in hc fixture | 136 passed, 4 skipped | `premerge-final-linux310.log` |
+| Linux x86_64, Python 3.12.11 | 135 passed, 5 skipped | `premerge-final-linux312.log` |
+| Linux x86_64, Python 3.10.12, `build.sh` rebuild from the sdist | Core 123 passed, 17 skipped. MCP 135 passed, 5 skipped. Managed start and stop passed with and without a token. | `premerge-final-build310.log` |
+| macOS | Pending a macOS runner on this candidate | [Fresh-wheel CI matrix](../../.github/workflows/rdr-platforms.yml) |
+
+- The pre-fix Linux Runtime returned `size=0, bytes=128, truncated=true, next_cursor=null` for `/proc/cpuinfo`. The wheel now returns cursors 128 and 256 on successive calls. The trace between the first and last read shows zero exec attempts. The suite reassembles `/proc/version`, `/proc/sys/kernel/pid_max`, and the sysfs CPU list byte for byte and checks exact EOF and out-of-range cursors. The sysctl only allows sequential reads from byte zero. The sysfs entry reported 4,096 bytes and contained five. Records: `premerge-before.log`, `premerge-sysctl-red.log`, `premerge-final-proc.log`, and `premerge-final-proc-exec.strace`.
+- A Runtime stat of an unwritten FIFO timed out at two seconds before the fix. The wheel returns `type=fifo` and metadata. A regular file that uid 65534 could stat but could not read returns metadata and `lines_complete=false`. The suite checks a size-zero `/proc/kallsyms` larger than 1 MiB and ordinary files at the exact inspection limit. Records: `premerge-before.log`, `premerge-final-fifo.log`, and `premerge-final-permission.log`.
+- MCP search coverage checks explicit `[limit]` for an oversized JSONL record, pending partial records, eviction and malformed records, and cancellation. The worker reports a skipped file when it encounters a line over 1 MiB. The directory probe hit the byte limit below 1,000 entries and returned 1,103 unique paths in two pages. Record: `premerge-final-directory.log`.
+- Both installed-wheel suites reran the direct and relay MCP workflows. Python 3.10 also reran the hc fixture. The mixed-version check used the 0.7.1 and replacement 0.8.0 wheels in both adapter and Runtime combinations. It verified single and batch reads and paged search results. Records: `premerge-final-scenarios310.jsonl`, `premerge-final-scenarios312.jsonl` and `premerge-final-compat.json`.
+
+The earlier Codex run and performance results below apply to the original wheel. The pre-merge run did not repeat those measurements. Keycloak and actual NAT remain unverified. The Python 3.10 suite emitted an asyncio subprocess teardown warning that also occurred on the 0.7.1 baseline.
+
+## Original 0.8.0 artifact
 
 | Environment | Result | Evidence in this worktree |
 |---|---|---|
@@ -10,13 +30,12 @@ The implementation uses baseline `42692e5` (RDR 0.7.1). Local commits `e05275b` 
 | Linux x86_64, Python 3.10.12, final 0.8.0 wheel with `[mcp,system]` and the opt-in hc fixture | 132 passed, 4 skipped | `.scratch/rdr-agent-native/final-linux310.log` |
 | Linux x86_64, Python 3.12.11, final 0.8.0 wheel with `[mcp,system]` | 131 passed, 5 skipped | `.scratch/rdr-agent-native/final-linux312.log` |
 | Linux x86_64, Python 3.10.12, earlier 0.8.0 build | `build.sh` passed the core and MCP wheel suites and the managed server start and stop checks | `.scratch/rdr-agent-native/C-build310.log` |
-| macOS and Windows | Pending a real runner | [Fresh-wheel CI matrix](../../.github/workflows/rdr-platforms.yml) |
 
-The final wheel is `rdr/dist/rdr_runtime-0.8.0-py3-none-any.whl`. Its SHA-256 is `5075768a681d7b2e556d3c48a71a036e5898c765a2ae4363c21baff4a539a7a3`. The sdist is `rdr/dist/rdr_runtime-0.8.0.tar.gz`, SHA-256 `68de9992cb1821c23bf520162ff5cc905249ce234cdf85295fa652362218494f`. The final build used `uv build rdr`. Every packaged Python module matched the worktree byte for byte. The test processes set `RDR_EXPECT_INSTALLED=1` and cleared `PYTHONPATH`. The MCP tests checked the adapter's installed package path. The CLI fixture ran the installed `rdr` entry point in a fresh process for each call.
+The original wheel and sdist are archived in `.scratch/rdr-agent-native/final-dist/`. The wheel SHA-256 is `5075768a681d7b2e556d3c48a71a036e5898c765a2ae4363c21baff4a539a7a3`. The sdist SHA-256 is `68de9992cb1821c23bf520162ff5cc905249ce234cdf85295fa652362218494f`. The build used `uv build rdr`. Every packaged Python module matched the source byte for byte. The test processes set `RDR_EXPECT_INSTALLED=1` and cleared `PYTHONPATH`. The MCP tests checked the adapter's installed package path. The CLI fixture ran the installed `rdr` entry point in a fresh process for each call.
 
 The final suites covered file offsets beyond 1 MiB, tail reads, UTF-8 cursor boundaries, Unicode and space-containing paths, binary detection, batch errors, directory pagination, edit conflicts, rejected upload checksums, FIFO refusal, and I/O admission and disconnect cancellation. They also covered PTY identity checks, system process identity checks against an actual child, legacy frames, lost start ACK and exact-once retained execution, token revocation and scope isolation.
 
-Linux used the existing ConPTY contract stand-in as part of the suite. The Windows job will use real ConPTY and run the portable filesystem and direct MCP workflow tests. macOS will run the full suite. The real Keycloak suite remained skipped, and the test relay ran on loopback with TLS and the fixture OIDC issuer. The run did not exercise an actual NAT or a production OIDC provider.
+The original Linux suite included the ConPTY contract stand-in. The real Keycloak suite remained skipped, and the test relay ran on loopback with TLS and the fixture OIDC issuer. The run did not exercise an actual NAT or a production OIDC provider.
 
 ## Agent workflows
 
@@ -62,7 +81,7 @@ python rdr/validation/e2e/agent_native_bench.py \
 
 ## Review notes
 
-- macOS and Windows need fresh-wheel runs before reporting platform verification for 0.8.0.
+- macOS needs fresh-wheel runs before reporting platform verification for 0.8.0.
 - A native filesystem call that is inside a slow kernel syscall can occupy one of the four admitted I/O slots until the syscall returns. Cancellation stops further work at the next check. The Runtime sends no automatic replay for a write, append or PTY input.
 - OS process termination uses an observed PID, creation time and Runtime epoch. Linux uses a PID file descriptor where supported. On platforms without a PID file descriptor, psutil checks PID identity before signaling. A check-to-signal race remains. [psutil Process documentation](https://psutil.readthedocs.io/stable/#psutil.Process)
 - Runtime process start deduplicates an id while its record is retained. On restart or retention expiry, inspect the outcome before deciding to run a side effect again.

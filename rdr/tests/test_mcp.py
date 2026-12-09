@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import shutil
@@ -238,6 +239,12 @@ class StdioMCPTest(unittest.IsolatedAsyncioTestCase):
                 mcp, "get_more_search_results", device="lab", search_id="search-stuck", cursor=0, wait_seconds=5
             )
             self.assertEqual((page["results"], page["finished"]), ([{"path": "a"}], False))
+            pending = await self.call(
+                mcp, "get_more_search_results", device="lab", search_id="search-stuck",
+                cursor=page["next_cursor"], wait_seconds=0,
+            )
+            self.assertEqual((pending["results"], pending["next_cursor"], pending["finished"]),
+                             ([], page["next_cursor"], False))
             stopped = await self.call(mcp, "stop_search", device="lab", search_id="search-stuck")
             self.assertEqual(stopped["state"], "cancelled")
             page = await self.call(
@@ -245,6 +252,7 @@ class StdioMCPTest(unittest.IsolatedAsyncioTestCase):
                 cursor=page["next_cursor"], wait_seconds=5,
             )
             self.assertEqual((page["finished"], page["summary"], page["state"]), (True, None, "cancelled"))
+            self.assertTrue(page["truncated"])
 
             # "éé" is 4 bytes; a 3-byte page ends inside the second character.
             first = await self.call(
@@ -260,6 +268,27 @@ class StdioMCPTest(unittest.IsolatedAsyncioTestCase):
                 mcp, "read_process_output", device="lab", execution_id="utf8", cursor=2, max_bytes=1, wait_seconds=5
             )
             self.assertEqual((tiny["text"], tiny["next"], tiny["replaced_invalid_utf8"]), ("", 2, False))
+
+    async def test_search_paging_signals_oversize_records_and_evicted_prefixes(self) -> None:
+        async def publish(search_id: str, script: str):
+            handle, _ = await self.server.start_process(search_id, {"argv": [sys.executable, "-c", script]})
+            await asyncio.wait_for(handle.done.wait(), 5)
+
+        await publish("search-oversize", 'print("x" * (256 * 1024))')
+        suffix = b'{"path":"fragment"}\n{"path":"full"}\n{"done":true}\n'
+        self.server.limits["process_history_bytes"] = len(suffix)
+        await publish("search-evicted", f"import sys; sys.stdout.buffer.write({b'prefix' + suffix!r})")
+        await publish("search-malformed", 'print("null"); print(\'{"done":true}\')')
+        async with self.session() as mcp:
+            error = await self.call_error(
+                mcp, "get_more_search_results", device="lab", search_id="search-oversize", cursor=0
+            )
+            self.assertIn("[limit]", error)
+            page = await self.call(mcp, "get_more_search_results", device="lab", search_id="search-evicted", cursor=0)
+            self.assertEqual((page["results"], page["next_cursor"]), ([{"path": "full"}], len(b"prefix" + suffix)))
+            self.assertEqual((page["truncated"], page["finished"]), (True, True))
+            page = await self.call(mcp, "get_more_search_results", device="lab", search_id="search-malformed", cursor=0)
+            self.assertEqual((page["results"], page["truncated"], page["finished"]), ([], True, True))
 
     def test_epoch_bindings_are_bounded(self) -> None:
         from rdr import mcp_tools

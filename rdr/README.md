@@ -305,10 +305,12 @@ rdr terminal create HOST:19090 debug --remote-command 'python -i'
 rdr terminal get HOST:19090 debug
 ```
 
-- `read_file` uses LF-delimited line offsets, supports negative offsets from EOF and preserves CRLF bytes. It returns UTF-8 text, a revision and a byte cursor. Continue with `next_cursor`, the same revision and no line offset. Keep the remaining line count client-side if you page a limited range. A byte budget can split a line but keeps UTF-8 characters whole. `replaced_invalid_utf8` reports replacement of invalid bytes. A NUL byte in the first 8 KiB marks a file as binary. Use `rdr get` to read exact bytes. The total line count is available for small reads and tail requests.
+- `read_file` uses LF-delimited line offsets, supports negative offsets from EOF and preserves CRLF bytes. It returns UTF-8 text, a revision and a byte cursor. Continue with `next_cursor`, the same revision and no line offset. Keep the remaining line count client-side if you page a limited range. A byte budget can split a line but keeps UTF-8 characters whole. `replaced_invalid_utf8` reports replacement of invalid bytes. A NUL byte in the first 8 KiB marks a file as binary. Use `rdr get` to read exact bytes from ordinary files. The total line count is available for small reads and tail requests.
+- Read pages determine EOF from actual bytes. For virtual files such as procfs and sysfs, `size` reports OS metadata. These files can regenerate data while keeping the same revision, so separate pages can contain bytes from different snapshots. Virtual files that lack byte seeks can be paged when the content is shorter than the initial 8 KiB probe.
+- `get_file_info` returns metadata for all path types. Native stat inspects at most 1 MiB of regular-file content plus EOF lookahead for the line count. `lines_complete: true` means `lines` contains the complete LF count observed during that call. Binary files, files above the inspection budget, and files the Runtime lacks permission to read return `lines_complete: false` and omit `lines`. The Runtime does not open special files for metadata.
 - Each read response has a byte budget of up to 1 MiB of source bytes. `read_multiple_files` shares the budget across up to 50 paths and returns per-file errors and cursors. Directory pages use traversal order. Use the cursor while the directory tree is unchanged.
 - `write_file` verifies the declared size and SHA-256 before atomic replacement. Append copies the existing file into the replacement and preserves file mode. Inline writes and edited files are capped at 8 MiB. Edit arguments also fit within the 1 MiB protocol header. Use `rdr put` for large rewrites. `edit_block` checks the expected occurrence count. The Runtime serializes native filesystem mutations, and edit and append check for external changes before replacement. External writers can still race the final filesystem operation.
-- `start_search` launches a Python worker by argv and uses the existing Runtime process record. Resume from `next_cursor` or cancel with the search id and epoch. The summary reports matches, the result limit and skipped files, including files with lines above 1 MiB. A cancelled search can end without a summary.
+- `start_search` launches a Python worker by argv and uses the existing Runtime process record. Resume from `next_cursor` or cancel with the search id and epoch. An unfinished search can return an empty page with the same cursor while a record is pending. `truncated` reports a history gap or discarded invalid output. After a history gap, result parsing resumes after the first retained LF. A JSONL record beyond the 256 KiB page limit returns `[limit]`. The summary reports matches, the result limit and skipped files. A line above 1 MiB stops the scan of that file and increments `skipped`. A cancelled search can end without a summary.
 - The Runtime admits up to four native filesystem and system process I/O calls at once. `[busy]` means you can retry after capacity frees up. A cancelled write or an interrupted transport can leave an ambiguous result. Inspect the file before retrying an append or an edit.
 - An adapter falls back to the original helper only when the server lacks `fs.v1`. The fallback requires a POSIX runtime with Python and has the original one-shot read and batch limits. It rejects pagination and custom budgets. The `rdr fs` commands and the SDK's native file methods require `fs.v1`.
 
@@ -398,13 +400,15 @@ RDR should also remain in a failure domain that survives the failures it is expe
 
 ## Platform support
 
-| Component | Linux | macOS | Windows |
-|---|---|---|---|
-| Native filesystem and search | Verified from 0.8.0 wheel | Fresh-wheel CI configured, pending for 0.8.0 | Native device paths and argv worker; fresh-wheel CI configured, pending for 0.8.0 |
-| Processes and detached PTY controls | Verified from 0.8.0 wheel | POSIX PTY; fresh-wheel CI configured, pending for 0.8.0 | ConPTY via `rdr-runtime[windows]`; fresh-wheel CI configured, pending for 0.8.0 |
-| System process observation and signal | Verified from wheel with `[system]` | psutil backend, pending platform run | psutil backend, pending platform run |
-| MCP direct and Relay | Both verified on loopback from 0.8.0 wheel | Fresh-wheel CI configured, pending for 0.8.0 | Direct MCP scenario in CI, pending for 0.8.0 |
-| Interactive `rdr connect` and managed `rdr server start/stop` | POSIX | POSIX | Use native detached PTY tools and run `rdr-server` directly |
+RDR 0.8.0 supports Linux and macOS.
+
+| Component | Linux | macOS |
+|---|---|---|
+| Native filesystem and search | Verified from 0.8.0 wheel | Fresh-wheel CI pending for 0.8.0 |
+| Processes and detached PTY controls | Verified from 0.8.0 wheel | POSIX PTY, fresh-wheel CI pending for 0.8.0 |
+| System process observation and signal | Verified from wheel with `[system]` | psutil backend, fresh-wheel CI pending for 0.8.0 |
+| MCP direct and Relay | Both verified on loopback from 0.8.0 wheel | Fresh-wheel CI pending for 0.8.0 |
+| Interactive `rdr connect` and managed `rdr server start/stop` | POSIX | POSIX |
 
 The [platform workflow](../.github/workflows/rdr-platforms.yml) builds a wheel on each runner and tests the installed artifact. See [Agent-native validation](validation/agent-native-results.md) for the measured runs for 0.8.0 and [0.7.1 platform results](validation/rdc-parity-results.md) for the earlier matrix.
 
@@ -412,7 +416,6 @@ The [platform workflow](../.github/workflows/rdr-platforms.yml) builds a wheel o
 
 Current baseline does not provide:
 
-- interactive `rdr connect --attach` from a Windows client (raw console mode uses `termios`)
 - terminal/session persistence across an RDR server process restart
 - per-terminal or per-process ACLs
 - durable output spool beyond the bounded in-memory history

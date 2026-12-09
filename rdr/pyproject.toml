@@ -15,6 +15,7 @@ classifiers = [
     "Environment :: Console",
     "Intended Audience :: System Administrators",
     "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS :: MacOS X",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -30,8 +31,7 @@ classifiers = [
 mcp = ["mcp>=1.26,<2"]
 # Portable OS process enumeration and identity checks.
 system = ["psutil>=6,<8"]
-# Windows PTY terminals through ConPTY. pywinpty is MIT; 3.1.2 is the first
-# release whose PTY.iseof() reports EOF, which terminal exit depends on.
+# Terminal exit needs pywinpty's PTY.iseof().
 windows = ["pywinpty>=3.1.2,<4; sys_platform == 'win32'"]
 
 [project.urls]

@@ -39,6 +39,7 @@ HELPER_SOURCE = Path(fs_helper.__file__).read_text(encoding="utf-8")
 _HELPER_TIMEOUT = 60.0
 _MAX_ENV_ARG = 100_000  # Linux caps one env string at 128 KiB.
 _SEARCH_PREFIX = "search-"
+_SEARCH_PAGE_BYTES = 256 * 1024
 _MAX_EPOCHS = 10_000
 
 
@@ -620,8 +621,9 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
     ) -> dict[str, Any]:
         """Read UTF-8 text by line range; offset<0 reads the tail.
 
-        Resume at next_cursor with the same revision and no offset. Binary files
-        report size only; use file transfer for them.
+        Resume at next_cursor with the same revision and no offset.
+        A revision does not freeze changing virtual files such as procfs.
+        Binary files report metadata only. Use file transfer for exact bytes.
         """
         return await file_op(
             "read_file", device, "read", path=path, offset=offset, length=length,
@@ -630,7 +632,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
     @mcp.tool()
     async def get_file_info(device: str, path: str) -> dict[str, Any]:
-        """Size, type, mode, mtime and line count of a path."""
+        """Path metadata. Native stat sets lines_complete when lines counts every LF byte."""
         return await file_op("get_file_info", device, "stat", path=path)
 
     @mcp.tool()
@@ -771,16 +773,25 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
     async def _page(client: RDRClient, search_id: str, cursor: int, wait: float, epoch: str | None) -> dict[str, Any]:
         meta, data = await client.read_process(
-            search_id, cursor=cursor, max_bytes=256 * 1024, wait=max(0.0, min(wait, 30.0)), epoch=epoch
+            search_id, cursor=cursor, max_bytes=_SEARCH_PAGE_BYTES, wait=max(0.0, min(wait, 30.0)), epoch=epoch
         )
-        # Only whole lines are consumed; a partial tail is re-read next time, unless
-        # the output has ended (cancelled, revoked, or the helper died mid-line).
-        complete = data if meta["eof"] else data[: data.rfind(b"\n") + 1]
+        boundary = data.rfind(b"\n") + 1
+        if not boundary and len(data) == _SEARCH_PAGE_BYTES:
+            raise RDRClientError("search record exceeds the 256 KiB page limit", "limit")
+        consumed = len(data) if meta["eof"] else boundary
+        complete = data[:consumed]
+        truncated = meta["truncated"]
+        if truncated:
+            _, _, complete = complete.partition(b"\n")
         results, done = [], None
         for line in complete.splitlines():
             try:
                 item = json.loads(line)
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                truncated = True
+                continue
+            if not isinstance(item, dict):
+                truncated = True
                 continue
             if "done" in item:
                 done = item
@@ -795,8 +806,8 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
             "signal": meta["signal"],
             "_bytes": len(data),
             "results": results,
-            "next_cursor": meta["start"] + len(complete),
-            "truncated": meta["truncated"],
+            "next_cursor": meta["start"] + consumed if consumed else cursor,
+            "truncated": truncated,
             # A search stopped before its summary line still ends: no more output will come.
             "finished": done is not None or meta["eof"],
             "summary": done,

@@ -1,7 +1,7 @@
 """API contract check for the Windows ConPTY terminal backend, run on POSIX.
 
-This is not Windows verification; `tests/test_platform.py` on the Windows CI
-job is. Here a stand-in ``winpty`` module implements the pywinpty 3.1.2
+Run this test separately to check the retained ConPTY compatibility code.
+A stand-in ``winpty`` module implements the pywinpty 3.1.2
 ``winpty.PTY`` surface (``_winpty.pyi``: ``PTY(cols, rows, backend)``,
 ``spawn(appname, cmdline, cwd, env)``, ``read(blocking) -> str``,
 ``write(str)``, ``set_size(cols, rows)``, ``isalive``, ``get_exitstatus``,
