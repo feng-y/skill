@@ -21,7 +21,14 @@ WINDOWS = os.name == "nt"
 
 
 def shell(*argv: str) -> str:
-    return subprocess.list2cmdline(argv) if WINDOWS else shlex.join(argv)
+    """Quote for the shell the runtime uses: cmd.exe on Windows, bash on POSIX.
+
+    subprocess.list2cmdline applies CreateProcess rules (backslash-escaped
+    quotes), which cmd.exe does not understand; cmd doubles inner quotes.
+    """
+    if WINDOWS:
+        return " ".join('"' + arg.replace('"', '""') + '"' for arg in argv)
+    return shlex.join(argv)
 
 
 def pid_alive(pid: int) -> bool:
@@ -35,12 +42,13 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
-PARENT = """
-import subprocess, sys, time
-child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-print(child.pid, flush=True)
-time.sleep(60)
-"""
+# One line, no double quotes: cmd.exe ends a command at a newline and does not
+# accept CreateProcess-style escaped quotes.
+PARENT = (
+    "import subprocess, sys, time; "
+    "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+    "print(child.pid, flush=True); time.sleep(60)"
+)
 
 
 class PlatformProcessTest(unittest.IsolatedAsyncioTestCase):

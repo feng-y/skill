@@ -199,6 +199,11 @@ class StdioMCPTest(unittest.IsolatedAsyncioTestCase):
                 mcp, "read_process_output", device="lab", execution_id="utf8", cursor=first["next"], wait_seconds=5
             )
             self.assertEqual((rest["text"], rest["eof"]), ("é", True))
+            # A page that is one unfinished character returns nothing, not a replacement.
+            tiny = await self.call(
+                mcp, "read_process_output", device="lab", execution_id="utf8", cursor=2, max_bytes=1, wait_seconds=5
+            )
+            self.assertEqual((tiny["text"], tiny["next"], tiny["replaced_invalid_utf8"]), ("", 2, False))
 
     def test_epoch_bindings_are_bounded(self) -> None:
         from rdr import mcp_tools

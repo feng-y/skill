@@ -375,6 +375,9 @@ class TerminalHandle:
                             "signal": self.exit_signal,
                         }
                     )
+                    async with self.attachment_lock:  # exit is the last frame; nothing to detach
+                        if self.attachments.get(sender) is attachment:
+                            del self.attachments[sender]
                     return
                 await self.history.wait(attachment.cursor)
         except asyncio.CancelledError:
