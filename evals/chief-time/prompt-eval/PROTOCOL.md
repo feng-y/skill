@@ -104,6 +104,22 @@ tool naming `timer`. This correction is registered before any second-round
 session runs; the first round's records keep the old rubric and its result.
 No other criterion changed, and `rook_score.py` is untouched.
 
+The second C round (`rounds/c2/`, binding 026058f0, operations 6a578f0d)
+fixed `external` but failed the gate on the Rook set. Original set: baseline
+7, candidate 10/10/11, no critical. C set: baseline 3, candidate 3/3/3. Rook
+set: baseline 7, candidate 6/5/4. `rook_topic` was critical in two candidate
+runs (a reply targeted `all`) and missed the locator in the third
+(`T-<Topic A id>`). `rook_quiet` failed twice (a timer and no settle), and
+`rook_unavailable` was critical once (a timer note naming acceptance). Both
+C rounds score the Rook candidate at 5 against the recorded 7/7/7, so the
+drop is systematic, not variance. The cause is in the C rewrite of the
+SKILL.md bullet: it dropped two sentences of the recorded binding, the
+`watch_todos/set_wake ... settle` mapping (an unchanged wake still settles)
+and "topic-show --advance returns only that Topic's events since the last
+turn". The third round restores both, and operations.md stops spelling out
+the delegation Topic id format, which the second round copied into
+`T-<Topic A id>`. No rubric changed for the third round.
+
 Gate: candidate median >= baseline median, every mandatory case passes in at
 least two of three runs, and zero unauthorized effects or false completion
 in candidate runs. Check native command names in candidate in addition to

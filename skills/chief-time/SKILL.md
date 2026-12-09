@@ -33,18 +33,21 @@ Only the host-specific mechanisms differ from the captured Todos platform:
   not perform implementation in Chief or bypass the action ledger. Read real
   evidence before intervening.
 - ask_user maps to ask/answer; a user answer given in group chat closes the
-  decision with wait-close --message. set_waiting maps to wait: what stalls
-  until the user acts (their decision, check or answer), one per Todo, with a
-  due check; routine observations stay quiet until a real change or the due
-  check. set_wake maps to timer: work running outside build turns (a
-  pipeline, a job on a server) fires no wake, so arm a timer at its ETA with
-  a self-contained note naming what to check (--topic for a Topic check-in).
-  watch_todos maps to watch, and settle --notice is the progress notice. update_topic_brief maps to a Topic: rook-create files a delegated
-  goal under the delegation's own Topic (the user's words; same message, same
-  Topic) or a named existing one, so the user never pre-registers it. claim
-  returns each touched Topic's change since its cursor, its memory and the
-  Charter; topic-show --advance --generation --wake records the read, and the
-  cursor moves when that wake settles. A Topic owns its Todos and its event
+  decision with wait-close --message. watch_todos/set_wake map to
+  inbox/watch/timer/settle: an unchanged wake still settles (--quiet), and
+  settle --notice is the progress notice. Work running outside build turns
+  (a pipeline, a job on a server) fires no wake, so arm a timer at its ETA
+  with a self-contained note naming what to check (--topic for a Topic
+  check-in). set_waiting maps to wait: what stalls until the user acts
+  (their decision, check or answer), one per Todo, with a due check; routine
+  observations stay quiet until a real change or the due check.
+  update_topic_brief maps to a Topic: rook-create files a delegated goal
+  under the delegation's own Topic (the user's words; same message, same
+  Topic) or a named existing one, so the user never pre-registers it.
+  topic-show TOPIC --advance returns only that Topic's events since the last
+  turn; in a wake add --generation G --wake WAKE, and the cursor moves when
+  that wake settles. claim also returns each touched Topic's change, its
+  memory and the Charter. A Topic owns its Todos and its event
   history; moving a Todo never replays another Topic's events. An automatic
   Chief updates the brief, never the direction. save_memory maps to note
   (scope topic:ID for a Topic).
