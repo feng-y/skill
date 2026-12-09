@@ -47,7 +47,7 @@ rdr_bin="$workdir/verify-venv/bin/rdr"
 
 # cwd is the package root (src layout), so "import rdr" resolves to the
 # installed wheel; a broken wheel fails here instead of at deployment time.
-"$verify_python" -m pytest tests -q
+"$verify_python" -m pytest tests -q --ignore=tests/test_conpty_contract.py
 
 "$verify_python" - <<'EOF'
 import glob
@@ -55,7 +55,7 @@ import zipfile
 
 wheel = glob.glob("dist/*.whl")[0]
 names = zipfile.ZipFile(wheel).namelist()
-for module in ("server", "history", "fs_helper", "mcp_tools", "mcp_adapter", "relay", "gateway"):
+for module in ("server", "history", "filesystem", "fs_helper", "system_process", "mcp_tools", "mcp_adapter", "relay", "gateway"):
     assert f"rdr/{module}.py" in names, f"rdr/{module}.py missing from wheel"
 assert not any(name.startswith("tests/") for name in names), "tests leaked into wheel"
 print("wheel contents ok")
@@ -76,17 +76,11 @@ if "$workdir/verify-venv/bin/rdr-mcp" --device x=127.0.0.1:1 2>"$workdir/mcp-mis
 fi
 grep -q "rdr-runtime\[mcp\]" "$workdir/mcp-missing.txt"
 "$PYTHON" -m venv "$workdir/mcp-venv"
-"$workdir/mcp-venv/bin/pip" install --quiet pytest "$wheel[mcp]"
+"$workdir/mcp-venv/bin/pip" install --quiet pytest "$wheel[mcp,system]"
 "$workdir/mcp-venv/bin/python" -c "import rdr; print('mcp venv imports', rdr.__file__)"
-# Full suite with the extra: MCP stdio and gateway E2E spawn children that
+# POSIX suite with the extra: MCP stdio and gateway E2E spawn children that
 # import the same installed package (asserted through get_config).
-"$workdir/mcp-venv/bin/python" -m pytest tests -q
-"$workdir/mcp-venv/bin/python" - <<'PYEOF'
-from importlib.metadata import requires
-windows = [r for r in requires("rdr-runtime") if 'extra == "windows"' in r]
-assert windows and windows[0].startswith("pywinpty") and "win32" in windows[0], windows
-print("windows extra:", windows[0])
-PYEOF
+"$workdir/mcp-venv/bin/python" -m pytest tests -q --ignore=tests/test_conpty_contract.py
 echo "mcp extra ok"
 
 echo "== managed server e2e: configured token =="

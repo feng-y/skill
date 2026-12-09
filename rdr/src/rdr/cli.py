@@ -113,6 +113,8 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="TERMINAL_ID",
         help="attach to an existing stateful terminal owned by the remote runtime",
     )
+    connect_parser.add_argument("--epoch")
+    connect_parser.add_argument("--instance")
     _add_access_config(connect_parser)
 
     exec_parser = sub.add_parser(
@@ -160,6 +162,7 @@ def build_parser() -> argparse.ArgumentParser:
     process_start.add_argument("--id", help="stable execution id; generated when omitted")
     process_start.add_argument("--cwd")
     process_start.add_argument("--timeout", type=float)
+    process_start.add_argument("--epoch", help="runtime epoch observed before this start or retry")
     process_start.add_argument(
         "--stdin", action="store_true", help="keep stdin open for `rdr process write`"
     )
@@ -175,6 +178,43 @@ def build_parser() -> argparse.ArgumentParser:
         epoch_parser.add_argument(
             "--epoch", help="refuse with epoch_mismatch if the runtime restarted since discovery"
         )
+
+    fs_parser = sub.add_parser("fs", help="perform native device filesystem operations and return JSON")
+    fs_sub = fs_parser.add_subparsers(dest="fs_command", required=True)
+
+    def file_command(name: str, help_text: str, *paths: str) -> argparse.ArgumentParser:
+        parser = fs_sub.add_parser(name, help=help_text)
+        parser.add_argument("endpoint", type=parse_endpoint, metavar="HOST:PORT")
+        for path in paths:
+            parser.add_argument(path, nargs="+" if path == "paths" else None)
+        _add_access_config(parser)
+        return parser
+
+    file_read = file_command("read", "read UTF-8 text by line, tail, or byte cursor", "path")
+    file_read.add_argument("--offset", type=int)
+    file_read.add_argument("--length", type=int)
+    file_read.add_argument("--cursor", type=int)
+    file_read.add_argument("--revision")
+    file_read.add_argument("--max-bytes", type=int)
+    file_batch = file_command("read-many", "read up to 50 paths with one byte budget", "paths")
+    file_batch.add_argument("--max-bytes", type=int)
+    file_list = file_command("list", "page through a directory tree", "path")
+    file_list.add_argument("--depth", type=int)
+    file_list.add_argument("--max-entries", type=int)
+    file_list.add_argument("--cursor", type=int)
+    file_command("stat", "show file metadata", "path")
+    file_command("mkdir", "create a directory and its parents", "path")
+    file_command("move", "rename or move a path", "source", "destination")
+    file_edit = file_command("edit", "replace exact UTF-8 text", "path", "old", "new")
+    file_edit.add_argument("--expected", type=int)
+    file_write = file_command("write", "write local stdin bytes atomically", "path")
+    file_write.add_argument("--append", action="store_true")
+    file_search = file_command("search", "start a search; read the returned id with rdr process read", "path", "pattern")
+    file_search.add_argument("--id")
+    file_search.add_argument("--content", action="store_true")
+    file_search.add_argument("--regex", action="store_true")
+    file_search.add_argument("--case-sensitive", action="store_true")
+    file_search.add_argument("--file-pattern")
 
     terminal_parser = sub.add_parser(
         "terminal",
@@ -194,7 +234,40 @@ def build_parser() -> argparse.ArgumentParser:
         terminal_command.add_argument("endpoint", type=parse_endpoint, metavar="HOST:PORT")
         terminal_command.add_argument("terminal_id")
         _add_access_config(terminal_command)
+        terminal_command.add_argument("--epoch")
+        terminal_command.add_argument("--instance")
     terminal_read = terminal_command
+    for name in ("create", "write", "resize", "signal", "close"):
+        control = terminal_sub.add_parser(name, help=f"{name} a PTY without a streaming attachment")
+        control.add_argument("endpoint", type=parse_endpoint, metavar="HOST:PORT")
+        control.add_argument("terminal_id")
+        control.add_argument("--epoch", required=name != "create")
+        _add_access_config(control)
+        if name == "create":
+            control.add_argument("--remote-command")
+            control.add_argument("--cwd")
+        else:
+            control.add_argument("--instance", required=True)
+        if name in ("create", "resize"):
+            control.add_argument("--rows", type=int, default=24, required=name == "resize")
+            control.add_argument("--cols", type=int, default=80, required=name == "resize")
+        if name == "signal":
+            control.add_argument("signal")
+
+    system_parser = sub.add_parser("system-process", help="observe or signal an OS process")
+    system_sub = system_parser.add_subparsers(dest="system_command", required=True)
+    system_list = system_sub.add_parser("list")
+    system_list.add_argument("endpoint", type=parse_endpoint, metavar="HOST:PORT")
+    system_list.add_argument("--after-pid", type=int, default=0)
+    system_list.add_argument("--limit", type=int, default=100)
+    _add_access_config(system_list)
+    system_kill = system_sub.add_parser("terminate")
+    system_kill.add_argument("endpoint", type=parse_endpoint, metavar="HOST:PORT")
+    system_kill.add_argument("pid", type=int)
+    system_kill.add_argument("--started-at", type=float, required=True)
+    system_kill.add_argument("--epoch", required=True)
+    system_kill.add_argument("--force", action="store_true")
+    _add_access_config(system_kill)
 
     for read_parser in (process_read, terminal_read):
         read_parser.add_argument("--cursor", type=int, default=0)
@@ -208,6 +281,10 @@ def build_parser() -> argparse.ArgumentParser:
             action="store_true",
             help="print JSON lines with cursor metadata and UTF-8 text instead of raw bytes",
         )
+
+    doctor_parser = sub.add_parser("doctor", help="check a device and print identity, epoch, capabilities and limits")
+    doctor_parser.add_argument("endpoint", type=parse_endpoint, metavar="HOST:PORT")
+    _add_access_config(doctor_parser)
 
     identity_parser = sub.add_parser("identity", help="show remote runtime identity")
     identity_parser.add_argument("endpoint", type=parse_endpoint, metavar="HOST:PORT")
@@ -339,7 +416,7 @@ async def _run_exec(client: RDRClient, args: argparse.Namespace) -> int:
 
 
 def _print_json(value: Any) -> None:
-    print(json.dumps(value, indent=2, ensure_ascii=False), flush=True)
+    print(json.dumps(value, indent=2), flush=True)
 
 
 async def _run_read(read: Any, args: argparse.Namespace) -> int:
@@ -352,7 +429,7 @@ async def _run_read(read: Any, args: argparse.Namespace) -> int:
         )
         if args.json:
             print(
-                json.dumps({**meta, "text": data.decode("utf-8", "replace")}, ensure_ascii=False),
+                json.dumps({**meta, "text": data.decode("utf-8", "replace")}),
                 flush=True,
             )
         else:
@@ -387,13 +464,14 @@ async def _run_process(client: RDRClient, args: argparse.Namespace) -> int:
                 cwd=args.cwd,
                 timeout=args.timeout,
                 stdin=args.stdin,
+                epoch=args.epoch or client.epoch,
             )
         except RDRClientError as exc:
             if exc.code == "connection_closed":
                 host, port = args.endpoint
                 raise RDRClientError(
                     f"{exc}; start may have happened, check with: "
-                    f"rdr process get {host}:{port} {execution_id}"
+                    f"rdr process get {host}:{port} {execution_id} --epoch {args.epoch or client.epoch}"
                 ) from exc
             raise
         _print_json(record)
@@ -425,17 +503,32 @@ async def _run_process(client: RDRClient, args: argparse.Namespace) -> int:
 
 
 async def _run_terminal(client: RDRClient, args: argparse.Namespace) -> int:
-    if args.terminal_command == "list":
+    action = args.terminal_command
+    if action == "list":
         _print_json(await client.list_terminals())
-        return 0
-    if args.terminal_command == "get":
-        _print_json(await client.get_terminal(args.terminal_id))
-        return 0
+    elif action == "get":
+        _print_json(await client.get_terminal(args.terminal_id, epoch=args.epoch, instance=args.instance))
+    elif action == "create":
+        _print_json(await client.create_terminal(
+            args.terminal_id, command=args.remote_command, cwd=args.cwd, rows=args.rows, cols=args.cols, epoch=args.epoch,
+        ))
+    elif action == "read":
+        async def read(**kwargs: Any) -> Any:
+            return await client.read_terminal(args.terminal_id, epoch=args.epoch, instance=args.instance, **kwargs)
 
-    async def read(**kwargs: Any) -> Any:
-        return await client.read_terminal(args.terminal_id, **kwargs)
-
-    return await _run_read(read, args)
+        return await _run_read(read, args)
+    else:
+        details: dict[str, Any] = {}
+        if action == "write":
+            details["data"] = sys.stdin.buffer.read(65537)
+        if action == "resize":
+            details.update(rows=args.rows, cols=args.cols)
+        if action == "signal":
+            details["signal"] = int(args.signal) if args.signal.isdecimal() else args.signal
+        _print_json(await client.control_terminal(
+            args.terminal_id, epoch=args.epoch, instance=args.instance, action=action, **details,
+        ))
+    return 0
 
 
 async def _run_connect(client: RDRClient, args: argparse.Namespace) -> int:
@@ -449,7 +542,7 @@ async def _run_connect(client: RDRClient, args: argparse.Namespace) -> int:
     old_attrs = termios.tcgetattr(fd)
     size = shutil.get_terminal_size((80, 24))
     if args.attach:
-        terminal = await client.attach_terminal(args.attach)
+        terminal = await client.attach_terminal(args.attach, epoch=args.epoch, instance=args.instance)
         await terminal.resize(size.lines, size.columns)
     else:
         terminal = await client.open_terminal(
@@ -531,6 +624,28 @@ async def _run_connect(client: RDRClient, args: argparse.Namespace) -> int:
         termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
 
 
+async def _run_fs(client: RDRClient, args: argparse.Namespace) -> int:
+    op = args.fs_command.replace("-", "_")
+    if op == "write":
+        limit = int(client.limits.get("fs_write_bytes", 8 << 20))
+        data = sys.stdin.buffer.read(limit + 1)
+        if len(data) > limit:
+            raise RDRClientError("inline write exceeds device limit; use rdr put", "limit")
+        result = await client.write_file(args.path, data, mode="append" if args.append else "rewrite")
+    elif op == "search":
+        result = await client.start_search(
+            args.id or f"search-{uuid.uuid4().hex}", path=args.path, pattern=args.pattern,
+            search_type="content" if args.content else "files", literal=not args.regex,
+            ignore_case=not args.case_sensitive, file_pattern=args.file_pattern,
+        )
+    else:
+        fields = {name: value for name, value in vars(args).items()
+                  if name not in {"command", "endpoint", "fs_command", "access_config"} and value is not None}
+        result = await client.filesystem(op, **fields)
+    _print_json(result)
+    return 0
+
+
 async def run(args: argparse.Namespace) -> int:
     if args.command == "server":
         return await run_server_command(args)
@@ -561,6 +676,8 @@ async def run(args: argparse.Namespace) -> int:
             return await _run_exec(client, args)
         if args.command == "process":
             return await _run_process(client, args)
+        if args.command == "fs":
+            return await _run_fs(client, args)
         if args.command == "terminal":
             return await _run_terminal(client, args)
         if args.command == "get":
@@ -572,6 +689,20 @@ async def run(args: argparse.Namespace) -> int:
             assert remote_path is not None
             size = await client.upload(args.local_path, remote_path)
             print(f"{size} bytes uploaded", file=sys.stderr)
+            return 0
+        if args.command == "doctor":
+            _print_json({
+                "identity": await client.get_identity(), "epoch": client.epoch,
+                "capabilities": sorted(client.capabilities), "limits": client.limits,
+            })
+            return 0
+        if args.command == "system-process":
+            if args.system_command == "list":
+                _print_json(await client.list_system_processes(after_pid=args.after_pid, limit=args.limit))
+            else:
+                _print_json(await client.terminate_system_process(
+                    args.pid, started_at=args.started_at, epoch=args.epoch, force=args.force,
+                ))
             return 0
         if args.command == "identity":
             identity = await client.get_identity()

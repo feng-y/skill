@@ -16,7 +16,7 @@ class ProtocolError(RuntimeError):
 
 # Advertised in `ready.capabilities`. Protocol stays 1: old clients ignore the
 # extra fields, and new clients refuse new operations on servers lacking them.
-CAPABILITIES = ("process.v1", "terminal.query.v1")
+CAPABILITIES = ("process.v1", "terminal.query.v1", "terminal.control.v1", "fs.v1")
 
 
 class OperationError(RuntimeError):

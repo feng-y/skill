@@ -31,6 +31,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 
 from . import __version__, fs_helper
 from .client import RDRClient, RDRClientError
+from .filesystem import MAX_READ_BYTES
 
 logger = logging.getLogger("rdr.mcp")
 
@@ -38,6 +39,7 @@ HELPER_SOURCE = Path(fs_helper.__file__).read_text(encoding="utf-8")
 _HELPER_TIMEOUT = 60.0
 _MAX_ENV_ARG = 100_000  # Linux caps one env string at 128 KiB.
 _SEARCH_PREFIX = "search-"
+_SEARCH_PAGE_BYTES = 256 * 1024
 _MAX_EPOCHS = 10_000
 
 
@@ -142,7 +144,7 @@ class RDRTools:
         self.devices = devices
         self.authorize = authorize or (lambda device: None)
         self.usage = usage or Usage()
-        # Oldest bindings are evicted first; an evicted id is read without an epoch check.
+        # Compatibility for old callers that omit epoch after observing a record.
         self.epochs: dict[tuple[str, str], str] = {}
 
     # -- plumbing -----------------------------------------------------------
@@ -170,6 +172,7 @@ class RDRTools:
             return result
         except BaseException as exc:
             if isinstance(exc, asyncio.CancelledError):
+                entry.update(ok=False, error="cancelled")
                 raise
             category, message = classify(exc)
             if category == "offline" and client is not None and device is not None:
@@ -190,16 +193,28 @@ class RDRTools:
     def remember(self, device: str, record: dict[str, Any]) -> dict[str, Any]:
         if record.get("epoch") and record.get("execution_id"):
             key = (device, record["execution_id"])
-            self.epochs.pop(key, None)
-            self.epochs[key] = record["epoch"]
+            if key not in self.epochs:
+                self.epochs[key] = record["epoch"]
             if len(self.epochs) > _MAX_EPOCHS:
                 del self.epochs[next(iter(self.epochs))]
         return record
 
-    def epoch_for(self, device: str, execution_id: str, epoch: str | None) -> str | None:
-        return epoch or self.epochs.get((device, execution_id))
+    def epoch_for(
+        self, device: str, execution_id: str, epoch: str | None, *, required: bool = False,
+    ) -> str | None:
+        bound = epoch or self.epochs.get((device, execution_id))
+        if required and not bound:
+            raise RDRClientError("epoch required; discover the record and pass its epoch", "invalid")
+        return bound
+
+    @staticmethod
+    def require_legacy_fs(client: RDRClient) -> None:
+        platform = (client.identity or {}).get("platform", "").lower()
+        if platform.startswith(("win", "nt")):
+            raise RDRClientError("legacy file tools require a POSIX server; upgrade to fs.v1", "unsupported")
 
     async def helper(self, client: RDRClient, op: str, **args: Any) -> dict[str, Any]:
+        self.require_legacy_fs(client)
         payload = json.dumps({"op": op, **args})
         if len(payload) > _MAX_ENV_ARG:
             raise RDRClientError(
@@ -268,7 +283,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
             "execution_id; read output by byte cursor with read_process_output, which "
             "is resumable from any later session. Errors carry a category tag: "
             "[offline], [timeout], [exit], [unsupported], [stale], [not_found], "
-            "[conflict], [invalid], [limit], [denied]."
+            "[conflict], [invalid], [limit], [busy], [denied]."
         ),
         **settings,
     )
@@ -318,27 +333,31 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
         execution_id: str | None = None,
         stdin: bool = False,
         wait_seconds: float = 2.0,
+        epoch: str | None = None,
     ) -> dict[str, Any]:
         """Start a shell command owned by the device runtime and return early output.
 
         The process keeps running after this call and after this session ends.
-        Reuse the same execution_id to retry safely: an identical retry returns
-        the existing record instead of running twice.
+        If the reply is lost, discover the record before retrying. An identical
+        start returns the same retained record when the epoch and id match.
         """
         execution_id = execution_id or uuid.uuid4().hex
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
             started = time.monotonic()
+            bound = tools.epoch_for(device, execution_id, epoch) or client.epoch
             try:
                 record = await client.start_process(
-                    command, execution_id=execution_id, cwd=cwd, timeout=timeout_seconds, stdin=stdin
+                    command, execution_id=execution_id, cwd=cwd, timeout=timeout_seconds,
+                    stdin=stdin, epoch=bound,
                 )
             except RDRClientError as exc:
                 if exc.code == "connection_closed":
                     raise RDRClientError(
                         f"{exc}; the start may have happened. Query get_process with "
-                        f"execution_id={execution_id}, or retry start_process with the same id",
+                        f"execution_id={execution_id} and epoch={bound}; "
+                        "retry only with the same id and epoch while the record is retained",
                         exc.code,
                     ) from exc
                 raise
@@ -402,7 +421,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
-            bound = tools.epoch_for(device, execution_id, epoch)
+            bound = tools.epoch_for(device, execution_id, epoch, required=True)
             await client.write_process(execution_id, input.encode("utf-8"), epoch=bound)
             meta, data = await client.read_process(
                 execution_id, cursor=cursor, wait=max(0.0, min(wait_seconds, 30.0)), epoch=bound
@@ -418,7 +437,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
             await client.write_process(
-                execution_id, b"", eof=True, epoch=tools.epoch_for(device, execution_id, epoch)
+                execution_id, b"", eof=True, epoch=tools.epoch_for(device, execution_id, epoch, required=True)
             )
             return {"execution_id": execution_id, "stdin": "closed"}
 
@@ -430,7 +449,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
-            record = await client.get_process(execution_id, epoch=tools.epoch_for(device, execution_id, epoch))
+            record = await client.get_process(execution_id, epoch=epoch)
             return {"process": tools.remember(device, record)}
 
         return await tools.call("get_process", device, work)
@@ -452,10 +471,30 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
-            record = await client.cancel_process(execution_id, epoch=tools.epoch_for(device, execution_id, epoch))
+            record = await client.cancel_process(execution_id, epoch=tools.epoch_for(device, execution_id, epoch, required=True))
             return {"process": record}
 
         return await tools.call("force_terminate", device, work)
+
+    @mcp.tool()
+    async def list_system_processes(device: str, after_pid: int = 0, limit: int = 100) -> dict[str, Any]:
+        """List OS processes visible to the runtime. Pass next_cursor as after_pid for more."""
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return await client.list_system_processes(after_pid=after_pid, limit=limit)
+
+        return await tools.call("list_system_processes", device, work)
+
+    @mcp.tool()
+    async def terminate_system_process(
+        device: str, pid: int, started_at: float, epoch: str, force: bool = False,
+    ) -> dict[str, Any]:
+        """Signal one observed OS process. Use force_terminate for a managed process group."""
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return await client.terminate_system_process(pid, started_at=started_at, epoch=epoch, force=force)
+
+        return await tools.call("terminate_system_process", device, work)
 
     # -- terminals -------------------------------------------------------------
 
@@ -465,53 +504,144 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
-            return {"terminals": await client.list_terminals()}
+            return {"epoch": client.epoch, "terminals": await client.list_terminals()}
 
         return await tools.call("list_terminals", device, work)
 
     @mcp.tool()
-    async def read_terminal_output(
-        device: str, terminal_id: str, cursor: int = 0, max_bytes: int = 65536, wait_seconds: float = 0.0
+    async def create_terminal(
+        device: str, terminal_id: str | None = None, command: str | None = None, cwd: str | None = None,
+        rows: int = 24, cols: int = 80, epoch: str | None = None,
     ) -> dict[str, Any]:
-        """Read a terminal's output by cursor without attaching to it."""
+        """Create a detached PTY. Supply a terminal_id so you can find it if the reply is lost."""
+        terminal_id = terminal_id or uuid.uuid4().hex
+
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            try:
+                record = await client.create_terminal(
+                    terminal_id, command=command, cwd=cwd, rows=rows, cols=cols, epoch=epoch,
+                )
+            except RDRClientError as exc:
+                if exc.code == "connection_closed":
+                    raise RDRClientError(
+                        f"{exc}; discover terminal_id={terminal_id} at epoch={epoch or client.epoch} before retrying",
+                        exc.code,
+                    ) from exc
+                raise
+            return {"terminal": record}
+
+        return await tools.call("create_terminal", device, work)
+
+    @mcp.tool()
+    async def get_terminal(
+        device: str, terminal_id: str, epoch: str | None = None, instance: str | None = None,
+    ) -> dict[str, Any]:
+        """Look up the PTY identity, state, output bounds, exit code and signal."""
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return {"terminal": await client.get_terminal(terminal_id, epoch=epoch, instance=instance)}
+
+        return await tools.call("get_terminal", device, work)
+
+    @mcp.tool()
+    async def read_terminal_output(
+        device: str, terminal_id: str, cursor: int = 0, max_bytes: int = 65536, wait_seconds: float = 0.0,
+        epoch: str | None = None, instance: str | None = None,
+    ) -> dict[str, Any]:
+        """Read one PTY output page. The cursor can be resumed by any authorized client."""
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
             meta, data = await client.read_terminal(
-                terminal_id, cursor=cursor, max_bytes=max_bytes, wait=max(0.0, min(wait_seconds, 30.0))
+                terminal_id, cursor=cursor, max_bytes=max_bytes, wait=max(0.0, min(wait_seconds, 30.0)),
+                epoch=epoch, instance=instance,
             )
             return {**_text(meta, data), "_bytes": len(data)}
 
         return await tools.call("read_terminal_output", device, work)
+
+    async def terminal_control(
+        device: str, terminal_id: str, epoch: str, instance: str, action: str, **args: Any,
+    ) -> dict[str, Any]:
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return await client.control_terminal(terminal_id, epoch=epoch, instance=instance, action=action, **args)
+
+        return await tools.call(f"{action}_terminal", device, work)
+
+    @mcp.tool()
+    async def write_terminal(device: str, terminal_id: str, epoch: str, instance: str, input: str) -> dict[str, Any]:
+        """Send UTF-8 input once to a PTY. Inspect output before retrying a lost reply."""
+        return await terminal_control(device, terminal_id, epoch, instance, "write", data=input.encode("utf-8"))
+
+    @mcp.tool()
+    async def resize_terminal(
+        device: str, terminal_id: str, epoch: str, instance: str, rows: int, cols: int,
+    ) -> dict[str, Any]:
+        """Resize the identified PTY."""
+        return await terminal_control(device, terminal_id, epoch, instance, "resize", rows=rows, cols=cols)
+
+    @mcp.tool()
+    async def signal_terminal(
+        device: str, terminal_id: str, epoch: str, instance: str, signal: str | int,
+    ) -> dict[str, Any]:
+        """Send a supported signal to the identified PTY."""
+        return await terminal_control(device, terminal_id, epoch, instance, "signal", signal=signal)
+
+    @mcp.tool()
+    async def close_terminal(device: str, terminal_id: str, epoch: str, instance: str) -> dict[str, Any]:
+        """Close the identified PTY and return its record. Output remains readable until eviction."""
+        return await terminal_control(device, terminal_id, epoch, instance, "close")
 
     # -- files -------------------------------------------------------------------
 
     async def file_op(name: str, device: str, op: str, **args: Any) -> dict[str, Any]:
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
-            result = await tools.helper(client, op, **args)
-            result["_bytes"] = len(result.get("text", ""))
+            if "fs.v1" in client.capabilities:
+                result = await client.filesystem(op, **args)
+            else:
+                if (
+                    args.get("cursor") is not None or args.get("revision") is not None
+                    or args.get("max_bytes", MAX_READ_BYTES) != MAX_READ_BYTES
+                    or args.get("max_entries", 1000) != 1000
+                ):
+                    raise RDRClientError("file pagination and custom budgets require fs.v1", "unsupported")
+                result = await tools.helper(client, "info" if op == "stat" else op, **args)
+            result["_bytes"] = result.get("bytes", len(result.get("text", "").encode("utf-8")))
             return result
 
         return await tools.call(name, device, work)
 
     @mcp.tool()
-    async def read_file(device: str, path: str, offset: int = 0, length: int | None = None) -> dict[str, Any]:
-        """Read a text file by line range; offset<0 reads the tail.
+    async def read_file(
+        device: str, path: str, offset: int = 0, length: int | None = None,
+        max_bytes: int = MAX_READ_BYTES, cursor: int | None = None, revision: str | None = None,
+    ) -> dict[str, Any]:
+        """Read UTF-8 text by line range; offset<0 reads the tail.
 
-        Binary files report size only; use the RDR file transfer for them.
+        Resume at next_cursor with the same revision and no offset.
+        A revision does not freeze changing virtual files such as procfs.
+        Binary files report metadata only. Use file transfer for exact bytes.
         """
-        return await file_op("read_file", device, "read", path=path, offset=offset, length=length)
+        return await file_op(
+            "read_file", device, "read", path=path, offset=offset, length=length,
+            max_bytes=max_bytes, cursor=cursor, revision=revision,
+        )
 
     @mcp.tool()
     async def get_file_info(device: str, path: str) -> dict[str, Any]:
-        """Size, type, mode, mtime and line count of a path."""
-        return await file_op("get_file_info", device, "info", path=path)
+        """Path metadata. Native stat sets lines_complete when lines counts every LF byte."""
+        return await file_op("get_file_info", device, "stat", path=path)
 
     @mcp.tool()
-    async def list_directory(device: str, path: str, depth: int = 2) -> dict[str, Any]:
-        """List a directory recursively up to `depth`, with sizes."""
-        return await file_op("list_directory", device, "list", path=path, depth=depth)
+    async def list_directory(
+        device: str, path: str, depth: int = 2, max_entries: int = 1000, cursor: int | None = None,
+    ) -> dict[str, Any]:
+        """List a directory with sizes. Continue at next_cursor while the tree is unchanged."""
+        args = {"cursor": cursor} if cursor is not None else {}
+        return await file_op("list_directory", device, "list", path=path, depth=depth, max_entries=max_entries, **args)
 
     @mcp.tool()
     async def create_directory(device: str, path: str) -> dict[str, Any]:
@@ -536,13 +666,20 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
         )
 
     @mcp.tool()
-    async def read_multiple_files(device: str, paths: list[str]) -> dict[str, Any]:
-        """Read several text files; each entry carries its own error if it failed."""
+    async def read_multiple_files(device: str, paths: list[str], max_bytes: int = MAX_READ_BYTES) -> dict[str, Any]:
+        """Read up to 50 text files in one call with a shared byte budget and per-file errors/cursors."""
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
+            if "fs.v1" in client.capabilities:
+                result = await client.filesystem("read_many", paths=paths, max_bytes=max_bytes)
+                return {**result, "_bytes": sum(f.get("bytes", 0) for f in result["files"])}
+            if max_bytes != MAX_READ_BYTES:
+                raise RDRClientError("a shared read budget requires fs.v1", "unsupported")
+            if len(paths) > 50:
+                raise RDRClientError("batch accepts up to 50 paths", "invalid")
             files = []
-            for path in paths[:50]:
+            for path in paths:
                 try:
                     files.append(await tools.helper(client, "read", path=path))
                 except HelperExit as exc:
@@ -559,8 +696,12 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
-            target = await tools.resolve(client, path)
             data = content.encode("utf-8")
+            if "fs.v1" in client.capabilities:
+                result = await client.write_file(path, data, mode=mode)
+                return {**result, "_bytes": len(data)}
+            tools.require_legacy_fs(client)
+            target = await tools.resolve(client, path)
             with tempfile.TemporaryDirectory(prefix="rdr-mcp-") as tmp:
                 local = os.path.join(tmp, "content")
                 with open(local, "wb") as f:
@@ -613,31 +754,44 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
-            if len(json.dumps(args)) > _MAX_ENV_ARG:
-                raise RDRClientError("search arguments too large for the device helper", "invalid")
-            python = (client.identity or {}).get("executable") or "python3"
-            record = await client.start_process(
-                f'exec {shlex.quote(python)} -c "$RDR_FS_HELPER"',
-                execution_id=search_id,
-                env={"RDR_FS_HELPER": HELPER_SOURCE, "RDR_FS_ARGS": json.dumps(args)},
-            )
+            if "fs.v1" in client.capabilities:
+                record = await client.start_search(search_id, epoch=client.epoch, **args)
+            else:
+                tools.require_legacy_fs(client)
+                if len(json.dumps(args)) > _MAX_ENV_ARG:
+                    raise RDRClientError("search arguments too large for the device helper", "invalid")
+                python = (client.identity or {}).get("executable") or "python3"
+                record = await client.start_process(
+                    f'exec {shlex.quote(python)} -c "$RDR_FS_HELPER"',
+                    execution_id=search_id,
+                    env={"RDR_FS_HELPER": HELPER_SOURCE, "RDR_FS_ARGS": json.dumps(args)},
+                )
             tools.remember(device, record)
-            return {"search_id": search_id, **await _page(client, search_id, 0, wait_seconds, record["epoch"])}
+            return await _page(client, search_id, 0, wait_seconds, record["epoch"])
 
         return await tools.call("start_search", device, work)
 
     async def _page(client: RDRClient, search_id: str, cursor: int, wait: float, epoch: str | None) -> dict[str, Any]:
         meta, data = await client.read_process(
-            search_id, cursor=cursor, max_bytes=256 * 1024, wait=max(0.0, min(wait, 30.0)), epoch=epoch
+            search_id, cursor=cursor, max_bytes=_SEARCH_PAGE_BYTES, wait=max(0.0, min(wait, 30.0)), epoch=epoch
         )
-        # Only whole lines are consumed; a partial tail is re-read next time, unless
-        # the output has ended (cancelled, revoked, or the helper died mid-line).
-        complete = data if meta["eof"] else data[: data.rfind(b"\n") + 1]
+        boundary = data.rfind(b"\n") + 1
+        if not boundary and len(data) == _SEARCH_PAGE_BYTES:
+            raise RDRClientError("search record exceeds the 256 KiB page limit", "limit")
+        consumed = len(data) if meta["eof"] else boundary
+        complete = data[:consumed]
+        truncated = meta["truncated"]
+        if truncated:
+            _, _, complete = complete.partition(b"\n")
         results, done = [], None
         for line in complete.splitlines():
             try:
                 item = json.loads(line)
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                truncated = True
+                continue
+            if not isinstance(item, dict):
+                truncated = True
                 continue
             if "done" in item:
                 done = item
@@ -646,9 +800,14 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
             else:
                 results.append(item)
         return {
+            "search_id": search_id,
+            "epoch": meta["epoch"],
+            "exit_code": meta["exit_code"],
+            "signal": meta["signal"],
+            "_bytes": len(data),
             "results": results,
-            "next_cursor": meta["start"] + len(complete),
-            "truncated": meta["truncated"],
+            "next_cursor": meta["start"] + consumed if consumed else cursor,
+            "truncated": truncated,
             # A search stopped before its summary line still ends: no more output will come.
             "finished": done is not None or meta["eof"],
             "summary": done,
@@ -657,24 +816,27 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
     @mcp.tool()
     async def get_more_search_results(
-        device: str, search_id: str, cursor: int, wait_seconds: float = 1.0
+        device: str, search_id: str, cursor: int, wait_seconds: float = 1.0, epoch: str | None = None
     ) -> dict[str, Any]:
         """Next page of a search from `cursor` (the previous next_cursor)."""
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
-            return await _page(client, search_id, cursor, wait_seconds, tools.epoch_for(device, search_id, None))
+            page = await _page(client, search_id, cursor, wait_seconds, tools.epoch_for(device, search_id, epoch))
+            tools.remember(device, {"execution_id": search_id, "epoch": page["epoch"]})
+            return page
 
         return await tools.call("get_more_search_results", device, work)
 
     @mcp.tool()
-    async def stop_search(device: str, search_id: str) -> dict[str, Any]:
+    async def stop_search(device: str, search_id: str, epoch: str | None = None) -> dict[str, Any]:
         """Stop a running search."""
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
-            record = await client.cancel_process(search_id, epoch=tools.epoch_for(device, search_id, None))
-            return {"search_id": search_id, "state": record["state"]}
+            record = await client.cancel_process(search_id, epoch=tools.epoch_for(device, search_id, epoch, required=True))
+            return {"search_id": search_id, "epoch": record["epoch"], "state": record["state"],
+                    "exit_code": record["exit_code"], "signal": record["signal"]}
 
         return await tools.call("stop_search", device, work)
 
@@ -687,7 +849,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
             records = await client.list_processes()
             return {
                 "searches": [
-                    {"search_id": r["execution_id"], "state": r["state"], "started_at": r["started_at"]}
+                    {"search_id": r["execution_id"], "state": r["state"], "started_at": r["started_at"], "epoch": r["epoch"]}
                     for r in records
                     if r["execution_id"].startswith(_SEARCH_PREFIX)
                 ]

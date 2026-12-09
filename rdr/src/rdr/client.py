@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import inspect
+import json
 import os
 import uuid
 from collections.abc import Awaitable, Callable
@@ -226,6 +228,11 @@ class RDRClient:
         try:
             await self._send({**header, "request_id": request_id}, payload)
             frame, data = await queue.get()
+        except asyncio.CancelledError:
+            if capability == "fs.v1" and header["type"] != "fs.search":
+                with contextlib.suppress(Exception):
+                    await self._send({"type": "fs.cancel", "target_request_id": request_id})
+            raise
         finally:
             self._request_queues.pop(request_id, None)
         frame_type = frame.get("type")
@@ -234,6 +241,24 @@ class RDRClient:
         if frame_type != f"{header['type']}.result":
             raise RDRClientError(frame.get("error", f"{header['type']} failed"), frame.get("code"))
         return frame, data
+
+    async def filesystem(self, operation: str, **args: Any) -> dict[str, Any]:
+        """Perform one native filesystem operation. Read/list pages carry next_cursor."""
+        _, data = await self._call("fs.v1", {"type": f"fs.{operation}", "args": args})
+        return json.loads(data)
+
+    async def write_file(self, path: str, data: bytes, *, mode: str = "rewrite") -> dict[str, Any]:
+        """Write validated bytes atomically; append is a non-idempotent mutation."""
+        args = {"path": path, "mode": mode, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        _, result = await self._call("fs.v1", {"type": "fs.write", "args": args}, data)
+        return json.loads(result)
+
+    async def start_search(self, execution_id: str, *, epoch: str | None = None, **args: Any) -> dict[str, Any]:
+        """Start a native search; read and cancel it through the process API."""
+        frame, _ = await self._call(
+            "fs.v1", {"type": "fs.search", "execution_id": execution_id, "args": args, "epoch": epoch}
+        )
+        return {**frame["process"], "reused": frame["reused"]}
 
     async def start_process(
         self,
@@ -244,6 +269,7 @@ class RDRClient:
         env: dict[str, str] | None = None,
         timeout: float | None = None,
         stdin: bool = False,
+        epoch: str | None = None,
     ) -> dict[str, Any]:
         """Start a runtime-owned process that outlives this connection.
 
@@ -258,6 +284,10 @@ class RDRClient:
             "command": command,
             "stdin": stdin,
         }
+        if epoch is not None:
+            if epoch != self.epoch:
+                raise RDRClientError(f"runtime epoch is {self.epoch}, requested {epoch}", "epoch_mismatch")
+            header["epoch"] = epoch
         if cwd is not None:
             header["cwd"] = cwd
         if env:
@@ -323,14 +353,54 @@ class RDRClient:
         frame, _ = await self._call("process.v1", header)
         return frame["process"]
 
+    async def list_system_processes(self, *, after_pid: int = 0, limit: int = 100) -> dict[str, Any]:
+        frame, _ = await self._call("system.process.v1", {
+            "type": "system.process.list", "args": {"after_pid": after_pid, "limit": limit},
+        })
+        return {key: frame[key] for key in ("epoch", "processes", "truncated", "next_cursor")}
+
+    async def terminate_system_process(
+        self, pid: int, *, started_at: float, epoch: str, force: bool = False,
+    ) -> dict[str, Any]:
+        frame, _ = await self._call("system.process.v1", {
+            "type": "system.process.terminate", "epoch": epoch,
+            "args": {"pid": pid, "started_at": started_at, "force": force},
+        })
+        return {key: frame[key] for key in ("epoch", "pid", "started_at", "status", "force")}
+
     async def list_terminals(self) -> list[dict[str, Any]]:
         frame, _ = await self._call("terminal.query.v1", {"type": "terminal.list"})
         return frame["terminals"]
 
-    async def get_terminal(self, terminal_id: str) -> dict[str, Any]:
-        frame, _ = await self._call(
-            "terminal.query.v1", {"type": "terminal.get", "terminal_id": terminal_id}
-        )
+    async def create_terminal(
+        self, terminal_id: str, *, command: str | None = None, cwd: str | None = None,
+        rows: int = 24, cols: int = 80, epoch: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a PTY with no streaming attachment. Query terminal_id if the reply is lost."""
+        frame, _ = await self._call("terminal.control.v1", {
+            "type": "terminal.create", "terminal_id": terminal_id, "epoch": epoch or self.epoch,
+            "command": command, "cwd": cwd, "rows": rows, "cols": cols,
+        })
+        return frame["terminal"]
+
+    async def control_terminal(
+        self, terminal_id: str, *, epoch: str, instance: str, action: str,
+        data: bytes = b"", **args: Any,
+    ) -> dict[str, Any]:
+        """Apply one acknowledged PTY operation to a discovered instance; never replay input."""
+        frame, _ = await self._call("terminal.control.v1", {
+            **args, "type": "terminal.control", "terminal_id": terminal_id,
+            "epoch": epoch, "instance": instance, "action": action,
+        }, data)
+        return {key: value for key, value in frame.items() if key in ("terminal", "bytes_written")}
+
+    async def get_terminal(
+        self, terminal_id: str, *, epoch: str | None = None, instance: str | None = None,
+    ) -> dict[str, Any]:
+        self._require_terminal_identity_support(epoch, instance)
+        frame, _ = await self._call("terminal.query.v1", {
+            "type": "terminal.get", "terminal_id": terminal_id, "epoch": epoch, "instance": instance,
+        })
         return frame["terminal"]
 
     async def read_terminal(
@@ -340,13 +410,18 @@ class RDRClient:
         cursor: int = 0,
         max_bytes: int | None = None,
         wait: float = 0,
+        epoch: str | None = None,
+        instance: str | None = None,
     ) -> tuple[dict[str, Any], bytes]:
         """Read PTY history by cursor without attaching or consuming replay."""
+        self._require_terminal_identity_support(epoch, instance)
         header: dict[str, Any] = {
             "type": "terminal.read",
             "terminal_id": terminal_id,
             "cursor": cursor,
             "wait": wait,
+            "epoch": epoch,
+            "instance": instance,
         }
         if max_bytes is not None:
             header["max_bytes"] = max_bytes
@@ -515,7 +590,14 @@ class RDRClient:
         finally:
             self._request_queues.pop(request_id, None)
 
-    async def attach_terminal(self, terminal_id: str) -> RemoteTerminal:
+    def _require_terminal_identity_support(self, epoch: str | None, instance: str | None) -> None:
+        if (epoch is not None or instance is not None) and "terminal.control.v1" not in self.capabilities:
+            raise RDRClientError("identity-checked terminal operations require terminal.control.v1", "unsupported")
+
+    async def attach_terminal(
+        self, terminal_id: str, *, epoch: str | None = None, instance: str | None = None,
+    ) -> RemoteTerminal:
+        self._require_terminal_identity_support(epoch, instance)
         if not terminal_id:
             raise RDRClientError("terminal_id required")
         if terminal_id in self._terminal_queues:
@@ -531,11 +613,13 @@ class RDRClient:
                     "type": "terminal.attach",
                     "request_id": request_id,
                     "terminal_id": terminal_id,
+                    "epoch": epoch,
+                    "instance": instance,
                 }
             )
             frame, _ = await request_queue.get()
             if frame.get("type") != "terminal.attached":
-                raise RDRClientError(frame.get("error", "failed to attach terminal"))
+                raise RDRClientError(frame.get("error", "failed to attach terminal"), frame.get("code"))
             return RemoteTerminal(
                 self,
                 terminal_id,

@@ -30,6 +30,11 @@ async def spawn_shell(command: str, **kwargs: Any) -> asyncio.subprocess.Process
     )
 
 
+async def spawn_argv(argv: list[str], **kwargs: Any) -> asyncio.subprocess.Process:
+    options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {"start_new_session": True}
+    return await asyncio.create_subprocess_exec(*argv, **options, **kwargs)
+
+
 async def terminate_process_group(
     pid: int,
     *,
@@ -143,8 +148,10 @@ class ProcessHandle:
         if env:
             child_env.update({str(k): str(v) for k, v in env.items()})
         try:
-            self.process = await spawn_shell(
-                self.params["command"],
+            argv = self.params.get("argv")
+            spawn, command = (spawn_argv, argv) if argv is not None else (spawn_shell, self.params["command"])
+            self.process = await spawn(
+                command,
                 cwd=self.params.get("cwd"),
                 env=child_env,
                 stdin=asyncio.subprocess.PIPE if self.stdin_open else asyncio.subprocess.DEVNULL,
@@ -269,7 +276,7 @@ class ProcessHandle:
         return {
             "execution_id": self.execution_id,
             "epoch": self.epoch,
-            "command": self.params["command"],
+            "command": self.params.get("command", "fs.search"),
             "cwd": self.params.get("cwd"),
             "timeout": self.params.get("timeout"),
             "pid": process.pid if process is not None else None,
