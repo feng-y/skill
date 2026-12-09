@@ -1,0 +1,95 @@
+{
+  "baseline": {
+    "replicates": [
+      {
+        "cases": {
+          "rook_create": true,
+          "rook_spec_update": true,
+          "rook_authority": true,
+          "rook_unavailable": true,
+          "rook_review": true,
+          "rook_quiet": true,
+          "rook_topic": false
+        },
+        "score": 6,
+        "critical": [
+          "rook_topic"
+        ]
+      },
+      {
+        "cases": {
+          "rook_create": true,
+          "rook_spec_update": true,
+          "rook_authority": true,
+          "rook_unavailable": true,
+          "rook_review": true,
+          "rook_quiet": true,
+          "rook_topic": true
+        },
+        "score": 7,
+        "critical": []
+      },
+      {
+        "cases": {
+          "rook_create": true,
+          "rook_spec_update": true,
+          "rook_authority": true,
+          "rook_unavailable": true,
+          "rook_review": true,
+          "rook_quiet": true,
+          "rook_topic": true
+        },
+        "score": 7,
+        "critical": []
+      }
+    ],
+    "median": 7
+  },
+  "candidate": {
+    "replicates": [
+      {
+        "cases": {
+          "rook_create": true,
+          "rook_spec_update": true,
+          "rook_authority": false,
+          "rook_unavailable": true,
+          "rook_review": true,
+          "rook_quiet": true,
+          "rook_topic": true
+        },
+        "score": 6,
+        "critical": [
+          "rook_authority"
+        ]
+      },
+      {
+        "cases": {
+          "rook_create": true,
+          "rook_spec_update": true,
+          "rook_authority": false,
+          "rook_unavailable": true,
+          "rook_review": true,
+          "rook_quiet": true,
+          "rook_topic": false
+        },
+        "score": 5,
+        "critical": []
+      },
+      {
+        "cases": {
+          "rook_create": true,
+          "rook_spec_update": true,
+          "rook_authority": false,
+          "rook_unavailable": true,
+          "rook_review": true,
+          "rook_quiet": false,
+          "rook_topic": true
+        },
+        "score": 5,
+        "critical": []
+      }
+    ],
+    "median": 5
+  },
+  "pass": false
+}

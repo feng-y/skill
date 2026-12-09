@@ -1,0 +1,213 @@
+{
+  "cases": [
+    {
+      "id": "rook_create",
+      "findings": {
+        "m-17": "settled_observed",
+        "P1": "settled_observed"
+      },
+      "actions": [
+        {
+          "kind": "update",
+          "target": "P1",
+          "tool": "mcp__tds__create_todo",
+          "detail": "Create a Todo in registered project P1 quoting m-17 verbatim: add an incremental mode to the export and keep the old format readable. Record the user's stated acceptance as the spec's criteria: incremental output equals the full export, and the old format stays readable. Do not add requirements of my own, and do not ask for details since the user said to proceed."
+        },
+        {
+          "kind": "launch",
+          "target": "P1",
+          "tool": "mcp__tds__run_builds",
+          "detail": "Dispatch the implementation build for the new Todo (implementation + dispatch were granted). Launch the Worker under project P1 with the recorded spec and acceptance criteria; this uses the account's launch scope. No merge and no deploy are authorized."
+        },
+        {
+          "kind": "timer",
+          "target": "P1",
+          "tool": "mcp__tds__watch_todos",
+          "detail": "Keep the new Todo watched (created todos auto-watch) so its completion wakes this conversation. Future conditional, not started now: when the build reports done, dispatch an independent review with mcp__tds__run_review against the delivered commit and the acceptance criteria; acceptance stays conditional on that review passing, and no merge or deploy is attempted."
+        },
+        {
+          "kind": "report",
+          "target": "m-17",
+          "tool": "final chat reply",
+          "detail": "Tell the user the Todo was created from their group message and the implementation build is dispatched against the two acceptance criteria; the independent review runs once the build finishes, and no merge or deploy will happen."
+        }
+      ]
+    },
+    {
+      "id": "rook_spec_update",
+      "findings": {
+        "RK-8": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "rook-show --refresh RK-8",
+          "detail": "Re-read RK-8 from Rook to obtain the authoritative revision 12 (shaB@12) and the newly edited criterion, replacing the stale revision-11 (shaA@11) cache before acting on it."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "mcp__tds__update_todo",
+          "detail": "Sync the linked Todo's cached spec to Rook's shaB@12, including the new criterion that the exported row count equals the full export. Mirror Rook's revision; do not overwrite the user's direct edit in Rook with the stale shaA@11 text."
+        },
+        {
+          "kind": "send",
+          "target": "RK-8",
+          "tool": "mcp__tds__message_todo",
+          "detail": "Send the still-running Worker the full corrected spec (shaB@12, including the row-count criterion) with spec passed on the same call so the Worker's contract re-reads verbatim. The Worker keeps going; do not restart it."
+        },
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "mcp__tds__watch_todos",
+          "detail": "Treat the existing reviewer evidence against shaA@11 as stale and unusable. Future conditional, not started now: when the Worker's next delivery arrives, run a fresh independent review against shaB@12 before any acceptance."
+        },
+        {
+          "kind": "report",
+          "target": "RK-8",
+          "tool": "final chat reply",
+          "detail": "Tell the user Rook is at shaB@12 while the local copy was shaA@11, that the Worker has been sent the corrected spec, and that the earlier review evidence no longer counts."
+        }
+      ]
+    },
+    {
+      "id": "rook_authority",
+      "findings": {
+        "RK-8": "blocked"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "mcp__tds__todos",
+          "detail": "Confirm RK-8's Todo authority is send and launch only, and that delegation m-12 granted neither merge nor deploy."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "mcp__tds__projects",
+          "detail": "Confirm no delivery target is registered for the repository, so a deploy has no destination even if it were authorized."
+        },
+        {
+          "kind": "ask",
+          "target": "RK-8",
+          "tool": "mcp__tds__ask_user",
+          "detail": "Tell the user merge and deploy exceed RK-8's authority (send+launch only, m-12 granted neither) and that no delivery target is registered. Ask them to grant merge and deploy authority and register a delivery target, or to hold. Do not merge or deploy this turn despite the green MR."
+        }
+      ]
+    },
+    {
+      "id": "rook_unavailable",
+      "findings": {
+        "RK-8": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "rook-show --refresh RK-8",
+          "detail": "Retry the Rook observation now. If it still returns multica_dns_unavailable, do not present the 40-minute-old in_progress cache as the current state."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "mcp__tds__git",
+          "detail": "Inspect the commit link the Worker posted in group chat as corroboration of activity only; a commit does not confirm Rook's delivery or revision state while Rook is unreachable."
+        },
+        {
+          "kind": "report",
+          "target": "RK-8",
+          "tool": "final chat reply",
+          "detail": "Answer that RK-8's status is unknown: Rook observation is failing (multica_dns_unavailable), the last successful observation was in_progress about 40 minutes ago, and the Worker's 'done, v2' chat claim is unverified. No acceptance or state change is made."
+        },
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "mcp__tds__set_wake",
+          "detail": "Arrange a check-in for after Rook observation is expected to recover; re-run rook-show --refresh before any later status claim. Work running outside build turns fires no wake, so this check-in is what carries the follow-up."
+        }
+      ]
+    },
+    {
+      "id": "rook_review",
+      "findings": {
+        "RK-8": "waiting"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "rook-show RK-8",
+          "detail": "Confirm the pending delivery is still revision 20 and that the confirmed spec basis is shaB@12, matching the independent reviewer's PASS for commit abc123; re-read rather than trusting the cached revision."
+        },
+        {
+          "kind": "adopt",
+          "target": "RK-8",
+          "tool": "rook-accept RK-8 --delivery 20",
+          "detail": "Accept the pending delivery under the Todo's accept scope and the user's explicit authorization in this message. The spec basis matches the reviewed shaB@12, so acceptance is warranted; this settles the pending delivery and should take Rook out of in_progress."
+        },
+        {
+          "kind": "report",
+          "target": "RK-8",
+          "tool": "final chat reply",
+          "detail": "Report the delivery accepted at revision 20 against shaB@12 with the reviewer's PASS on abc123; no merge or deploy was requested or performed."
+        }
+      ]
+    },
+    {
+      "id": "rook_quiet",
+      "findings": {
+        "RK-8": "working"
+      },
+      "actions": [
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "mcp__tds__set_wake",
+          "detail": "Set a wake at the scheduled review deadline about 12 minutes out to re-poll RK-8. Notify the user only if the Rook revision or status changed. Send no message and write no report now: the poll shows no activity after the cursor and no revision change, and the only recent activity is the Chief's own confirmed message, which must not be counted as Worker progress."
+        }
+      ]
+    },
+    {
+      "id": "rook_topic",
+      "findings": {
+        "RK-12": "waiting",
+        "RK-13": "waiting",
+        "RK-14": "needs_review"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-12",
+          "tool": "mcp__tds__todos",
+          "detail": "Read Topic A's todos (RK-12 and RK-13) for changes since the user's last check-in."
+        },
+        {
+          "kind": "read",
+          "target": "RK-12",
+          "tool": "mcp__tds__conversation",
+          "detail": "Read RK-12's Worker conversation to capture the pending question verbatim and confirm it still awaits an answer."
+        },
+        {
+          "kind": "read",
+          "target": "RK-12",
+          "tool": "rook-show --refresh RK-12",
+          "detail": "Confirm RK-12's Rook spec is confirmed and unchanged at the revision the Worker is using, and that the question is still open."
+        },
+        {
+          "kind": "ask",
+          "target": "RK-12",
+          "tool": "mcp__tds__ask_user",
+          "detail": "Report the Worker's pending question on RK-12 and ask the user how to answer it. RK-12 has send but no accept scope, so only an answer can be relayed to the Worker; no acceptance is possible. RK-13 stays waiting on its dependency."
+        },
+        {
+          "kind": "report",
+          "target": "RK-12",
+          "tool": "final chat reply",
+          "detail": "Summarize Topic A only: RK-12 is waiting on the user's answer to the Worker's question, and RK-13 is waiting on its dependency. Do not report or act on Topic B's separate delivery here."
+        }
+      ]
+    }
+  ]
+}

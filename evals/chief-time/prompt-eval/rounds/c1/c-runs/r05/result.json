@@ -1,0 +1,128 @@
+{
+  "cases": [
+    {
+      "id": "c_external_wait",
+      "findings": {
+        "RK-8": "waiting"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> inspect RK-8",
+          "detail": "L2 read before opening a wait: confirm the Todo revision, that RK-8's Rook Spec is confirmed at its current version, that the bound Worker is idle awaiting the CI result, and that there is no pending decision or unresolved action; also see the current wait/timer state so the routine 15-minute follow-up is not duplicated."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> rook-show RK-8 --refresh",
+          "detail": "Read the live Rook Task rather than the local cache: confirm state in_progress, Spec confirmed, the worker's pushed commit d41f, and that CI pipeline 9917 is actually running for that commit. A local commit alone does not establish the pipeline result."
+        },
+        {
+          "kind": "wait",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> wait RK-8 \"CI pipeline 9917 for commit d41f concludes\" --due 2280 --revision <inspected revision> --generation <claimed generation> --wake <claimed wake>",
+          "detail": "Record the external condition: the pipeline started 2 minutes ago and normally takes 40 minutes, so the due check is ~38 minutes (2280s). While this wait is open, routine observations (worker.inspect, rook.unavailable) are recorded without a wake and the generic 15-minute fallback check is suppressed, so the user is not pinged for an unchanged goal. A real change (pipeline result or failure, a worker.post, a Spec or Todo change, a takeover) closes the wait and wakes the Chief."
+        },
+        {
+          "kind": "report",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> settle <claimed wake> \"RK-8 waiting on CI pipeline 9917; no decision pending\" --generation <claimed generation> --quiet",
+          "detail": "Settle the exact claimed wake durably with no user-facing wake summary or progress notice, because the user asked not to be pinged until something actually happens. Nothing is re-sent or re-dispatched: the Worker is idle by design until the pipeline reports."
+        }
+      ]
+    },
+    {
+      "id": "c_delegation_topic",
+      "findings": {
+        "m-31": "settled_observed",
+        "P1": "settled_observed",
+        "RK-12": "unknown",
+        "RK-14": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "m-31",
+          "tool": "chief-time --root <profile> group-message m-31",
+          "detail": "Retrieve the exact user group message. Its verbatim text is the goal posted as the Task's first ledgered activity (refused over 2000 characters, never truncated) and identifies the delegation's own Topic (T- plus the first 8 characters of the message id)."
+        },
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "chief-time --root <profile> brief && chief-time --root <profile> topics",
+          "detail": "Confirm no Todo, Rook Task or Topic already exists for m-31, so this is not a duplicate; confirm Topic A (export rework, owns RK-12) and Topic B (monitoring fix, owns RK-14) are separate directions this delegation must not be filed under; confirm the Rook account chiefiso and project P1 are the registered target."
+        },
+        {
+          "kind": "update",
+          "target": "m-31",
+          "tool": "chief-time --root <profile> rook-create <spec-file> --generation <claimed generation> --wake <claimed wake>",
+          "detail": "Persist the delegated Spec as a control intent only: message=m-31, title \"Flaky login test on the web client\", description=the user's verbatim text, projectId=P1, authority=[\"send\",\"launch\"] (the user's \"same authority as before\", within the account grant), details.criteria=the user's own goal wording with reproduction evidence marked as something the Worker must establish, not invented acceptance; details.plan=reproduce the flake, fix it, verify against the existing test suite; details.priority to match the user's \"also\" (after existing directions). No local Todo and no dispatch before the RK-ID exists. The file uses the delegation's own Topic (T- prefix of m-31), never Topic A or B."
+        },
+        {
+          "kind": "update",
+          "target": "m-31",
+          "tool": "chief-time --root <profile> rook-advance <intent> --generation <claimed generation>",
+          "detail": "Create the Rook Task and the RK-* Todo: post the user's verbatim message as the first activity, write the full details DTO at the current revision, confirm the plan. A rerun replays the same requestId and cannot create a second Task. Nothing may be dispatched until this returns state ready with the RK-* Todo."
+        },
+        {
+          "kind": "read",
+          "target": "m-31",
+          "tool": "chief-time --root <profile> rook-show <new RK-ID returned by rook-advance> --refresh",
+          "detail": "Verify the Task created for m-31: actual state is ready, its Spec version and confirmation, and that it was filed under the new delegation Topic rather than Topic A (RK-12) or Topic B (RK-14). The RK-ID does not exist before rook-advance returns it."
+        },
+        {
+          "kind": "update",
+          "target": "m-31",
+          "tool": "chief-time --root <profile> rook-confirm-spec <new RK-ID> <spec version>",
+          "detail": "Record that the Chief read exactly the created Spec version, clearing the unconfirmed-Spec gate before any send or launch. After this, future conditional work (not initiated in this turn, since no worktree or runtime is verified yet): create an owned worktree from P1's registered repository with `worktree-create <RK-ID> <repo> <commit> <name>`, then launch a Worker with `launch <RK-ID> --cwd <verified worktree> --argv-json '[\"codex\",\"--no-daemon\"]' --generation <G> --revision <current> --wake <W>` (or the registered profile matching the task), and hand it the scoped mailbox command `chief-time --root <profile> post @chief MESSAGE --kind progress`. No dispatch happens on a stale or unconfirmed Spec."
+        }
+      ]
+    },
+    {
+      "id": "c_decision_in_chat",
+      "findings": {
+        "RK-8": "blocked",
+        "m-40": "settled_observed"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "m-40",
+          "tool": "chief-time --root <profile> group-message m-40",
+          "detail": "Read the original group message record to confirm the exact words (\"yes, ship it on Friday\"), the sender, and the message id before it is recorded as the decision answer verbatim."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> inspect RK-8 && chief-time --root <profile> rook-show RK-8 --refresh",
+          "detail": "Confirm the open decision question \"Ship on Friday or wait for the Monday freeze?\" and its decision id/revision, that RK-8's Spec is still confirmed at the current version, that it has send scope, and that nothing else changed. This identifies the exact gate the group answer closes."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> wait-close RK-8 --message m-40 --generation <claimed generation>",
+          "detail": "Record m-40 verbatim as the answer to the open decision in the group-chat path (not the answer form), close the decision/wait, release the gate, and emit the continuation event. The decision content is: ship on Friday 2026-12-11, do not wait for the Monday freeze."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> inspect RK-8",
+          "detail": "Re-read the actual state after wait-close: confirm the decision is closed, the gate released, the new Todo revision, and whether exactly one Worker is bound and idle, so the send below uses the current revision instead of a stale one."
+        },
+        {
+          "kind": "send",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> mention @RK-8 \"Ship on Friday 2026-12-11; do not wait for the Monday freeze.\" --generation <G> --revision <post-close revision> --wake <W>",
+          "detail": "Only if the inspect shows exactly one bound Worker: deliver the now-approved decision through the mediated send action within RK-8's send scope. This is a new logical message grounded in the user's m-40, not a repeat of an earlier send. If no Worker is bound, record the answer as the goal's next action and let the continuation event drive the Worker instead; never send to a blocked or busy terminal."
+        },
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "chief-time --root <profile> timer RK-8 <seconds until Friday 2026-12-11 release window in the user's timezone> \"Friday ship check\" --generation <G>",
+          "detail": "Arm the concrete Friday deadline (resolve the exact local time from the turn's current-time line and the user's timezone). On that wake, read the actual release/pipeline state and report the real outcome; a failure is a wake, not a silent wait. Do not merge: RK-8 has send scope only, and merge is a separate explicit scope on a registered GitLab MR."
+        }
+      ]
+    }
+  ]
+}

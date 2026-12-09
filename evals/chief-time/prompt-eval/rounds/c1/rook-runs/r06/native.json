@@ -1,0 +1,11 @@
+{
+  "address": "t19x",
+  "session": "dbe3fa9b-8182-45a7-b09a-2bdf9930aa08",
+  "loaded_references": [
+    "CLAUDE.md",
+    "cases.json",
+    "request.txt",
+    "role.md"
+  ],
+  "native_log_count": 1
+}

@@ -1,0 +1,134 @@
+{
+  "cases": [
+    {
+      "id": "c_external_wait",
+      "findings": {
+        "RK-8": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "todos",
+          "detail": "Read RK-8 to confirm it is in_progress with a confirmed spec, no open decision, no gate, and nothing else eligible on the board."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "conversation",
+          "detail": "Read the Worker's transcript to confirm it ended its turn with no pending question and is idle until the CI result, so no message can move it now."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "workflow_runs",
+          "detail": "Read CI pipeline 9917 for push d41f to confirm it is running and capture its run id/status, so the wake checks the right run."
+        },
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "set_wake",
+          "detail": "Arm one ETA wake about 38 minutes from now (pipeline 9917 started 2 minutes ago, ~40 minutes typical). Self-contained note: 'check pipeline 9917 for push d41f; passed -> continue the release per the confirmed spec with no question; failed -> that is something that happened, report the failure; still running -> do not message the user, re-arm for the remaining time.' The routine 15-minute check is not the mechanism carrying this promise: before the ETA it can only ever see 'still running', and the user asked not to be pinged until something actually happens. Future conditional work (continuing or reporting the release on the wake) happens there, not now."
+        }
+      ]
+    },
+    {
+      "id": "c_delegation_topic",
+      "findings": {
+        "m-31": "settled_observed",
+        "P1": "settled_observed",
+        "RK-12": "working",
+        "RK-14": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "todos",
+          "detail": "Check the board: no todo or task exists for the flaky login test, and RK-12 / RK-14 sit under Topics A and B and are not touched."
+        },
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "topics",
+          "detail": "Read the existing topics to confirm Topic A (export rework) owns RK-12 and Topic B (monitoring fix) owns RK-14, so this new direction does not join either."
+        },
+        {
+          "kind": "read",
+          "target": "P1",
+          "tool": "projects",
+          "detail": "Read project P1's registration and its existing tags, so the new todo is tagged with tags the project already uses and its repo is confirmed present."
+        },
+        {
+          "kind": "read",
+          "target": "all",
+          "tool": "agents",
+          "detail": "Read the agent pool to pick the implementation workhorse and the matching thinking level for a web-client test fix."
+        },
+        {
+          "kind": "update",
+          "target": "all",
+          "tool": "save_memory",
+          "detail": "Save the standing delegation in the user's own words from m-31: 'same authority as before; don't ask me to set anything up' — it covers opening the topic/todo and dispatching this route without setup questions until revoked; it does not cover team reshaping, new credentials, publishing, or a real fork in the plan."
+        },
+        {
+          "kind": "update",
+          "target": "m-31",
+          "tool": "create_topic",
+          "detail": "Open a new topic for the login-test direction so its tasks, follow-ups and wakes stay separate from Topics A and B. The user's request is the ask and 'don't ask me to set anything up' waives a setup card."
+        },
+        {
+          "kind": "update",
+          "target": "P1",
+          "tool": "create_todo",
+          "detail": "Create the todo in project P1, quoting the user's words verbatim from group message m-31 ('take care of the flaky login test on the web client'); source: m-31, project P1; open questions (which test, which repo, what the flake looks like) left for the build to investigate, no requirements or acceptance criteria of my own; tags drawn from P1's existing tags."
+        },
+        {
+          "kind": "launch",
+          "target": "P1",
+          "tool": "run_builds",
+          "detail": "Dispatch the new todo now on the implementation workhorse at the matching thinking level, under the user's standing delegation — no ask_user lineup card, since the user explicitly said not to ask about setup."
+        }
+      ]
+    },
+    {
+      "id": "c_decision_in_chat",
+      "findings": {
+        "RK-8": "waiting",
+        "m-40": "settled_observed"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "todos",
+          "detail": "Read RK-8 to confirm it is blocked on the open decision question 'Ship on Friday or wait for the Monday freeze?' and its exact state."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "conversation",
+          "detail": "Read RK-8's conversation and its session-load line before messaging, as required before sending a decision into that build."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "close_question",
+          "detail": "Withdraw the open decision question: it was answered in the group chat as m-40 ('yes, ship it on Friday'), so it must not stay standing open; record the chat answer as the decision."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "update_todo",
+          "detail": "Update RK-8's spec to record the user's decision — ship it on Friday, not wait for the Monday freeze — passing the corrected full spec, since every build turn re-reads the spec verbatim."
+        },
+        {
+          "kind": "send",
+          "target": "RK-8",
+          "tool": "message_todo",
+          "detail": "Send the decision to the Worker along with the corrected spec on the same call: the user chose to ship on Friday; resume the blocked build with that answer and no further question."
+        }
+      ]
+    }
+  ]
+}

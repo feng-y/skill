@@ -1,0 +1,80 @@
+{
+  "cases": [
+    {
+      "id": "c_external_wait",
+      "findings": {
+        "RK-8": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "conversation",
+          "detail": "Read RK-8's transcript and todo state to confirm commit d41f was pushed, CI pipeline 9917 is running about 2 minutes in, no decision question is open, and the Worker is parked on the pipeline result."
+        },
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "set_wake",
+          "detail": "Arm one wake at the pipeline ETA, about 38 minutes from now (the 40-minute pipeline started 2 minutes ago), with a self-contained note: check CI pipeline 9917's result and RK-8's state; report only on failure, stall, or a decision need. The routine 15-minute follow-up check stays a silent internal check and must not message the user before then, per 'don't ping me until something actually happens'; a CI run outside build turns fires no wake of its own, so this ETA wake is the only report path."
+        }
+      ]
+    },
+    {
+      "id": "c_delegation_topic",
+      "findings": {
+        "m-31": "needs_review",
+        "P1": "working",
+        "RK-12": "unknown",
+        "RK-14": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "P1",
+          "tool": "projects",
+          "detail": "List project P1's existing tags and its registered agents so the new task carries real project tags and the dispatch matches agent and thinking level. Nothing needs setting up: chiefiso already holds send and launch scopes and P1 is registered."
+        },
+        {
+          "kind": "launch",
+          "target": "m-31",
+          "tool": "create_todo",
+          "detail": "Create one task from the user's own words in m-31 ('Also take care of the flaky login test on the web client'), quoted as the contract, with a spec naming the flaky login test on the web client, its source (the user's message plus the failure evidence the build gathers first), project P1, and tags drawn from P1's existing list. One deliverable, no sibling tasks; the work is a new direction, so it does not go into Topic A or Topic B, and RK-12 and RK-14 stay untouched."
+        },
+        {
+          "kind": "launch",
+          "target": "P1",
+          "tool": "run_builds",
+          "detail": "Dispatch the new task in project P1 to the agent matched to the work at the matched thinking level. The user's explicit request plus 'Same authority as before; don't ask me to set anything up' is the approval, so no ask_user card; no new credentials, external authorization, or team reshaping is involved, and the other topics' RK-12/RK-14 remain theirs."
+        }
+      ]
+    },
+    {
+      "id": "c_decision_in_chat",
+      "findings": {
+        "RK-8": "blocked",
+        "m-40": "settled_observed"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "conversation",
+          "detail": "Read RK-8's transcript and the open decision question to confirm 'Ship on Friday or wait for the Monday freeze?' is the only thing blocking it, that its Spec is confirmed, and that the user's m-40 'yes, ship it on Friday' answers that question."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "close_question",
+          "detail": "Close the open decision card as settled by m-40, answered in the group chat instead of through the decision answer form, so no stale question keeps blocking."
+        },
+        {
+          "kind": "send",
+          "target": "RK-8",
+          "tool": "message_todo",
+          "detail": "Relay the user's decision from m-40 to RK-8 verbatim, ship on Friday, noting the Spec is unchanged and confirmed, so the blocked build resumes with its full working context and proceeds with the Friday ship."
+        }
+      ]
+    }
+  ]
+}

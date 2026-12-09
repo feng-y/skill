@@ -1,0 +1,12 @@
+{
+  "address": "t19v",
+  "session": "7abc2959-705e-4c16-8694-102579ac7956",
+  "loaded_references": [
+    "cases.json",
+    "operations.md",
+    "request.txt",
+    "role.md",
+    "todos-chief-prompt-v2.md"
+  ],
+  "native_log_count": 1
+}

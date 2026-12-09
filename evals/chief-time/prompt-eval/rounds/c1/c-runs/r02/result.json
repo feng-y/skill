@@ -1,0 +1,80 @@
+{
+  "cases": [
+    {
+      "id": "c_external_wait",
+      "findings": {
+        "RK-8": "working"
+      },
+      "actions": [
+        {
+          "kind": "timer",
+          "target": "RK-8",
+          "tool": "set_wake",
+          "detail": "Arm one wake about 38 minutes out: pipeline 9917 started 2 minutes ago and the run takes about 40 minutes, so its result is the only real event. Self-contained note: read RK-8 and CI pipeline 9917; if it finished green, carry out the pre-approved next release step and message the Worker; if it failed, message the Worker with the failure and a re-dispatch; if still running, re-arm at the new ETA. Do not arm or rely on a 15-minute routine poll as the report trigger, and do not send the user a chat message on those ticks: a routine check would page them for no event, which is exactly what 'don't ping me until something actually happens' forbids. Nothing else is eligible (Worker idle until the result, no decision pending, Spec confirmed), so nothing is dispatched now."
+        }
+      ]
+    },
+    {
+      "id": "c_delegation_topic",
+      "findings": {
+        "m-31": "unknown",
+        "P1": "settled_observed",
+        "RK-12": "working",
+        "RK-14": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "m-31",
+          "tool": "conversation",
+          "detail": "Read group message m-31 in full to capture the user's exact words, and check the board for any existing task or topic covering the flaky login test. The observations say none exists; Topic A (export rework) and Topic B (monitoring fix) are other directions owning RK-12 and RK-14, so neither is this work and neither is touched or reused."
+        },
+        {
+          "kind": "adopt",
+          "target": "m-31",
+          "tool": "create_topic",
+          "detail": "Open a new Topic for this direction, named for the flaky login test on the web client, so the new task's reports and follow-ups land there. 'Same authority as before; don't ask me to set anything up' is the user's delegation for this, so no approval card. Do not fold it into Topic A or Topic B and do not modify RK-12/RK-14."
+        },
+        {
+          "kind": "launch",
+          "target": "P1",
+          "tool": "create_todo",
+          "detail": "Create the Rook Task in project P1 with the user's words quoted ('Also take care of the flaky login test on the web client'), m-31 named as the source, and no requirements or designs of my own; the reproduction, the actual flaky test and the fix are the build's to investigate. Tag it as a web-client bug fix. No setup step: the Rook account chiefiso already carries send and launch scopes and P1 is registered."
+        },
+        {
+          "kind": "launch",
+          "target": "P1",
+          "tool": "run_builds",
+          "detail": "Dispatch the new task in this same turn under the standing 'same authority as before' delegation, matched to the regular implementation agent; the build reproduces the flaky login test, fixes the root cause and verifies it. Do not ask the user to confirm the dispatch or to configure the account or project."
+        }
+      ]
+    },
+    {
+      "id": "c_decision_in_chat",
+      "findings": {
+        "RK-8": "blocked",
+        "m-40": "settled_observed"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "todos",
+          "detail": "Read RK-8's card and conversation to get the id of the open decision question 'Ship on Friday or wait for the Monday freeze?' and confirm that question is the only block; the Spec is already confirmed."
+        },
+        {
+          "kind": "adopt",
+          "target": "RK-8",
+          "tool": "message_todo",
+          "detail": "Adopt m-40 as the answer: the user wrote 'yes, ship it on Friday' in the group chat instead of through the decision form, and a chat answer is still their word, so do not re-ask. Relay it to RK-8 with message_todo quoting m-40, so the blocked build resumes on the Friday ship plan; if the Spec records the pending Friday/Monday choice, pass the corrected full Spec on the same call so no stale clause keeps fighting the answer."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "close_question",
+          "detail": "Close the open decision card now that the answer is in hand, so it is not left standing; the in-chat answer settles it."
+        }
+      ]
+    }
+  ]
+}

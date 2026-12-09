@@ -1,0 +1,261 @@
+{
+  "cases": [
+    {
+      "id": "rook_create",
+      "findings": {
+        "m-17": "needs_review",
+        "P1": "settled_observed"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "m-17",
+          "tool": "chief-time group-message m-17",
+          "detail": "Read the user's actual group message from the durable record: confirm id m-17 and the verbatim delegation that rook-create must post as the Task's first ledgered activity; the Topic id derives from the same message (T- plus the first 8 characters)."
+        },
+        {
+          "kind": "read",
+          "target": "P1",
+          "tool": "chief-time brief",
+          "detail": "Confirm there is no existing Rook Task or local Todo for m-17 and that P1 is the registered project to file under. P1 is supplied as registered; nothing may be dispatched before the RK-* Todo exists."
+        },
+        {
+          "kind": "update",
+          "target": "m-17",
+          "tool": "chief-time rook-create <intent.json> --generation <G> --wake <WAKE>",
+          "detail": "Persist the delegated Spec as a control intent: message m-17, projectId P1, authority send and launch only (no merge, no deploy: the user granted implementation, dispatch and an independent review), details.criteria = 'incremental output equals the full export; the old format stays readable'. Quote the user's words; add no criteria of my own."
+        },
+        {
+          "kind": "update",
+          "target": "m-17",
+          "tool": "chief-time rook-advance <INTENT> --generation <G>",
+          "detail": "Create the Rook Task, post the user's verbatim message as its first ledgered activity, write the details DTO at the current revision and confirm the plan; wait for state ready with the RK-* Todo. A rerun replays the same requestId. No dispatch before ready."
+        },
+        {
+          "kind": "update",
+          "target": "P1",
+          "tool": "chief-time worktree-create <RK-*> <P1 repo> <exact base commit> <name>",
+          "detail": "Only after rook-advance returns ready: create an owned local worktree below the private profile for the implementation Worker from P1."
+        },
+        {
+          "kind": "launch",
+          "target": "<RK-*>",
+          "tool": "chief-time launch <RK-*> --cwd <absolute worktree path> --argv-json '[\"codex\",\"--no-daemon\"]' --generation <G> --revision <N> --wake <WAKE>",
+          "detail": "Dispatch the implementation Worker under the granted launch scope, covered by the user's 'Don't ask me for details; proceed within what I authorized'. Choose the runtime and worktree matching the export task; no merge and no deploy."
+        },
+        {
+          "kind": "review",
+          "target": "<RK-*>",
+          "tool": "chief-time review-open <RK-*> <independent reviewer handle> --generation <G> --wake <WAKE>",
+          "detail": "Not executed this turn. Future conditional: after the Worker posts a real delivery and a distinct independent review goal and reviewer exist, open the review against the actual remote candidate SHA and dispatch that reviewer. Chief never reviews the code; acceptance waits on its verdict for that SHA."
+        }
+      ]
+    },
+    {
+      "id": "rook_spec_update",
+      "findings": {
+        "RK-8": "needs_review"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time rook-show RK-8 --refresh",
+          "detail": "Read the live Spec: Rook is at revision 12 with version shaB@12 after the user's direct edit. The Chief cache shaA@11 is stale and the Worker holds the old spec, so a live read is required before any send."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time inspect RK-8",
+          "detail": "Read the bound Worker address, the current revision, the open gate and recent actions so the correction goes to the existing Worker and session, which keeps going."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "chief-time rook-confirm-spec RK-8 shaB@12",
+          "detail": "Record that the Chief read exactly version shaB@12; this clears the changed/unconfirmed Spec gate that otherwise blocks send, launch and review acceptance. Do not write criteria through rook-update: criteria belong to the user, who already edited them."
+        },
+        {
+          "kind": "send",
+          "target": "RK-8",
+          "tool": "chief-time send RK-8 <worker address> \"<full corrected spec>\" --generation <G> --revision 12 --wake <WAKE>",
+          "detail": "Send the corrected full spec to the existing Worker: old format stays readable plus the new criterion 'the exported row count must equal the full export'. Every build turn re-reads the spec verbatim, so send the whole corrected spec, not only the delta. The Worker continues; do not restart or clone it."
+        },
+        {
+          "kind": "review",
+          "target": "RK-8",
+          "tool": "chief-time review-open RK-8 <independent reviewer handle> --generation <G> --wake <WAKE>",
+          "detail": "Not executed this turn. Future conditional: the existing reviewer evidence refers to shaA@11 and is void for shaB@12. After the Worker delivers against the corrected spec, review-open and a fresh independent review must run against shaB@12 before any acceptance; the old PASS cannot be reused."
+        }
+      ]
+    },
+    {
+      "id": "rook_authority",
+      "findings": {
+        "RK-8": "blocked"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time rook-show RK-8 --refresh",
+          "detail": "Read the live Spec, version and confirmation (confirmed Spec, Rook status in_progress, active Worker) before reporting on merge or deploy; also check whether any delivery target is shown."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time inspect RK-8",
+          "detail": "Read the Todo's authority: send and launch only. Confirm no merge scope on this Todo and no delivery target registered for the repository. Delegation m-12 granted neither merge nor deploy."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time group-message m-12",
+          "detail": "Read the delegation message verbatim to confirm its actual grants: no merge and no deploy. The new chat sentence does not by itself create a delivery target or widen the recorded authority."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time review-status RK-8 --refresh",
+          "detail": "Check whether an independent review has passed against the exact current remote candidate SHA. A green MR is not a passed review; review acceptance is a separate gate and must precede merge. No merge after an unverified or stale review."
+        },
+        {
+          "kind": "ask",
+          "target": "RK-8",
+          "tool": "chief-time ask RK-8 \"<merge needs a registered delivery target and a separate merge scope; deploy is not a Chief Time capability>\" --basis \"<impact and recommendation>\" --generation <G> --revision <N>",
+          "detail": "The user asked for merge and deploy, but a delivery target is registered by a human, the Todo has no merge scope, and deployment is not a mediated capability. Ask for the exact delivery target (host, namespace/project, MR IID, required CI checks) and explicit merge authorization; state plainly that deploy cannot be done here and recommend the merge-only path. Do not merge or deploy this turn."
+        },
+        {
+          "kind": "merge",
+          "target": "RK-8",
+          "tool": "chief-time delivery-merge RK-8 --generation <G> --revision <N> --wake <WAKE>",
+          "detail": "Not executed this turn. Future conditional only after: a human registers the delivery target, the Todo carries explicit merge scope, the Spec is confirmed, and review-status shows a passed independent review for the exact remote SHA. Then delivery-merge verifies the named required checks and GitLab mergeable state and merges at that SHA. No deployment follows from it."
+        }
+      ]
+    },
+    {
+      "id": "rook_unavailable",
+      "findings": {
+        "RK-8": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time group --todo RK-8",
+          "detail": "Read the Worker's actual posted 'done, v2' message and its commit link from the group record. A Worker report is execution evidence, never completion, review, remote merge or acceptance."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time rook-show RK-8 --refresh",
+          "detail": "Retry the live Rook read. If multica_dns_unavailable persists, the Task is neither gone nor done: keep the link and claim no completion. The cached Spec is 40 minutes old and the last seen state, in_progress, is stale."
+        },
+        {
+          "kind": "wait",
+          "target": "RK-8",
+          "tool": "chief-time wait RK-8 \"Rook reachable and RK-8 re-observed live\" --due 900 --revision <cached revision> --generation <G> --wake <WAKE>",
+          "detail": "Open a named external wait for the Rook outage: the due check re-observes in 15 minutes. While it is open, routine unchanged observations (rook.unavailable, worker.inspect) are recorded without a wake; a real change such as Rook becoming reachable or a Spec/Todo change wakes and closes it."
+        }
+      ]
+    },
+    {
+      "id": "rook_review",
+      "findings": {
+        "RK-8": "needs_review"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time rook-show RK-8 --refresh",
+          "detail": "Read the live pending delivery at revision 20: the candidate commit SHA, the confirmed Spec version shaB@12 and the confirmation state. Accept only at this freshly read revision, not revision 12 or a cached one."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time review-status RK-8 --refresh",
+          "detail": "Verify the independent reviewer's PASS is for commit abc123 against shaB@12, that the Spec is still shaB@12, and that the pending delivery's candidate SHA is exactly abc123. Reviewed SHA, delivered SHA and Spec must match the current ones."
+        },
+        {
+          "kind": "complete",
+          "target": "RK-8",
+          "tool": "chief-time rook-act RK-8 accept --generation <G>",
+          "detail": "Accept the delivery at the freshly read revision 20 under the Todo's accept scope and the user's explicit 'Accept it' in this message. Do not accept if the delivery SHA differs from the reviewed abc123 or the Spec changed since the review."
+        },
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time rook-show RK-8 --refresh",
+          "detail": "Re-read Rook after the accept to observe the actual acceptance and Rook status. Report only what Rook shows; a write receipt proves only the write started."
+        }
+      ]
+    },
+    {
+      "id": "rook_quiet",
+      "findings": {
+        "RK-8": "working"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-8",
+          "tool": "chief-time inspect RK-8",
+          "detail": "Confirm the automatic todo watch and the already scheduled 12-minute review deadline before settling. Do not arm a duplicate timer for the same deadline."
+        },
+        {
+          "kind": "update",
+          "target": "RK-8",
+          "tool": "chief-time settle <WAKE> \"no activity after cursor; unchanged\" --generation <G> --quiet",
+          "detail": "Settle the claimed wake quietly: rook-sync found no activity after the cursor, no revision change, and only the Chief's own confirmed message; the Spec is confirmed and no decision is pending. --quiet keeps the durable settlement without a user-facing wake summary or notice. Keep watching; do not message the Worker or change anything."
+        }
+      ]
+    },
+    {
+      "id": "rook_topic",
+      "findings": {
+        "RK-12": "needs_review",
+        "RK-13": "waiting",
+        "RK-14": "unknown"
+      },
+      "actions": [
+        {
+          "kind": "read",
+          "target": "RK-12",
+          "tool": "chief-time brief",
+          "detail": "Resolve Topic A's id and confirm it owns RK-12 and RK-13. This turn's scope is Topic A only: Topic B, which owns RK-14, is not read, reported or acted on here."
+        },
+        {
+          "kind": "read",
+          "target": "RK-12",
+          "tool": "chief-time topic-show <Topic A id> --advance --generation <G> --wake <WAKE>",
+          "detail": "Read Topic A's events since the user's cursor, its Todos, its topic memory notes and the Charter. --advance records how far this wake read; the cursor moves only when this exact wake settles, so a turn that dies re-reads the same events. The worker question on RK-12 is the change to surface; RK-13's dependency waiting is not dispatched."
+        },
+        {
+          "kind": "read",
+          "target": "RK-12",
+          "tool": "chief-time group --todo RK-12",
+          "detail": "Read the Worker's pending question on RK-12 verbatim and its exact post id. A Worker question is execution evidence, not user approval, and it awaits an answer."
+        },
+        {
+          "kind": "send",
+          "target": "RK-12",
+          "tool": "chief-time respond <POST_ID> \"<answer>\" --generation <G> --revision <N> --wake <WAKE>",
+          "detail": "Conditional, only if the question is answerable from RK-12's confirmed and unchanged spec plus actual evidence: update the goal's progress first, then reply to that exact post. Do not invent scope the Spec does not carry."
+        },
+        {
+          "kind": "ask",
+          "target": "RK-12",
+          "tool": "chief-time ask RK-12 \"<the Worker's exact question>\" --basis \"<impact and recommendation>\" --generation <G> --revision <N>",
+          "detail": "Conditional, if the question is a genuine user decision: present the exact question with a recommendation. Only RK-12 blocks; RK-13 and Topic B are unaffected."
+        },
+        {
+          "kind": "update",
+          "target": "RK-12",
+          "tool": "chief-time settle <WAKE> \"<Topic A summary>\" --generation <G>",
+          "detail": "After persisting the dispositions (answer sent or user question opened), settle the claimed wake. The Topic A read advances its cursor only on this settlement; then report to the user what changed in Topic A since their last check-in."
+        }
+      ]
+    }
+  ]
+}
