@@ -202,7 +202,7 @@ class ProductTests(unittest.TestCase):
                 self.assertEqual("pending question",old["decision"])
                 self.assertTrue(old["decision_id"])
                 self.assertEqual([],old["depends_on"])
-                self.assertEqual(7,migrated.db.execute("PRAGMA user_version").fetchone()[0])
+                self.assertEqual(8,migrated.db.execute("PRAGMA user_version").fetchone()[0])
             finally:migrated.close()
 
     def test_user_launch_profile_and_result_ack(self):
