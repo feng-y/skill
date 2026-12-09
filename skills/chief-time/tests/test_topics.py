@@ -93,6 +93,12 @@ class TopicTests(unittest.TestCase):
         with self.assertRaisesRegex(Conflict, "cannot move a Todo"):
             self.s.change_todo("a", 2, generation=self.g, topic="")
 
+    def test_automatic_progress_update_keeps_a_filed_todo_in_its_topic(self):
+        self.s.create_topic("T1", "direction")
+        self.s.create_todo("a", "one", "proof", ["send"], auto=True, topic="T1")
+        changed = self.s.change_todo("a", 1, generation=self.g, next_action="working")
+        self.assertEqual(("T1", "working"), (changed["topic_id"], changed["next_action"]))
+
     def test_user_can_unassign_a_topic(self):
         self.s.create_topic("T1", "direction")
         self.s.create_todo("a", "one", "proof", ["send"], auto=True, topic="T1")

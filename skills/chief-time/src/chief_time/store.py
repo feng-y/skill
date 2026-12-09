@@ -526,7 +526,7 @@ class Store:
                     raise Conflict("only the user can cancel a goal")
                 if any(x is not None for x in (mode,goal,acceptance,authority,priority,project,spec_ref,depends_on,decision)):
                     raise Conflict("automatic chief cannot change user authority or goal; use ask for decisions")
-                if t["topic_id"] and topic != t["topic_id"]:
+                if topic is not None and t["topic_id"] and topic != t["topic_id"]:
                     raise Conflict("an automatic Chief cannot move a Todo to another Topic; ask the user")
                 if not self.ready(t):
                     raise Conflict("Todo awaits dependency or user decision")
