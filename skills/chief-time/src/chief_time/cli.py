@@ -487,7 +487,7 @@ def main():
         elif c=="topic-add":
             if a.generation is None:group_chat.human_only(s)
             else:actor(s,h,a.generation)
-            out(s.create_topic(a.id,a.goal,a.brief))
+            out(s.create_topic(a.id,a.goal,a.brief,a.generation))
         elif c=="topic-update":
             if a.generation is None:group_chat.human_only(s)
             else:actor(s,h,a.generation)
