@@ -23,6 +23,12 @@ OPAQUE = re.compile(r"(?i)\bdata\s*:|<\s*(?:iframe|embed|object|canvas|video|aud
 
 
 DEVELOPMENT_CATEGORY = "开发报告"
+# Match only base64 data URI payloads, including percent-encoded alphabet bytes.
+# Preserve the header and delimiters; other text remains subject to tracking checks.
+DATA_URI = re.compile(
+    r"(?ai)(\bdata:[^\"'\s()<>,]*?;base64,)"
+    r"(?:[a-z0-9+/=_-]+|%(?:2[bdf]|3[0-9d]|4[1-9a-f]|5[0-9af]|6[1-9a-f]|7[0-9a]))+"
+)
 # Match identifiable tracking records, not generic discussion of code review.
 DEVELOPMENT_TRACKING = re.compile(
     r"(?i)(?:"
@@ -42,10 +48,12 @@ DEVELOPMENT_TRACKING = re.compile(
 )
 
 
-def scan_development_text(text, location):
+def scan_development_text(text, location, *, mask_data_uri_payloads=False):
     # Include attributes, comments, JSON and decoded text; the visible-text
     # variant also catches a tracking marker split across adjacent HTML tags.
     decoded = {text, unquote(unescape(text)), unescape(unquote(text))}
+    if mask_data_uri_payloads:
+        decoded = {DATA_URI.sub(r"\g<1>MASKED", value) for value in decoded}
     variants = decoded | {re.sub(r"<[^<>]*>", "", value) for value in decoded}
     variants |= {re.sub(r"<[^<>]*>", " ", value) for value in decoded}
     if any(DEVELOPMENT_TRACKING.search(value) for value in variants):
@@ -64,7 +72,7 @@ def scan_development_report(files, metadata):
                 value = data.decode("utf-8")
             except UnicodeDecodeError:
                 continue  # The existing opaque-asset review still applies.
-            scan_development_text(value, "report content")
+            scan_development_text(value, "report content", mask_data_uri_payloads=True)
 
 
 
