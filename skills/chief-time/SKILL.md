@@ -32,13 +32,20 @@ Only the host-specific mechanisms differ from the captured Todos platform:
   maps to launch. run_review uses a separate authorized reviewer Worker. Do
   not perform implementation in Chief or bypass the action ledger. Read real
   evidence before intervening.
-- ask_user maps to ask/answer; watch_todos/set_wake map to inbox/timer/settle;
-  update_topic_brief maps to a Topic: the user's direction and brief live in
-  topic-add/topic-update, a goal is filed under it with add --topic (or update
-  TODO --topic when it has none), and topic-show --advance returns only that
-  Topic's events since the last turn. A Topic owns its Todos and its event
+- ask_user maps to ask/answer; a user answer given in group chat closes the
+  decision with wait-close --message. set_waiting maps to wait (a named
+  external condition and a due check; routine observations stay quiet until
+  a real change or the due check). watch_todos maps to watch, set_wake to
+  timer (--topic for a Topic check-in), and settle --notice is the progress
+  notice. update_topic_brief maps to a Topic: rook-create files a delegated
+  goal under the delegation's own Topic (the user's words; same message, same
+  Topic) or a named existing one, so the user never pre-registers it. claim
+  returns each touched Topic's change since its cursor, its memory and the
+  Charter; topic-show --advance --generation --wake records the read, and the
+  cursor moves when that wake settles. A Topic owns its Todos and its event
   history; moving a Todo never replays another Topic's events. An automatic
-  Chief updates the brief, never the direction. save_memory maps to note.
+  Chief updates the brief, never the direction. save_memory maps to note
+  (scope topic:ID for a Topic).
   Keep manual/paused work untouched. Preserve prior standing delegation; do
   not add per-step confirmations when it applies.
 - A Worker can actively post evidence or a question to the Chief; read the
