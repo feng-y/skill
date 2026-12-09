@@ -276,10 +276,10 @@ def parser():
     cmd("survey-status")
     p=cmd("survey-assess","file");p.add_argument("--generation",type=int)
 
-    p=cmd("group");p.add_argument("--limit",type=int,default=120);p.add_argument("--todo");p.add_argument("--thread")
+    p=cmd("group");p.add_argument("--limit",type=int,default=120);p.add_argument("--todo");p.add_argument("--thread");p.add_argument("--include-patrol",action="store_true")
     cmd("group-sync");cmd("group-members");cmd("group-message","id")
     p=cmd("say","mention","message");p.add_argument("--message-id")
-    p=cmd("ui-state");p.add_argument("--limit",type=int,default=80);p.add_argument("--todo");p.add_argument("--thread")
+    p=cmd("ui-state");p.add_argument("--limit",type=int,default=80);p.add_argument("--todo");p.add_argument("--thread");p.add_argument("--include-patrol",action="store_true")
     cmd("chat")
     p=cmd("post","mention","message");p.add_argument("--kind",choices=["progress","help","decision","complete","review"],default="progress");p.add_argument("--message-id");p.add_argument("--reply-to")
     p=cmd("mail");p.add_argument("--request",required=True)
@@ -421,7 +421,7 @@ def main():
                 report=json.load(sys.stdin) if a.file=="-" else json.loads(Path(a.file).read_text())
                 out(survey.save_assessment(s,report));page(s)
 
-        elif c=="group":out(group_chat.timeline(s,max(1,min(a.limit,500)),a.todo,a.thread))
+        elif c=="group":out(group_chat.timeline(s,max(1,min(a.limit,500)),a.todo,a.thread,a.include_patrol))
         elif c=="group-sync":out({"rebound":identity.reconcile(s,h),"captured":group_chat.sync(s,h),"page":page(s)})
         elif c=="group-members":out(group_chat.members(s))
         elif c=="group-message":
@@ -451,7 +451,7 @@ def main():
 
         elif c=="ui-state":
             from .views import ui_state
-            out(ui_state(s,max(1,min(a.limit,200)),a.todo,a.thread))
+            out(ui_state(s,max(1,min(a.limit,200)),a.todo,a.thread,a.include_patrol))
         elif c=="chat":group_chat.chat(s,h,group_chat.sync,page)
         elif c=="ack":s.ack(a.ids);out({"seen":a.ids})
         elif c=="profile-add":s.save_launch_profile(a.name,json.loads(a.argv_json));out({"profile":a.name})

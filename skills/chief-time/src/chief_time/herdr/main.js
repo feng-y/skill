@@ -14,7 +14,7 @@ const checkData={profile:{id:"check",mode:"auto",health:"check fixture",generati
 export default class ChiefTime extends View {
   init(_props,cx) {
     this.config={...config,...(props()??{})};
-    this.tab="group"; this.todo=""; this.thread=""; this.recipient="@chief";
+    this.tab="group"; this.todo=""; this.thread=""; this.recipient="@chief"; this.includePatrol=false;
     this.data=checking()?checkData:null; this.error=""; this.loading=false;this.sending=false;
     this.folded=new Set(); this.filter="";this.scroll=ScrollHandle.new();this.lastCount=0;
     this.storageKey="chief-time:"+this.config.machine+":"+this.config.root;
@@ -43,14 +43,15 @@ export default class ChiefTime extends View {
   refresh(cx) {
     if(this.loading||checking())return;
     this.loading=true;
-    const selected=[this.todo,this.thread];
+    const selected=[this.todo,this.thread,this.includePatrol];
     cx.spawn(async(cx)=>{
       try {
         const args=["ui-state","--limit","80"];
         if(selected[0])args.push("--todo",selected[0]);
         if(selected[1])args.push("--thread",selected[1]);
+        if(selected[2])args.push("--include-patrol");
         const data=await this.call(args);
-        if(selected[0]!==this.todo||selected[1]!==this.thread)return;
+        if(selected[0]!==this.todo||selected[1]!==this.thread||selected[2]!==this.includePatrol)return;
         const nearEnd=this.scroll.offset().y+this.scroll.viewport_size().height>=this.scroll.content_size().height-25;
         this.data=data;this.error="";
         if((nearEnd||!this.lastCount)&&data.messages.length)this.scroll.scroll_to_item(data.messages.length-1);
@@ -151,6 +152,9 @@ export default class ChiefTime extends View {
     let panel=v_flex().id("content").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).gap(8).p(12);
     if(this.tab==="group"){
       if(this.todo||this.thread)top=top.child(this.button(t,"all-chat","返回全局群聊",cx=>{this.todo="";this.thread="";this.refresh(cx);cx.notify();}));
+      else if(d.patrol_count)top=top.child(h_flex().gap(6).items_center()
+        .child(div().text_size(11).text_color(t.dim).child(this.includePatrol?"包含 "+d.patrol_count+" 条巡检记录":"已过滤 "+d.patrol_count+" 条无变化巡检"))
+        .child(this.button(t,"toggle-patrol",this.includePatrol?"隐藏巡检":"查看巡检",cx=>{this.includePatrol=!this.includePatrol;this.refresh(cx);cx.notify();})));
       panel=panel.children(d.messages.map(m=>this.message(t,m)));
       if(!d.messages.length)panel=panel.child(div().text_color(t.dim).child(this.loading?"正在读取…":"暂无消息。在下方交办研发目标。"));
     }else if(this.tab==="todos"){

@@ -7,7 +7,7 @@ import re
 import time
 import fcntl
 
-from .store import Conflict, now, encode, decode
+from .store import Conflict, now, encode, decode, QUIET_PATROL_WAKES
 from .bridge import HCError
 from .native_reader import (UUID,MARKER,READ_BYTES,text_of,ts,parse_record,roots,format_for,session_id,exact_paths,tail_records,candidates,exact,scan,read_exact,survey_records)
 
@@ -357,10 +357,21 @@ def sync(s,h):
     return count
 
 
-def timeline(s,limit=120,todo=None,thread=None):
+# Apply this projection before LIMIT, or a long quiet patrol tail can push
+# real messages off the first page. Raw evidence and direct lookups are intact.
+PATROL_RECORD = ("role='chief' AND kind='native_reply' AND COALESCE(relation,'') IN "
+                 "(SELECT 'chief-wake:'||id FROM ("+QUIET_PATROL_WAKES+"))")
+
+
+def patrol_count(s):
+    return s.row("SELECT COUNT(*) AS n FROM group_native WHERE "+PATROL_RECORD)["n"]
+
+
+def timeline(s,limit=120,todo=None,thread=None,include_patrol=False):
     # One canonical copy of each direction: human input, action, native record,
     # management disposition. No model-generated imitation of Worker speech.
     rows=[]
+    visible_native="" if include_patrol else " AND NOT ("+PATROL_RECORD+")"
     if thread and thread.startswith("post:"):
         post_id=thread.removeprefix("post:")
         action_rows=s.rows("SELECT * FROM actions WHERE association=? ORDER BY created",("reply:"+post_id,))
@@ -375,12 +386,12 @@ def timeline(s,limit=120,todo=None,thread=None):
         outbox_rows=[];input_rows=[]
     elif todo:
         action_rows=s.rows("SELECT * FROM actions WHERE kind='send' AND todo_id=? ORDER BY created DESC LIMIT ?",(todo,limit))
-        native_rows=s.rows("SELECT * FROM group_native WHERE todo_id=? ORDER BY created DESC LIMIT ?",(todo,limit))
+        native_rows=s.rows("SELECT * FROM group_native WHERE todo_id=?"+visible_native+" ORDER BY created DESC LIMIT ?",(todo,limit))
         outbox_rows=s.rows("SELECT * FROM outbox WHERE todo_id=? ORDER BY created DESC LIMIT ?",(todo,limit))
         input_rows=[]
     else:
         action_rows=s.rows("SELECT * FROM actions WHERE kind='send' ORDER BY created DESC LIMIT ?",(limit,))
-        native_rows=s.rows("SELECT * FROM group_native ORDER BY created DESC LIMIT ?",(limit,))
+        native_rows=s.rows("SELECT * FROM group_native WHERE 1=1"+visible_native+" ORDER BY created DESC LIMIT ?",(limit,))
         outbox_rows=s.rows("SELECT * FROM outbox ORDER BY created DESC LIMIT ?",(limit,))
         input_rows=s.rows("SELECT * FROM group_inputs ORDER BY created DESC LIMIT ?",(limit,))
     for r in input_rows:

@@ -175,7 +175,7 @@ def render_page(s):
             +''.join(body)+'</html>')
 
 
-def ui_state(s,limit=80,todo=None,thread=None):
+def ui_state(s,limit=80,todo=None,thread=None,include_patrol=False):
     """One bounded read for the native Herdr client. No runtime polling."""
     from . import group as g
     from . import survey
@@ -195,5 +195,5 @@ def ui_state(s,limit=80,todo=None,thread=None):
                        "worktree":m["worktree"]})
     return {"profile":{k:profile[k] for k in ("id","mode","health","generation","observed_at")},
             "members":roster,"todos":data["todos"],"memory":data["memory"],
-            "messages":g.timeline(s,limit,todo,thread),"unread_outbox":sum(not r["seen"] for r in data["outbox"]),
+            "messages":g.timeline(s,limit,todo,thread,include_patrol),"patrol_count":g.patrol_count(s),"unread_outbox":sum(not r["seen"] for r in data["outbox"]),
              "wake":data["wake"],"uncertain":len(data["uncertain"]),"survey":survey.overview(survey.load(s)),"discovery_watch":survey.watch_status(s)}

@@ -120,6 +120,18 @@ CREATE TABLE IF NOT EXISTS memory (
 """
 
 
+# A quiet settlement has no wake outbox entry. Only pure inspection events
+# qualify; a user/worker/decision event or an effect is never routine patrol.
+# Reuse the durable journal rather than classify the model's prose.
+QUIET_PATROL_WAKES = """SELECT w.id FROM wakes w
+ WHERE w.state='settled'
+ AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.id='wake:'||w.id)
+ AND NOT EXISTS (SELECT 1 FROM actions a WHERE a.wake_id=w.id)
+ AND EXISTS (SELECT 1 FROM inbox i WHERE i.wake_id=w.id)
+ AND NOT EXISTS (SELECT 1 FROM inbox i WHERE i.wake_id=w.id
+                 AND i.kind NOT IN ('timer.due','worker.inspect'))"""
+
+
 class Store:
     def __init__(self, root):
         self.root = Path(root).expanduser().resolve()
@@ -687,8 +699,25 @@ class Store:
     def next_timer_due(self):
         return self.row("SELECT MIN(due) AS due FROM timers WHERE fired=0 AND cancelled=0")["due"]
 
+    def waiting_after_quiet_patrol(self,t):
+        """Stop implicit polling of an unchanged, quiescent blocked goal.
+
+        An explicit timer, fresh evidence, or a goal revision still re-enters
+        normal management. Do not suppress a running/unverified Worker.
+        """
+        if t["status"]!="blocked":return False
+        if self.row("SELECT id FROM actions WHERE todo_id=? AND state IN ('prepared','unknown')",(t["id"],)):
+            return False
+        for w in self.rows("SELECT observed,route_state FROM workers WHERE todo_id=?",(t["id"],)):
+            if w["route_state"]!="bound" or (decode(w["observed"]) or {}).get("status") not in ("idle","done","finished"):
+                return False
+        event=self.row("SELECT kind,wake_id,settled FROM inbox WHERE todo_id=? ORDER BY created DESC,id DESC LIMIT 1",(t["id"],))
+        if not event or event["kind"]!="timer.due" or not event["settled"]:return False
+        return bool(self.row("SELECT created FROM wakes WHERE id=? AND created>=? AND id IN ("+
+                             QUIET_PATROL_WAKES+")",(event["wake_id"],t["updated"])))
+
     def ensure_followups(self,delay=900,stamp=None):
-        """A nonterminal eligible goal must not disappear after its last event."""
+        """Eligible goals get a follow-up unless an unchanged blocked goal is waiting on evidence."""
         stamp=now() if stamp is None else stamp
         created=[]
         with self.tx():
@@ -698,6 +727,7 @@ class Store:
                 if not self.ready(t):continue
                 if self.row("SELECT id FROM inbox WHERE todo_id=? AND settled=0 LIMIT 1",(t["id"],)):continue
                 if self.row("SELECT id FROM timers WHERE todo_id=? AND fired=0 AND cancelled=0 LIMIT 1",(t["id"],)):continue
+                if self.waiting_after_quiet_patrol(t):continue
                 key="watch:"+uuid.uuid4().hex
                 self.db.execute("INSERT INTO timers(id,todo_id,due,payload) VALUES(?,?,?,?)",
                                 (key,t["id"],stamp+delay,encode({"reason":"unresolved goal periodic reconciliation; inspect evidence, do not merely repeat prompts"})))
