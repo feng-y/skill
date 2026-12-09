@@ -1,0 +1,339 @@
+"""Chief Time's Rook task port against the real Rook Kanban API and the real rook-chat script.
+
+Isolated: a Rook checkout's own server code on a disposable rook_test_ MySQL database.
+Run with CHIEF_ROOK_CHECKOUT=<rook checkout> ROOK_TEST_MYSQL_SOCKET=... ROOK_TEST_MYSQL_DATABASE=rook_test_...
+This is not the production Multica host; host access is proven separately.
+"""
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from chief_time.store import Store, Conflict
+from chief_time import rook, delivery
+
+CHECKOUT = os.environ.get("CHIEF_ROOK_CHECKOUT", "")
+CONFIGURED = bool(CHECKOUT and os.environ.get("ROOK_TEST_MYSQL_SOCKET") and os.environ.get("ROOK_TEST_MYSQL_DATABASE"))
+
+
+def binding(address, pid):
+    return {"address": address, "core": "core-test", "created_ms": 1, "pid": pid, "foreground_pid": pid,
+            "app": "claude-code", "session": None}
+
+
+@unittest.skipUnless(CONFIGURED, "needs a Rook checkout and a disposable rook_test_ MySQL")
+class RookRealApi(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        suffix = uuid.uuid4().hex[:8]
+        cls.chief, cls.worker, cls.other = "chief" + suffix, "worker" + suffix, "other" + suffix
+        cls.server = subprocess.Popen(["node", "--import", "tsx", str(Path(__file__).with_name("rook_real_api.mts")),
+                                       cls.chief, cls.worker, cls.other],
+                                      cwd=CHECKOUT, stdout=subprocess.PIPE, text=True)
+        cls.ready = json.loads(cls.server.stdout.readline())
+        cls.homes = {}
+        for user in (cls.chief, cls.worker, cls.other, "expired"):
+            home = tempfile.mkdtemp(prefix="chief-rook-home-")
+            (Path(home) / ".clawsec").mkdir()
+            token = "session-expired" if user == "expired" else user
+            name = cls.chief if user == "expired" else user
+            (Path(home) / ".clawsec" / ".env").write_text(f"SSO_USERNAME={name}\nSSO_ACCESS_TOKEN={token}\n")
+            cls.homes[user] = home
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.terminate()
+        cls.server.wait(10)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.chmod(self.tmp.name, 0o700)
+        self.s = Store(self.tmp.name)
+        self.g = self.s.activate(binding("t1", 100), auto=True)["generation"]
+        self.script = str(Path(CHECKOUT) / "skills/rook-chat/scripts/rook-chat.mjs")
+        with self.as_user(self.chief):
+            rook.configure(self.s, self.chief, self.script, scopes=["send", "launch", "accept"])
+        self.tr = rook.transport(self.s)
+        self.project = self.ready["projectId"]
+
+    def tearDown(self):
+        self.s.close()
+        self.tmp.cleanup()
+
+    @contextmanager
+    def as_user(self, user, fault=""):
+        env = {"HOME": self.homes[user], "NODE_OPTIONS": "--import=" + Path(self.ready["preload"]).as_uri(), "CHIEF_ROOK_FAULT": fault}
+        with mock.patch.dict(os.environ, env):
+            yield
+
+    def call(self, user, action, **fields):
+        with self.as_user(user):
+            return rook.RookChat({"username": user, "script": self.script, "node": self.s.row("SELECT node FROM rook_account")["node"],
+                                  "machine": ""})(action, **fields)
+
+    def spec(self, title, words="用户原话：完成这个目标", **details):
+        message = self.s.group_input(words)
+        return {"message": message, "title": title, "description": "用户原话\n第二行", "projectId": self.project,
+                "authority": ["send", "launch", "accept"],
+                "details": {"criteria": [" 读回同一 RK-ID "], "plan": "计划", "priority": "high", "relatedUrl": "",
+                            "evidence": [{"label": "来源", "value": "Chief Time"}], **details}}
+
+    def delegate(self, title):
+        with self.as_user(self.chief):
+            done = rook.create(self.s, self.g, self.spec(title), self.tr)
+        self.assertEqual("ready", done["state"], done)
+        return done["todo"], int(done["todo"].split("-")[1])
+
+    def launch(self, todo_id):
+        t = self.s.todo(todo_id)
+        key = uuid.uuid4().hex
+        self.s.prepare_action(self.g, todo_id, t["revision"], key, "launch", {"cwd": "/tmp", "machine": None}, {"argv": ["codex"], "k": key})
+        return key
+
+    def launch_gate(self, todo_id):
+        self.s.cancel_action(self.launch(todo_id), "gate probe only")
+
+    def events(self, kind):
+        return [json.loads(r["payload"]) for r in self.s.rows("SELECT payload FROM inbox WHERE kind=? ORDER BY created,id", (kind,))]
+
+    def titled(self, title):
+        return [x for x in self.call(self.chief, "listTasks", q=title, mine=True)["items"] if x["title"] == title]
+
+    def edit_plan(self, task, plan):
+        current = self.call(self.chief, "getTaskDetails", taskId=task)
+        edited = self.call(self.chief, "updateTaskDetails", taskId=task, revision=current["revision"],
+                           **{**{k: current["details"][k] for k in rook.DETAIL_KEYS}, "plan": plan})
+        self.assertEqual("updated", edited["outcome"])
+        return edited["revision"]
+
+    def test_delegated_goal_becomes_rook_todo_only_after_rk_id_and_survives_crash(self):
+        # A legacy local Todo is history: with a Rook account it cannot dispatch, even when it carries scopes.
+        self.s.create_todo("legacy", "旧本地目标", "旧验收", ["send", "launch"], auto=True)
+        with self.assertRaisesRegex(Conflict, "Rook is the Task source"):
+            self.launch_gate("legacy")
+        title = "Chief 委托 " + uuid.uuid4().hex[:6]
+        spec = self.spec(title, words="用户原话：把导出做成增量")
+        with self.assertRaisesRegex(Conflict, "exceed the user's delegation grant"):
+            rook.create(self.s, self.g, {**spec, "authority": ["merge"]}, self.tr)
+        with self.as_user(self.chief, "lose-after:POST"):
+            first = rook.create(self.s, self.g, spec, self.tr)
+        self.assertEqual("unknown", first["state"])
+        self.assertEqual(["legacy"], [r["id"] for r in self.s.rows("SELECT id FROM todos")], "no Todo before the RK-ID")
+        # Chief process dies here; the reopened profile still has the full desired Spec and the same requestId.
+        self.s.close()
+        self.s = Store(self.tmp.name)
+        intent = self.s.row("SELECT * FROM rook_intents WHERE id=?", (first["intent"],))
+        self.assertEqual(("unknown", "计划", "用户原话：把导出做成增量"),
+                         (intent["state"], json.loads(intent["desired"])["details"]["plan"], json.loads(intent["desired"])["source"]))
+        with self.as_user(self.chief, "dns"):
+            self.assertEqual("unknown", rook.advance(self.s, self.g, first["intent"], self.tr)["state"])
+        with self.as_user(self.chief):
+            done = rook.advance(self.s, self.g, first["intent"], self.tr)
+            self.assertEqual("ready", done["state"], done)
+            self.assertEqual(1, len(self.titled(title)), "the replay reused the original request")
+            again = rook.create(self.s, self.g, spec, self.tr)
+        self.assertEqual((done["todo"], "ready"), (again["todo"], again["state"]))
+        t = self.s.todo(done["todo"])
+        self.assertEqual(("用户原话：把导出做成增量", ["accept", "launch", "rook", "send"]), (t["goal"], sorted(t["authority"])))
+        self.assertEqual(("todo", True), (t["rook"]["status"], t["rook"]["spec_confirmed"]))
+        self.assertEqual(["读回同一 RK-ID"], rook.show(self.s, done["todo"])["spec"]["criteria"])
+        self.launch_gate(done["todo"])
+
+    def test_details_patch_lost_between_create_and_plan_resumes_from_persisted_spec(self):
+        title = "Chief 建卡后崩溃 " + uuid.uuid4().hex[:6]
+        with self.as_user(self.chief, "lose-before:PATCH"):
+            first = rook.create(self.s, self.g, self.spec(title), self.tr)
+        todo_id = first["todo"]
+        self.assertEqual("unknown", first["step"]["state"])
+        self.assertEqual("planning", rook.link(self.s, todo_id)["status"])
+        with self.assertRaisesRegex(Conflict, "plan is not confirmed"):
+            self.launch_gate(todo_id)
+        with self.as_user(self.chief):
+            self.assertIn("reconcile Rook action", rook.advance(self.s, self.g, first["intent"], self.tr)["blocked"])
+            read = rook.reconcile(self.s, first["step"]["action"], self.tr)
+            self.assertEqual(("unknown", "not observed; may still land"), (read["state"], read["observed"]["readback"]))
+        self.s.action_result(first["step"]["action"], "absent", {"evidence": "readback: revision unchanged, details empty"})
+        with self.as_user(self.chief):
+            done = rook.advance(self.s, self.g, first["intent"], self.tr)
+        self.assertEqual("ready", done["state"], done)
+        self.assertEqual("计划", done["link"]["spec"]["plan"])
+        self.launch_gate(todo_id)
+
+    def test_long_spec_is_rejected_without_truncation_or_effect(self):
+        with self.assertRaisesRegex(Conflict, "plan is 2001 chars; limit 2000; the text is not truncated"):
+            rook.create(self.s, self.g, self.spec("Chief 长 Spec", plan="长" * 2001), self.tr)
+        self.assertEqual([], self.s.rows("SELECT id FROM rook_intents"))
+        self.assertEqual([], self.s.rows("SELECT id FROM actions"))
+
+    def test_spec_versions_bind_dispatch_and_reviews(self):
+        todo_id, task = self.delegate("Chief Spec 变更 " + uuid.uuid4().hex[:6])
+        v1 = rook.show(self.s, todo_id)["spec_version"]
+        contract1 = delivery.contract(self.s.todo(todo_id))
+        prepared = self.launch(todo_id)
+        # The user edits the Spec in Rook directly, outside the Chief ledger.
+        rev_b = self.edit_plan(task, "用户改过的计划")
+        with self.as_user(self.chief):
+            rook.poll(self.s, self.tr, force=True)
+            rook.poll(self.s, self.tr, force=True)
+        self.assertEqual([rev_b], [e["revision"] for e in self.events("rook.spec_changed")], "one event per Spec revision")
+        with self.assertRaisesRegex(Conflict, "Spec changed or is unconfirmed"):
+            self.s.begin_action(prepared, self.g)
+        with self.assertRaisesRegex(Conflict, "read it again"):
+            rook.confirm_spec(self.s, self.g, todo_id, v1)
+        v2 = rook.show(self.s, todo_id)["spec_version"]
+        rook.confirm_spec(self.s, self.g, todo_id, v2)
+        with self.assertRaisesRegex(Conflict, "changed since this launch was prepared"):
+            self.s.begin_action(prepared, self.g)
+        self.s.cancel_action(prepared, "never started; Spec changed")
+        # A -> B -> A: the same content at a later revision is a new version, so old reviews and confirmations stay void.
+        rev_a = self.edit_plan(task, "计划")
+        with self.as_user(self.chief):
+            rook.poll(self.s, self.tr, force=True)
+        v3 = rook.show(self.s, todo_id)["spec_version"]
+        self.assertEqual((v1.split("@")[0], [rev_b, rev_a]), (v3.split("@")[0], [e["revision"] for e in self.events("rook.spec_changed")]))
+        self.assertNotEqual(v1, v3)
+        self.assertNotEqual(contract1, delivery.contract(self.s.todo(todo_id)))
+        with self.assertRaisesRegex(Conflict, "Spec changed or is unconfirmed"):
+            self.launch_gate(todo_id)
+        rook.confirm_spec(self.s, self.g, todo_id, v3)
+        self.launch_gate(todo_id)
+
+    def test_details_patch_readback_distinguishes_not_landed_applied_and_superseded(self):
+        todo_id, task = self.delegate("Chief PATCH 读回 " + uuid.uuid4().hex[:6])
+        before = self.call(self.chief, "getTask", taskId=task)["task"]["revision"]
+        with self.as_user(self.chief, "lose-before:PATCH"):
+            lost = rook.update(self.s, self.g, todo_id, {"plan": "未发出的计划", "description": "新描述"}, self.tr)
+        self.assertEqual("unknown", lost["state"])
+        with self.as_user(self.chief):
+            self.assertEqual("unknown", rook.reconcile(self.s, lost["action"], self.tr)["state"])
+        self.assertEqual(before, self.call(self.chief, "getTask", taskId=task)["task"]["revision"], "never resent")
+        with self.assertRaisesRegex(Conflict, "unresolved"):
+            self.launch_gate(todo_id)
+        # Someone else writes after our lost PATCH: the readback says superseded, not applied and not "never sent".
+        self.edit_plan(task, "别人写的计划")
+        with self.as_user(self.chief):
+            judged = rook.reconcile(self.s, lost["action"], self.tr)
+        self.assertEqual(("absent", "superseded; whether this write applied first is indeterminate", False),
+                         (judged["state"], judged["receipt"]["readback"], judged["receipt"]["resent"]))
+        with self.as_user(self.chief, "lose-after:PATCH"):
+            observed = rook.update(self.s, self.g, todo_id, {"plan": "回执丢失的计划", "evidence": [{"label": " 证据 ", "value": " v "}]}, self.tr)
+        self.assertEqual(("confirmed", "target_observed"), (observed["state"], observed["receipt"]["outcome"]))
+        shown = rook.show(self.s, todo_id)
+        self.assertEqual(([{"label": "证据", "value": "v"}], True), (shown["spec"]["evidence"], shown["spec_confirmed"]))
+
+    def test_native_collaboration_wakes_on_human_activity_and_completion_needs_rook_done(self):
+        todo_id, task = self.delegate("Chief 协作 " + uuid.uuid4().hex[:6])
+        with self.as_user(self.chief):
+            self.assertEqual("confirmed", rook.act(self.s, self.g, todo_id, "message", self.tr, text="Chief 自己的留言")["state"])
+            rook.poll(self.s, self.tr, force=True)
+            baseline = self.s.row("SELECT COUNT(*) n FROM inbox")["n"]
+            rook.poll(self.s, self.tr, force=True)
+            self.assertEqual(baseline, self.s.row("SELECT COUNT(*) n FROM inbox")["n"], "unchanged Rook writes no event")
+            self.assertEqual([], self.events("rook.activity"), "the Chief's own ledgered write does not wake it")
+        # The human uses the same SSO account directly in Rook; that is not the Chief's own write.
+        rev = self.call(self.chief, "getTask", taskId=task)["task"]["revision"]
+        human = self.call(self.chief, "messageTask", taskId=task, revision=rev, requestId=str(uuid.uuid4()), text="人直接留言")
+        self.assertNotIn("error", human)
+        with self.as_user(self.chief):
+            rook.poll(self.s, self.tr, force=True)
+        self.assertEqual(["人直接留言"], [e["text"] for e in self.events("rook.activity")])
+
+        def worker(action, **fields):
+            revision = self.call(self.worker, "getTask", taskId=task)["task"]["revision"]
+            result = self.call(self.worker, action, taskId=task, revision=revision, requestId=str(uuid.uuid4()), **fields)
+            self.assertNotIn("error", result, result)
+            return result
+
+        worker("claimTask")
+        question = worker("questionTask", text="接口要兼容旧版本吗？")
+        with self.as_user(self.chief):
+            rook.poll(self.s, self.tr, force=True)
+            self.assertEqual("question", self.events("rook.activity")[-1]["kind"])
+            self.assertEqual("confirmed", rook.act(self.s, self.g, todo_id, "reply", self.tr, text="需要兼容", reply_to=question["eventId"])["state"])
+        first = worker("deliverTask", text="v1", link="https://example.com/v1")
+        with self.as_user(self.chief):
+            rook.poll(self.s, self.tr, force=True)
+            self.assertEqual(("delivery", True), (self.events("rook.activity")[-1]["kind"], self.events("rook.activity")[-1]["awaitingReview"]))
+            self.assertEqual("confirmed", rook.act(self.s, self.g, todo_id, "return", self.tr, text="补测试", reply_to=first["eventId"])["state"])
+            rev = self.s.todo(todo_id)["revision"]
+            with self.assertRaisesRegex(Conflict, "observation of RK-%s as done" % task):
+                self.s.change_todo(todo_id, rev, generation=self.g, status="completed", evidence=["v1"])
+        second = worker("deliverTask", text="v2", link="https://example.com/v2")
+        with self.as_user(self.chief):
+            accepted = rook.act(self.s, self.g, todo_id, "accept", self.tr, reply_to=second["eventId"])
+            self.assertEqual(("confirmed", "done"), (accepted["state"], rook.link(self.s, todo_id)["status"]))
+            again = rook.act(self.s, self.g, todo_id, "accept", self.tr, reply_to=second["eventId"])
+            self.assertEqual("absent", again["state"], "a second accept on a done Task is a definite Rook rejection")
+        with self.assertRaisesRegex(Conflict, "is done; no new dispatch"):
+            self.launch_gate(todo_id)
+        done = self.s.change_todo(todo_id, rev, generation=self.g, status="completed", evidence=["RK accept " + accepted["action"]])
+        self.assertEqual("completed", done["status"])
+
+    def test_dns_and_sso_failures_mark_unavailable_never_missing_or_created(self):
+        todo_id, _ = self.delegate("Chief 失联 " + uuid.uuid4().hex[:6])
+        for fault, home in (("dns", self.chief), ("", "expired")):
+            with self.as_user(home, fault):
+                rook.poll(self.s, self.tr, force=True)
+                rook.poll(self.s, self.tr, force=True)
+            r = rook.link(self.s, todo_id)
+            self.assertIsNotNone(r, "a failed read never removes the link")
+            self.assertRegex(r["error"], "multica_dns_unavailable" if fault else "401")
+            with self.assertRaisesRegex(Conflict, "is unavailable"):
+                self.launch_gate(todo_id)
+            with self.as_user(self.chief):
+                rook.poll(self.s, self.tr, force=True)
+            self.assertIsNone(rook.link(self.s, todo_id)["error"])
+            self.launch_gate(todo_id)
+        self.assertEqual(2, len(self.events("rook.unavailable")), "one event per outage, not per poll")
+        with self.as_user(self.chief, "dns"):
+            res = rook.create(self.s, self.g, self.spec("Chief DNS 创建"), self.tr)
+        self.assertEqual(("absent", "multica_dns_unavailable"), (res["state"], res["receipt"]["error"]))
+        self.assertEqual(1, self.s.row("SELECT COUNT(*) n FROM todos")["n"], "no Todo without an RK-ID")
+
+    def test_unknown_writes_never_replay_under_another_account_or_lost_authority(self):
+        todo_id, task = self.delegate("Chief 账号边界 " + uuid.uuid4().hex[:6])
+        with self.as_user(self.chief, "lose-before:POST"):
+            lost = rook.act(self.s, self.g, todo_id, "message", self.tr, text="丢失的留言")
+        self.assertEqual("unknown", lost["state"])
+        with self.as_user(self.chief), self.assertRaisesRegex(Conflict, "unresolved Rook writes belong to " + self.chief):
+            rook.configure(self.s, self.other, self.script, scopes=["send"])
+        self.s.db.execute("UPDATE rook_account SET username=?", (self.other,))
+        with self.as_user(self.other), self.assertRaisesRegex(Conflict, "never replayed under another account"):
+            rook.reconcile(self.s, lost["action"], self.tr)
+        self.s.db.execute("UPDATE rook_account SET username=?", (self.chief,))
+        t = self.s.todo(todo_id)
+        self.s.change_todo(todo_id, t["revision"], authority=["send", "launch", "accept"])
+        with self.as_user(self.chief), self.assertRaisesRegex(Conflict, "no longer authorizes"):
+            rook.reconcile(self.s, lost["action"], self.tr)
+        self.assertEqual("unknown", self.s.row("SELECT state FROM actions WHERE id=?", (lost["action"],))["state"])
+
+    def test_schema_v7_fences_rc6_and_survives_export_import(self):
+        todo_id, _ = self.delegate("Chief 迁移 " + uuid.uuid4().hex[:6])
+        db = sqlite3.connect(Path(self.tmp.name) / "chief.db")
+        self.assertEqual(7, db.execute("PRAGMA user_version").fetchone()[0])
+        db.close()
+        from chief_time import deployment
+        base = Path(tempfile.mkdtemp(prefix="chief-rook-move-"))
+        self.s.set_mode("stopped")
+        deployment.export_profile(self.s, base / "profile.zip")
+        imported = deployment.import_profile(base / "target", base / "profile.zip")
+        moved = Store(base / "target")
+        try:
+            r = rook.link(moved, todo_id)
+            self.assertEqual("profile transfer; rook-show --refresh on this host", r["error"])
+            self.assertEqual(1, moved.row("SELECT cancelled FROM timers WHERE id='rook.poll'")["cancelled"])
+        finally:
+            moved.close()
+        self.assertTrue(imported)
+
+
+if __name__ == "__main__":
+    unittest.main()
