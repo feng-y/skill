@@ -70,6 +70,7 @@ class _PosixPty:
             (os.POSIX_SPAWN_DUP2, 0, 2),
         ]
         spawn = os.posix_spawn if os.path.isabs(shell) else os.posix_spawnp
+        sigdefault = (signal.SIGINT, signal.SIGQUIT, signal.SIGTERM, signal.SIGHUP, signal.SIGPIPE)
         try:
             pid = spawn(
                 shell,
@@ -77,22 +78,81 @@ class _PosixPty:
                 child_env,
                 file_actions=file_actions,
                 setsid=True,
-                setsigdef=(
-                    signal.SIGINT,
-                    signal.SIGQUIT,
-                    signal.SIGTERM,
-                    signal.SIGHUP,
-                    signal.SIGPIPE,
-                ),
+                setsigdef=sigdefault,
             )
-        except Exception:
-            os.close(master_fd)
-            raise
+        except (OSError, NotImplementedError) as exc:
+            # builds against a spawn.h without POSIX_SPAWN_SETSID (standalone/manylinux)
+            if "setsid" not in str(exc):
+                os.close(master_fd)
+                raise
+            try:
+                pid = cls._spawn_through_helper(slave_name, shell, argv, child_env, sigdefault)
+            except Exception:
+                os.close(master_fd)
+                raise
 
         os.set_blocking(master_fd, False)
         device = cls(pid, master_fd, asyncio.get_running_loop())
         device.resize(rows, cols)
         return device
+
+    @staticmethod
+    def _spawn_through_helper(
+        slave_name: str, shell: str, argv: list[str], child_env: dict[str, str],
+        sigdefault: tuple[int, ...],
+    ) -> int:
+        """posix_spawn without setsid(): the child's first process makes the session.
+
+        The helper is a fresh interpreter, not a fork of this (threaded) process:
+        it calls setsid(), opens the slave as its controlling terminal, then
+        execs the shell, so the pid and the session stay the same as the direct
+        path and killpg(pid) still reaches the whole tree. It reports setsid
+        through fd 3 and spawn waits for that, so no caller can signal the pid
+        while it is still in the parent's process group.
+        """
+        import select
+        import sys
+
+        helper = (
+            "import os, sys\n"
+            "os.setsid()\n"
+            "os.write(3, b'1')\n"
+            "os.close(3)\n"
+            "fd = os.open(sys.argv[1], os.O_RDWR)\n"
+            "for target in (0, 1, 2):\n"
+            "    os.dup2(fd, target)\n"
+            "if fd > 2:\n"
+            "    os.close(fd)\n"
+            "os.execvpe(sys.argv[2], sys.argv[2:], os.environ)\n"
+        )
+        # Hold the slave open across the spawn. While the interpreter starts,
+        # a master with no open slave reads EIO, which the reader would take
+        # for EOF.
+        slave_fd = os.open(slave_name, os.O_RDWR)
+        ready_r, ready_w = os.pipe()
+        try:
+            pid = os.posix_spawn(
+                sys.executable,
+                [sys.executable, "-c", helper, slave_name, shell, *argv[1:]],
+                child_env,
+                file_actions=[
+                    (os.POSIX_SPAWN_DUP2, slave_fd, 0),
+                    (os.POSIX_SPAWN_DUP2, slave_fd, 1),
+                    (os.POSIX_SPAWN_DUP2, slave_fd, 2),
+                    (os.POSIX_SPAWN_DUP2, ready_w, 3),
+                ],
+                setsigdef=sigdefault,
+            )
+        finally:
+            os.close(ready_w)
+            os.close(slave_fd)
+        try:
+            readable, _, _ = select.select([ready_r], [], [], 10.0)
+            if not readable or os.read(ready_r, 1) != b"1":
+                raise RuntimeError("terminal helper exited before creating its session")
+        finally:
+            os.close(ready_r)
+        return pid
 
     def start(self, on_data: Callable[[bytes], None]) -> None:
         def readable() -> None:

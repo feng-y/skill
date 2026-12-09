@@ -34,6 +34,53 @@ class OutputHistoryTest(unittest.TestCase):
         self.assertLessEqual(len(history._chunks), limit // (64 * 1024) + 2)
 
 
+@unittest.skipUnless(os.name == "posix" and hasattr(os, "posix_spawn"), "POSIX PTY")
+class PtySetsidFallbackTest(unittest.IsolatedAsyncioTestCase):
+    async def test_fallback_child_leads_its_own_session_on_the_pty(self) -> None:
+        from rdr import terminal as terminal_module
+        from rdr.terminal import TerminalHandle
+
+        real_spawn = os.posix_spawn
+
+        def spawn_without_setsid(*args: object, **kwargs: object) -> int:
+            if kwargs.get("setsid"):
+                raise NotImplementedError("posix_spawn: setsid unavailable on this platform")
+            return real_spawn(*args, **kwargs)  # type: ignore[arg-type]
+
+        with patch.object(terminal_module.os, "posix_spawn", spawn_without_setsid):
+            handle = await TerminalHandle.open(
+                terminal_id="fallback",
+                command='tty; echo "SESSION $(ps -o pgid= -p $$) $(ps -o sid= -p $$)"; sleep 30',
+                cwd=None,
+                env={"SHELL": "/bin/bash"},
+                rows=24,
+                cols=80,
+            )
+        try:
+            output = b""
+            cursor = 0
+
+            async def collect() -> bytes:
+                nonlocal output, cursor
+                while b"SESSION " not in output:
+                    meta, data = await handle.read(cursor, 65536, 0)
+                    output += data
+                    cursor = int(meta["next"])
+                    await asyncio.sleep(0.01)
+                return output
+
+            output = await asyncio.wait_for(collect(), 5)
+            self.assertRegex(output.splitlines()[0], rb"^/dev/(pts/\d+|ttys\d+|tty\w+)$")
+            session = next(line for line in output.splitlines() if line.startswith(b"SESSION "))
+            _, pgid, sid = session.split()
+            self.assertEqual((int(pgid), int(sid)), (handle.pid, handle.pid))
+        finally:
+            await handle.close()
+        # close() kills the process group and reaps it.
+        with self.assertRaises(ProcessLookupError):
+            os.kill(handle.pid, 0)
+
+
 def live_group_members(pgid: int) -> list[int]:
     """Non-zombie processes in a process group (zombies hold no resources)."""
     if not Path("/proc/self").exists():  # macOS/BSD
@@ -583,6 +630,10 @@ class ProcessRuntimeTest(unittest.IsolatedAsyncioTestCase):
                     received.append(header["type"])
             except asyncio.IncompleteReadError:
                 pass
+            finally:
+                # asyncio >= 3.12 Server.wait_closed() waits for open connections.
+                writer.close()
+                await writer.wait_closed()
 
         listener = await asyncio.start_server(old_server, "127.0.0.1", 0)
         port = listener.sockets[0].getsockname()[1]
