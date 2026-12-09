@@ -389,6 +389,59 @@ class RookRealApi(unittest.TestCase):
         done = self.s.change_todo(todo_id, rev, generation=self.g, status="completed", evidence=["RK accept " + accepted["action"]])
         self.assertEqual("completed", done["status"])
 
+    def test_rook_activity_wakes_only_its_own_topic_and_reply_links_to_the_question(self):
+        a, task_a = self.delegate("Topic A " + uuid.uuid4().hex[:6])
+        b, task_b = self.delegate("Topic B " + uuid.uuid4().hex[:6])
+        w = self.s.prepare_wake(self.g)
+        self.s.claim(w, self.g)
+        self.s.settle(w, self.g, "delegations handled", quiet=True)
+        self.call(self.worker, "claimTask", taskId=task_a,
+                  revision=self.call(self.worker, "getTask", taskId=task_a)["task"]["revision"], requestId=str(uuid.uuid4()))
+        asked = self.call(self.worker, "questionTask", taskId=task_a,
+                          revision=self.call(self.worker, "getTask", taskId=task_a)["task"]["revision"],
+                          requestId=str(uuid.uuid4()), text="范围包含旧接口吗？")
+        self.assertNotIn("error", asked, asked)
+        with self.as_user(self.chief):
+            rook.poll(self.s, self.tr, force=True)
+        rows = self.s.rows("SELECT todo_id,payload FROM inbox WHERE kind='rook.activity' ORDER BY created,id")
+        self.assertEqual([a], [r["todo_id"] for r in rows], "only the question's own Topic gets an event")
+        self.assertEqual("RK-%s" % task_a, json.loads(rows[0]["payload"])["task"])
+        wake = self.s.prepare_wake(self.g)
+        self.assertEqual([a], [r["todo_id"] for r in self.s.claim(wake, self.g) if r["kind"] == "rook.activity"])
+        with self.as_user(self.chief):
+            self.assertEqual("confirmed", rook.act(self.s, self.g, a, "reply", self.tr, wake_id=wake, text="包含", reply_to=asked["eventId"])["state"])
+        reply = [x for x in self.call(self.chief, "getTaskActivity", taskId=task_a, after=asked["eventId"])["items"]
+                 if x["kind"] == "reply"][-1]
+        self.assertEqual(asked["eventId"], reply["replyTo"])
+        self.assertEqual([], self.s.rows("SELECT id FROM inbox WHERE todo_id=? AND kind='rook.activity'", (b,)),
+                         "the other Topic's board never produced an event")
+
+    def test_blocked_wait_is_released_by_a_real_rook_question_not_by_an_unchanged_poll(self):
+        todo, task = self.delegate("Waits " + uuid.uuid4().hex[:6])
+        w = self.s.prepare_wake(self.g)
+        self.s.claim(w, self.g)
+        self.s.settle(w, self.g, "delegation handled", quiet=True)
+        t = self.s.todo(todo)
+        with self.as_user(self.chief):
+            self.s.change_todo(todo, t["revision"], generation=self.g, status="blocked",
+                               next_action="waiting for the Worker's Rook question")
+        with self.as_user(self.chief):
+            rook.poll(self.s, self.tr, force=True)
+        self.assertEqual([], self.s.rows("SELECT id FROM inbox WHERE todo_id=? AND kind='rook.activity'", (todo,)),
+                         "an unchanged Rook board does not wake a waiting goal")
+        self.assertIsNone(self.s.prepare_wake(self.g))
+        self.call(self.worker, "claimTask", taskId=task,
+                  revision=self.call(self.worker, "getTask", taskId=task)["task"]["revision"], requestId=str(uuid.uuid4()))
+        asked = self.call(self.worker, "questionTask", taskId=task,
+                          revision=self.call(self.worker, "getTask", taskId=task)["task"]["revision"],
+                          requestId=str(uuid.uuid4()), text="先做哪一半？")
+        self.assertNotIn("error", asked, asked)
+        with self.as_user(self.chief):
+            rook.poll(self.s, self.tr, force=True)
+        wake = self.s.prepare_wake(self.g)
+        self.assertIsNotNone(wake, "a real Rook question releases the blocked wait")
+        self.assertEqual([todo], [r["todo_id"] for r in self.s.claim(wake, self.g)])
+
     def test_dns_and_sso_failures_mark_unavailable_never_missing_or_created(self):
         todo_id, _ = self.delegate("Chief 失联 " + uuid.uuid4().hex[:6])
         for fault, home in (("dns", self.chief), ("", "expired")):

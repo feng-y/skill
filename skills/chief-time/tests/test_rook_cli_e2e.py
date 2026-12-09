@@ -123,6 +123,30 @@ class RookCliEndToEnd(unittest.TestCase):
         activity = self.rook_as_user("getTaskActivity", taskId=task, after=0)["items"]
         self.assertEqual("Chief：已按新计划派发", [x for x in activity if x["kind"] == "message"][-1]["text"])
 
+        # A Worker asks on Rook; the Chief's poll sees it and replies on the same activity.
+        worker = self.env["users"][1]
+
+        def worker_call(action, **fields):
+            payload = json.dumps({"action": action, "expectedUsername": worker, **fields})
+            p = subprocess.run([self.env["nodes"][worker], self.env["script"]], input=payload, capture_output=True, text=True)
+            return json.loads(p.stdout)
+
+        def worker_rev():
+            return worker_call("getTask", taskId=task)["task"]["revision"]
+
+        self.assertNotIn("error", worker_call("claimTask", taskId=task, revision=worker_rev(), requestId=str(uuid.uuid4())))
+        asked = worker_call("questionTask", taskId=task, revision=worker_rev(), requestId=str(uuid.uuid4()), text="接口要兼容旧版本吗？")
+        self.assertNotIn("error", asked, asked)
+        synced = self.run_cli("rook-sync")
+        self.assertEqual(["question"], [e for x in synced if x.get("todo") == todo for e in x.get("events") or []])
+        question = [x for x in self.run_cli("rook-activity", todo)["items"] if x["kind"] == "question"][-1]
+        self.assertEqual(asked["eventId"], question["id"])
+        replied = self.run_cli("rook-act", todo, "reply", "--text", "需要兼容", "--reply-to", str(question["id"]),
+                               "--generation", str(g), chief=True)
+        self.assertEqual("confirmed", replied["state"])
+        reply = [x for x in self.rook_as_user("getTaskActivity", taskId=task, after=0)["items"] if x["kind"] == "reply"][-1]
+        self.assertEqual(question["id"], reply["replyTo"])
+
 
 if __name__ == "__main__":
     unittest.main()
