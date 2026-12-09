@@ -31,6 +31,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 
 from . import __version__, fs_helper
 from .client import RDRClient, RDRClientError
+from .filesystem import MAX_READ_BYTES
 
 logger = logging.getLogger("rdr.mcp")
 
@@ -199,7 +200,14 @@ class RDRTools:
     def epoch_for(self, device: str, execution_id: str, epoch: str | None) -> str | None:
         return epoch or self.epochs.get((device, execution_id))
 
+    @staticmethod
+    def require_legacy_fs(client: RDRClient) -> None:
+        platform = (client.identity or {}).get("platform", "").lower()
+        if platform.startswith(("win", "nt")):
+            raise RDRClientError("legacy file tools require a POSIX server; upgrade to fs.v1", "unsupported")
+
     async def helper(self, client: RDRClient, op: str, **args: Any) -> dict[str, Any]:
+        self.require_legacy_fs(client)
         payload = json.dumps({"op": op, **args})
         if len(payload) > _MAX_ENV_ARG:
             raise RDRClientError(
@@ -268,7 +276,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
             "execution_id; read output by byte cursor with read_process_output, which "
             "is resumable from any later session. Errors carry a category tag: "
             "[offline], [timeout], [exit], [unsupported], [stale], [not_found], "
-            "[conflict], [invalid], [limit], [denied]."
+            "[conflict], [invalid], [limit], [busy], [denied]."
         ),
         **settings,
     )
@@ -489,29 +497,48 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
     async def file_op(name: str, device: str, op: str, **args: Any) -> dict[str, Any]:
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
-            result = await tools.helper(client, op, **args)
-            result["_bytes"] = len(result.get("text", ""))
+            if "fs.v1" in client.capabilities:
+                result = await client.filesystem(op, **args)
+            else:
+                if (
+                    args.get("cursor") is not None or args.get("revision") is not None
+                    or args.get("max_bytes", MAX_READ_BYTES) != MAX_READ_BYTES
+                    or args.get("max_entries", 1000) != 1000
+                ):
+                    raise RDRClientError("file pagination and custom budgets require fs.v1", "unsupported")
+                result = await tools.helper(client, "info" if op == "stat" else op, **args)
+            result["_bytes"] = result.get("bytes", len(result.get("text", "").encode("utf-8")))
             return result
 
         return await tools.call(name, device, work)
 
     @mcp.tool()
-    async def read_file(device: str, path: str, offset: int = 0, length: int | None = None) -> dict[str, Any]:
-        """Read a text file by line range; offset<0 reads the tail.
+    async def read_file(
+        device: str, path: str, offset: int = 0, length: int | None = None,
+        max_bytes: int = MAX_READ_BYTES, cursor: int | None = None, revision: str | None = None,
+    ) -> dict[str, Any]:
+        """Read UTF-8 text by line range; offset<0 reads the tail.
 
-        Binary files report size only; use the RDR file transfer for them.
+        Resume at next_cursor with the same revision and no offset. Binary files
+        report size only; use file transfer for them.
         """
-        return await file_op("read_file", device, "read", path=path, offset=offset, length=length)
+        return await file_op(
+            "read_file", device, "read", path=path, offset=offset, length=length,
+            max_bytes=max_bytes, cursor=cursor, revision=revision,
+        )
 
     @mcp.tool()
     async def get_file_info(device: str, path: str) -> dict[str, Any]:
         """Size, type, mode, mtime and line count of a path."""
-        return await file_op("get_file_info", device, "info", path=path)
+        return await file_op("get_file_info", device, "stat", path=path)
 
     @mcp.tool()
-    async def list_directory(device: str, path: str, depth: int = 2) -> dict[str, Any]:
-        """List a directory recursively up to `depth`, with sizes."""
-        return await file_op("list_directory", device, "list", path=path, depth=depth)
+    async def list_directory(
+        device: str, path: str, depth: int = 2, max_entries: int = 1000, cursor: int | None = None,
+    ) -> dict[str, Any]:
+        """List a directory with sizes. Continue at next_cursor while the tree is unchanged."""
+        args = {"cursor": cursor} if cursor is not None else {}
+        return await file_op("list_directory", device, "list", path=path, depth=depth, max_entries=max_entries, **args)
 
     @mcp.tool()
     async def create_directory(device: str, path: str) -> dict[str, Any]:
@@ -536,13 +563,20 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
         )
 
     @mcp.tool()
-    async def read_multiple_files(device: str, paths: list[str]) -> dict[str, Any]:
-        """Read several text files; each entry carries its own error if it failed."""
+    async def read_multiple_files(device: str, paths: list[str], max_bytes: int = MAX_READ_BYTES) -> dict[str, Any]:
+        """Read up to 50 text files in one call with a shared byte budget and per-file errors/cursors."""
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
+            if "fs.v1" in client.capabilities:
+                result = await client.filesystem("read_many", paths=paths, max_bytes=max_bytes)
+                return {**result, "_bytes": sum(f.get("bytes", 0) for f in result["files"])}
+            if max_bytes != MAX_READ_BYTES:
+                raise RDRClientError("a shared read budget requires fs.v1", "unsupported")
+            if len(paths) > 50:
+                raise RDRClientError("batch accepts up to 50 paths", "invalid")
             files = []
-            for path in paths[:50]:
+            for path in paths:
                 try:
                     files.append(await tools.helper(client, "read", path=path))
                 except HelperExit as exc:
@@ -559,8 +593,12 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
-            target = await tools.resolve(client, path)
             data = content.encode("utf-8")
+            if "fs.v1" in client.capabilities:
+                result = await client.write_file(path, data, mode=mode)
+                return {**result, "_bytes": len(data)}
+            tools.require_legacy_fs(client)
+            target = await tools.resolve(client, path)
             with tempfile.TemporaryDirectory(prefix="rdr-mcp-") as tmp:
                 local = os.path.join(tmp, "content")
                 with open(local, "wb") as f:
@@ -613,16 +651,20 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
-            if len(json.dumps(args)) > _MAX_ENV_ARG:
-                raise RDRClientError("search arguments too large for the device helper", "invalid")
-            python = (client.identity or {}).get("executable") or "python3"
-            record = await client.start_process(
-                f'exec {shlex.quote(python)} -c "$RDR_FS_HELPER"',
-                execution_id=search_id,
-                env={"RDR_FS_HELPER": HELPER_SOURCE, "RDR_FS_ARGS": json.dumps(args)},
-            )
+            if "fs.v1" in client.capabilities:
+                record = await client.start_search(search_id, **args)
+            else:
+                tools.require_legacy_fs(client)
+                if len(json.dumps(args)) > _MAX_ENV_ARG:
+                    raise RDRClientError("search arguments too large for the device helper", "invalid")
+                python = (client.identity or {}).get("executable") or "python3"
+                record = await client.start_process(
+                    f'exec {shlex.quote(python)} -c "$RDR_FS_HELPER"',
+                    execution_id=search_id,
+                    env={"RDR_FS_HELPER": HELPER_SOURCE, "RDR_FS_ARGS": json.dumps(args)},
+                )
             tools.remember(device, record)
-            return {"search_id": search_id, **await _page(client, search_id, 0, wait_seconds, record["epoch"])}
+            return await _page(client, search_id, 0, wait_seconds, record["epoch"])
 
         return await tools.call("start_search", device, work)
 
@@ -646,6 +688,11 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
             else:
                 results.append(item)
         return {
+            "search_id": search_id,
+            "epoch": meta["epoch"],
+            "exit_code": meta["exit_code"],
+            "signal": meta["signal"],
+            "_bytes": len(data),
             "results": results,
             "next_cursor": meta["start"] + len(complete),
             "truncated": meta["truncated"],

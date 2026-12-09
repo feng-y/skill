@@ -27,17 +27,19 @@ def _is_binary(path):
         return b"\0" in f.read(SNIFF_BYTES)
 
 
-def _atomic_write(path, data):
+def _atomic_write(path, chunks, before_replace=lambda: None):
     directory = os.path.dirname(path) or "."
     mode = stat.S_IMODE(os.stat(path).st_mode) if os.path.exists(path) else None
     fd, temp = tempfile.mkstemp(prefix=".rdr-", dir=directory)
     try:
         with os.fdopen(fd, "wb") as f:
-            f.write(data)
+            for chunk in chunks:
+                f.write(chunk)
             f.flush()
             os.fsync(f.fileno())
         if mode is not None:
             os.chmod(temp, mode)
+        before_replace()
         os.replace(temp, path)
     except BaseException:
         if os.path.exists(temp):
@@ -151,7 +153,7 @@ def op_edit(args):
     count = text.count(old)
     if count != expected:
         raise ValueError(f"expected {expected} occurrence(s) of old_string, found {count}; nothing changed")
-    _atomic_write(path, text.replace(old, new).encode("utf-8"))
+    _atomic_write(path, [text.replace(old, new).encode("utf-8")])
     return {"path": path, "replacements": count}
 
 
@@ -160,21 +162,32 @@ def op_search(args):
     pattern = args["pattern"]
     flags = re.IGNORECASE if args.get("ignore_case", True) else 0
     regex = re.compile(re.escape(pattern) if args.get("literal", True) else pattern, flags)
-    content = args.get("search_type", "files") == "content"
+    search_type = args.get("search_type", "files")
+    if search_type not in ("files", "content"):
+        raise ValueError("search_type must be files or content")
+    content = search_type == "content"
     file_glob = args.get("file_pattern")
     limit = int(args.get("max_results", 1000))
-    count = 0
+    if not 1 <= limit <= 100_000:
+        raise ValueError("max_results must be between 1 and 100000")
+    count, skipped = 0, 0
+
+    def onerror(exc):
+        nonlocal skipped
+        if exc.filename == root:
+            raise exc
+        skipped += 1
 
     def emit(record):
         sys.stdout.write(json.dumps(record) + "\n")
         sys.stdout.flush()
 
-    for directory, dirs, files in os.walk(root):
+    for directory, dirs, files in os.walk(root, onerror=onerror):
         dirs[:] = sorted(d for d in dirs if d not in (".git", "node_modules", "__pycache__"))
         names = sorted(files) if content else sorted(files + dirs)
         for name in names:
             if count >= limit:
-                emit({"done": True, "count": count, "limited": True})
+                emit({"done": True, "count": count, "limited": True, "skipped": skipped})
                 return None
             full = os.path.join(directory, name)
             if file_glob and not fnmatch.fnmatch(name, file_glob):
@@ -185,18 +198,29 @@ def op_search(args):
                     emit({"path": full})
                 continue
             try:
-                if _is_binary(full):
+                if not stat.S_ISREG(os.stat(full).st_mode):
                     continue
-                with open(full, "r", encoding="utf-8", errors="replace") as f:
-                    for number, line in enumerate(f, 1):
+                fd = os.open(full, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0))
+                with os.fdopen(fd, "rb") as f:
+                    if not stat.S_ISREG(os.fstat(f.fileno()).st_mode) or b"\0" in f.read(SNIFF_BYTES):
+                        continue
+                    f.seek(0)
+                    number = 0
+                    while raw := f.readline((1 << 20) + 1):
+                        if len(raw) > 1 << 20:
+                            skipped += 1
+                            break
+                        number += 1
+                        line = raw.decode("utf-8", "replace").rstrip("\r\n")
                         if regex.search(line):
                             count += 1
-                            emit({"path": full, "line": number, "text": line.rstrip("\n")[:500]})
+                            emit({"path": full, "line": number, "text": line[:500], "text_truncated": len(line) > 500})
                             if count >= limit:
-                                break
+                                emit({"done": True, "count": count, "limited": True, "skipped": skipped})
+                                return None
             except OSError:
-                continue
-    emit({"done": True, "count": count, "limited": False})
+                skipped += 1
+    emit({"done": True, "count": count, "limited": False, "skipped": skipped})
     return None
 
 
@@ -214,7 +238,7 @@ OPS = {
 
 
 def main():
-    args = json.loads(os.environ["RDR_FS_ARGS"])
+    args = json.loads(sys.argv[1] if len(sys.argv) > 1 else os.environ["RDR_FS_ARGS"])
     try:
         result = OPS[args["op"]](args)
     except Exception as exc:

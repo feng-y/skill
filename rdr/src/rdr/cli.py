@@ -176,6 +176,43 @@ def build_parser() -> argparse.ArgumentParser:
             "--epoch", help="refuse with epoch_mismatch if the runtime restarted since discovery"
         )
 
+    fs_parser = sub.add_parser("fs", help="perform native device filesystem operations and return JSON")
+    fs_sub = fs_parser.add_subparsers(dest="fs_command", required=True)
+
+    def file_command(name: str, help_text: str, *paths: str) -> argparse.ArgumentParser:
+        parser = fs_sub.add_parser(name, help=help_text)
+        parser.add_argument("endpoint", type=parse_endpoint, metavar="HOST:PORT")
+        for path in paths:
+            parser.add_argument(path, nargs="+" if path == "paths" else None)
+        _add_access_config(parser)
+        return parser
+
+    file_read = file_command("read", "read UTF-8 text by line, tail, or byte cursor", "path")
+    file_read.add_argument("--offset", type=int)
+    file_read.add_argument("--length", type=int)
+    file_read.add_argument("--cursor", type=int)
+    file_read.add_argument("--revision")
+    file_read.add_argument("--max-bytes", type=int)
+    file_batch = file_command("read-many", "read up to 50 paths with one byte budget", "paths")
+    file_batch.add_argument("--max-bytes", type=int)
+    file_list = file_command("list", "page through a directory tree", "path")
+    file_list.add_argument("--depth", type=int)
+    file_list.add_argument("--max-entries", type=int)
+    file_list.add_argument("--cursor", type=int)
+    file_command("stat", "show file metadata", "path")
+    file_command("mkdir", "create a directory and its parents", "path")
+    file_command("move", "rename or move a path", "source", "destination")
+    file_edit = file_command("edit", "replace exact UTF-8 text", "path", "old", "new")
+    file_edit.add_argument("--expected", type=int)
+    file_write = file_command("write", "write local stdin bytes atomically", "path")
+    file_write.add_argument("--append", action="store_true")
+    file_search = file_command("search", "start a search; read the returned id with rdr process read", "path", "pattern")
+    file_search.add_argument("--id")
+    file_search.add_argument("--content", action="store_true")
+    file_search.add_argument("--regex", action="store_true")
+    file_search.add_argument("--case-sensitive", action="store_true")
+    file_search.add_argument("--file-pattern")
+
     terminal_parser = sub.add_parser(
         "terminal",
         help="discover and read stateful terminals without attaching",
@@ -531,6 +568,28 @@ async def _run_connect(client: RDRClient, args: argparse.Namespace) -> int:
         termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
 
 
+async def _run_fs(client: RDRClient, args: argparse.Namespace) -> int:
+    op = args.fs_command.replace("-", "_")
+    if op == "write":
+        limit = int(client.limits.get("fs_write_bytes", 8 << 20))
+        data = sys.stdin.buffer.read(limit + 1)
+        if len(data) > limit:
+            raise RDRClientError("inline write exceeds device limit; use rdr put", "limit")
+        result = await client.write_file(args.path, data, mode="append" if args.append else "rewrite")
+    elif op == "search":
+        result = await client.start_search(
+            args.id or f"search-{uuid.uuid4().hex}", path=args.path, pattern=args.pattern,
+            search_type="content" if args.content else "files", literal=not args.regex,
+            ignore_case=not args.case_sensitive, file_pattern=args.file_pattern,
+        )
+    else:
+        fields = {name: value for name, value in vars(args).items()
+                  if name not in {"command", "endpoint", "fs_command", "access_config"} and value is not None}
+        result = await client.filesystem(op, **fields)
+    _print_json(result)
+    return 0
+
+
 async def run(args: argparse.Namespace) -> int:
     if args.command == "server":
         return await run_server_command(args)
@@ -561,6 +620,8 @@ async def run(args: argparse.Namespace) -> int:
             return await _run_exec(client, args)
         if args.command == "process":
             return await _run_process(client, args)
+        if args.command == "fs":
+            return await _run_fs(client, args)
         if args.command == "terminal":
             return await _run_terminal(client, args)
         if args.command == "get":

@@ -1,11 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
+import sys
+import threading
 import uuid
+from functools import partial
 from typing import Any, TYPE_CHECKING
 
+from . import fs_helper
+from .filesystem import FS_CONCURRENCY, MAX_WRITE_BYTES, MUTATIONS, dispatch_fs
 from .execution import ExecHandle, cancel_exec, run_exec
 from .identity import runtime_identity
 from .process import terminate_process_group
@@ -35,6 +41,7 @@ logger = logging.getLogger(__name__)
 _DEFAULT_READ_BYTES = 64 * 1024
 MAX_READ_BYTES = 1 << 20
 MAX_READ_WAIT_SECONDS = 30.0
+_FS_OPS = frozenset({"read", "read_many", "stat", "resolve", "list", "search"}) | MUTATIONS
 _ID_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 
 
@@ -67,6 +74,7 @@ class ClientConnection:
         # Connection-local membership only. The runtime owns terminal lifetime.
         self.terminals: dict[str, TerminalHandle] = {}
         self.uploads: dict[str, UploadHandle] = {}
+        self.fs_tasks: dict[str, asyncio.Task[Any]] = {}
         self.tasks: set[asyncio.Task[Any]] = set()
         self.closed = False
 
@@ -161,15 +169,38 @@ class ClientConnection:
             await self._terminal_close(header)
             return
 
+        if msg_type == "fs.cancel":
+            task = self.fs_tasks.pop(str(header.get("target_request_id", "")), None)
+            if task is not None:
+                task.cancel()
+            return
+
+        if isinstance(msg_type, str) and msg_type.startswith("fs.") and msg_type[3:] in _FS_OPS:
+            op = msg_type[3:]
+            if op == "search":
+                await self._reply(request_id, msg_type, partial(self._fs_search, header, payload))
+            elif request_id in self.fs_tasks or self.server.fs_active >= FS_CONCURRENCY:
+                await self.sender.send({
+                    "type": "error", "request_id": request_id, "code": "busy",
+                    "error": "filesystem concurrency limit reached",
+                })
+            else:
+                self.server.fs_active += 1
+                task = asyncio.create_task(self._reply(request_id, msg_type, partial(self._fs, op, header, payload)))
+                self.fs_tasks[request_id] = task
+                task.add_done_callback(partial(self._release_fs, request_id))
+                self._track(task)
+            return
+
         operation = self._operations.get(str(msg_type))
         if operation is not None:
             if msg_type == "process.start":
                 # Inline so a following write/read on this connection sees it.
-                await self._reply(request_id, msg_type, operation(self, header, payload))
+                await self._reply(request_id, msg_type, partial(operation, self, header, payload))
             else:
                 self._track(
                     asyncio.create_task(
-                        self._reply(request_id, msg_type, operation(self, header, payload))
+                        self._reply(request_id, msg_type, partial(operation, self, header, payload))
                     )
                 )
             return
@@ -212,7 +243,7 @@ class ClientConnection:
 
     async def _reply(self, request_id: str, msg_type: str, operation: Any) -> None:
         try:
-            header, payload = await operation
+            header, payload = await operation()
         except OperationError as exc:
             header, payload = {"type": "error", "code": exc.code, "error": str(exc)}, b""
         except asyncio.CancelledError:
@@ -226,6 +257,60 @@ class ClientConnection:
             await self.sender.send(header, payload)
         except Exception:
             pass
+
+    def _release_fs(self, request_id: str, task: asyncio.Task[Any]) -> None:
+        if self.fs_tasks.get(request_id) is task:
+            self.fs_tasks.pop(request_id)
+        self.server.fs_active -= 1
+
+    async def _fs(self, op: str, header: dict[str, Any], payload: bytes) -> Any:
+        args = header.get("args")
+        if not isinstance(args, dict) or (payload and op != "write"):
+            raise OperationError("invalid", "filesystem request requires args and only write accepts payload")
+        if len(payload) > MAX_WRITE_BYTES:
+            raise OperationError("limit", "filesystem payload exceeds the inline write limit")
+
+        async def run():
+            stop = threading.Event()
+            worker = asyncio.create_task(asyncio.to_thread(dispatch_fs, op, args, payload, stop))
+            try:
+                return await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                stop.set()
+                # A thread cannot be killed safely. Keep the slot and mutation
+                # lock until it stops, including after a connection is revoked.
+                try:
+                    await asyncio.shield(worker)
+                except asyncio.CancelledError:
+                    # Disconnect can race a prior fs.cancel.
+                    await asyncio.gather(worker, return_exceptions=True)
+                except Exception:
+                    pass
+                raise
+
+        if op in MUTATIONS:
+            async with self.server.fs_mutation:
+                result = await run()
+        else:
+            result = await run()
+        return {}, result
+
+    async def _fs_search(self, header: dict[str, Any], payload: bytes) -> Any:
+        args = header.get("args")
+        execution_id = header.get("execution_id")
+        if not isinstance(execution_id, str) or not _ID_PATTERN.fullmatch(execution_id):
+            raise OperationError("invalid", "invalid search execution_id")
+        if payload or not isinstance(args, dict) or not all(
+            isinstance(args.get(key), str) and args[key] and "\0" not in args[key] for key in ("path", "pattern")
+        ):
+            raise OperationError("invalid", "search requires path and pattern")
+        packed = json.dumps({**args, "op": "search"})
+        # Windows CreateProcess accepts a command line of at most 32767 UTF-16 units.
+        if len(packed) > 12000:
+            raise OperationError("limit", "search arguments exceed 12000 bytes")
+        params = {"argv": [sys.executable, "-I", fs_helper.__file__, packed]}
+        handle, reused = await self.server.start_process(execution_id, params)
+        return {"process": handle.to_dict(), "reused": reused}, b""
 
     def _execution(self, header: dict[str, Any]) -> Any:
         epoch = header.get("epoch")

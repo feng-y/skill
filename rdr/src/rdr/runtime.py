@@ -9,6 +9,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from .connection import ClientConnection
+from .filesystem import FS_CONCURRENCY, MAX_READ_BYTES, MAX_WRITE_BYTES
 from .process import ProcessHandle
 from .protocol import OperationError
 from .terminal import TerminalHandle
@@ -52,6 +53,9 @@ class RDRServer:
             + max_terminals * terminal_history_bytes
             + max_finished_records * max(process_record, terminal_history_bytes)
         )
+        self.limits.update(fs_concurrency=FS_CONCURRENCY, fs_read_bytes=MAX_READ_BYTES, fs_write_bytes=MAX_WRITE_BYTES)
+        self.fs_active = 0
+        self.fs_mutation = asyncio.Lock()
         # Distinguishes this runtime instance; records never survive a restart.
         self.epoch = uuid.uuid4().hex
         self.processes: dict[str, ProcessHandle] = {}

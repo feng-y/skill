@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import inspect
+import json
 import os
 import uuid
 from collections.abc import Awaitable, Callable
@@ -226,6 +228,11 @@ class RDRClient:
         try:
             await self._send({**header, "request_id": request_id}, payload)
             frame, data = await queue.get()
+        except asyncio.CancelledError:
+            if capability == "fs.v1" and header["type"] != "fs.search":
+                with contextlib.suppress(Exception):
+                    await self._send({"type": "fs.cancel", "target_request_id": request_id})
+            raise
         finally:
             self._request_queues.pop(request_id, None)
         frame_type = frame.get("type")
@@ -234,6 +241,24 @@ class RDRClient:
         if frame_type != f"{header['type']}.result":
             raise RDRClientError(frame.get("error", f"{header['type']} failed"), frame.get("code"))
         return frame, data
+
+    async def filesystem(self, operation: str, **args: Any) -> dict[str, Any]:
+        """Perform one native filesystem operation. Read/list pages carry next_cursor."""
+        _, data = await self._call("fs.v1", {"type": f"fs.{operation}", "args": args})
+        return json.loads(data)
+
+    async def write_file(self, path: str, data: bytes, *, mode: str = "rewrite") -> dict[str, Any]:
+        """Write validated bytes atomically; append is a non-idempotent mutation."""
+        args = {"path": path, "mode": mode, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        _, result = await self._call("fs.v1", {"type": "fs.write", "args": args}, data)
+        return json.loads(result)
+
+    async def start_search(self, execution_id: str, **args: Any) -> dict[str, Any]:
+        """Start a native search; read and cancel it through the process API."""
+        frame, _ = await self._call(
+            "fs.v1", {"type": "fs.search", "execution_id": execution_id, "args": args}
+        )
+        return {**frame["process"], "reused": frame["reused"]}
 
     async def start_process(
         self,

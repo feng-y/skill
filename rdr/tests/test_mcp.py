@@ -90,7 +90,7 @@ class StdioMCPTest(unittest.IsolatedAsyncioTestCase):
                 mcp, "edit_block", device="lab", path=str(note), old_string="line", new_string="x",
                 expected_replacements=3,
             )
-            self.assertIn("[exit]", refused)
+            self.assertIn("[conflict]", refused)
             self.assertEqual(note.read_text(), "hello rdr\nsecond line\nthird\n")
 
             info = await self.call(mcp, "get_file_info", device="lab", path=str(note))
@@ -98,7 +98,7 @@ class StdioMCPTest(unittest.IsolatedAsyncioTestCase):
             moved = self.root / "notes" / "b.txt"
             await self.call(mcp, "move_file", device="lab", source=str(note), destination=str(moved))
             listing = await self.call(mcp, "list_directory", device="lab", path=str(self.root))
-            self.assertIn("notes/b.txt", [entry["path"] for entry in listing["entries"]])
+            self.assertIn(os.path.join("notes", "b.txt"), [entry["path"] for entry in listing["entries"]])
 
             search = await self.call(
                 mcp, "start_search", device="lab", path=str(self.root), pattern="RDR",
