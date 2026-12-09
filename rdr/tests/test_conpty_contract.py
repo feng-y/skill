@@ -17,6 +17,7 @@ import os
 import select
 import subprocess
 import sys
+import time
 import types
 import unittest
 from unittest import mock
@@ -99,11 +100,17 @@ class ConPtyContractTest(unittest.IsolatedAsyncioTestCase):
 
     async def read_until(self, handle: TerminalHandle, needle: bytes) -> bytes:
         output = b""
-        for _ in range(100):
-            meta, data = await handle.read(0, 1 << 20, 0.1)
-            output = data
+        cursor = 0
+        # A moving cursor makes each read wait for new bytes; reading from 0
+        # would return the existing history at once and burn the budget in
+        # milliseconds instead of waiting for the child.
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            meta, data = await handle.read(cursor, 1 << 20, 0.1)
+            cursor = meta["next"]
+            output += data
             if needle in output or meta["eof"]:
-                return output
+                break
         return output
 
     async def test_lifecycle_through_conpty_surface(self) -> None:

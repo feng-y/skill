@@ -107,7 +107,9 @@ class PtySetsidFallbackTest(unittest.IsolatedAsyncioTestCase):
                 raise NotImplementedError("posix_spawn: setsid unavailable on this platform")
             command, argv, env = args  # type: ignore[misc]
             if list(argv)[1:2] == ["-I"]:  # the helper dies before reporting setsid
-                return real_spawn("/bin/true", ["/bin/true"], {}, **kwargs)  # type: ignore[arg-type]
+                # Portable exit-before-ready child: /bin/true does not exist on macOS.
+                exit_early = [sys.executable, "-I", "-c", "raise SystemExit(0)"]
+                return real_spawn(sys.executable, exit_early, {}, **kwargs)  # type: ignore[arg-type]
             return real_spawn(command, argv, env, **kwargs)  # type: ignore[arg-type]
 
         def fd_count() -> int:
