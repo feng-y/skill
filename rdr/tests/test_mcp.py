@@ -1,0 +1,168 @@
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+try:
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+except ImportError:  # optional extra
+    ClientSession = None
+
+from rdr.server import RDRServer
+
+SRC = str(Path(__file__).resolve().parents[1] / "src")
+
+
+@unittest.skipIf(ClientSession is None, "optional MCP dependency not installed")
+class StdioMCPTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.server = RDRServer("127.0.0.1", 0, ("mcp-secret",))
+        await self.server.set_enabled(True)
+        self.port = self.server.listener.sockets[0].getsockname()[1]
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    async def asyncTearDown(self) -> None:
+        await self.server.close()
+        self.tmp.cleanup()
+
+    @asynccontextmanager
+    async def session(self, *devices: str):
+        env = {**os.environ, "RDR_TOKEN": "mcp-secret", "PYTHONPATH": SRC}
+        argv = ["-m", "rdr.mcp_adapter"]
+        for device in devices or (f"lab=127.0.0.1:{self.port}",):
+            argv += ["--device", device]
+        params = StdioServerParameters(command=sys.executable, args=argv, env=env)
+        async with stdio_client(params) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                yield session
+
+    async def call(self, session, tool: str, **args):
+        result = await session.call_tool(tool, args)
+        text = result.content[0].text if result.content else ""
+        if result.isError:
+            raise AssertionError(f"{tool} failed: {text}")
+        return json.loads(text)
+
+    async def call_error(self, session, tool: str, **args) -> str:
+        result = await session.call_tool(tool, args)
+        self.assertTrue(result.isError, f"{tool} unexpectedly succeeded")
+        return result.content[0].text
+
+    async def test_fresh_client_edits_searches_and_resumes_process(self) -> None:
+        note = self.root / "notes" / "a.txt"
+        async with self.session() as mcp:
+            names = {tool.name for tool in (await mcp.list_tools()).tools}
+            self.assertLessEqual(
+                {"start_process", "read_process_output", "force_terminate", "edit_block", "start_search"},
+                names,
+            )
+            devices = (await self.call(mcp, "list_devices"))["devices"]
+            self.assertEqual(
+                [(d["device"], d["online"], d["ready"]) for d in devices], [("lab", True, True)]
+            )
+
+            await self.call(mcp, "create_directory", device="lab", path=str(note.parent))
+            await self.call(mcp, "write_file", device="lab", path=str(note), content="hello world\nsecond line\n")
+            await self.call(mcp, "write_file", device="lab", path=str(note), content="third\n", mode="append")
+            read = await self.call(mcp, "read_file", device="lab", path=str(note), offset=1)
+            self.assertEqual(read["text"], "second line\nthird\n")
+            self.assertEqual(read["total_lines"], 3)
+
+            edited = await self.call(
+                mcp, "edit_block", device="lab", path=str(note), old_string="world", new_string="rdr"
+            )
+            self.assertEqual(edited["replacements"], 1)
+            refused = await self.call_error(
+                mcp, "edit_block", device="lab", path=str(note), old_string="line", new_string="x",
+                expected_replacements=3,
+            )
+            self.assertIn("[exit]", refused)
+            self.assertEqual(note.read_text(), "hello rdr\nsecond line\nthird\n")
+
+            info = await self.call(mcp, "get_file_info", device="lab", path=str(note))
+            self.assertEqual((info["type"], info["lines"]), ("file", 3))
+            moved = self.root / "notes" / "b.txt"
+            await self.call(mcp, "move_file", device="lab", source=str(note), destination=str(moved))
+            listing = await self.call(mcp, "list_directory", device="lab", path=str(self.root))
+            self.assertIn("notes/b.txt", [entry["path"] for entry in listing["entries"]])
+
+            search = await self.call(
+                mcp, "start_search", device="lab", path=str(self.root), pattern="RDR",
+                search_type="content", wait_seconds=5,
+            )
+            search_id, results = search["search_id"], list(search["results"])
+            while not search["finished"]:
+                search = await self.call(
+                    mcp, "get_more_search_results", device="lab", search_id=search_id,
+                    cursor=search["next_cursor"],
+                )
+                results += search["results"]
+            self.assertEqual([(r["path"], r["line"]) for r in results], [(str(moved), 1)])
+
+            started = await self.call(
+                mcp, "start_process", device="lab",
+                command="sleep 0.5; echo compiled; echo warn >&2; exit 3",
+                execution_id="mcp-build", wait_seconds=0,
+            )
+            self.assertEqual(started["process"]["state"], "running")
+            doomed = await self.call(mcp, "start_process", device="lab", command="sleep 30", wait_seconds=0)
+            stopped = await self.call(
+                mcp, "force_terminate", device="lab", execution_id=doomed["process"]["execution_id"]
+            )
+            self.assertEqual(stopped["process"]["state"], "cancelled")
+
+        # A new adapter process and MCP session resume by execution id.
+        async with self.session() as mcp:
+            output = await self.call(
+                mcp, "read_process_output", device="lab", execution_id="mcp-build", wait_seconds=5
+            )
+            while not output["eof"]:
+                output = await self.call(
+                    mcp, "read_process_output", device="lab", execution_id="mcp-build",
+                    cursor=output["next"], wait_seconds=5,
+                )
+            record = (await self.call(mcp, "get_process", device="lab", execution_id="mcp-build"))["process"]
+            self.assertEqual((record["state"], record["exit_code"]), ("exited", 3))
+            self.assertTrue(
+                (await self.call(mcp, "read_process_output", device="lab", execution_id="mcp-build"))["text"]
+                .endswith("compiled\n")
+            )
+            usage = await self.call(mcp, "get_usage_stats")
+            self.assertEqual(usage["calls"]["read_process_output"], 2 + (output["start"] > 0))
+            recent = (await self.call(mcp, "get_recent_tool_calls"))["calls"]
+            self.assertTrue(all("elapsed_ms" in call and "content" not in call for call in recent))
+
+    async def test_interactive_stdin_and_error_categories(self) -> None:
+        async with self.session(f"lab=127.0.0.1:{self.port}", "gone=127.0.0.1:1") as mcp:
+            started = await self.call(
+                mcp, "start_process", device="lab", command="cat", stdin=True, wait_seconds=0
+            )
+            execution_id = started["process"]["execution_id"]
+            echoed = await self.call(
+                mcp, "interact_with_process", device="lab", execution_id=execution_id,
+                input="ping\n", cursor=0, wait_seconds=5,
+            )
+            self.assertEqual(echoed["text"], "ping\n")
+            await self.call(mcp, "close_process_stdin", device="lab", execution_id=execution_id)
+
+            devices = {d["device"]: d for d in (await self.call(mcp, "list_devices"))["devices"]}
+            self.assertEqual((devices["gone"]["online"], devices["lab"]["online"]), (False, True))
+            offline = await self.call_error(mcp, "read_file", device="gone", path="/etc/hostname")
+            self.assertIn("[offline]", offline)
+            missing = await self.call_error(mcp, "get_process", device="lab", execution_id="never")
+            self.assertIn("[not_found]", missing)
+            unknown = await self.call_error(mcp, "list_processes", device="nowhere")
+            self.assertIn("[not_found]", unknown)
+
+
+
+if __name__ == "__main__":
+    unittest.main()

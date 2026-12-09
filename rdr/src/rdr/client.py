@@ -130,6 +130,10 @@ class RDRClient:
         self._terminal_queues: dict[str, asyncio.Queue[tuple[dict[str, Any], bytes]]] = {}
         self._closed = False
 
+    @property
+    def connected(self) -> bool:
+        return not self._closed and self._reader_task is not None and not self._reader_task.done()
+
     async def connect(self) -> dict[str, Any]:
         self.reader, self.writer = await asyncio.open_connection(self.host, self.port)
         self.sender = LockedFrameWriter(self.writer)

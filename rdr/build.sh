@@ -51,7 +51,8 @@ import zipfile
 
 wheel = glob.glob("dist/*.whl")[0]
 names = zipfile.ZipFile(wheel).namelist()
-assert any(name == "rdr/server.py" for name in names), "runtime modules missing"
+for module in ("server", "history", "fs_helper", "mcp_tools", "mcp_adapter"):
+    assert f"rdr/{module}.py" in names, f"rdr/{module}.py missing from wheel"
 assert not any(name.startswith("tests/") for name in names), "tests leaked into wheel"
 print("wheel contents ok")
 EOF
@@ -60,6 +61,18 @@ EOF
 "$rdr_bin" --help > /dev/null
 "$workdir/verify-venv/bin/rdr-server" --help > /dev/null
 echo "entry points ok"
+
+echo "== optional MCP extra =="
+# Core install must not pull MCP; rdr-mcp must say how to get it.
+if "$workdir/verify-venv/bin/rdr-mcp" --device x=127.0.0.1:1 2>"$workdir/mcp-missing.txt"; then
+    echo "error: rdr-mcp ran without the mcp extra" >&2
+    exit 1
+fi
+grep -q "rdr-runtime\[mcp\]" "$workdir/mcp-missing.txt"
+"$PYTHON" -m venv "$workdir/mcp-venv"
+"$workdir/mcp-venv/bin/pip" install --quiet pytest "$wheel[mcp]"
+"$workdir/mcp-venv/bin/python" -m pytest tests/test_mcp.py -q
+echo "mcp extra ok"
 
 echo "== managed server e2e: configured token =="
 e2e_port=$((20000 + RANDOM % 10000))

@@ -24,6 +24,10 @@ classifiers = [
     "Topic :: System :: Monitoring",
 ]
 
+[project.optional-dependencies]
+# MCP adapter (`rdr-mcp`); the core runtime and CLI stay dependency-free.
+mcp = ["mcp>=1.26,<2"]
+
 [project.urls]
 Homepage = "https://github.com/feng-y/skill"
 Documentation = "https://github.com/feng-y/skill/tree/main/rdr"
@@ -31,6 +35,7 @@ Documentation = "https://github.com/feng-y/skill/tree/main/rdr"
 [project.scripts]
 rdr = "rdr.cli:main"
 rdr-server = "rdr.server:main"
+rdr-mcp = "rdr.mcp_adapter:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

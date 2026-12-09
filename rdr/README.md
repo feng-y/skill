@@ -279,6 +279,29 @@ Upload sends the declared size and full MD5. The server writes into a temporary 
 
 Upload resume is not implemented; retry the full `rdr put` after failure.
 
+## MCP adapter (optional)
+
+`rdr-mcp` is a stdio MCP server built on the official MCP Python SDK. It is an optional extra; the core runtime and CLI keep zero dependencies.
+
+```bash
+pip install 'rdr-runtime[mcp]'
+RDR_TOKEN=... rdr-mcp --device lab=10.0.0.5:7070 --device gpu=10.0.0.6:7070
+# or: rdr-mcp --devices-file devices.json   # {"lab": {"endpoint": "...", "access_config": "..."}}
+```
+
+The adapter is a client of the same runtime. It keeps no process registry: `start_process`, `read_process_output`, `interact_with_process`, `force_terminate` and the other process tools call `process.*` on the device, so a fresh MCP session resumes work by `execution_id`. The adapter binds the runtime epoch it discovered to each id, so a restarted runtime that reuses an id answers `[stale]` instead of taking writes or cancels.
+
+File tools (`read_file`, `write_file`, `edit_block`, `list_directory`, `get_file_info`, `move_file`, `create_directory`, `read_multiple_files`) run a stdlib helper on the device as `python -c`, with arguments in an environment variable, so paths never pass through a shell. `write_file` uses the existing atomic upload. Boundaries:
+
+- Text is decoded as UTF-8 with replacement and says so (`replaced_invalid_utf8`). Files with a NUL byte in the first 8 KiB are reported as `binary` with their size; use `rdr download` for them. Reads stop at 1 MiB (`clipped_at_bytes`).
+- `edit_block` replaces an exact string and fails without writing unless the occurrence count equals `expected_replacements`. The rewrite is atomic and keeps the file mode.
+- No document conversion (PDF, Office). Run the converter you need with `start_process`.
+- `start_search` runs as a runtime-owned process. Results are JSON lines read by byte cursor through `get_more_search_results`; a page never splits a line.
+
+Waiting is a client hint: `wait_seconds` bounds how long a call blocks for new output, and the reply always carries the next cursor. Prompt detection is not used as process state.
+
+Tool errors start with a category: `[offline]`, `[timeout]`, `[exit]`, `[unsupported]`, `[stale]`, `[not_found]`, `[conflict]`, `[invalid]`, `[limit]`, `[denied]`, `[internal]`. `get_usage_stats` and `get_recent_tool_calls` report calls, failures, reconnects, elapsed time, first-output time and byte counts; they never record tokens or file contents.
+
 ## Diagnostic examples
 
 ```bash
@@ -330,7 +353,6 @@ Current baseline does not provide:
 
 - terminal/session persistence across an RDR server process restart
 - per-terminal or per-process ACLs
-- MCP adapter
 - durable output spool beyond the bounded in-memory history
 - process/result recovery across an RDR server restart
 - fleet management or central gateway
