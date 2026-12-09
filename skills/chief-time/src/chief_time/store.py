@@ -15,7 +15,7 @@ class Conflict(RuntimeError):
 # rook: create/link/update the Rook Task and its collaboration writes; accept: Rook accept/return.
 AUTHORITY={"send","launch","worktree","merge","rook","accept"}
 # v7 adds Rook links; an RC6 Chief (max 6) refuses to open a v7 profile and so cannot bypass the Rook gate.
-SCHEMA_VERSION=8
+SCHEMA_VERSION=9
 
 
 def now():
@@ -77,7 +77,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_open_wake ON wakes((1))
 CREATE TABLE IF NOT EXISTS inbox (
   id TEXT PRIMARY KEY, todo_id TEXT REFERENCES todos(id), kind TEXT NOT NULL,
   payload TEXT NOT NULL, created REAL NOT NULL, wake_id TEXT REFERENCES wakes(id),
-  settled INTEGER NOT NULL DEFAULT 0, disposition TEXT
+  settled INTEGER NOT NULL DEFAULT 0, disposition TEXT, topic_id TEXT REFERENCES topics(id)
 );
 CREATE TABLE IF NOT EXISTS timers (
   id TEXT PRIMARY KEY, todo_id TEXT REFERENCES todos(id), due REAL NOT NULL,
@@ -237,6 +237,14 @@ class Store:
                 if "topic_id" not in {r[1] for r in self.db.execute("PRAGMA table_info(todos)")}:
                     self.db.execute("ALTER TABLE todos ADD COLUMN topic_id TEXT REFERENCES topics(id)")
                 self.db.execute("PRAGMA user_version=8")
+            if version<9:
+                # v9: an inbox event records the Topic it belonged to when it happened, so moving a
+                # Todo later cannot re-attribute or replay its history.
+                if "topic_id" not in {r[1] for r in self.db.execute("PRAGMA table_info(inbox)")}:
+                    self.db.execute("ALTER TABLE inbox ADD COLUMN topic_id TEXT REFERENCES topics(id)")
+                    self.db.execute("UPDATE inbox SET topic_id=(SELECT topic_id FROM todos WHERE todos.id=inbox.todo_id)"
+                                    " WHERE topic_id IS NULL")
+                self.db.execute("PRAGMA user_version=9")
             self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS workers_logical_id ON workers(worker_id)")
             self.db.execute("INSERT OR IGNORE INTO chief(slot,id,mode) VALUES(1,?,'stopped')",
                             (uuid.uuid4().hex,))
@@ -294,11 +302,15 @@ class Store:
                             (topic_id, goal, brief, now(), now()))
         return self.topic(topic_id)
 
-    def change_topic(self, topic_id, brief=None, goal=None):
+    def change_topic(self, topic_id, brief=None, goal=None, generation=None):
+        if goal is not None and not goal.strip():
+            raise Conflict("topic goal cannot be empty")
         with self.tx():
             t = self.topic(topic_id)
             if brief is None and goal is None:
                 raise Conflict("nothing to change")
+            if goal is not None and generation is not None:
+                raise Conflict("an automatic Chief cannot change the user's Topic direction; use ask")
             self.db.execute("UPDATE topics SET goal=?,brief=?,updated=? WHERE id=?",
                             (t["goal"] if goal is None else goal, t["brief"] if brief is None else brief, now(), topic_id))
         return self.topic(topic_id)
@@ -306,14 +318,13 @@ class Store:
     def topic_events(self, topic_id, advance=False):
         """Since last turn: this Topic's inbox events after its persisted cursor."""
         t = self.topic(topic_id)
-        rows = self.rows("SELECT i.rowid AS seq,i.* FROM inbox i JOIN todos d ON d.id=i.todo_id"
-                         " WHERE d.topic_id=? AND i.rowid>? ORDER BY i.rowid", (topic_id, t["cursor"]))
+        rows = self.rows("SELECT i.rowid AS seq,i.* FROM inbox i WHERE i.topic_id=? AND i.rowid>? ORDER BY i.rowid",
+                         (topic_id, t["cursor"]))
         for r in rows:
             r["payload"] = decode(r["payload"])
         if advance and rows:
             with self.tx():
-                self.db.execute("UPDATE topics SET cursor=?,updated=? WHERE id=?",
-                                (rows[-1]["seq"], now(), topic_id))
+                self.db.execute("UPDATE topics SET cursor=? WHERE id=?", (rows[-1]["seq"], topic_id))
         return rows
 
     def todo(self, todo_id):
@@ -466,9 +477,13 @@ class Store:
         self.db.execute("UPDATE inbox SET wake_id=NULL WHERE wake_id=? AND settled=0",(wake_id,))
 
     def _event(self, event_id, todo_id, kind, payload):
-        terminal=todo_id and self.todo(todo_id)["status"] in ("completed","cancelled")
-        self.db.execute("INSERT OR IGNORE INTO inbox(id,todo_id,kind,payload,created,settled,disposition) VALUES(?,?,?,?,?,?,?)",
-                        (event_id, todo_id, kind, encode(payload), now(),int(bool(terminal)),
+        terminal = topic = None
+        if todo_id:
+            t = self.todo(todo_id)
+            terminal = t["status"] in ("completed","cancelled")
+            topic = t["topic_id"]
+        self.db.execute("INSERT OR IGNORE INTO inbox(id,todo_id,topic_id,kind,payload,created,settled,disposition) VALUES(?,?,?,?,?,?,?,?)",
+                        (event_id, todo_id, topic, kind, encode(payload), now(),int(bool(terminal)),
                          "terminal todo on event arrival" if terminal else None))
 
     def event(self, event_id, todo_id, kind, payload):
@@ -509,8 +524,10 @@ class Store:
                     raise Conflict("todo is not automatically managed")
                 if status == "cancelled":
                     raise Conflict("only the user can cancel a goal")
-                if any(x is not None for x in (mode,goal,acceptance,authority,priority,project,spec_ref,depends_on,decision,topic)):
+                if any(x is not None for x in (mode,goal,acceptance,authority,priority,project,spec_ref,depends_on,decision)):
                     raise Conflict("automatic chief cannot change user authority or goal; use ask for decisions")
+                if t["topic_id"] and topic != t["topic_id"]:
+                    raise Conflict("an automatic Chief cannot move a Todo to another Topic; ask the user")
                 if not self.ready(t):
                     raise Conflict("Todo awaits dependency or user decision")
             if authority is not None and not set(authority) <= AUTHORITY:
@@ -535,9 +552,11 @@ class Store:
             new = dict(t)
             for k,v in dict(mode=mode,status=status,next_action=next_action,evidence=evidence,
                             goal=goal,acceptance=acceptance,authority=authority,priority=priority,
-                            project=project,spec_ref=spec_ref,topic_id=topic).items():
+                            project=project,spec_ref=spec_ref).items():
                 if v is not None:
                     new[k] = v
+            if topic is not None:
+                new["topic_id"] = topic or None
             if new["topic_id"] and not self.row("SELECT id FROM topics WHERE id=?", (new["topic_id"],)):
                 raise Conflict("unknown topic: " + new["topic_id"])
             if depends_on is not None:

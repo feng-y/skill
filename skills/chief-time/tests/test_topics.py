@@ -1,4 +1,7 @@
 """A Topic owns a direction, its brief and an event cursor; a Todo is one task under it."""
+import json
+import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -6,6 +9,9 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from chief_time.store import Store, Conflict
+
+REPO = Path(__file__).resolve().parents[3]
+V7 = "fb6baf3"
 
 
 def binding(address="t1", pid=100):
@@ -16,7 +22,9 @@ def binding(address="t1", pid=100):
 class TopicTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.s = Store(self.tmp.name)
+        self.base = Path(self.tmp.name)
+        self.root = str(self.base / "profile")
+        self.s = Store(self.root)
         self.g = self.s.activate(binding(), auto=True)["generation"]
 
     def tearDown(self):
@@ -46,29 +54,56 @@ class TopicTests(unittest.TestCase):
         self.s.event("later", "a", "worker.post", {"note": "x"})
         self.assertEqual(["later"], [e["id"] for e in self.s.topic_events("T1")])
 
+    def test_moving_a_todo_does_not_reattribute_its_events(self):
+        self.s.create_topic("T1", "one direction")
+        self.s.create_topic("T2", "another")
+        self.s.create_todo("a", "one", "proof", ["send"], auto=True, topic="T2")
+        self.assertEqual(["todo:a:1"], [e["id"] for e in self.s.topic_events("T2")])
+        self.s.topic_events("T2", advance=True)
+        w = self.s.prepare_wake(self.g)
+        self.s.claim(w, self.g)
+        self.s.settle(w, self.g, "handled", quiet=True)
+        self.s.change_todo("a", 1, topic="T1")
+        self.assertEqual(["todo:a:2"], [e["id"] for e in self.s.topic_events("T1")],
+                         "only the move's own event lands under the new Topic")
+        self.assertEqual([], self.s.topic_events("T2"), "the old Topic keeps the past event settled")
+
     def test_unknown_topic_is_rejected_before_any_effect(self):
         with self.assertRaisesRegex(Conflict, "unknown topic"):
             self.s.create_todo("a", "one", "proof", ["send"], auto=True, topic="nope")
         self.assertFalse(self.s.row("SELECT id FROM todos WHERE id='a'"))
 
-    def test_automatic_chief_cannot_move_a_todo_to_another_topic(self):
+    def test_automatic_chief_can_update_only_the_brief(self):
+        self.s.create_topic("T1", "direction")
+        with self.assertRaisesRegex(Conflict, "cannot be empty"):
+            self.s.change_topic("T1", goal=" ")
+        with self.assertRaisesRegex(Conflict, "cannot change the user's Topic direction"):
+            self.s.change_topic("T1", goal="new direction", generation=self.g)
+        self.assertEqual("direction", self.s.topic("T1")["goal"])
+        self.assertEqual("updated brief", self.s.change_topic("T1", brief="updated brief", generation=self.g)["brief"])
+
+    def test_automatic_chief_files_an_unassigned_todo_but_cannot_move_it(self):
         self.s.create_topic("T1", "direction")
         self.s.create_topic("T2", "other direction")
-        self.s.create_todo("a", "one", "proof", ["send"], auto=True, topic="T1")
+        self.s.create_todo("a", "one", "proof", ["send"], auto=True)
         t = self.s.todo("a")
-        with self.assertRaisesRegex(Conflict, "cannot change user authority"):
-            self.s.change_todo("a", t["revision"], generation=self.g, topic="T2")
-        self.assertEqual("T1", self.s.todo("a")["topic_id"])
+        self.assertEqual("T1", self.s.change_todo("a", t["revision"], generation=self.g, topic="T1")["topic_id"])
+        with self.assertRaisesRegex(Conflict, "cannot move a Todo"):
+            self.s.change_todo("a", 2, generation=self.g, topic="T2")
+        with self.assertRaisesRegex(Conflict, "cannot move a Todo"):
+            self.s.change_todo("a", 2, generation=self.g, topic="")
+
+    def test_user_can_unassign_a_topic(self):
+        self.s.create_topic("T1", "direction")
+        self.s.create_todo("a", "one", "proof", ["send"], auto=True, topic="T1")
+        self.assertIsNone(self.s.change_todo("a", 1, topic="")["topic_id"])
 
     def test_cli_creates_and_shows_a_topic(self):
-        import json
-        import os
-        import subprocess
         env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")}
         env.pop("HC_TERMINAL_ID", None)
 
         def run(*args):
-            p = subprocess.run([sys.executable, "-m", "chief_time.cli", "--root", self.tmp.name, *args],
+            p = subprocess.run([sys.executable, "-m", "chief_time.cli", "--root", self.root, *args],
                                capture_output=True, text=True, env=env)
             self.assertEqual(0, p.returncode, p.stderr)
             return json.loads(p.stdout)
@@ -81,15 +116,21 @@ class TopicTests(unittest.TestCase):
         self.assertEqual([], run("topic-show", "T1")["events"])
         self.assertEqual("T1", run("inspect", "a")["topic"]["id"])
 
-    def test_v7_profile_migrates_with_its_todos(self):
-        self.s.create_todo("a", "one", "proof", ["send"], auto=True)
-        self.s.db.execute("ALTER TABLE todos DROP COLUMN topic_id")
-        self.s.db.execute("DROP TABLE topics")
-        self.s.db.execute("PRAGMA user_version=7")
-        self.s.close()
-        old = Store(self.tmp.name)
+    def test_real_v7_profile_migrates_with_its_todos(self):
+        src = self.base / "v7src"
+        src.mkdir()
+        archive = subprocess.run(["git", "-C", str(REPO), "archive", V7, "skills/chief-time/src"],
+                                 capture_output=True, check=True).stdout
+        subprocess.run(["tar", "-x", "-C", str(src)], input=archive, check=True)
+        profile = self.base / "v7profile"
+        code = ("import sys;sys.path.insert(0,sys.argv[1]);from chief_time.store import Store;"
+                "s=Store(sys.argv[2]);s.create_todo('a','one','proof',['send'],auto=True);s.close();print('ok')")
+        made = subprocess.run([sys.executable, "-I", "-c", code, str(src / "skills/chief-time/src"), str(profile)],
+                              capture_output=True, text=True)
+        self.assertEqual("ok", made.stdout.strip(), made.stderr)
+        old = Store(profile)
         try:
-            self.assertEqual(8, old.db.execute("PRAGMA user_version").fetchone()[0])
+            self.assertEqual(9, old.db.execute("PRAGMA user_version").fetchone()[0])
             self.assertEqual(("one", None), (old.todo("a")["goal"], old.todo("a")["topic_id"]))
             old.create_topic("T1", "direction")
             self.assertEqual("T1", old.change_todo("a", 1, topic="T1")["topic_id"])

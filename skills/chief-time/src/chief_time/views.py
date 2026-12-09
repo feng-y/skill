@@ -21,8 +21,7 @@ def brief(s):
         "chief":s.profile(),"completed":sum(t["status"]=="completed" for t in todos),
         "topics":[{**{k:r[k] for k in ("id","goal","brief","cursor","updated")},
                    "todos":[t["id"] for t in active if t["topic_id"]==r["id"]],
-                   "pending_events":s.row("SELECT COUNT(*) AS n FROM inbox i JOIN todos d ON d.id=i.todo_id"
-                                          " WHERE d.topic_id=? AND i.settled=0",(r["id"],))["n"]}
+                   "pending_events":s.row("SELECT COUNT(*) AS n FROM inbox WHERE topic_id=? AND settled=0",(r["id"],))["n"]}
                   for r in s.topics()],
         "todos":[{**{k:t[k] for k in ("id","project","goal","priority","status","mode","revision","spec_ref","next_action","unmet_dependencies","decision_id","decision")},
                   "eligible":s.ready(t),"workers":[{"address":w["address"],"status":(w["observed"] or {}).get("status")}

@@ -39,7 +39,7 @@ class RookSchema(unittest.TestCase):
         old = self.rc6(self.base / "old")
         self.assertEqual("opened", old.stdout.strip(), old.stderr)
         migrated = Store(self.base / "old")
-        self.assertEqual(8, migrated.db.execute("PRAGMA user_version").fetchone()[0])
+        self.assertEqual(9, migrated.db.execute("PRAGMA user_version").fetchone()[0])
         migrated.close()
         refused = self.rc6(self.base / "old")
         self.assertIn("state schema is newer than this Chief", refused.stderr)
