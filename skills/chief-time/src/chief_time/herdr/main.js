@@ -32,7 +32,7 @@ export default class ChiefTime extends View {
   }
   saveDraft() {
     const body=this.input.value();
-    if(this.draft.body!==body||this.draft.recipient!==this.recipient){this.draft={body,recipient:this.recipient};}
+    if(this.draft.body!==body||this.draft.recipient!==this.recipient){this.draft={...this.draft,body,recipient:this.recipient};}
     localStorage.setItem(this.storageKey+":draft",JSON.stringify(this.draft));
   }
   async call(args) {

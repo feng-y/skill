@@ -63,6 +63,10 @@ out.retry.say=says();out.retry.draft=store.get("chief-time:mac:/profile:draft")?
 // Retry draft written by the previous build (no recipient field), then reopened.
 store.clear();store.set("chief-time:mac:/profile:draft",JSON.stringify({body:"legacy",id:"a".repeat(32),sentBody:"legacy",sentRecipient:"@worker"}));
 calls.length=0;v=await open();await send(v);out.legacy={say:says()};
+// Send to a Worker fails, user toggles recipient away and back, then retries.
+store.clear();v=await open();v.choose("@worker",cx);v.input.type("toggle",cx);
+calls.length=0;fail.say=true;await send(v);fail.say=false;
+v.choose("@chief",cx);v.choose("@worker",cx);await send(v);out.toggle={say:says()};
 console.log(JSON.stringify(out));
 """
 
@@ -101,6 +105,11 @@ class HerdrComposerTests(unittest.TestCase):
 
     def test_retry_of_draft_saved_without_recipient_keeps_its_target(self):
         self.assertEqual(self.out["legacy"]["say"],[["say","@worker","legacy","--message-id","a"*32]])
+
+    def test_retry_after_recipient_toggle_reuses_message_id(self):
+        say=self.out["toggle"]["say"]
+        self.assertEqual([s[1] for s in say],["@worker"]*2)
+        self.assertEqual(say[0][-1],say[1][-1],say)
 
 
 if __name__=="__main__":
