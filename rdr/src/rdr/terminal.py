@@ -184,6 +184,7 @@ class _ConPty:
         self.loop = loop
         self._eof = asyncio.Event()
         self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self._terminating: asyncio.Task[None] | None = None
 
     @classmethod
     def spawn(
@@ -204,13 +205,15 @@ class _ConPty:
         return cls(pty, asyncio.get_running_loop())
 
     def start(self, on_data: Callable[[bytes], None]) -> None:
+        pty = self.pty
+
         def pump() -> None:
             try:
                 while True:
-                    text = self.pty.read(blocking=True)
+                    text = pty.read(blocking=True)
                     if text:
                         self.loop.call_soon_threadsafe(on_data, text.encode("utf-8", "replace"))
-                    elif self.pty.iseof():
+                    elif pty.iseof():
                         return
                     else:
                         time.sleep(0.01)
@@ -232,7 +235,16 @@ class _ConPty:
             await asyncio.sleep(0.05)
         while self.pty.isalive():
             await asyncio.sleep(0.05)
-        return self.pty.get_exitstatus(), None
+        status = self.pty.get_exitstatus()
+        if not self._eof.is_set():
+            try:  # unblock the reader thread so it drops its reference
+                self.pty.cancel_io()
+            except Exception:
+                pass
+        # The pseudo console (and its conhost) lives until the PTY object is freed;
+        # an archived terminal must not keep it.
+        self.pty = None
+        return status, None
 
     async def write(self, data: bytes) -> None:
         text = self._decoder.decode(data)
@@ -246,8 +258,9 @@ class _ConPty:
         # Consoles have no signals: Ctrl-C is input; anything else ends the tree.
         if sig == signal.SIGINT:
             self.pty.write("\x03")
-        else:
-            self.loop.create_task(self.terminate())
+        elif self._terminating is None:
+            # Kept on self: the loop holds tasks only weakly.
+            self._terminating = self.loop.create_task(self.terminate())
 
     async def terminate(self) -> None:
         await terminate_process_group(self.pid)
@@ -455,9 +468,14 @@ class TerminalHandle:
             await self.device.write(data)
 
     def resize(self, rows: int, cols: int) -> None:
+        # After exit the PTY is released and the pid may belong to another process.
+        if self.closed:
+            raise RuntimeError("terminal is closed")
         self.device.resize(rows, cols)
 
     def send_signal(self, value: str | int) -> None:
+        if self.closed:
+            raise RuntimeError("terminal is closed")
         self.device.send_signal(parse_signal(value))
 
     async def close(self) -> None:

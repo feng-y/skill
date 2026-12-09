@@ -169,7 +169,8 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             f"agent-{name}",
             ["-m", "rdr.relay", "--gateway", f"127.0.0.1:{self.agent_port}", "--ca", str(self.cert),
              "--device", name, "--runtime", f"127.0.0.1:{self.runtime_port[name]}",
-             "--heartbeat", "0.5", "--max-backoff", "1"],
+             # Slower than the gateway's 0.5 s: the agent must adopt the announced heartbeat.
+             "--heartbeat", "30", "--max-backoff", "1"],
             self.env(RDR_DEVICE_TOKEN=token or self.device_token[name], RDR_TOKEN=RUNTIME_TOKEN[name]),
         )
 
@@ -241,6 +242,10 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.call(mcp, "get_config"))["rdr_package"], str(PACKAGE))
             self.assertEqual((devices["a"]["alias"], devices["b"]["alias"]), ("lab-a", "lab-b"))
             self.assertNotEqual(devices["a"]["epoch"], devices["b"]["epoch"])
+            # Links stay up past three gateway heartbeats (1.5 s) though agents ask for 30 s.
+            await asyncio.sleep(2)
+            devices = await self.devices(mcp)
+            self.assertEqual((devices["a"]["relay_sessions"], devices["b"]["relay_sessions"]), (1, 1))
 
             # Routing isolation: a process started on a exists only on a.
             await self.call(mcp, "start_process", device="a", command="echo from-a", execution_id="iso",
@@ -263,6 +268,7 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             self.runtime_port["b"] = self.start_runtime("b", self.runtime_port["b"])
             await self.until(mcp, ready)
             self.assertEqual((await self.call(mcp, "list_processes", device="b"))["processes"], [])
+            self.assertEqual((await self.devices(mcp))["b"]["channels"], 1)  # the dead channel is not counted
 
             # Relay loss: offline, then automatic reconnect after the agent restarts.
             self.stop("agent-a", signal.SIGKILL)
@@ -352,6 +358,47 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("needs --http-tls-cert", refused.stderr)
+
+
+class RegistryTest(unittest.TestCase):
+    def test_broken_file_keeps_last_good_and_logs_once_per_version(self) -> None:
+        from unittest import mock
+
+        from rdr import gateway
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "devices.json"
+            gateway._save_registry(path, {"a": {"token_sha256": "0" * 64}})
+            registry = gateway.Registry(path)
+            good = dict(registry.devices)
+            self.assertIn("a", good)
+            path.write_text("{ half-edited")
+            with mock.patch.object(gateway, "event") as event:
+                for _ in range(3):
+                    self.assertFalse(registry.reload())
+                self.assertEqual(event.call_count, 1)
+                os.utime(path, ns=(time.time_ns() + 10**9,) * 2)
+                registry.reload()
+                self.assertEqual(event.call_count, 2)
+            self.assertEqual(registry.devices, good)
+
+    @unittest.skipIf(ClientSession is None, "RelayDevices needs the optional MCP dependency")
+    def test_unauthenticated_connections_are_capped(self) -> None:
+        from unittest import mock
+
+        from rdr import gateway
+
+        async def scenario() -> None:
+            with tempfile.TemporaryDirectory() as tmp:
+                devices = gateway.RelayDevices(gateway.Registry(Path(tmp) / "devices.json"), usage=None)
+                devices._unauthenticated = gateway._MAX_UNAUTHENTICATED
+                writer = mock.Mock()
+                # Over the cap the connection is closed at once, not held for the hello timeout.
+                await asyncio.wait_for(devices.handle_agent(asyncio.StreamReader(), writer), 1)
+                writer.close.assert_called_once()
+                self.assertEqual(devices._unauthenticated, gateway._MAX_UNAUTHENTICATED)
+
+        asyncio.run(scenario())
 
 
 if __name__ == "__main__":

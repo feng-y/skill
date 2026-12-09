@@ -12,6 +12,7 @@ reused id after a runtime restart.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -37,6 +38,7 @@ HELPER_SOURCE = Path(fs_helper.__file__).read_text(encoding="utf-8")
 _HELPER_TIMEOUT = 60.0
 _MAX_ENV_ARG = 100_000  # Linux caps one env string at 128 KiB.
 _SEARCH_PREFIX = "search-"
+_MAX_EPOCHS = 10_000
 
 
 class DeviceOffline(RuntimeError):
@@ -107,9 +109,23 @@ def classify(exc: BaseException) -> tuple[str, str]:
     return "internal", f"{type(exc).__name__}: {exc}"
 
 
-def _text(data: bytes) -> dict[str, Any]:
+def _partial_tail(data: bytes) -> int:
+    """Bytes of a UTF-8 character cut off at the end of ``data`` (0 if none)."""
+    for i in range(1, min(4, len(data)) + 1):
+        lead = data[-i]
+        if lead & 0xC0 != 0x80:  # not a continuation byte
+            need = 2 if lead >> 5 == 0b110 else 3 if lead >> 4 == 0b1110 else 4 if lead >> 3 == 0b11110 else 1
+            return i if need > i else 0
+    return 0
+
+
+def _text(meta: dict[str, Any], data: bytes) -> dict[str, Any]:
+    """Decode one page; a character split by the page end is left for the next read."""
+    cut = 0 if meta.get("eof") else _partial_tail(data)
+    if 0 < cut < len(data):
+        data, meta = data[:-cut], {**meta, "next": meta["next"] - cut}
     text = data.decode("utf-8", "replace")
-    return {"text": text, "replaced_invalid_utf8": "�" in text}
+    return {**meta, "text": text, "replaced_invalid_utf8": "�" in text}
 
 
 class RDRTools:
@@ -123,6 +139,7 @@ class RDRTools:
         self.devices = devices
         self.authorize = authorize or (lambda device: None)
         self.usage = usage or Usage()
+        # Oldest bindings are evicted first; an evicted id is read without an epoch check.
         self.epochs: dict[tuple[str, str], str] = {}
 
     # -- plumbing -----------------------------------------------------------
@@ -169,7 +186,11 @@ class RDRTools:
 
     def remember(self, device: str, record: dict[str, Any]) -> dict[str, Any]:
         if record.get("epoch") and record.get("execution_id"):
-            self.epochs[(device, record["execution_id"])] = record["epoch"]
+            key = (device, record["execution_id"])
+            self.epochs.pop(key, None)
+            self.epochs[key] = record["epoch"]
+            if len(self.epochs) > _MAX_EPOCHS:
+                del self.epochs[next(iter(self.epochs))]
         return record
 
     def epoch_for(self, device: str, execution_id: str, epoch: str | None) -> str | None:
@@ -209,10 +230,10 @@ class RDRTools:
 
     async def list_devices(self) -> dict[str, Any]:
         async def work(_: Any) -> dict[str, Any]:
-            devices = []
-            for name in filter(self.allowed, self.devices.names()):
-                devices.append({"device": name, **await self.devices.status(name)})
-            return {"devices": devices}
+            names = [name for name in self.devices.names() if self.allowed(name)]
+            # Concurrently: each offline device can take a full connect timeout.
+            statuses = await asyncio.gather(*(self.devices.status(name) for name in names))
+            return {"devices": [{"device": name, **status} for name, status in zip(names, statuses)]}
 
         return await self.call("list_devices", None, work)
 
@@ -322,9 +343,9 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
             meta, data = await client.read_process(
                 execution_id, cursor=0, wait=max(0.0, min(wait_seconds, 30.0)), epoch=record["epoch"]
             )
-            result: dict[str, Any] = {"process": record, "stdout": {**meta, **_text(data)}}
+            result: dict[str, Any] = {"process": record, "stdout": _text(meta, data)}
             err_meta, err = await client.read_process(execution_id, stream="stderr", epoch=record["epoch"])
-            result["stderr"] = {**err_meta, **_text(err)}
+            result["stderr"] = _text(err_meta, err)
             if data or err:
                 result["_first_output_ms"] = int((time.monotonic() - started) * 1000)
             result["_bytes"] = len(data) + len(err)
@@ -358,7 +379,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
                 wait=max(0.0, min(wait_seconds, 30.0)),
                 epoch=tools.epoch_for(device, execution_id, epoch),
             )
-            return {**meta, **_text(data), "_bytes": len(data)}
+            return {**_text(meta, data), "_bytes": len(data)}
 
         return await tools.call("read_process_output", device, work)
 
@@ -383,7 +404,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
             meta, data = await client.read_process(
                 execution_id, cursor=cursor, wait=max(0.0, min(wait_seconds, 30.0)), epoch=bound
             )
-            return {**meta, **_text(data), "_bytes": len(data)}
+            return {**_text(meta, data), "_bytes": len(data)}
 
         return await tools.call("interact_with_process", device, work)
 
@@ -456,7 +477,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
             meta, data = await client.read_terminal(
                 terminal_id, cursor=cursor, max_bytes=max_bytes, wait=max(0.0, min(wait_seconds, 30.0))
             )
-            return {**meta, **_text(data), "_bytes": len(data)}
+            return {**_text(meta, data), "_bytes": len(data)}
 
         return await tools.call("read_terminal_output", device, work)
 
@@ -546,7 +567,13 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
                 else:
                     staged = posixpath.join(posixpath.dirname(target), f".rdr-append-{uuid.uuid4().hex}")
                     await client.upload(local, staged)
-                    await tools.helper(client, "append", path=target, source=staged)
+                    try:
+                        await tools.helper(client, "append", path=target, source=staged)
+                    except Exception:
+                        # The helper removes the staged file once it runs; remove it if it never did.
+                        with contextlib.suppress(Exception):
+                            await client.exec('rm -f -- "$RDR_STAGED"', env={"RDR_STAGED": staged})
+                        raise
             return {"path": target, "bytes_written": len(data), "mode": mode, "_bytes": len(data)}
 
         return await tools.call("write_file", device, work)
@@ -598,8 +625,9 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
         meta, data = await client.read_process(
             search_id, cursor=cursor, max_bytes=256 * 1024, wait=max(0.0, min(wait, 30.0)), epoch=epoch
         )
-        # Only whole lines are consumed; a partial tail is re-read next time.
-        complete = data[: data.rfind(b"\n") + 1]
+        # Only whole lines are consumed; a partial tail is re-read next time, unless
+        # the output has ended (cancelled, revoked, or the helper died mid-line).
+        complete = data if meta["eof"] else data[: data.rfind(b"\n") + 1]
         results, done = [], None
         for line in complete.splitlines():
             try:
@@ -616,7 +644,8 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
             "results": results,
             "next_cursor": meta["start"] + len(complete),
             "truncated": meta["truncated"],
-            "finished": done is not None,
+            # A search stopped before its summary line still ends: no more output will come.
+            "finished": done is not None or meta["eof"],
             "summary": done,
             "state": meta["state"],
         }

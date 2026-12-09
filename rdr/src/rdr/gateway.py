@@ -47,6 +47,8 @@ from .relay import event
 
 DEVICE_SCOPE = "rdr:device:"
 _HELLO_TIMEOUT = 10.0
+# Connections that have not yet sent a valid hello; more are closed on accept.
+_MAX_UNAUTHENTICATED = 64
 
 
 # -- device registry --------------------------------------------------------
@@ -81,6 +83,7 @@ class Registry:
     def __init__(self, path: Path) -> None:
         self.path = path
         self._stamp: tuple[int, int] | None = None
+        self._bad_stamp: tuple[int, int] | None = None
         self.devices: dict[str, dict[str, Any]] = {}
         self.reload()
 
@@ -90,12 +93,14 @@ class Registry:
             stamp = (st.st_mtime_ns, st.st_size)
         except FileNotFoundError:
             stamp = None
-        if stamp == self._stamp:
+        if stamp == self._stamp or (stamp is not None and stamp == self._bad_stamp):
             return False
         try:
             self.devices = _load_registry(self.path)
         except (OSError, ValueError) as exc:
             # Keep the last good registry; a half-edited file must not open access.
+            # Logged once per file version, not on every poll.
+            self._bad_stamp = stamp
             event("gateway.registry_error", error=str(exc))
             return False
         self._stamp = stamp
@@ -160,6 +165,8 @@ class RelayDevices:
         self._clients: dict[str, RDRClient] = {}
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._dialed: set[str] = set()
+        self._unauthenticated = 0
+        self._closing: set[asyncio.Task[None]] = set()
 
     # Devices protocol -------------------------------------------------------
 
@@ -173,6 +180,8 @@ class RelayDevices:
             current = self._clients.get(name)
             if current is not None and current.connected:
                 return current
+            if current is not None:  # its channel ended (e.g. runtime restart): release it
+                self.drop(name, current)
             link = self.links.get(name)
             if link is None:
                 raise self._offline(f"{name} has no relay connection")
@@ -192,6 +201,7 @@ class RelayDevices:
             except (RDRClientError, OSError, EOFError, ProtocolError, asyncio.TimeoutError) as exc:
                 writer.close()
                 raise self._offline(f"{name} runtime not ready: {type(exc).__name__}: {exc}") from exc
+            link.channels = {w for w in link.channels if not w.is_closing()}
             link.channels.add(writer)
             if name in self._dialed:
                 self.usage.reconnects[name] += 1
@@ -216,24 +226,32 @@ class RelayDevices:
                 epoch=link.status.get("epoch"),
                 identity=link.status.get("identity"),
                 error=link.status.get("error"),
-                channels=len(link.channels),
+                channels=sum(not w.is_closing() for w in link.channels),
             )
         return status
 
     def drop(self, name: str, client: RDRClient) -> None:
         if self._clients.get(name) is client:
             del self._clients[name]
-        asyncio.get_running_loop().create_task(client.close())
+        task = asyncio.get_running_loop().create_task(client.close())
+        self._closing.add(task)  # the loop holds tasks only weakly
+        task.add_done_callback(self._closing.discard)
 
     # agent side ---------------------------------------------------------------
 
     async def handle_agent(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer = writer.get_extra_info("peername")
+        if self._unauthenticated >= _MAX_UNAUTHENTICATED:
+            writer.close()
+            return
+        self._unauthenticated += 1
         try:
             header, _ = await asyncio.wait_for(read_frame(reader, max_payload_bytes=0), _HELLO_TIMEOUT)
         except (OSError, EOFError, ProtocolError, asyncio.TimeoutError, ssl.SSLError):
             writer.close()
             return
+        finally:
+            self._unauthenticated -= 1
         device, role = header.get("device"), header.get("role")
         reason = self.registry.check(device, header.get("token"))
         if header.get("type") != "relay.hello" or role not in ("control", "data"):
@@ -274,7 +292,7 @@ class RelayDevices:
         self.sessions[device] += 1
         event("gateway.device_online", device=device, peer=str(peer), session=self.sessions[device])
         try:
-            await link.send({"type": "relay.welcome"})
+            await link.send({"type": "relay.welcome", "heartbeat": self.heartbeat})
             while True:
                 header, _ = await asyncio.wait_for(read_frame(reader, max_payload_bytes=0), self.heartbeat * 3)
                 if header.get("type") == "relay.status":
@@ -297,9 +315,9 @@ class RelayDevices:
         event("gateway.device_offline", device=device, reason=reason)
 
     def _forget_client(self, device: str) -> None:
-        client = self._clients.pop(device, None)
+        client = self._clients.get(device)
         if client is not None:
-            asyncio.get_running_loop().create_task(client.close())
+            self.drop(device, client)
 
     async def watch_registry(self, interval: float = 1.0) -> None:
         while True:
@@ -470,7 +488,8 @@ async def serve(args: argparse.Namespace) -> None:
     app = build_server(tools, name="rdr-gateway", **settings).streamable_http_app()
 
     agent_server = await asyncio.start_server(
-        devices.handle_agent, sock=agent_sock, ssl=_server_tls(args.tls_cert, args.tls_key)
+        devices.handle_agent, sock=agent_sock, ssl=_server_tls(args.tls_cert, args.tls_key),
+        ssl_handshake_timeout=_HELLO_TIMEOUT,
     )
     config = uvicorn.Config(
         app,

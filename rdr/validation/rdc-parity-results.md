@@ -95,7 +95,7 @@ Reproduce: `cd rdr && PYTHONPATH=src python3 -m pytest -q tests/test_platform.py
 
 | Obligation | Evidence | Result |
 |---|---|---|
-| Linux | dev suite 113 passed; `build.sh` (0.7.0): core wheel venv 109 passed + 4 skipped, `wheel[mcp]` venv full suite 113 passed | pass |
+| Linux | dev suite 117 passed; `build.sh` (0.7.0): core wheel venv 110 passed + 7 skipped, `wheel[mcp]` venv full suite 117 passed (after self-review fixes) | pass |
 | Portable process smoke | `tests/test_platform.py`: commands quoted for the platform shell from `sys.executable`; stdout/stderr/exit 4; cancel kills a grandchild (POSIX `kill 0`, Windows `tasklist`) | pass on Linux |
 | Modules import without POSIX-only modules | `fcntl, termios, pty, resource, pwd, grp, tty` set to `None` in `sys.modules`, every `rdr.*` module imported: no failures (`config.py` imported `fcntl` at top level before) | pass (simulated) |
 | Windows runtime backend | `process.spawn_shell`: `create_subprocess_shell` (`%COMSPEC% /c`) + `CREATE_NEW_PROCESS_GROUP`; `terminate_process_group`: `taskkill /T /F /PID` | implemented, **not run** (no Windows host) |
@@ -114,6 +114,27 @@ Not done in T4: document/PDF facades (use `start_process` with the converter on 
 - `wheel[mcp]` venv runs the full suite (113 passed); the wheel metadata carries `pywinpty<4,>=3.1.2; sys_platform == "win32" and extra == "windows"`.
 - Version 0.6.0 → 0.7.0, following the repo's `rdr: bump … baseline` convention (`e49d9ef`). Wire protocol stays 1; new behavior is advertised by capabilities.
 - Also fixed: relay hello/control frames are read with a zero payload cap (a peer could otherwise send 64 MiB frames before or after auth), and `get_usage_stats` hides reconnect counters for devices outside the caller's scope.
+
+## Self-review fixes
+
+An implementer self-review of `0460437` found the defects below. Each fix has a test; for each, the fix was reverted in a copy of `src` and the named test re-run against it (mutation check).
+
+| Defect | Fix | Test (mutation result) |
+|---|---|---|
+| A search stopped by `stop_search`, revoke or a helper that never started had no summary line, so `finished` stayed false and polling clients looped forever | `finished` is also set at output EOF; a partial last line is consumed at EOF | `test_mcp::test_stopped_search_finishes_and_pages_keep_characters_whole` (fails when reverted) |
+| An output page cut inside a UTF-8 character showed replacement characters on both pages | a page that is not at EOF ends before a split character; `next` points at it | same test, 3-byte page of `éé` (fails when reverted) |
+| `tools.epochs` grew by one entry per search/process for the adapter's lifetime | bounded to 10,000, oldest evicted (an evicted id reads without epoch check) | `test_mcp::test_epoch_bindings_are_bounded` (fails when reverted) |
+| An exited ConPTY terminal kept its pseudo console (conhost) while archived | `_ConPty.wait` cancels a blocked read and drops the `PTY` after reading the exit status | `test_conpty_contract` asserts `device.pty is None` (fails when reverted) |
+| `resize`/`send_signal` on an exited terminal reached a closed PTY fd (POSIX, pre-existing) or a pid that may be reused | both raise `terminal is closed` | `test_conpty_contract` (fails when reverted) |
+| `_ConPty.send_signal` created the terminate task without keeping a reference | the task is kept on the backend; a repeat signal does not start another | not observable deterministically (GC timing); code review only |
+| A relay client whose channel ended (runtime restart) was replaced without being closed: its half-open channel leaked and `channels` over-counted | the stale client is dropped before redial; `channels` counts open writers; close tasks are kept referenced | `test_gateway` asserts `channels == 1` after the runtime-b restart (fails when reverted) |
+| A relay configured with a slower heartbeat than the gateway flapped offline/online | `relay.welcome` carries the gateway heartbeat; the agent beats at the smaller interval | `test_gateway` runs agents at `--heartbeat 30` against a 0.5 s gateway and asserts `relay_sessions == 1` after 2 s (fails when reverted) |
+| A broken registry file logged `gateway.registry_error` on every poll | logged once per file version | `test_gateway::RegistryTest` (fails when reverted) |
+| Unauthenticated agent-port connections were unbounded in number | at most 64 connections waiting for hello; TLS handshake limited to 10 s | `test_gateway::RegistryTest::test_unauthenticated_connections_are_capped` (fails when reverted) |
+| `write_file` append left `.rdr-append-*` behind when the helper never ran | best-effort `rm -f` of the staged file, original error kept | no test (needs a device without a working Python) |
+| `list_devices` waited on offline direct devices one after another | statuses gathered concurrently | no test |
+
+Evidence: dev suite 117 passed. `bash build.sh` rc=0 (`version: 0.7.0`): core wheel venv 110 passed + 7 skipped; `wheel[mcp]` venv imports `…/mcp-venv/lib/python3.10/site-packages/rdr/__init__.py`, full suite 117 passed. The version stays 0.7.0: 0.7.0 was never released or deployed, and `relay.welcome.heartbeat` is an optional field (an older agent ignores it, a newer agent keeps its own interval without it).
 
 ## Environment gaps (not blocking the code)
 

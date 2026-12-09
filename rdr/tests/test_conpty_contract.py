@@ -81,6 +81,9 @@ class StandInPTY:
     def iseof(self) -> bool:
         return self._eof
 
+    def cancel_io(self) -> bool:
+        return True
+
 
 winpty = types.SimpleNamespace(PTY=StandInPTY, Backend=types.SimpleNamespace(ConPTY=0, WinPTY=1))
 
@@ -124,8 +127,13 @@ class ConPtyContractTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((handle.closed, handle.exit_code, handle.exit_signal), (True, 5, None))
         meta, _ = await handle.read(0, 1 << 20, 0)
         self.assertTrue(meta["eof"])
+        # The archived terminal keeps its history but not the pseudo console.
+        self.assertIsNone(handle.device.pty)
+        for late in (lambda: handle.resize(24, 80), lambda: handle.send_signal("INT")):
+            with self.assertRaisesRegex(RuntimeError, "terminal is closed"):
+                late()
 
-    async def test_ctrl_c_is_input_and_close_ends_the_tree(self) -> None:
+    async def test_ctrl_c_is_input_and_term_ends_the_tree(self) -> None:
         handle = await TerminalHandle.open(
             terminal_id="win2", command="echo $RDR_PROBE; sleep 30", cwd=None, env={"RDR_PROBE": "env-ok"},
             rows=24, cols=80,
@@ -134,8 +142,9 @@ class ConPtyContractTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn(b"env-ok", await self.read_until(handle, b"env-ok"))
         handle.send_signal("INT")
         self.assertEqual(pty.writes[-1], "\x03")
-        await handle.close()
+        handle.send_signal("TERM")
         await asyncio.wait_for(handle.wait_task, 10)
+        await handle.close()
         self.assertTrue(handle.closed)
         self.assertIsNotNone(pty.proc.poll())
 

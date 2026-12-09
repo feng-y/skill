@@ -8,7 +8,7 @@ splices bytes. The gateway never sees the runtime token and never holds
 execution state: every frame on a data connection is the ordinary RDR protocol.
 
 Wire (RDR framing, TLS only):
-  control: agent → {relay.hello role=control device token} ← relay.welcome | relay.denied
+  control: agent → {relay.hello role=control device token} ← relay.welcome {heartbeat} | relay.denied
            agent → relay.status {ready, error, identity, epoch} every heartbeat ← relay.pong
            gateway → relay.dial {channel}
   data:    agent → {relay.hello role=data device token channel [error]} then raw RDR bytes
@@ -141,17 +141,23 @@ class RelayAgent:
                 raise Denied(header.get("error") or "denied")
             if header.get("type") != "relay.welcome":
                 raise ProtocolError(f"unexpected gateway reply: {header.get('type')}")
-            event("relay.connected", device=self.device, gateway=f"{self.gateway[0]}:{self.gateway[1]}")
+            # The gateway drops a device silent for three of *its* heartbeats; never beat slower.
+            interval = self.heartbeat
+            announced = header.get("heartbeat")
+            if isinstance(announced, (int, float)) and announced > 0:
+                interval = min(interval, float(announced))
+            event("relay.connected", device=self.device, gateway=f"{self.gateway[0]}:{self.gateway[1]}",
+                  heartbeat=interval)
 
             async def heartbeat() -> None:
                 while True:
                     await write_frame(writer, {"type": "relay.status", **await self.probe()})
-                    await asyncio.sleep(self.heartbeat)
+                    await asyncio.sleep(interval)
 
             beat = asyncio.create_task(heartbeat())
             while True:
                 read = asyncio.create_task(read_frame(reader, max_payload_bytes=0))
-                done, _ = await asyncio.wait({read, beat}, timeout=self.heartbeat * 3,
+                done, _ = await asyncio.wait({read, beat}, timeout=interval * 3,
                                              return_when=asyncio.FIRST_COMPLETED)
                 if beat in done:
                     read.cancel()

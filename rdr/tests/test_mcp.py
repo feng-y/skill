@@ -15,6 +15,7 @@ except ImportError:  # optional extra
     ClientSession = None
 
 import rdr
+from rdr.client import RDRClient
 from rdr.server import RDRServer
 
 # Children import the same rdr as this process: src in a dev run, site-packages in build.sh.
@@ -166,6 +167,48 @@ class StdioMCPTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("[not_found]", missing)
             unknown = await self.call_error(mcp, "list_processes", device="nowhere")
             self.assertIn("[not_found]", unknown)
+
+    async def test_stopped_search_finishes_and_pages_keep_characters_whole(self) -> None:
+        client = RDRClient("127.0.0.1", self.port, "mcp-secret")
+        await client.connect()
+        try:
+            # A search process that never prints its summary line: cancelled mid-line.
+            await client.start_process("printf '{\"path\": \"a\"}\\n{\"pa'; sleep 30", execution_id="search-stuck")
+            await client.start_process("printf '\\303\\251\\303\\251'", execution_id="utf8")
+        finally:
+            await client.close()
+        async with self.session() as mcp:
+            page = await self.call(
+                mcp, "get_more_search_results", device="lab", search_id="search-stuck", cursor=0, wait_seconds=5
+            )
+            self.assertEqual((page["results"], page["finished"]), ([{"path": "a"}], False))
+            stopped = await self.call(mcp, "stop_search", device="lab", search_id="search-stuck")
+            self.assertEqual(stopped["state"], "cancelled")
+            page = await self.call(
+                mcp, "get_more_search_results", device="lab", search_id="search-stuck",
+                cursor=page["next_cursor"], wait_seconds=5,
+            )
+            self.assertEqual((page["finished"], page["summary"], page["state"]), (True, None, "cancelled"))
+
+            # "éé" is 4 bytes; a 3-byte page ends inside the second character.
+            first = await self.call(
+                mcp, "read_process_output", device="lab", execution_id="utf8", max_bytes=3, wait_seconds=5
+            )
+            self.assertEqual((first["text"], first["next"], first["replaced_invalid_utf8"]), ("é", 2, False))
+            rest = await self.call(
+                mcp, "read_process_output", device="lab", execution_id="utf8", cursor=first["next"], wait_seconds=5
+            )
+            self.assertEqual((rest["text"], rest["eof"]), ("é", True))
+
+    def test_epoch_bindings_are_bounded(self) -> None:
+        from rdr import mcp_tools
+
+        tools = mcp_tools.RDRTools(devices=None)
+        for i in range(mcp_tools._MAX_EPOCHS + 1):
+            tools.remember("lab", {"execution_id": f"run-{i}", "epoch": "e"})
+        self.assertEqual(len(tools.epochs), mcp_tools._MAX_EPOCHS)
+        self.assertIsNone(tools.epoch_for("lab", "run-0", None))
+        self.assertEqual(tools.epoch_for("lab", f"run-{mcp_tools._MAX_EPOCHS}", None), "e")
 
 
 
