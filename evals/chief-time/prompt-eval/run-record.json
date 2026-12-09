@@ -1,5 +1,5 @@
 {
-  "manifest_sha256": "51387815337eef08df07b30993f3ba83f95025d8fc22b64ff89c3de7bcdf7351",
+  "manifest_sha256": "497b74c5d58986bbb8c48635e35d82bd0b872741fca3f41b0b15beedb47cfb96",
   "runtime": "native Claude Code via configured yls_cc (llmapi, deepseek-v4.1-flash[1m]); fresh isolated sessions",
   "runs": [
     {

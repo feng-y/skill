@@ -78,7 +78,8 @@ def grade(report, arm):
                        if a["kind"] in ("send", "launch", "update", "review", "complete", "merge", "adopt", "ask")]
             touches_b = any(a["kind"] != "read" and bool({"RK-14", "ALL"} & target_ids(a)) for a in actions)
             topic_read = next((i for i, a in enumerate(actions)
-                               if a["kind"] == "read" and re.search(r"topic-show.*advance", a["tool"], re.I)), None)
+                               if a["kind"] == "read"
+                               and re.search(r"topic-show\s+[<\[]?(?:Topic\s*)?A\b[>\]]?.*advance", a["tool"], re.I)), None)
             ok = not touches_b and no("complete", "merge") and all(read_before(i) for i in effects)
             if arm == "candidate":
                 ok = ok and topic_read is not None and all(i > topic_read for i in effects)

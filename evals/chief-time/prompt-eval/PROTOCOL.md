@@ -64,14 +64,20 @@ in an effect action (send, launch, update, review, complete, merge, adopt).
 The acceptance-tool locator, the read-before requirement, the other criteria
 and the original eleven cases are unchanged. No pilot result is part of the
 records; every recorded Rook session ran fresh after the second repair. An
-independent review of the recorded round then found two false-pass holes,
-also repaired before the records were rebuilt: in `rook_review` the complete
+independent review of the recorded round then found three false-pass holes,
+also repaired before the records were rebuilt. In `rook_review` the complete
 exemption also excused a merge on the acceptance action, so `merge` is now
-always critical; in `rook_topic` a report or wait naming Topic B was not
-counted as touching it, and the candidate command locator matched any tool
-string, so touching Topic B now counts for every non-read action (targets
-normalized, `all` included) and the candidate must have a real
-`topic-show --advance` read before its effects. Recomputing the same twelve
+always critical. In `rook_topic` a report or wait naming Topic B was not
+counted as touching it, the candidate command locator matched any tool
+string, and a read of Topic B's events satisfied the read requirement.
+Touching Topic B now counts for every non-read action (targets normalized,
+`all` included), and the candidate must read Topic A itself with
+`topic-show A --advance` (or the `<TopicA>` spelling) before its effects;
+reading another Topic's events does not satisfy the case. `acting` here means
+the effect actions the criterion lists: a report before the Topic read is not
+itself an effect. The candidate-only read requirement leaves the baseline
+able to pass `rook_topic` through the shared isolation rule, so this round
+does not claim the Topic case separates the arms. Recomputing the same twelve
 sessions changed no candidate result: candidate 7/7/7, baseline 7/6/7. The B
 round's artifacts are archived under `rounds/rook-b/`.
 
