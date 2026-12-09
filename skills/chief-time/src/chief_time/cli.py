@@ -292,6 +292,10 @@ def parser():
     cmd("chat")
     p=cmd("post","mention","message");p.add_argument("--kind",choices=["progress","help","decision","complete","review"],default="progress");p.add_argument("--message-id");p.add_argument("--reply-to")
     p=cmd("mail");p.add_argument("--request",required=True)
+    p=cmd("post-remote","message");p.add_argument("--kind",choices=["progress","help","decision","complete","review"],default="progress");p.add_argument("--message-id");p.add_argument("--reply-to")
+    p=cmd("mcp");p.add_argument("--root",default=argparse.SUPPRESS)
+    p=cmd("install-mcp");p.add_argument("--runtime",choices=["claude","codex"],required=True);p.add_argument("--dry-run",action="store_true")
+    p.add_argument("--root",default=argparse.SUPPRESS)
     p=cmd("respond","post_id","message");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake",required=True)
     p=cmd("coordinate","source_id","target","finding");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake",required=True)
     p=cmd("mention","mention","message");p.add_argument("--generation",type=int,required=True)
@@ -386,6 +390,18 @@ def main():
         try:
             out(install_herdr(a.machine,a.remote_cli,a.profile_root,a.app_home,a.update));return 0
         except (ValueError,OSError) as e:
+            print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr);return 2
+    if c=="mcp":
+        from .mcp import serve
+        return serve(a.root)
+    if c in ("install-mcp","post-remote"):
+        try:
+            if c=="post-remote":out(group_chat.post_remote(HC(),a.message,a.kind,a.message_id,a.reply_to))
+            else:
+                from .mcp import install
+                out(install(a.runtime,None if a.root==ROOT else a.root,a.dry_run))
+            return 0
+        except (Conflict,HCError,ValueError,OSError) as e:
             print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr);return 2
     if c=="profile-import":
         try:out(deployment.import_profile(a.root,a.archive));return 0
