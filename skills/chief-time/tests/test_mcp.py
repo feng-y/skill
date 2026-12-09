@@ -152,8 +152,8 @@ class McpTests(unittest.TestCase):
                          argv("message_todo",to="a",message="go",generation=4,revision=2,intent_ref="r2"))
         self.assertEqual([(["topic-show","--advance","--generation=4","--wake=w1","--","T"],None)],
                          argv("topics",topic="T",advance=True,generation=4,wake="w1"))
-        self.assertEqual([(["wait","--due=600","--generation=4","--revision=2","--","a","CI green"],None)],
-                         argv("set_waiting",todo="a",condition="CI green",due_seconds=600,generation=4,revision=2))
+        self.assertEqual([(["wait","--due=600","--generation=4","--revision=2","--","a","user confirms the release window"],None)],
+                         argv("set_waiting",todo="a",condition="user confirms the release window",due_seconds=600,generation=4,revision=2))
         self.assertEqual([(["wait-close","--generation=4","--message=g1","--","a"],None)],argv("close_waiting",todo="a",generation=4,message="g1"))
         self.assertEqual([(["watch","--topic=T","--generation=4","--","a","b"],None)],argv("watch_todos",todos=["a","b"],topic="T",generation=4))
         self.assertEqual([(["update","--revision=2","--generation=4","--evidence=e1","--evidence=e2","--","a"],None)],

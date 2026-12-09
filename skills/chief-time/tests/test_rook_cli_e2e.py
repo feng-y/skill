@@ -40,6 +40,9 @@ class RookCliEndToEnd(unittest.TestCase):
                    "--cwd", self.tmp.name, "--", "zsh", "-ic", "pro_cc")
         self.chief = probe["address"]
         self.terminals.append(self.chief)
+        self.outsider = hc("run", "--json", "--bg", "--no-parent", "--no-notify", "--name", "ct-rook-outsider-" + uuid.uuid4().hex[:6],
+                           "--cwd", self.tmp.name, "--", "sleep", "600")["address"]
+        self.terminals.append(self.outsider)
         for _ in range(40):
             t = hc("get", self.chief)
             if t.get("reported") and (t.get("status") or {}).get("app") == "claude-code":
@@ -55,7 +58,7 @@ class RookCliEndToEnd(unittest.TestCase):
 
     def run_cli(self, *args, chief=False, fault="", ok=True):
         env = {**os.environ, "PYTHONPATH": SRC, "CHIEF_ROOK_FAULT": fault}
-        env["HC_TERMINAL_ID"] = self.chief if chief else os.environ.get("HC_TERMINAL_ID", "")
+        env["HC_TERMINAL_ID"] = self.chief if chief else self.outsider
         p = subprocess.run([sys.executable, "-m", "chief_time.cli", "--root", self.root, *args], capture_output=True, text=True, env=env, timeout=180)
         if ok:
             self.assertEqual(0, p.returncode, p.stderr)
@@ -64,7 +67,7 @@ class RookCliEndToEnd(unittest.TestCase):
         return json.loads(p.stderr.strip().splitlines()[-1])["error"]
 
     def mcp(self, *calls, chief=True):
-        env = {**os.environ, "PYTHONPATH": SRC, "HC_TERMINAL_ID": self.chief if chief else os.environ.get("HC_TERMINAL_ID", "")}
+        env = {**os.environ, "PYTHONPATH": SRC, "HC_TERMINAL_ID": self.chief if chief else self.outsider}
         lines = [{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}]
         lines += [{"jsonrpc": "2.0", "id": i, "method": m, "params": p} for i, (m, p) in enumerate(calls, 1)]
         p = subprocess.run([sys.executable, "-m", "chief_time", "--root", self.root, "mcp"], env=env, timeout=300,
@@ -199,9 +202,9 @@ class RookCliEndToEnd(unittest.TestCase):
         listed = [t["name"] for t in self.mcp(("tools/list", {}))[0]["result"]["tools"]]
         self.assertEqual(22, len(listed))
         self.assertIn("run from the bound Chief terminal",
-                      self.run_cli("wait", todo, "CI 流水线完成", "--due", "600", "--revision", str(rev), "--generation", str(g), ok=False))
-        opened = self.tool("set_waiting", todo=todo, condition="CI 流水线完成", due_seconds=600, revision=rev, generation=g, wake=wake)
-        self.assertEqual("CI 流水线完成", opened["condition"])
+                      self.run_cli("wait", todo, "用户确认周五发布窗口", "--due", "600", "--revision", str(rev), "--generation", str(g), ok=False))
+        opened = self.tool("set_waiting", todo=todo, condition="用户确认周五发布窗口", due_seconds=600, revision=rev, generation=g, wake=wake)
+        self.assertEqual("用户确认周五发布窗口", opened["condition"])
         self.assertEqual({"topic": topic, "watching": [todo]}, self.tool("watch_todos", todos=[todo], topic=topic, generation=g))
         self.tool("settle_wake", wake=wake, summary="已建任务并等待 CI", notice="等待 CI", generation=g)
         self.assertEqual([], [e for e in self.run_cli("topic-show", topic)["events"] if e["id"] in {x["id"] for x in read}])

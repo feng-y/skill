@@ -33,7 +33,7 @@ class WaitTests(unittest.TestCase):
             return [e["kind"] for e in events]
         return []
 
-    def wait(self, condition="CI pipeline 42 finishes", due=600):
+    def wait(self, condition="user confirms the Friday release window", due=600):
         return self.s.set_wait("a", self.s.todo("a")["revision"], self.g, condition, due)
 
     def test_routine_observation_during_a_wait_does_not_wake(self):
@@ -61,7 +61,7 @@ class WaitTests(unittest.TestCase):
         self.assertEqual(0, self.s.fire_timers(time.time() + 1200))
         wake = self.s.prepare_wake(self.g)
         events = self.s.claim(wake, self.g)
-        self.assertEqual([("wait.due", "CI pipeline 42 finishes")], [(e["kind"], e["payload"]["condition"]) for e in events])
+        self.assertEqual([("wait.due", "user confirms the Friday release window")], [(e["kind"], e["payload"]["condition"]) for e in events])
         self.assertEqual("wait.due", self.s.row("SELECT closed_by FROM waits WHERE id=?", (w["id"],))["closed_by"])
 
     def test_rearming_the_same_condition_is_one_wait(self):
@@ -93,8 +93,8 @@ class WaitTests(unittest.TestCase):
         self.wait()
         with self.assertRaises(Conflict):
             self.s.close_wait("a", self.g, " ")
-        self.assertEqual({"todo": "a", "closed": "wait", "reason": "pipeline green"},
-                         self.s.close_wait("a", self.g, "pipeline green"))
+        self.assertEqual({"todo": "a", "closed": "wait", "reason": "user confirmed in chat"},
+                         self.s.close_wait("a", self.g, "user confirmed in chat"))
         self.assertIsNone(self.s.open_wait("a"))
         with self.assertRaises(Conflict):
             self.s.close_wait("a", self.g, "again")
@@ -124,7 +124,7 @@ class WaitTests(unittest.TestCase):
     def test_brief_and_inspect_show_the_open_wait(self):
         w = self.wait()
         self.assertEqual([w["id"]], [r["id"] for r in brief(self.s)["waits"]])
-        self.assertEqual("CI pipeline 42 finishes", inspect_todo(self.s, "a")["wait"]["condition"])
+        self.assertEqual("user confirms the Friday release window", inspect_todo(self.s, "a")["wait"]["condition"])
 
     def test_notice_is_one_short_line_on_a_visible_settlement(self):
         self.s.event("e1", "a", "todo.changed", {})
