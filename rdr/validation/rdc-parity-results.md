@@ -95,14 +95,31 @@ Reproduce: `cd rdr && PYTHONPATH=src python3 -m pytest -q tests/test_platform.py
 
 | Obligation | Evidence | Result |
 |---|---|---|
-| Linux | full suite 110 passed; `build.sh` core wheel 106 passed + 4 skipped, `wheel[mcp]` 4 passed | pass |
+| Linux | dev suite 113 passed; `build.sh` (0.7.0): core wheel venv 109 passed + 4 skipped, `wheel[mcp]` venv full suite 113 passed | pass |
 | Portable process smoke | `tests/test_platform.py`: commands quoted for the platform shell from `sys.executable`; stdout/stderr/exit 4; cancel kills a grandchild (POSIX `kill 0`, Windows `tasklist`) | pass on Linux |
 | Modules import without POSIX-only modules | `fcntl, termios, pty, resource, pwd, grp, tty` set to `None` in `sys.modules`, every `rdr.*` module imported: no failures (`config.py` imported `fcntl` at top level before) | pass (simulated) |
 | Windows runtime backend | `process.spawn_shell`: `create_subprocess_shell` (`%COMSPEC% /c`) + `CREATE_NEW_PROCESS_GROUP`; `terminate_process_group`: `taskkill /T /F /PID` | implemented, **not run** (no Windows host) |
-| Windows PTY | `terminal.open` fails with "no Windows ConPTY backend yet" | **gap**: ConPTY (pywinpty) backend not implemented; it could not be exercised here and an unrun PTY backend would be an unverifiable claim |
+| Windows PTY | `terminal._ConPty` (superseded the earlier explicit-error placeholder): pywinpty `winpty.PTY` with `Backend.ConPTY` under the same `TerminalHandle`; `tests/test_conpty_contract.py` drives the real handle through a stand-in of the pywinpty 3.1.2 `PTY` API on a real POSIX PTY (backend, cmdline, NUL-terminated env, `set_size(cols, rows)`, split UTF-8 input, Ctrl-C, exit 5, close); two mutations (swapped `set_size` args, non-incremental decode) each fail it; `test_platform.test_terminal_lifecycle` is the real Windows check | implemented; contract pass on Linux; **not run on Windows** |
 | macOS | POSIX runtime path; `deploy._is_rdr_server` and the test group scan fall back to `ps` when `/proc` is absent (the `ps` branch was cross-checked against `/proc` on Linux) | **not run** (no macOS host) |
 | CI matrix | `rdr-platforms.yml`: ubuntu/macos × py3.10/3.12 full suite; windows py3.12 import check + `test_platform.py` | written, **not run** (local-only branch, no push) |
 | Observability | per call: tool, device, ok/category, `elapsed_ms`, `bytes`, `first_output_ms`; counters per tool/failure; per-device reconnects and relay sessions; gateway/relay lifecycle JSON events; no tokens or file contents (T2 test asserts no content in recent calls; T3 test scans logs for all tokens) | pass |
 | Device visibility and revocation without UI | `rdr-gateway device add/list/revoke` (registry), `list_devices` (live presence/readiness/epoch/identity/channels), revocation effective within one poll | pass (T3 test) |
 
 Not done in T4: document/PDF facades (use `start_process` with the converter on the device; stated in the README), RDC-vs-RDR performance comparison (no measurement, no claim).
+
+## Build proof and version (controller follow-up)
+
+- `build.sh` unsets `PYTHONPATH` and exports `RDR_EXPECT_INSTALLED=1`. `tests/conftest.py` then aborts the session unless `rdr` resolves inside the venv's `site-packages` (checked: with `PYTHONPATH=src` it exits with "rdr imported from …/src/rdr/__init__.py, not from the venv under test").
+- Earlier T2/T3 build evidence ran MCP/gateway children with `PYTHONPATH=src`, so those children did not prove the wheel. Now children get the test process's own package root, and `test_mcp`/`test_gateway` assert `get_config().rdr_package` equals the test process's `rdr` directory. In `build.sh` that is the `[mcp]` venv's `site-packages/rdr`, printed in the log.
+- `wheel[mcp]` venv runs the full suite (113 passed); the wheel metadata carries `pywinpty<4,>=3.1.2; sys_platform == "win32" and extra == "windows"`.
+- Version 0.6.0 → 0.7.0, following the repo's `rdr: bump … baseline` convention (`e49d9ef`). Wire protocol stays 1; new behavior is advertised by capabilities.
+- Also fixed: relay hello/control frames are read with a zero payload cap (a peer could otherwise send 64 MiB frames before or after auth), and `get_usage_stats` hides reconnect counters for devices outside the caller's scope.
+
+## Environment gaps (not blocking the code)
+
+| Gap | What exists | What is still owed |
+|---|---|---|
+| External NAT / cloud client | relay dials out only; two-device loopback E2E | a run with the gateway on a public host and devices behind real NAT |
+| Real OAuth provider | OIDC discovery + JWKS verification, tested against a local standards issuer | a run against Keycloak/Dex/Entra/Auth0 (no Docker or provider here) |
+| Windows | process backend, ConPTY terminal backend, CI job on the installed `[mcp,windows]` package | the CI job (or a Windows host) actually passing |
+| macOS | POSIX path, `ps` fallbacks, CI job | the CI job actually passing |
