@@ -92,18 +92,24 @@ class RookCliEndToEnd(unittest.TestCase):
         self.assertEqual(1, len([x for x in self.rook_as_user("listTasks", q=spec["title"], mine=True)["items"] if x["title"] == spec["title"]]))
         shown = self.run_cli("rook-show", todo, "--refresh")
         self.assertEqual(("todo", True, goal), (shown["status"], shown["spec_confirmed"], self.run_cli("inspect", todo)["todo"]["goal"]))
+        self.assertEqual(goal, [x for x in self.rook_as_user("getTaskActivity", taskId=task, after=0)["items"]
+                                if x["kind"] == "message"][0]["text"], "the Rook Task carries the user's words")
+        changes = Path(self.tmp.name) / "changes.json"
+        changes.write_text(json.dumps({"criteria": ["放宽：只要能编译"]}))
+        self.assertIn("cannot change the user's Rook Spec fields",
+                      self.run_cli("rook-update", todo, str(changes), "--generation", str(g), chief=True, ok=False))
 
-        # The user edits the Spec in Rook with the same SSO; the Chief's dispatch is held until it confirms the new version.
+        # The user edits the Spec criteria in Rook with the same SSO; dispatch is held until the Chief confirms it.
         current = self.rook_as_user("getTaskDetails", taskId=task)
         edited = self.rook_as_user("updateTaskDetails", taskId=task, revision=current["revision"],
-                                   **{**current["details"], "plan": "用户改：先补回归测试"})
+                                   **{**current["details"], "criteria": current["details"]["criteria"] + ["用户追加：先补回归测试"]})
         self.assertEqual("updated", edited["outcome"])
         rev = self.run_cli("inspect", todo)["todo"]["revision"]
         refused = self.run_cli("launch", todo, "--profile", "sleeper", "--cwd", self.tmp.name, "--generation", str(g),
                                "--revision", str(rev), chief=True, ok=False)
         self.assertIn("Spec changed or is unconfirmed", refused)
         changed = self.run_cli("rook-show", todo)
-        self.assertEqual("用户改：先补回归测试", changed["spec"]["plan"])
+        self.assertEqual(["增量导出与全量结果一致", "旧格式可读", "用户追加：先补回归测试"], changed["spec"]["criteria"])
         self.assertIn("read it again", self.run_cli("rook-confirm-spec", todo, shown["spec_version"], "--generation", str(g), chief=True, ok=False))
         self.run_cli("rook-confirm-spec", todo, changed["spec_version"], "--generation", str(g), chief=True)
         launched = self.run_cli("launch", todo, "--profile", "sleeper", "--cwd", self.tmp.name, "--generation", str(g),

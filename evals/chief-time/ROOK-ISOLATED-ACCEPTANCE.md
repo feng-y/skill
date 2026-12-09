@@ -44,16 +44,20 @@ CHIEF_ROOK_ISOLATED=/tmp/chief-rook-isolated CHIEF_E2E_HC=1 python3 -m unittest 
 
 ## 实测结果（2026-12-09）
 
-全量单元套件：126 个用例，`OK (skipped=11)`。跳过的 11 个就是下面这两组需要真实环境的用例。
+全量单元套件：131 个用例，`OK (skipped=15)`。跳过的 15 个就是下面这些需要真实环境的用例。
 
-`test_rook_real_api`，10/10 通过：
+`test_rook_real_api`，14/14 通过：
 
 | 用例 | 证明的行为 |
 |---|---|
 | delegated_goal_becomes_rook_todo_only_after_rk_id_and_survives_crash | 委托超出用户授权范围会被拒绝；create 回执丢失后进程重启，同一个 requestId 重放，Rook 上只有一个 Task；拿到 RK-ID 之前没有 Todo；旧本地 Todo 不能派发 |
 | details_patch_lost_between_create_and_plan_resumes_from_persisted_spec | 建卡后详情 PATCH 丢失：planning 阶段派发被阻止，读回不重发，之后从持久化的 Spec 恢复到 ready |
 | long_spec_is_rejected_without_truncation_or_effect | 超长 Spec 被拒绝、不截断，不留下 intent 和 action |
-| spec_versions_bind_dispatch_and_reviews | 用户直接在 Rook 改 Spec 后，已 prepared 的派发被拒；确认旧版本被拒；A→B→A 得到新版本号，旧确认和旧 review contract 都失效；每个 revision 只发一个事件 |
+| over_long_delegation_is_rejected_before_any_rook_effect | 用户原话超过 2000 字的活动消息上限时，在写 Rook 之前被明确拒绝，不截断 |
+| automatic_chief_cannot_confirm_its_own_spec_change | 自动 Chief 用 `rook-update` 改 criteria 等用户字段被拒绝，不写任何 action；只改 plan 时成功，且 Spec 版本和确认状态不变 |
+| user_delegation_is_mirrored_verbatim_into_rook_once | 用户原话作为一条 messageTask 写进 Rook activity，receipt 记录 activity id 和 sha256；重跑 advance 不会重复写入 |
+| user_edit_before_the_provenance_message_blocks_the_spec_patch | 建卡后、原话消息前用户先改了 Spec：原话仍补写，但详情 PATCH 被判为 Task 已变更而阻止，用户的修改不被覆盖 |
+| spec_versions_bind_dispatch_and_reviews | 用户直接在 Rook 改 criteria 后，已 prepared 的派发被拒；确认旧版本被拒；A→B→A 得到新版本号，旧确认和旧 review contract 都失效；每个 revision 只发一个事件 |
 | spec_change_rejects_queued_reply_and_binds_human_composer_to_its_version | 旧 Spec 下排队的 Chief 答复被取消，确认新 Spec 后也不复活；人工 composer 在 Rook 失联时仍可发送，但 Spec 变了之后，按旧版本写的消息被取消并通知用户 |
 | details_patch_readback_distinguishes_not_landed_applied_and_superseded | 不确定的 PATCH 只读回：未落地保持 unknown；被他人覆盖判为 superseded；回执丢失但目标成立判为 target_observed |
 | native_collaboration_wakes_on_human_activity_and_completion_needs_rook_done | 无变化不唤醒；Chief 自己的写入按 ledger eventId 过滤；同一 SSO 账号下人直接留言会唤醒；claim、question→reply、deliver→return→再交付→accept；Rook 没到 done 之前 Todo 不能完成 |
@@ -61,7 +65,11 @@ CHIEF_ROOK_ISOLATED=/tmp/chief-rook-isolated CHIEF_E2E_HC=1 python3 -m unittest 
 | unknown_writes_never_replay_under_another_account_or_lost_authority | 有未决写入时不能更换账号；不会以另一个账号或失去授权后重放 |
 | schema_v7_fences_rc6_and_survives_export_import | 导出导入后 Rook 缓存被围栏，必须在新主机重新读取 Rook |
 
-`test_rook_cli_e2e`，1/1 通过：在真实 hc 绑定的 Chief 终端里，经由 CLI 完成用户 `say` 委托 → `rook-create`（create 回执丢失）→ `rook-advance` 到 ready（Rook 上只有一个 Task）→ 用户用同一 SSO 改 Spec → `launch` 被拒且没有启动终端 → 用旧版本 `rook-confirm-spec` 被拒 → 确认新版本 → `launch` 真实启动 Worker 终端 → `rook-act message` 写入 Rook activity。非 Chief 终端执行 `rook-create` 会被拒绝。
+`test_rook_cli_e2e`，1/1 通过：在真实 hc 绑定的 Chief 终端里，经由 CLI 完成用户 `say` 委托 → `rook-create`（create 回执丢失）→ `rook-advance` 到 ready（Rook 上只有一个 Task，activity 里是用户原话）→ 自动 Chief 用 `rook-update` 改 criteria 被拒 → 用户用同一 SSO 改 Spec criteria → `launch` 被拒且没有启动终端 → 用旧版本 `rook-confirm-spec` 被拒 → 确认新版本 → `launch` 真实启动 Worker 终端 → `rook-act message` 写入 Rook activity。非 Chief 终端执行 `rook-create` 会被拒绝。
+
+## Spec 版本口径
+
+Spec 版本是 `sha(title, description, criteria, relatedUrl)@Rook revision`。`plan` 和 `evidence` 是 Chief 的进度记录，不属于用户 Spec，改动它们既不改变版本，也不会作废旧 review。自动 Chief 的 `rook-update` 只能改 plan 和 evidence；criteria、description、title、priority、relatedUrl、projectId 被拒绝，要改先 `ask` 用户。用户原话在建卡的 `advance` 里以一条 ledgered `messageTask` 写进 Rook activity，receipt 记录 activity id 和 sha256；超过 2000 字在写 Rook 前拒绝，不截断。
 
 另有一个单元用例 `test_rook_schema` 用 Rook 形状的回复证明：Rook 把已 done 的 Task 重新打开时，本地已完成的 Todo 会重开并发出 `rook.reopened`。隔离环境无法重开 done 的协作 Task，所以这一条没有真实 API 证据。RC6 拒绝 v7 Profile 的用例直接解包 `acbb176` 的源码来运行。
 

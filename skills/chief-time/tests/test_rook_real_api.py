@@ -5,6 +5,7 @@ Run with CHIEF_ROOK_CHECKOUT=<rook checkout> ROOK_TEST_MYSQL_SOCKET=... ROOK_TES
 This is not the production Multica host; host access is proven separately.
 """
 import json
+import hashlib
 import os
 import sqlite3
 import subprocess
@@ -88,9 +89,9 @@ class RookRealApi(unittest.TestCase):
                 "details": {"criteria": [" 读回同一 RK-ID "], "plan": "计划", "priority": "high", "relatedUrl": "",
                             "evidence": [{"label": "来源", "value": "Chief Time"}], **details}}
 
-    def delegate(self, title):
+    def delegate(self, title, words="用户原话：完成这个目标"):
         with self.as_user(self.chief):
-            done = rook.create(self.s, self.g, self.spec(title), self.tr)
+            done = rook.create(self.s, self.g, self.spec(title, words=words), self.tr)
         self.assertEqual("ready", done["state"], done)
         return done["todo"], int(done["todo"].split("-")[1])
 
@@ -113,6 +114,13 @@ class RookRealApi(unittest.TestCase):
         current = self.call(self.chief, "getTaskDetails", taskId=task)
         edited = self.call(self.chief, "updateTaskDetails", taskId=task, revision=current["revision"],
                            **{**{k: current["details"][k] for k in rook.DETAIL_KEYS}, "plan": plan})
+        self.assertEqual("updated", edited["outcome"])
+        return edited["revision"]
+
+    def edit_criteria(self, task, criteria):
+        current = self.call(self.chief, "getTaskDetails", taskId=task)
+        edited = self.call(self.chief, "updateTaskDetails", taskId=task, revision=current["revision"],
+                           **{**{k: current["details"][k] for k in rook.DETAIL_KEYS}, "criteria": criteria})
         self.assertEqual("updated", edited["outcome"])
         return edited["revision"]
 
@@ -175,13 +183,75 @@ class RookRealApi(unittest.TestCase):
         self.assertEqual([], self.s.rows("SELECT id FROM rook_intents"))
         self.assertEqual([], self.s.rows("SELECT id FROM actions"))
 
+    def test_automatic_chief_cannot_confirm_its_own_spec_change(self):
+        todo_id, task = self.delegate("Chief 权限 " + uuid.uuid4().hex[:6])
+        version = rook.show(self.s, todo_id)["spec_version"]
+        before = self.call(self.chief, "getTask", taskId=task)["task"]["revision"]
+        actions = self.s.row("SELECT COUNT(*) n FROM actions")["n"]
+        with self.as_user(self.chief), self.assertRaisesRegex(Conflict, "cannot change the user's Rook Spec fields"):
+            rook.update(self.s, self.g, todo_id, {"criteria": ["放宽：只要能编译"]}, self.tr)
+        self.assertEqual(actions, self.s.row("SELECT COUNT(*) n FROM actions")["n"], "a refused Spec edit writes nothing")
+        self.assertEqual(before, self.call(self.chief, "getTask", taskId=task)["task"]["revision"])
+        self.assertEqual(version, rook.show(self.s, todo_id)["spec_version"])
+        with self.as_user(self.chief):
+            progress = rook.update(self.s, self.g, todo_id, {"plan": "Chief 新计划"}, self.tr)
+        self.assertEqual("confirmed", progress["state"])
+        shown = rook.show(self.s, todo_id)
+        self.assertEqual(("Chief 新计划", version, True), (shown["spec"]["plan"], shown["spec_version"], shown["spec_confirmed"]),
+                         "the Chief's plan is progress, not a user Spec change")
+
+    def test_user_delegation_is_mirrored_verbatim_into_rook_once(self):
+        title = "Chief 原话 " + uuid.uuid4().hex[:6]
+        words = "用户原话：把导出做成增量，旧格式仍可读"
+        todo_id, task = self.delegate(title, words=words)
+
+        def mirrored():
+            return [x for x in self.call(self.chief, "getTaskActivity", taskId=task, after=0)["items"]
+                    if x["kind"] == "message" and x.get("text") == words]
+
+        self.assertEqual(1, len(mirrored()), "the Rook Task carries the user's words")
+        source = json.loads(self.s.row("SELECT receipt FROM rook_intents")["receipt"])["source"]
+        self.assertEqual((mirrored()[0]["id"], hashlib.sha256(words.encode()).hexdigest()), (source["activity"], source["sha256"]))
+        intent = self.s.row("SELECT id FROM rook_intents")["id"]
+        with self.as_user(self.chief):
+            again = rook.advance(self.s, self.g, intent, self.tr)
+        self.assertEqual("ready", again["state"])
+        self.assertEqual(1, len(mirrored()), "a rerun never posts the words twice")
+
+    def test_user_edit_before_the_provenance_message_blocks_the_spec_patch(self):
+        title = "Chief 并发 " + uuid.uuid4().hex[:6]
+        real = self.tr
+
+        def tr(action, **fields):
+            if action == "messageTask":
+                return {"error": "multica_dns_unavailable"}
+            return real(action, **fields)
+
+        with self.as_user(self.chief):
+            first = rook.create(self.s, self.g, self.spec(title, words="用户原话：别覆盖我的修改"), tr)
+        self.assertEqual("created", first["state"], first)
+        task = int(first["todo"].split("-")[1])
+        self.edit_criteria(task, ["读回同一 RK-ID", "用户先改验收"])
+        with self.as_user(self.chief):
+            done = rook.advance(self.s, self.g, first["intent"], self.tr)
+        self.assertEqual(("blocked", "the Rook Task changed after creation; read it and confirm or update it explicitly"),
+                         (done["state"], done["reason"]))
+        self.assertIn("用户先改验收", rook.show(self.s, first["todo"])["spec"]["criteria"], "the user's edit stands")
+
+    def test_over_long_delegation_is_rejected_before_any_rook_effect(self):
+        with self.assertRaisesRegex(Conflict, "delegation is 2001 chars; a Rook activity message is limited to 2000"):
+            rook.create(self.s, self.g, self.spec("Chief 长原话", words="长" * 2001), self.tr)
+        self.assertEqual([], self.s.rows("SELECT id FROM rook_intents"))
+        self.assertEqual([], self.s.rows("SELECT id FROM actions"))
+        self.assertEqual([], self.titled("Chief 长原话"))
+
     def test_spec_versions_bind_dispatch_and_reviews(self):
         todo_id, task = self.delegate("Chief Spec 变更 " + uuid.uuid4().hex[:6])
         v1 = rook.show(self.s, todo_id)["spec_version"]
         contract1 = delivery.contract(self.s.todo(todo_id))
         prepared = self.launch(todo_id)
-        # The user edits the Spec in Rook directly, outside the Chief ledger.
-        rev_b = self.edit_plan(task, "用户改过的计划")
+        # The user edits the Spec criteria in Rook directly, outside the Chief ledger.
+        rev_b = self.edit_criteria(task, ["读回同一 RK-ID", "用户追加验收"])
         with self.as_user(self.chief):
             rook.poll(self.s, self.tr, force=True)
             rook.poll(self.s, self.tr, force=True)
@@ -196,7 +266,7 @@ class RookRealApi(unittest.TestCase):
             self.s.begin_action(prepared, self.g)
         self.s.cancel_action(prepared, "never started; Spec changed")
         # A -> B -> A: the same content at a later revision is a new version, so old reviews and confirmations stay void.
-        rev_a = self.edit_plan(task, "计划")
+        rev_a = self.edit_criteria(task, ["读回同一 RK-ID"])
         with self.as_user(self.chief):
             rook.poll(self.s, self.tr, force=True)
         v3 = rook.show(self.s, todo_id)["spec_version"]
@@ -221,7 +291,7 @@ class RookRealApi(unittest.TestCase):
         with self.as_user(self.chief):
             rook.refresh(self.s, todo_id, self.tr)
         self.s.prepare_action(self.g, todo_id, t["revision"], key, "send", member["binding"], intent, wake, reply_to=post)
-        self.edit_plan(task, "用户改了计划：选 B")
+        self.edit_criteria(task, ["读回同一 RK-ID", "用户改了验收：选 B"])
         with self.as_user(self.chief):
             rook.poll(self.s, self.tr, force=True)
         self.assertIsNone(self.s.admit_reply(key), "a reply written against the old Spec is not delivered")
@@ -239,7 +309,7 @@ class RookRealApi(unittest.TestCase):
         # But it stays bound to the Spec version it was written against.
         rev = self.s.todo(todo_id)["revision"]
         stale = self.s.queue_human_send(todo_id, member["binding"], rev, "人工：按旧计划做")
-        self.edit_plan(task, "用户再次修改计划")
+        self.edit_criteria(task, ["读回同一 RK-ID", "用户改了验收：选 B", "用户再次修改验收"])
         with self.as_user(self.chief):
             rook.poll(self.s, self.tr, force=True)
         self.assertFalse(self.s.admit_human_send(stale))
@@ -252,7 +322,7 @@ class RookRealApi(unittest.TestCase):
         todo_id, task = self.delegate("Chief PATCH 读回 " + uuid.uuid4().hex[:6])
         before = self.call(self.chief, "getTask", taskId=task)["task"]["revision"]
         with self.as_user(self.chief, "lose-before:PATCH"):
-            lost = rook.update(self.s, self.g, todo_id, {"plan": "未发出的计划", "description": "新描述"}, self.tr)
+            lost = rook.update(self.s, self.g, todo_id, {"plan": "未发出的计划", "evidence": [{"label": "进度", "value": "已读现状"}]}, self.tr)
         self.assertEqual("unknown", lost["state"])
         with self.as_user(self.chief):
             self.assertEqual("unknown", rook.reconcile(self.s, lost["action"], self.tr)["state"])

@@ -43,6 +43,11 @@ CREATE TABLE IF NOT EXISTS rook_intents (
 LIMITS = {"title": 200, "description": 1000, "plan": 2000, "relatedUrl": 1000,
           "criteria": (20, 300), "evidence": (10, 80, 500)}
 DETAIL_KEYS = ("criteria", "plan", "priority", "relatedUrl", "projectId", "evidence")
+# Rook stores activity text inline up to 2000 chars; longer text needs the chunked agent store.
+ACTIVITY_TEXT_LIMIT = 2000
+# The user's delegation. The automatic Chief records progress in plan and evidence; it never edits
+# these fields on its own, because it would then confirm its own change to the goal.
+USER_SPEC = ("title", "description", "criteria", "priority", "relatedUrl", "projectId")
 OPS = {"claim": "claimTask", "message": "messageTask", "question": "questionTask", "reply": "replyTask",
        "deliver": "deliverTask", "enable": "enableTask", "accept": "acceptTask", "return": "returnTask"}
 REVIEW_OPS = {"acceptTask", "returnTask"}
@@ -183,8 +188,9 @@ def holds(d, target):
 
 
 def spec_sha(task, details):
+    """The user-owned Spec. plan and evidence are the Chief's working record, not the Spec."""
     spec = {"title": task.get("title"), "description": task.get("description", ""), "criteria": details.get("criteria"),
-            "plan": details.get("plan"), "relatedUrl": details.get("relatedUrl")}
+            "relatedUrl": details.get("relatedUrl")}
     return hashlib.sha256(encode(spec).encode()).hexdigest()
 
 
@@ -540,7 +546,14 @@ def _readback(s, key, todo_id, op, request, tr, first=None):
 
 
 def update(s, generation, todo_id, changes, tr, wake_id=None):
-    """Full-DTO read-modify-write of Rook details at the current revision, then full readback."""
+    """Full-DTO read-modify-write of Rook details at the current revision, then full readback.
+
+    An automatic Chief records progress (plan, evidence). It cannot edit the user's Spec fields:
+    the confirm-on-readback would let it approve its own change to the goal. Ask the user instead.
+    """
+    if generation is not None and set(changes) & set(USER_SPEC):
+        raise Conflict("an automatic Chief cannot change the user's Rook Spec fields (%s); ask the user"
+                       % ", ".join(sorted(set(changes) & set(USER_SPEC))))
     check_lengths(changes)
     if set(changes) - set(DETAIL_KEYS) - {"description"}:
         raise Conflict("updatable Rook fields: description, " + ", ".join(DETAIL_KEYS))
@@ -653,6 +666,10 @@ def create(s, generation, spec, tr, wake_id=None):
         elif s.open_wake():
             raise Conflict("an open automatic wake must be claimed before acting")
         desired["source"] = delegated(s, desired["message"], desired["authority"])
+        if len(desired["source"]) > ACTIVITY_TEXT_LIMIT:
+            raise Conflict("the user's delegation is %d chars; a Rook activity message is limited to %d and is never "
+                           "truncated; split the delegation or keep the full text in a canonical https document"
+                           % (len(desired["source"]), ACTIVITY_TEXT_LIMIT))
         s._dependencies("RK-new", desired["depends_on"])
         if not s.row("SELECT id FROM rook_intents WHERE id=?", (intent_id,)):
             s.db.execute("INSERT INTO rook_intents(id,username,desired,request,state,generation,wake_id,created,updated)"
@@ -672,6 +689,59 @@ def _mark(s, intent_id, state, receipt=None, **fields):
     sets = ",".join(k + "=?" for k in fields)
     s.db.execute("UPDATE rook_intents SET state=?,receipt=COALESCE(?,receipt),updated=?" + ("," + sets if sets else "") + " WHERE id=?",
                  (state, encode(receipt) if receipt is not None else None, now(), *fields.values(), intent_id))
+
+
+def _source_mark(s, intent_id, fields):
+    """Merge one source-step fact into the create intent's receipt; the create receipt stays."""
+    with s.tx():
+        i = _intent(s, intent_id)
+        receipt = dict(i["receipt"] or {})
+        receipt["source"] = {**(receipt.get("source") or {}), **fields}
+        _mark(s, intent_id, i["state"], receipt)
+
+
+def _source_step(s, intent_id, i, tr, generation, wake_id):
+    """Post the user's verbatim delegation as the Task's provenance, once, through the action ledger.
+
+    The words are persisted locally as the goal; Rook must carry them too. A pending request is
+    resent as the exact same bytes, so the server's requestId lookup returns the first activity
+    instead of a duplicate. Returns None once confirmed, otherwise the shape advance returns.
+    """
+    source = i["desired"]["source"]
+    sha = hashlib.sha256(source.encode()).hexdigest()
+    src = (i["receipt"] or {}).get("source") or {}
+    if src.get("state") == "confirmed" and src.get("sha256") == sha:
+        return None
+    todo_id = "RK-%s" % i["task_id"]
+    d = _read(tr, i["task_id"])
+    if d.get("error"):
+        with s.tx():
+            _unavailable(s, todo_id, _error(d))
+        return {"intent": intent_id, "state": i["state"], "todo": todo_id, "unavailable": _error(d)}
+    with s.tx():
+        _observe(s, todo_id, d)
+    request = src.get("request")
+    if not request:
+        request = {"taskId": i["task_id"], "revision": d["revision"], "text": source,
+                   "requestId": request_id(intent_id, "source", sha, d["revision"])}
+        _source_mark(s, intent_id, {"state": "pending", "sha256": sha, "base": d["revision"], "request": request})
+    else:
+        # A previous run may have settled the write and died before recording the marker.
+        for a in s.rows("SELECT receipt,intent FROM actions WHERE todo_id=? AND kind='rook' AND state='confirmed'", (todo_id,)):
+            if ((decode(a["intent"]) or {}).get("request") or {}).get("requestId") == request["requestId"]:
+                _source_mark(s, intent_id, {"state": "confirmed", "activity": (decode(a["receipt"]) or {}).get("eventId"),
+                                            "sha256": sha, "base": request["revision"], "request": None})
+                return None
+    step = _write(s, generation, todo_id, wake_id, "messageTask", request, tr)[1]
+    if step["state"] == "confirmed":
+        _source_mark(s, intent_id, {"state": "confirmed", "activity": step["receipt"].get("eventId"),
+                                    "sha256": sha, "base": request["revision"], "request": None})
+        return None
+    if step["state"] == "absent":
+        # A definite rejection or a pre-delivery DNS failure: not applied, so a later attempt may
+        # form a fresh request at the then-current revision.
+        _source_mark(s, intent_id, {"state": "absent", "request": None})
+    return {"intent": intent_id, "state": i["state"], "todo": todo_id, "step": step}
 
 
 def advance(s, generation, intent_id, tr, wake_id=None):
@@ -712,6 +782,20 @@ def advance(s, generation, intent_id, tr, wake_id=None):
         return {"intent": intent_id, "state": "ready", "todo": "RK-%s" % i["task_id"], "link": show(s, "RK-%s" % i["task_id"])}
     todo_id = "RK-%s" % i["task_id"]
     target = {**i["desired"]["details"], "description": i["desired"]["description"]}
+    open_action = s.row("SELECT id FROM actions WHERE todo_id=? AND state IN ('prepared','unknown')", (todo_id,))
+    if open_action:
+        return {"intent": intent_id, "state": i["state"], "todo": todo_id, "blocked": "reconcile Rook action " + open_action["id"]}
+    blocked = _source_step(s, intent_id, i, tr, generation, wake_id)
+    if blocked:
+        return blocked
+    with s.tx():
+        # Our provenance write is one action, so the Task is now at base+1. It counts as ours only
+        # if base is still the creation revision; otherwise someone else wrote first and the
+        # creation guard below stays in force.
+        src = (_intent(s, intent_id)["receipt"] or {}).get("source") or {}
+        if src.get("state") == "confirmed" and src.get("base") == i["created_revision"]:
+            i["created_revision"] = src["base"] + 1
+            _mark(s, intent_id, "created", created_revision=i["created_revision"])
     for _ in range(3):
         open_action = s.row("SELECT id FROM actions WHERE todo_id=? AND state IN ('prepared','unknown')", (todo_id,))
         if open_action:
@@ -741,7 +825,9 @@ def advance(s, generation, intent_id, tr, wake_id=None):
                 # Dependencies gate dispatch, not the Spec setup above.
                 deps = s._dependencies(todo_id, i["desired"]["depends_on"])
                 s.db.execute("UPDATE todos SET depends_on=? WHERE id=?", (encode(deps), todo_id))
-                _mark(s, intent_id, "ready", {"task": todo_id, "revision": d["revision"], "status": d["task"]["status"]})
+                receipt = {**(_intent(s, intent_id)["receipt"] or {}),
+                           "task": todo_id, "revision": d["revision"], "status": d["task"]["status"]}
+                _mark(s, intent_id, "ready", receipt)
             return {"intent": intent_id, "state": "ready", "todo": todo_id, "link": show(s, todo_id)}
         if step["state"] != "confirmed":
             return {"intent": intent_id, "state": i["state"], "todo": todo_id, "step": step}
