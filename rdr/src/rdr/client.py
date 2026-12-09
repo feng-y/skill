@@ -135,9 +135,21 @@ class RDRClient:
         return not self._closed and self._reader_task is not None and not self._reader_task.done()
 
     async def connect(self) -> dict[str, Any]:
-        self.reader, self.writer = await asyncio.open_connection(self.host, self.port)
+        reader, writer = await asyncio.open_connection(self.host, self.port)
+        return await self.connect_streams(reader, writer)
+
+    async def connect_streams(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        *,
+        authenticate: bool = True,
+    ) -> dict[str, Any]:
+        """Handshake over open streams; a relay that already authenticated passes authenticate=False."""
+        self.reader, self.writer = reader, writer
         self.sender = LockedFrameWriter(self.writer)
-        await self.sender.send({"type": "auth", "token": self.token, "protocol": 1})
+        if authenticate:
+            await self.sender.send({"type": "auth", "token": self.token, "protocol": 1})
         header, _ = await read_frame(self.reader)
         if header.get("type") == "auth.error":
             await self.close()

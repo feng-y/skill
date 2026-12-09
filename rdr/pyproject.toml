@@ -25,7 +25,8 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-# MCP adapter (`rdr-mcp`); the core runtime and CLI stay dependency-free.
+# MCP adapter (`rdr-mcp`) and remote gateway (`rdr-gateway`); the core runtime,
+# CLI and `rdr-relay` agent stay dependency-free.
 mcp = ["mcp>=1.26,<2"]
 
 [project.urls]
@@ -36,6 +37,8 @@ Documentation = "https://github.com/feng-y/skill/tree/main/rdr"
 rdr = "rdr.cli:main"
 rdr-server = "rdr.server:main"
 rdr-mcp = "rdr.mcp_adapter:main"
+rdr-relay = "rdr.relay:main"
+rdr-gateway = "rdr.gateway:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -87,14 +87,15 @@ class Usage:
 
 def classify(exc: BaseException) -> tuple[str, str]:
     """Map a failure onto the categories MCP callers branch on."""
-    if isinstance(exc, (DeviceOffline, ConnectionError, OSError)):
-        return "offline", str(exc) or type(exc).__name__
-    if isinstance(exc, asyncio.TimeoutError):
-        return "timeout", "operation timed out"
-    if isinstance(exc, HelperExit):
-        return "exit", str(exc)
+    # PermissionError and (since 3.11) TimeoutError are OSError subclasses.
     if isinstance(exc, PermissionError):
         return "denied", str(exc)
+    if isinstance(exc, asyncio.TimeoutError):
+        return "timeout", "operation timed out"
+    if isinstance(exc, (DeviceOffline, ConnectionError, OSError)):
+        return "offline", str(exc) or type(exc).__name__
+    if isinstance(exc, HelperExit):
+        return "exit", str(exc)
     if isinstance(exc, RDRClientError):
         code = exc.code or "error"
         return {
@@ -159,6 +160,13 @@ class RDRTools:
             entry["elapsed_ms"] = int((time.monotonic() - started) * 1000)
             self.usage.record(entry)
 
+    def allowed(self, device: str) -> bool:
+        try:
+            self.authorize(device)
+        except PermissionError:
+            return False
+        return True
+
     def remember(self, device: str, record: dict[str, Any]) -> dict[str, Any]:
         if record.get("epoch") and record.get("execution_id"):
             self.epochs[(device, record["execution_id"])] = record["epoch"]
@@ -202,11 +210,7 @@ class RDRTools:
     async def list_devices(self) -> dict[str, Any]:
         async def work(_: Any) -> dict[str, Any]:
             devices = []
-            for name in self.devices.names():
-                try:
-                    self.authorize(name)
-                except PermissionError:
-                    continue
+            for name in filter(self.allowed, self.devices.names()):
                 devices.append({"device": name, **await self.devices.status(name)})
             return {"devices": devices}
 
@@ -259,7 +263,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
     async def get_config() -> dict[str, Any]:
         """Show the adapter's device list and tool limits (no secrets)."""
         return {
-            "devices": tools.devices.names(),
+            "devices": [name for name in tools.devices.names() if tools.allowed(name)],
             "helper_timeout_seconds": _HELPER_TIMEOUT,
             "max_inline_argument_bytes": _MAX_ENV_ARG,
         }
@@ -272,7 +276,8 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
     @mcp.tool()
     async def get_recent_tool_calls(limit: int = 20) -> dict[str, Any]:
         """Recent calls: tool, device, ok/error category, elapsed_ms, bytes, first_output_ms."""
-        return {"calls": list(tools.usage.recent)[-max(1, min(limit, 100)) :]}
+        calls = [c for c in tools.usage.recent if c["device"] is None or tools.allowed(c["device"])]
+        return {"calls": calls[-max(1, min(limit, 100)) :]}
 
     # -- processes -----------------------------------------------------------
 

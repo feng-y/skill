@@ -302,6 +302,39 @@ Waiting is a client hint: `wait_seconds` bounds how long a call blocks for new o
 
 Tool errors start with a category: `[offline]`, `[timeout]`, `[exit]`, `[unsupported]`, `[stale]`, `[not_found]`, `[conflict]`, `[invalid]`, `[limit]`, `[denied]`, `[internal]`. `get_usage_stats` and `get_recent_tool_calls` report calls, failures, reconnects, elapsed time, first-output time and byte counts; they never record tokens or file contents.
 
+## Remote gateway (optional)
+
+For devices behind NAT, or when a cloud agent should not reach device ports directly, run the self-hosted gateway. Direct connections keep working unchanged.
+
+```text
+MCP client ──HTTPS + OIDC bearer──▶ rdr-gateway ◀──outbound TLS── rdr-relay ──loopback──▶ rdr-server
+```
+
+- `rdr-relay` (core, stdlib) runs on the device. It dials the gateway's TLS agent listener, reports presence and readiness with heartbeats, and opens one TLS data channel per gateway request. It authenticates to the local runtime itself, so the gateway never holds a runtime token. Each data channel carries the ordinary RDR protocol.
+- `rdr-gateway` (extra `[mcp]`) serves the same MCP tools as `rdr-mcp` over streamable HTTP. It keeps presence, readiness and usage counters only. Processes, terminals, epochs and files stay on the device, so a gateway restart loses no work: agents reconnect and callers resume by `execution_id`.
+
+```bash
+# gateway host
+rdr-gateway device add lab-1 --registry /etc/rdr/gateway-devices.json --alias build-box   # prints the token once
+rdr-gateway serve --registry /etc/rdr/gateway-devices.json \
+  --agent-listen 0.0.0.0:7443 --tls-cert gw.pem --tls-key gw.key \
+  --http-listen 0.0.0.0:443 --http-tls-cert mcp.pem --http-tls-key mcp.key \
+  --public-url https://rdr.example.com/mcp \
+  --oidc-issuer https://idp.example.com/realms/ops --audience rdr-gateway
+
+# device
+RDR_DEVICE_TOKEN=... rdr-relay --gateway rdr.example.com:7443 --device lab-1 --runtime 127.0.0.1:19090
+```
+
+Trust boundary and defaults:
+
+- The agent listener is TLS only. A device proves itself with its registry token; the registry stores only the SHA-256 digest. `rdr-gateway device revoke ID` takes effect within one registry poll (default 1 s): the gateway closes the device's control and data connections and refuses reconnects, and the agent exits with code 3. Runtime token revocation on the device still works as before.
+- MCP HTTP binds `127.0.0.1:8765` by default. A non-loopback bind refuses to start without `--http-tls-cert`. `--no-auth` is accepted only on loopback.
+- Bearer tokens are JWTs from any OIDC provider (Keycloak, Dex, Auth0, Entra ID, Okta). The gateway reads the issuer's discovery document and JWKS and checks the signature, `iss`, `aud`, `exp` and `sub`. It publishes RFC 9728 protected-resource metadata so MCP clients can find the provider. Scopes pick devices: `rdr:device:<id>` or `rdr:device:*`. Devices outside the token's scopes are hidden from `list_devices`, `get_config` and recent calls, and calls to them fail with `[denied]`. Access ends when the JWT expires; keep provider token lifetimes short. The gateway does not do token introspection.
+- `list_devices` separates presence (`online`: the relay is connected) from readiness (`ready`: the relay's last heartbeat could authenticate to the local runtime). It also reports `alias`, `revoked`, `epoch`, `identity`, `last_seen_seconds`, `relay_sessions` and open `channels`. A device that misses three heartbeats goes offline.
+- Retries are safe only by id. After `[offline]` during `start_process`, call `start_process` again with the same `execution_id`. The runtime returns the existing record instead of running the command twice. Recovery after a disconnect is not exactly-once for commands started without an id.
+- Lifecycle events (`gateway.device_online/offline/ready/not_ready/revoked`, `gateway.agent_denied`, `gateway.token_rejected`, `relay.connected/disconnected/channel_*`) are JSON lines on stderr. They never contain tokens or file contents.
+
 ## Diagnostic examples
 
 ```bash
@@ -355,7 +388,7 @@ Current baseline does not provide:
 - per-terminal or per-process ACLs
 - durable output spool beyond the bounded in-memory history
 - process/result recovery across an RDR server restart
-- fleet management or central gateway
+- fleet management beyond the gateway registry (no UI, no database)
 - parallel multi-connection file download
 - resumable upload
 

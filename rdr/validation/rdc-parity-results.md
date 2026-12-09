@@ -57,3 +57,34 @@ Notes:
 - The MCP test spawns the adapter with `PYTHONPATH=src`, so in the `wheel[mcp]` venv the adapter code comes from the source tree and its dependencies from the wheel install. The core venv checks the installed `rdr-mcp` entry point.
 - SDK pinned `mcp>=1.26,<2`: 2.x renames FastMCP APIs.
 - No document (PDF/Office) conversion; the README states the boundary.
+
+## T3 — Remote access (relay + gateway)
+
+Reproduce: `cd rdr && PYTHONPATH=src python3 -m pytest -q tests/test_gateway.py` (needs the `[mcp]` extra and `openssl`); `bash build.sh` runs it against `wheel[mcp]`.
+
+Topology under test, all real processes on loopback: two `python -m rdr.server` runtimes (devices `a`, `b`, distinct tokens and epochs), one `python -m rdr.relay` per device dialing `python -m rdr.gateway serve` over TLS (self-signed CA from `openssl`, hostname verified), a local OIDC issuer (discovery + JWKS, RS256), and the official MCP `streamablehttp_client` with issuer-signed JWTs.
+
+| Obligation | Evidence (`tests/test_gateway.py`) | Result |
+|---|---|---|
+| A6 outbound authenticated channel, two devices | both devices `online`/`ready` with aliases and distinct epochs | pass |
+| A6 cross-device routing isolation | process `iso` on `a` → `b` answers `[not_found]` and does not list it | pass |
+| A6 scope isolation | token with `rdr:device:a` sees only `a` in `list_devices`/`get_config`; calls to `b` → `[denied]` | pass |
+| A6 presence vs readiness | runtime `b` stopped: `online=true, ready=false`, calls `[offline]`; runtime restarted on the same port → ready, empty process list (new epoch) | pass |
+| A6 reconnect | agent `a` SIGKILLed → offline + `[offline]`; restarted → ready; earlier output re-read | pass |
+| A6 gateway restart, ambiguous start, late result | `late` started, gateway restarted on the same ports, agents reconnect unaided; same-id `start_process` returns the existing record; output read to EOF, `exited`/7; marker file has one line | pass |
+| A6 device revocation | `device revoke b` → agent exits 3, `b` shows `revoked`, calls `[denied]`; a restarted agent with the old token exits 3 | pass |
+| Bulk data through the relay | 300 KB `write_file` (atomic upload) and `read_file` round trip on `b` | pass |
+| OAuth resource server | no bearer → 401 with `resource_metadata`; wrong audience, expired, foreign-key JWTs → 401 | pass |
+| No plaintext agent port | plaintext hello on the agent port gets no welcome | pass |
+| No plaintext public MCP port by default | `--http-listen 0.0.0.0:0` without TLS refuses to start | pass |
+| Wrong device token | agent denied, exits 3 instead of retrying | pass |
+| Logs carry no secrets | all gateway/agent/runtime logs scanned for both device tokens and both runtime tokens | pass |
+| Tests can fail | mutation: authorizer always allows → scope assertion fails; registry watcher disabled → revoked agent keeps running, test fails | confirmed |
+
+Defects found and fixed while building T3 (in `mcp_tools.classify`): `PermissionError` is an `OSError`, so denied calls were reported `[offline]`; on Python ≥ 3.11 `asyncio.TimeoutError` is the builtin `TimeoutError`, also an `OSError`, so timeouts were reported `[offline]` too. The check order now puts both first.
+
+Gaps, stated rather than claimed:
+- No real cloud client outside a NAT was used; every hop is loopback on one Linux host. The relay only dials out, so NAT traversal needs no inbound port on the device, but this was not exercised across a real NAT.
+- No Keycloak/Dex/Auth0 instance was available (no Docker on this host). The gateway uses standard OIDC discovery + JWKS via PyJWT and was tested against a local issuer that serves the same documents. A run against a real provider is still owed.
+- JWT access ends at expiry; there is no token introspection or per-subject deny list.
+- One RDR client connection per device is shared by all MCP sessions on the gateway; per-session channel fairness is not enforced beyond TCP backpressure.
