@@ -21,6 +21,8 @@ export default class ChiefTime extends View {
     try {this.draft=JSON.parse(localStorage.getItem(this.storageKey+":draft")??"{}");this.seen=JSON.parse(localStorage.getItem(this.storageKey+":seen")??"[]");}catch{this.draft={};this.seen=[];}
     if (!this.draft||typeof this.draft!=="object") this.draft={};
     if(!Array.isArray(this.seen))this.seen=[];
+    const kept=this.draft.recipient??this.draft.sentRecipient;
+    if(typeof kept==="string"&&kept.startsWith("@"))this.recipient=kept;
     this.input=InputState.new({value:this.draft.body??"",placeholder:"输入研发目标、@成员或决策…"});
     this.input.on("change",(_e,cx)=>{this.saveDraft();cx.notify();});
     this.input.on("submit",(_e,cx)=>this.send(cx));
@@ -30,7 +32,7 @@ export default class ChiefTime extends View {
   }
   saveDraft() {
     const body=this.input.value();
-    if(this.draft.body!==body){this.draft={body,recipient:this.recipient};}
+    if(this.draft.body!==body||this.draft.recipient!==this.recipient){this.draft={body,recipient:this.recipient};}
     localStorage.setItem(this.storageKey+":draft",JSON.stringify(this.draft));
   }
   async call(args) {
@@ -76,11 +78,11 @@ export default class ChiefTime extends View {
     if(match){recipient=match[1];body=match[2];}
     const old=this.draft;
     const id=(old.id&&old.sentBody===body&&old.sentRecipient===recipient)?old.id:clientId();
-    this.draft={body:this.input.value(),id,sentBody:body,sentRecipient:recipient};
+    this.draft={body:this.input.value(),recipient:this.recipient,id,sentBody:body,sentRecipient:recipient};
     localStorage.setItem(this.storageKey+":draft",JSON.stringify(this.draft));
     this.mutate(cx,["say",recipient,body,"--message-id",id],()=>{this.input.set_value("");this.draft={};localStorage.removeItem(this.storageKey+":draft");});
   }
-  choose(target,cx){this.recipient=target;this.input.focus();cx.notify();}
+  choose(target,cx){this.recipient=target;this.saveDraft();this.input.focus();cx.notify();}
   markRead(cx){
     this.seen=[...new Set([...this.seen,...(this.data?.messages??[]).map(x=>x.id)])].slice(-600);
     localStorage.setItem(this.storageKey+":seen",JSON.stringify(this.seen));cx.notify();
