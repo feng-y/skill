@@ -88,6 +88,50 @@ def post(s,h,body,kind="progress",message_id=None,reply_to=None):
     return {"message_id":mid,"state":"processed" if event and event["settled"] else "queued","target":"Chief","todo":m["todo_id"]}
 
 
+def post_remote(h,body,kind="progress",message_id=None,reply_to=None):
+    """A Worker on another hc machine spools a post; its Chief's driver pulls it through hc exec."""
+    from . import spool
+    term=os.environ.get("HC_TERMINAL_ID")
+    if not term:raise Conflict("run from a Worker's hc terminal")
+    t=h.read(term);labels=t.get("labels") or {}
+    if t.get("state")!="live" or labels.get("chief.role")!="worker" or not labels.get("chief.profile") or not labels.get("chief.member"):
+        raise Conflict("run from a labeled Chief Time Worker terminal")
+    if kind not in ("progress","help","decision","complete","review") or not body.strip() or len(body)>16000:
+        raise Conflict("post requires a supported kind and 1..16000 characters")
+    if message_id is not None and not re.fullmatch(r"[0-9a-f]{32}",message_id):
+        raise Conflict("message id must be 32 lowercase hex characters")
+    terminal={"address":t["address"],"created_ms":t.get("created_ms"),"pid":t.get("pid"),
+              "foreground_pid":(t.get("foreground") or {}).get("pid"),
+              "member":labels["chief.member"],"profile":labels["chief.profile"]}
+    mid=message_id or key("remote-post",terminal,t.get("turn"),kind,body,reply_to)[:32]
+    try:spool.write(terminal["profile"],{"message_id":mid,"body":body,"kind":kind,"reply_to":reply_to,"created":now(),"terminal":terminal})
+    except ValueError as e:raise Conflict(str(e))
+    return {"message_id":mid,"state":"spooled","target":"Chief","member":terminal["member"]}
+
+
+def ingest_remote(s,h):
+    """Accept a spooled post only when it names the exact bound remote identity; never fabricate one."""
+    from . import spool
+    profile=s.profile()["id"];source=Path(spool.__file__).read_text();count=0
+    for m in members(s):
+        if m["role"]!="worker" or m["ended"] or m.get("route_state")!="bound" or "/" not in m["address"]:continue
+        machine,address=m["address"].split("/",1);b=m["binding"]
+        try:records=json.loads(h.exec_text(["python3","-B","-c",source,profile,m["member_id"]],machine))
+        except (HCError,ValueError):continue
+        for r in records if isinstance(records,list) else ():
+            t=r.get("terminal") or {}
+            if ((t.get("address"),t.get("created_ms"),t.get("pid"),t.get("member"),t.get("profile"))!=
+                    (address,b["created_ms"],b["pid"],m["member_id"],profile) or
+                    not isinstance(r.get("body"),str) or not isinstance(r.get("reply_to"),(str,type(None))) or
+                    not re.fullmatch(r"[0-9a-f]{32}",str(r.get("message_id")))):continue
+            ident=key("worker-post",profile,m["member_id"],r["message_id"])
+            if s.row("SELECT id FROM group_native WHERE id=?",(ident,)):continue
+            try:s.post_worker(m,ident,r["body"],r.get("kind"),r["reply_to"])
+            except Conflict:continue
+            count+=1
+    return count
+
+
 def mail(s,h,request):
     m,t=current_worker(s,h)
     row=s.row("SELECT * FROM group_native WHERE id=? AND kind='worker_post'",(request,))
@@ -354,6 +398,7 @@ def sync(s,h):
                "native_session":r["native_session"],"ended":r["retired_at"],"worktree":""}
             try:count+=sync_native(s,h,m,{})
             except (OSError,ValueError,Conflict,HCError):continue
+        count+=ingest_remote(s,h)
     return count
 
 

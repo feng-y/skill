@@ -192,9 +192,21 @@ Worker's native hc terminal. It records a real Worker message and a worker.post
 event, without knowing Chief's physical address or stopping the current turn.
 A stable 32-hex --message-id deduplicates retries; --reply-to ACTION links a
 follow-up to a previously delivered or in-flight instruction. Do not use say
-as a Worker. For remote Workers that cannot access this local mailbox, use
-the existing native reply capture; cross-host active mailbox is not yet a
-verified transport.
+as a Worker. A Worker on another hc machine runs
+\`chief-time post-remote MESSAGE --kind K\` instead: it verifies its own hc
+labels and spools the record on its own machine. The driver pulls each bound
+remote Worker's spool through hc exec and records a worker.post only when the
+record names the exact bound terminal (address, created_ms, pid, member and
+profile). Replies reach a remote Worker by hc send when it is idle or done;
+mail is local only.
+
+\`chief-time [--root R] mcp\` serves these commands as stdio MCP tools. The
+catalog follows the caller's verified hc labels: the bound Chief gets the
+Todos-named Chief tools, a local Worker gets message_chief and read_mail, a
+remote Worker gets message_chief, anyone else gets none. Every tool runs the
+CLI, so the CLI's checks stay the only authorization.
+\`chief-time install-mcp --runtime claude|codex [--root R] [--dry-run]\`
+registers it through that runtime's own CLI.
 
 On worker.post, read the exact record using group-message MESSAGE_ID. Decide
 whether to assist, ask the user, request evidence or continue. Respond to a

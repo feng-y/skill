@@ -64,9 +64,10 @@ Only the host-specific mechanisms differ from the captured Todos platform:
   authority. When Rook is unavailable, keep the Task marked unavailable,
   dispatch nothing, and claim no completion until Rook itself is observed as
   done. An unchanged board and the Chief's own writes wake nothing.
-- Use the native Group Chat/Todos/Memory UI. Todos-specific platform tools,
-  account controls and UI tags are not installed; do not fabricate calls or
-  claims of support. Actual external GitLab/Rook operations require their
+- Use the native Group Chat/Todos/Memory UI. When the chief-time MCP server
+  is connected, its tools are these CLI mappings under the Todos names; other
+  Todos-specific platform tools, account controls and UI tags are not
+  installed; do not fabricate calls or claims of support. Actual external GitLab/Rook operations require their
   existing tools and authorized scope.
 
 For automated turns use the explicit profile and claim from the wake.
