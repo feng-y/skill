@@ -646,6 +646,49 @@ class PublishTests(unittest.TestCase):
                 self.command("preflight", "--category", "开发报告", source=static)
         self.assertFalse((self.remote / "refs/heads/main").exists())
 
+    def test_development_report_embedded_base64_preserves_asset_review(self):
+        payload = "AA/mr4DSSDg3/MR7+OCD"
+        fragments = (
+            f'<img src="data:image/png;base64,{payload}">',
+            f'<style>@font-face {{src: url(data:font/woff2;base64,{payload});}}</style>',
+            f'<style>.image {{background: url("data:image/png;base64,{payload}");}}</style>',
+            '<script type="application/json">{"image":"data:image/png;base64,AA%2Fmr4DSSDg3%2FMR7%2BOCD%3D"}</script>',
+            '<img src="data:image/png;base64,AA%2F%6Dr4DSSDg3%2F%4DR7%2BOCD">',
+        )
+        for fragment in fragments:
+            with self.subTest(fragment=fragment):
+                self.source.write_text("<title>Report</title>" + fragment)
+                expected = {"reviewed_assets": {"index.html": hashlib.sha256(self.source.read_bytes()).hexdigest()}}
+                self.assertEqual(self.command("preflight", "--category", "开发报告", source=self.source), [expected])
+        self.source.write_text("<title>Report</title>" + "".join(fragments))
+        with self.assertRaisesRegex(pages.PagesError, "assets require review"):
+            self.command("push", "--category", "开发报告")
+        self.command("push", "--category", "开发报告", *self.reviewed(self.source))
+        self.assertIn(payload.encode(), self.published("public/reports/example/index.html"))
+
+    def test_development_report_base64_does_not_hide_tracking_or_credentials(self):
+        uri = "data:image/png;base64,AA/mr4DSSDg3/MR7+OCD"
+        for fragment in (
+            '<p>MR #42</p>',
+            '<p><span>PR</span> #42</p>',
+            '<script>{"commit":"abcdef0"}</script>',
+            '<style>/* PR #42 */</style>',
+            '<script>{"notes":"MR7"}</script>',
+            '<a href="data:text/plain,MR7">notes</a>',
+            '<img src="data:image/png;name=MR7;base64,AAAA">',
+            '<img src="data:image/png;base64,AAAA%22%20MR7">',
+        ):
+            with self.subTest(fragment=fragment):
+                self.source.write_text(f'<title>Report</title><img src="{uri}">' + fragment)
+                with self.assertRaisesRegex(pages.PagesError, "development tracking information"):
+                    self.command("preflight", "--category", "开发报告", source=self.source)
+        self.source.write_text(f'<title>Report</title><img src="{uri}"><!-- ghp_' + "a" * 32 + ' -->')
+        with self.assertRaisesRegex(pages.PagesError, "credential-like content"):
+            self.command("preflight", "--category", "开发报告", source=self.source)
+        self.source.write_text(f'<title>Report</title><img src="{uri}">')
+        with self.assertRaisesRegex(pages.PagesError, "publication metadata"):
+            self.command("push", "--category", "开发报告", "--summary", "PR #42")
+
     def test_development_report_update_inherits_preflight_and_keeps_topic(self):
         self.source.write_text('<title>Development report</title><p>分支：feat/feedback-list</p>')
         self.assertEqual(self.command("preflight", "--category", "开发报告", source=self.source),
