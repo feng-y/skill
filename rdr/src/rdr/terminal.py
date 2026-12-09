@@ -4,9 +4,10 @@ import asyncio
 import os
 import signal
 import struct
-from collections import deque
+import time
 from dataclasses import dataclass, field
 
+from .history import OutputHistory, read_history
 from .process import parse_signal, terminate_process_group
 from .protocol import LockedFrameWriter
 
@@ -15,20 +16,33 @@ _REPLAY_LIMIT = 4 * 1024 * 1024
 
 
 @dataclass
+class _Attachment:
+    sender: LockedFrameWriter
+    cursor: int
+    task: asyncio.Task[None] | None = None
+
+
+@dataclass
 class TerminalHandle:
     terminal_id: str
     pid: int
     master_fd: int
     loop: asyncio.AbstractEventLoop
+    history: OutputHistory
+    command: str | None = None
     max_attachments: int = 2
-    queue: asyncio.Queue[bytes | None] = field(default_factory=asyncio.Queue)
-    pump_task: asyncio.Task[None] | None = None
     wait_task: asyncio.Task[None] | None = None
     closed: bool = False
-    senders: set[LockedFrameWriter] = field(default_factory=set)
-    output_buffer: deque[bytes] = field(default_factory=deque)
-    buffered_bytes: int = 0
-    buffer_truncated: bool = False
+    exit_code: int | None = None
+    exit_signal: int | None = None
+    started_at: float = field(default_factory=time.time)
+    ended_at: float | None = None
+    attachments: dict[LockedFrameWriter, _Attachment] = field(default_factory=dict)
+    # Start of output that no attachment has received yet; the next attach
+    # replays from here. None while some attachment is receiving output.
+    replay_cursor: int | None = 0
+    # False when revoke/shutdown discards the terminal instead of archiving it.
+    archive: bool = True
     attachment_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     input_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -43,6 +57,7 @@ class TerminalHandle:
         rows: int,
         cols: int,
         max_attachments: int = 2,
+        history_limit: int = _REPLAY_LIMIT,
     ) -> "TerminalHandle":
         if os.name != "posix" or not hasattr(os, "posix_spawn"):
             raise RuntimeError("PTY terminals require POSIX posix_spawn support")
@@ -118,6 +133,8 @@ class TerminalHandle:
             pid=pid,
             master_fd=master_fd,
             loop=asyncio.get_running_loop(),
+            history=OutputHistory(history_limit),
+            command=command,
             max_attachments=max_attachments,
         )
         handle._start()
@@ -130,17 +147,15 @@ class TerminalHandle:
             except BlockingIOError:
                 return
             except OSError:
-                self._stop_reader()
-                self.queue.put_nowait(None)
-                return
+                data = b""
             if data:
-                self.queue.put_nowait(data)
+                # Never blocks on readers: history is bounded and each
+                # attachment drains it at its own pace.
+                self.history.append(data)
             else:
                 self._stop_reader()
-                self.queue.put_nowait(None)
 
         self.loop.add_reader(self.master_fd, readable)
-        self.pump_task = asyncio.create_task(self._pump_output())
         self.wait_task = asyncio.create_task(self._wait_for_exit())
 
     def _stop_reader(self) -> None:
@@ -151,76 +166,53 @@ class TerminalHandle:
 
     @property
     def attachment_count(self) -> int:
-        return len(self.senders)
+        return len(self.attachments)
 
-    def _buffer_output(self, data: bytes) -> None:
-        if not data:
-            return
-        self.output_buffer.append(data)
-        self.buffered_bytes += len(data)
-        while self.buffered_bytes > _REPLAY_LIMIT and self.output_buffer:
-            dropped = self.output_buffer.popleft()
-            self.buffered_bytes -= len(dropped)
-            self.buffer_truncated = True
-
-    async def _deliver_output(self, data: bytes) -> None:
-        async with self.attachment_lock:
-            senders = tuple(self.senders)
-            if not senders:
-                self._buffer_output(data)
-                return
-
-        results = await asyncio.gather(
-            *(
-                sender.send(
-                    {"type": "terminal.output", "terminal_id": self.terminal_id},
-                    data,
-                )
-                for sender in senders
-            ),
-            return_exceptions=True,
-        )
-        failed = {
-            sender
-            for sender, result in zip(senders, results)
-            if isinstance(result, BaseException)
-        }
-        if not failed:
-            return
-
-        async with self.attachment_lock:
-            for sender in failed:
-                self.senders.discard(sender)
-            # If nobody received this frame, retain it for the next attach.
-            if len(failed) == len(senders) and not self.senders:
-                self._buffer_output(data)
-
-    async def _pump_output(self) -> None:
-        while True:
-            data = await self.queue.get()
-            if data is None:
-                return
-            await self._deliver_output(data)
-
-    async def _send_exit(self, *, exit_code: int | None, exit_signal: int | None) -> None:
-        async with self.attachment_lock:
-            senders = tuple(self.senders)
-        if not senders:
-            return
-        await asyncio.gather(
-            *(
-                sender.send(
-                    {
-                        "type": "terminal.exit",
+    async def _deliver(self, attachment: _Attachment) -> None:
+        sender = attachment.sender
+        try:
+            while True:
+                if attachment.cursor < self.history.latest:
+                    start, data = self.history.read(attachment.cursor, _CHUNK)
+                    header: dict[str, object] = {
+                        "type": "terminal.output",
                         "terminal_id": self.terminal_id,
-                        "exit_code": exit_code,
-                        "signal": exit_signal,
                     }
-                )
-                for sender in senders
-            ),
-            return_exceptions=True,
-        )
+                    if start > attachment.cursor:
+                        header["truncated"] = True
+                        header["dropped_bytes"] = start - attachment.cursor
+                    previous = attachment.cursor
+                    attachment.cursor = start + len(data)
+                    try:
+                        await sender.send(header, data)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        attachment.cursor = previous
+                        raise
+                    continue
+                if self.history.closed:
+                    await sender.send(
+                        {
+                            "type": "terminal.exit",
+                            "terminal_id": self.terminal_id,
+                            "exit_code": self.exit_code,
+                            "signal": self.exit_signal,
+                        }
+                    )
+                    return
+                await self.history.wait(attachment.cursor)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            async with self.attachment_lock:
+                if self.attachments.get(sender) is attachment:
+                    del self.attachments[sender]
+                    self._owe_replay(attachment)
+
+    def _owe_replay(self, attachment: _Attachment) -> None:
+        if not self.attachments and self.replay_cursor is None:
+            self.replay_cursor = attachment.cursor
 
     async def _wait_for_exit(self) -> None:
         _, status = await asyncio.to_thread(os.waitpid, self.pid, 0)
@@ -234,38 +226,30 @@ class TerminalHandle:
                 break
             if not data:
                 break
-            self.queue.put_nowait(data)
+            self.history.append(data)
 
         try:
             os.close(self.master_fd)
         except OSError:
             pass
 
-        if self.pump_task is not None and not self.pump_task.done():
-            self.queue.put_nowait(None)
-            await self.pump_task
-
         if os.WIFEXITED(status):
-            exit_code = os.WEXITSTATUS(status)
-            exit_signal = None
+            self.exit_code = os.WEXITSTATUS(status)
         elif os.WIFSIGNALED(status):
-            exit_code = None
-            exit_signal = os.WTERMSIG(status)
-        else:
-            exit_code = None
-            exit_signal = None
-
+            self.exit_signal = os.WTERMSIG(status)
+        self.ended_at = time.time()
         self.closed = True
-        await self._send_exit(exit_code=exit_code, exit_signal=exit_signal)
+        # Exit is published after the final bytes; attachments send it once drained.
+        self.history.close()
 
     async def attach(self, sender: LockedFrameWriter) -> tuple[int, bool]:
         """Attach one transport and replay output produced with zero attachments."""
         async with self.attachment_lock:
             if self.closed:
                 raise RuntimeError("terminal is closed")
-            if sender in self.senders:
+            if sender in self.attachments:
                 return 0, False
-            if len(self.senders) >= self.max_attachments:
+            if len(self.attachments) >= self.max_attachments:
                 raise RuntimeError(
                     f"terminal attachment limit reached ({self.max_attachments})"
                 )
@@ -273,39 +257,59 @@ class TerminalHandle:
             # Replay exists only for periods where no client was attached. The
             # first returning attachment consumes it; later simultaneous viewers
             # receive live output from the point they attach.
-            replay = list(self.output_buffer)
-            replayed_bytes = self.buffered_bytes
-            replay_truncated = self.buffer_truncated
-            self.output_buffer.clear()
-            self.buffered_bytes = 0
-            self.buffer_truncated = False
-            self.senders.add(sender)
-
-            for index, data in enumerate(replay):
-                try:
-                    await sender.send(
-                        {"type": "terminal.output", "terminal_id": self.terminal_id},
-                        data,
-                    )
-                except Exception as exc:
-                    self.senders.discard(sender)
-                    if replay_truncated:
-                        self.buffer_truncated = True
-                    for remaining in replay[index:]:
-                        self._buffer_output(remaining)
-                    raise RuntimeError("terminal attach connection closed") from exc
-
-            return replayed_bytes, replay_truncated
+            latest = self.history.latest
+            if self.replay_cursor is None:
+                start, truncated = latest, False
+            else:
+                start = max(
+                    self.replay_cursor, self.history.earliest, latest - _REPLAY_LIMIT
+                )
+                truncated = start > self.replay_cursor
+                self.replay_cursor = None
+            attachment = _Attachment(sender, start)
+            attachment.task = asyncio.create_task(self._deliver(attachment))
+            self.attachments[sender] = attachment
+            return latest - start, truncated
 
     async def detach(self, sender: LockedFrameWriter) -> bool:
         async with self.attachment_lock:
-            if sender not in self.senders:
+            attachment = self.attachments.pop(sender, None)
+            if attachment is None:
                 return False
-            self.senders.discard(sender)
+            if attachment.task is not None:
+                attachment.task.cancel()
+            if not self.closed:
+                self._owe_replay(attachment)
             return True
 
     def is_attached_to(self, sender: LockedFrameWriter) -> bool:
-        return sender in self.senders
+        return sender in self.attachments
+
+    async def read(
+        self, cursor: object, max_bytes: int, wait: float
+    ) -> tuple[dict[str, object], bytes]:
+        meta, data = await read_history(self.history, cursor, max_bytes, wait)
+        return {
+            "terminal_id": self.terminal_id,
+            "state": "exited" if self.closed else "running",
+            "exit_code": self.exit_code,
+            "signal": self.exit_signal,
+            **meta,
+        }, data
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "terminal_id": self.terminal_id,
+            "command": self.command,
+            "pid": self.pid,
+            "state": "exited" if self.closed else "running",
+            "exit_code": self.exit_code,
+            "signal": self.exit_signal,
+            "attachments": len(self.attachments),
+            "started_at": self.started_at,
+            "ended_at": self.ended_at,
+            "output": self.history.bounds(),
+        }
 
     async def write(self, data: bytes) -> None:
         if self.closed:

@@ -14,6 +14,19 @@ class ProtocolError(RuntimeError):
     pass
 
 
+# Advertised in `ready.capabilities`. Protocol stays 1: old clients ignore the
+# extra fields, and new clients refuse new operations on servers lacking them.
+CAPABILITIES = ("process.v1", "terminal.query.v1")
+
+
+class OperationError(RuntimeError):
+    """A request-scoped failure with a machine-readable code."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 async def read_frame(
     reader: asyncio.StreamReader,
     *,

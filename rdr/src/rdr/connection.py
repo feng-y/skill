@@ -2,13 +2,20 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import uuid
 from typing import Any, TYPE_CHECKING
 
 from .execution import ExecHandle, cancel_exec, run_exec
 from .identity import runtime_identity
 from .process import terminate_process_group
-from .protocol import LockedFrameWriter, ProtocolError, read_frame
+from .protocol import (
+    CAPABILITIES,
+    LockedFrameWriter,
+    OperationError,
+    ProtocolError,
+    read_frame,
+)
 from .terminal import TerminalHandle
 from .transfer import (
     UploadHandle,
@@ -24,6 +31,25 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+_DEFAULT_READ_BYTES = 64 * 1024
+MAX_READ_BYTES = 1 << 20
+MAX_READ_WAIT_SECONDS = 30.0
+_ID_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+
+
+def _read_args(header: dict[str, Any]) -> tuple[object, int, float]:
+    max_bytes = header.get("max_bytes", _DEFAULT_READ_BYTES)
+    wait = header.get("wait", 0)
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 1:
+        raise OperationError("invalid", "max_bytes must be a positive integer")
+    if isinstance(wait, bool) or not isinstance(wait, (int, float)) or wait < 0:
+        raise OperationError("invalid", "wait must be a non-negative number")
+    return (
+        header.get("cursor", 0),
+        min(max_bytes, MAX_READ_BYTES),
+        min(float(wait), MAX_READ_WAIT_SECONDS),
+    )
 
 
 class ClientConnection:
@@ -68,7 +94,14 @@ class ClientConnection:
 
             logger.info("RDR auth success from %s", client_ip)
             await self.sender.send(
-                {"type": "ready", "protocol": 1, "identity": runtime_identity()}
+                {
+                    "type": "ready",
+                    "protocol": 1,
+                    "identity": runtime_identity(),
+                    "capabilities": list(CAPABILITIES),
+                    "epoch": self.server.epoch,
+                    "limits": self.server.limits,
+                }
             )
             while True:
                 header, payload = await read_frame(self.reader)
@@ -128,6 +161,19 @@ class ClientConnection:
             await self._terminal_close(header)
             return
 
+        operation = self._operations.get(str(msg_type))
+        if operation is not None:
+            if msg_type == "process.start":
+                # Inline so a following write/read on this connection sees it.
+                await self._reply(request_id, msg_type, operation(self, header, payload))
+            else:
+                self._track(
+                    asyncio.create_task(
+                        self._reply(request_id, msg_type, operation(self, header, payload))
+                    )
+                )
+            return
+
         if msg_type == "file.get":
             path = header.get("path")
             if not isinstance(path, str):
@@ -163,6 +209,110 @@ class ClientConnection:
         await self.sender.send(
             {"type": "error", "request_id": request_id, "error": f"unsupported message type: {msg_type}"}
         )
+
+    async def _reply(self, request_id: str, msg_type: str, operation: Any) -> None:
+        try:
+            header, payload = await operation
+        except OperationError as exc:
+            header, payload = {"type": "error", "code": exc.code, "error": str(exc)}, b""
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            header, payload = {"type": "error", "code": "internal", "error": str(exc)}, b""
+        else:
+            header = {"type": f"{msg_type}.result", **header}
+        header["request_id"] = request_id
+        try:
+            await self.sender.send(header, payload)
+        except Exception:
+            pass
+
+    def _execution(self, header: dict[str, Any]) -> Any:
+        epoch = header.get("epoch")
+        if epoch is not None and epoch != self.server.epoch:
+            raise OperationError(
+                "epoch_mismatch",
+                f"runtime restarted: epoch {self.server.epoch}, requested {epoch}",
+            )
+        return self.server.get_process(str(header.get("execution_id") or ""))
+
+    async def _process_start(self, header: dict[str, Any], payload: bytes) -> Any:
+        execution_id = header.get("execution_id") or uuid.uuid4().hex
+        if not isinstance(execution_id, str) or not _ID_PATTERN.fullmatch(execution_id):
+            raise OperationError("invalid", "execution_id must match [A-Za-z0-9._:-]{1,128}")
+        command = header.get("command")
+        if not isinstance(command, str) or not command:
+            raise OperationError("invalid", "command required")
+        cwd = header.get("cwd")
+        env = header.get("env")
+        timeout = header.get("timeout")
+        if cwd is not None and not isinstance(cwd, str):
+            raise OperationError("invalid", "cwd must be a string")
+        if env is not None and not isinstance(env, dict):
+            raise OperationError("invalid", "env must be an object")
+        if timeout is not None and (
+            isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0
+        ):
+            raise OperationError("invalid", "timeout must be a positive number")
+        params = {
+            "command": command,
+            "cwd": cwd,
+            "env": env or None,
+            "timeout": timeout,
+            "stdin": bool(header.get("stdin", False)),
+        }
+        handle, reused = await self.server.start_process(execution_id, params)
+        return {"process": handle.to_dict(), "reused": reused}, b""
+
+    async def _process_get(self, header: dict[str, Any], payload: bytes) -> Any:
+        return {"process": self._execution(header).to_dict()}, b""
+
+    async def _process_list(self, header: dict[str, Any], payload: bytes) -> Any:
+        return {
+            "epoch": self.server.epoch,
+            "processes": [handle.to_dict() for handle in self.server.list_processes()],
+        }, b""
+
+    async def _process_read(self, header: dict[str, Any], payload: bytes) -> Any:
+        handle = self._execution(header)
+        cursor, max_bytes, wait = _read_args(header)
+        return await handle.read(header.get("stream", "stdout"), cursor, max_bytes, wait)
+
+    async def _process_write(self, header: dict[str, Any], payload: bytes) -> Any:
+        written = await self._execution(header).write(payload, eof=bool(header.get("eof")))
+        return {"bytes": written}, b""
+
+    async def _process_cancel(self, header: dict[str, Any], payload: bytes) -> Any:
+        handle = self._execution(header)
+        await handle.cancel("client")
+        return {"process": handle.to_dict()}, b""
+
+    async def _terminal_get(self, header: dict[str, Any], payload: bytes) -> Any:
+        handle = self.server.find_terminal(str(header.get("terminal_id") or ""))
+        return {"terminal": handle.to_dict()}, b""
+
+    async def _terminal_list(self, header: dict[str, Any], payload: bytes) -> Any:
+        return {
+            "epoch": self.server.epoch,
+            "terminals": [handle.to_dict() for handle in self.server.list_terminals()],
+        }, b""
+
+    async def _terminal_read(self, header: dict[str, Any], payload: bytes) -> Any:
+        handle = self.server.find_terminal(str(header.get("terminal_id") or ""))
+        cursor, max_bytes, wait = _read_args(header)
+        return await handle.read(cursor, max_bytes, wait)
+
+    _operations = {
+        "process.start": _process_start,
+        "process.get": _process_get,
+        "process.list": _process_list,
+        "process.read": _process_read,
+        "process.write": _process_write,
+        "process.cancel": _process_cancel,
+        "terminal.get": _terminal_get,
+        "terminal.list": _terminal_list,
+        "terminal.read": _terminal_read,
+    }
 
     def _track(self, task: asyncio.Task[Any]) -> None:
         self.tasks.add(task)
@@ -242,6 +392,12 @@ class ClientConnection:
         if self.server.get_terminal(terminal_id) is not None:
             await self._terminal_error(request_id, terminal_id, "duplicate terminal_id")
             return
+        max_terminals = self.server.limits["max_terminals"]
+        if len(self.server.terminals) >= max_terminals:
+            await self._terminal_error(
+                request_id, terminal_id, f"terminal limit reached ({max_terminals})"
+            )
+            return
 
         try:
             handle = await TerminalHandle.open(
@@ -251,6 +407,7 @@ class ClientConnection:
                 env=header.get("env") if isinstance(header.get("env"), dict) else None,
                 rows=max(1, int(header.get("rows") or 24)),
                 cols=max(1, int(header.get("cols") or 80)),
+                history_limit=self.server.limits["terminal_history_bytes"],
             )
             self.server.register_terminal(handle)
             replayed_bytes, replay_truncated = await handle.attach(self.sender)

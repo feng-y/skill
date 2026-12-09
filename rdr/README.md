@@ -26,6 +26,9 @@ The current protocol provides:
 - runtime-owned stateful terminals that survive transport disconnect and can be reattached
 - configurable simultaneous attachments per stateful terminal, default `2`
 - bounded replay of output produced while a terminal has no active attachments
+- runtime-owned non-PTY processes (`process.*`) that survive client disconnect, with idempotent start by execution id, separate stdout/stderr, optional stdin, cancel, timeout and a retained exit result
+- terminal and process discovery (`list`/`get`) and independent byte-cursor reads of bounded output history (`terminal.read`, `process.read`)
+- capability negotiation: `ready.capabilities`, `ready.epoch` and `ready.limits`; protocol stays `1`
 - file upload/download with integrity verification and atomic commit
 - safe resumable download using range requests and prefix verification
 - runtime identity
@@ -64,6 +67,22 @@ Human connection B ----/
 ```
 
 A transport disconnect detaches only that connection and does not terminate the terminal process. `terminal.close`, remote process exit, token revocation, or RDR server shutdown terminates/cleans the runtime state.
+
+A third shape sits between them: a **runtime-owned process** for long non-interactive work such as a build. `rdr exec` keeps its contract (the child dies with the connection); `rdr process` does not:
+
+```bash
+rdr process start HOST:19090 'make -j8' --id build-1   # prints the JSON record
+rdr process list HOST:19090                            # rediscover without local context
+rdr process read HOST:19090 build-1 --follow           # raw stdout; exits with the remote exit code
+rdr process read HOST:19090 build-1 --stream stderr --cursor 0 --json
+rdr process cancel HOST:19090 build-1                  # kills the process group
+rdr terminal list HOST:19090                           # running and finished PTYs
+rdr terminal read HOST:19090 core-debug --cursor 0     # does not attach or consume replay
+```
+
+Reads take a byte cursor per stream and return `start`, `next`, `earliest`, `latest`, `truncated`, `eof` and the state. Readers never consume each other's output. When older bytes were evicted, `start > cursor` and `truncated` is set. The final state appears only after both streams are drained. If `start` loses its response, query the same id; a repeated `start` with the same id and arguments reuses the record while it is retained, and different arguments return `conflict`. A server restart loses all records: clients see a new `epoch` and `not_found`, never a recovered result.
+
+Resource bounds (defaults; `rdr-server --help` lists the flags and `RDR_*` env vars, which `rdr server start` passes through): 1 MiB history per process stream, 4 MiB per terminal (also the detached replay cap), 16 active processes, 32 live terminals, 16 retained finished records with 1 h TTL, and at most 1 MiB per read. The worst case is 224 MiB and is printed at startup and in `ready.limits.worst_case_output_bytes`; memory is used only as output arrives. On low-memory hosts, set for example `RDR_TERMINAL_HISTORY_BYTES=1M RDR_MAX_TERMINALS=8`. A slow or stalled attachment no longer holds back terminal output: it receives frames marked `truncated` when it falls behind the history.
 
 ## Build
 
@@ -310,10 +329,10 @@ RDR should also remain in a failure domain that survives the failures it is expe
 Current baseline does not provide:
 
 - terminal/session persistence across an RDR server process restart
-- per-attachment replay/cursors while another attachment remains active
-- terminal discovery/listing or per-terminal ACLs
+- per-terminal or per-process ACLs
 - MCP adapter
-- server-side large-output spool/cursor beyond the bounded detached-terminal replay buffer
+- durable output spool beyond the bounded in-memory history
+- process/result recovery across an RDR server restart
 - fleet management or central gateway
 - parallel multi-connection file download
 - resumable upload
