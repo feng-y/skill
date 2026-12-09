@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -17,6 +19,9 @@ except ImportError:  # optional extra
 import rdr
 from rdr.client import RDRClient
 from rdr.server import RDRServer
+
+from agent_scenario import run_agent_scenario
+from test_platform import shell
 
 # Children import the same rdr as this process: src in a dev run, site-packages in build.sh.
 PACKAGE = Path(rdr.__file__).resolve().parent
@@ -60,6 +65,55 @@ class StdioMCPTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.isError, f"{tool} unexpectedly succeeded")
         return result.content[0].text
 
+    async def test_agent_scenario(self) -> None:
+        await run_agent_scenario(self.session, self.root / "agent fixture", "lab")
+
+    @unittest.skipUnless(os.environ.get("RDR_RUN_HC") == "1" and shutil.which("hc"), "opt-in hc fixture")
+    async def test_real_hc_fixture(self) -> None:
+        hc = shutil.which("hc")
+        name = f"rdr-test-{uuid.uuid4().hex[:10]}"
+        fixture = "print('rdr-hc-ready', flush=True); print('answer:' + input(), flush=True)"
+        calls = []
+
+        async def run(mcp, *argv):
+            execution_id = f"hc-{uuid.uuid4().hex}"
+            started = await self.call(
+                mcp, "start_process", device="lab", execution_id=execution_id,
+                command=shell(hc, *argv), cwd=str(self.root), timeout_seconds=15, wait_seconds=0,
+            )
+            calls.append(argv[0])
+            cursor, stdout = 0, ""
+            for _ in range(30):
+                page = await self.call(
+                    mcp, "read_process_output", device="lab", execution_id=execution_id,
+                    cursor=cursor, epoch=started["process"]["epoch"], wait_seconds=1,
+                )
+                calls.append("read_process_output")
+                cursor, stdout = page["next"], stdout + page["text"]
+                if page["eof"]:
+                    self.assertEqual(page["exit_code"], 0, (argv, page, stdout))
+                    return stdout
+            self.fail(f"hc {argv[0]} did not finish")
+
+        async with self.session() as mcp:
+            try:
+                await run(mcp, "run", "--bg", "--no-parent", "--name", name, "--cwd", str(self.root),
+                          "--", sys.executable, "-u", "-c", fixture)
+                self.assertIn(name, await run(mcp, "get", name))
+                await run(mcp, "send", name, "rdr-hc-value")
+                await run(mcp, "wait", name, "--timeout", "10")
+                self.assertIn("answer:rdr-hc-value", await run(mcp, "read", name))
+                self.assertIn('"exit_code":0', (await run(mcp, "get", name)).replace(" ", ""))
+            finally:
+                # Only this fixture's unique terminal can be removed.
+                import subprocess
+                for action in ("kill", "rm"):
+                    subprocess.run([hc, action, name], capture_output=True, timeout=10)
+        if destination := os.environ.get("RDR_SCENARIO_RESULTS"):
+            with open(destination, "a", encoding="utf-8") as stream:
+                stream.write(json.dumps({"fixture": "hc", "success": True, "calls": calls}) + "\n")
+
+    @unittest.skipIf(os.name == "nt", "legacy POSIX shell test")
     async def test_fresh_client_edits_searches_and_resumes_process(self) -> None:
         note = self.root / "notes" / "a.txt"
         async with self.session() as mcp:
@@ -146,6 +200,7 @@ class StdioMCPTest(unittest.IsolatedAsyncioTestCase):
             recent = (await self.call(mcp, "get_recent_tool_calls"))["calls"]
             self.assertTrue(all("elapsed_ms" in call and "content" not in call for call in recent))
 
+    @unittest.skipIf(os.name == "nt", "legacy POSIX shell test")
     async def test_interactive_stdin_and_error_categories(self) -> None:
         async with self.session(f"lab=127.0.0.1:{self.port}", "gone=127.0.0.1:1") as mcp:
             started = await self.call(
@@ -168,6 +223,7 @@ class StdioMCPTest(unittest.IsolatedAsyncioTestCase):
             unknown = await self.call_error(mcp, "list_processes", device="nowhere")
             self.assertIn("[not_found]", unknown)
 
+    @unittest.skipIf(os.name == "nt", "legacy POSIX shell test")
     async def test_stopped_search_finishes_and_pages_keep_characters_whole(self) -> None:
         client = RDRClient("127.0.0.1", self.port, "mcp-secret")
         await client.connect()

@@ -10,9 +10,9 @@ import uuid
 from functools import partial
 from typing import Any, TYPE_CHECKING
 
-from . import fs_helper
-from .filesystem import FS_CONCURRENCY, MAX_WRITE_BYTES, MUTATIONS, dispatch_fs
+from . import fs_helper, system_process
 from .execution import ExecHandle, cancel_exec, run_exec
+from .filesystem import FS_CONCURRENCY, MAX_WRITE_BYTES, MUTATIONS, dispatch_fs
 from .identity import runtime_identity
 from .process import terminate_process_group
 from .protocol import (
@@ -22,7 +22,6 @@ from .protocol import (
     ProtocolError,
     read_frame,
 )
-from . import system_process
 from .terminal import TerminalHandle
 from .transfer import (
     UploadHandle,

@@ -28,6 +28,8 @@ from urllib.parse import urlparse
 
 import rdr
 
+from agent_scenario import run_agent_scenario
+
 try:
     import httpx
     import jwt
@@ -233,6 +235,21 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         return text
 
     # -- tests --------------------------------------------------------------------
+
+    async def test_agent_scenario_after_relay_reconnect(self) -> None:
+        async def ready() -> None:
+            async with self.session("rdr:device:a") as session:
+                await self.until(session, lambda devices: devices["a"]["ready"])
+
+        async def reconnect() -> None:
+            self.stop("agent-a", signal.SIGKILL)
+            async with self.session("rdr:device:a") as session:
+                await self.until(session, lambda devices: not devices["a"]["online"])
+            self.start_agent("a")
+            await ready()
+
+        await ready()
+        await run_agent_scenario(lambda: self.session("rdr:device:a"), self.dir / "agent fixture", "a", reconnect)
 
     async def test_two_devices_isolation_readiness_reconnect_and_revocation(self) -> None:
         ready = lambda d: d["a"]["ready"] and d["b"]["ready"]  # noqa: E731

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import signal
 import threading
@@ -66,8 +67,6 @@ def dispatch_system_process(
             try:
                 fd = os.pidfd_open(pid)
             except OSError as exc:
-                import errno
-
                 if exc.errno != errno.ENOSYS:
                     raise
         process = psutil.Process(pid)

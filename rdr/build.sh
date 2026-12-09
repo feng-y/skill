@@ -55,7 +55,7 @@ import zipfile
 
 wheel = glob.glob("dist/*.whl")[0]
 names = zipfile.ZipFile(wheel).namelist()
-for module in ("server", "history", "fs_helper", "mcp_tools", "mcp_adapter", "relay", "gateway"):
+for module in ("server", "history", "filesystem", "fs_helper", "system_process", "mcp_tools", "mcp_adapter", "relay", "gateway"):
     assert f"rdr/{module}.py" in names, f"rdr/{module}.py missing from wheel"
 assert not any(name.startswith("tests/") for name in names), "tests leaked into wheel"
 print("wheel contents ok")
@@ -76,7 +76,7 @@ if "$workdir/verify-venv/bin/rdr-mcp" --device x=127.0.0.1:1 2>"$workdir/mcp-mis
 fi
 grep -q "rdr-runtime\[mcp\]" "$workdir/mcp-missing.txt"
 "$PYTHON" -m venv "$workdir/mcp-venv"
-"$workdir/mcp-venv/bin/pip" install --quiet pytest "$wheel[mcp]"
+"$workdir/mcp-venv/bin/pip" install --quiet pytest "$wheel[mcp,system]"
 "$workdir/mcp-venv/bin/python" -c "import rdr; print('mcp venv imports', rdr.__file__)"
 # Full suite with the extra: MCP stdio and gateway E2E spawn children that
 # import the same installed package (asserted through get_config).

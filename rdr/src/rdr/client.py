@@ -285,6 +285,8 @@ class RDRClient:
             "stdin": stdin,
         }
         if epoch is not None:
+            if epoch != self.epoch:
+                raise RDRClientError(f"runtime epoch is {self.epoch}, requested {epoch}", "epoch_mismatch")
             header["epoch"] = epoch
         if cwd is not None:
             header["cwd"] = cwd
@@ -395,6 +397,7 @@ class RDRClient:
     async def get_terminal(
         self, terminal_id: str, *, epoch: str | None = None, instance: str | None = None,
     ) -> dict[str, Any]:
+        self._require_terminal_identity_support(epoch, instance)
         frame, _ = await self._call("terminal.query.v1", {
             "type": "terminal.get", "terminal_id": terminal_id, "epoch": epoch, "instance": instance,
         })
@@ -411,6 +414,7 @@ class RDRClient:
         instance: str | None = None,
     ) -> tuple[dict[str, Any], bytes]:
         """Read PTY history by cursor without attaching or consuming replay."""
+        self._require_terminal_identity_support(epoch, instance)
         header: dict[str, Any] = {
             "type": "terminal.read",
             "terminal_id": terminal_id,
@@ -586,11 +590,14 @@ class RDRClient:
         finally:
             self._request_queues.pop(request_id, None)
 
+    def _require_terminal_identity_support(self, epoch: str | None, instance: str | None) -> None:
+        if (epoch is not None or instance is not None) and "terminal.control.v1" not in self.capabilities:
+            raise RDRClientError("identity-checked terminal operations require terminal.control.v1", "unsupported")
+
     async def attach_terminal(
         self, terminal_id: str, *, epoch: str | None = None, instance: str | None = None,
     ) -> RemoteTerminal:
-        if (epoch is not None or instance is not None) and "terminal.control.v1" not in self.capabilities:
-            raise RDRClientError("identity-checked attach requires terminal.control.v1", "unsupported")
+        self._require_terminal_identity_support(epoch, instance)
         if not terminal_id:
             raise RDRClientError("terminal_id required")
         if terminal_id in self._terminal_queues:

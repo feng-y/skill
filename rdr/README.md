@@ -289,18 +289,34 @@ RDR_TOKEN=... rdr-mcp --device lab=10.0.0.5:7070 --device gpu=10.0.0.6:7070
 # or: rdr-mcp --devices-file devices.json   # {"lab": {"endpoint": "...", "access_config": "..."}}
 ```
 
-The adapter is a client of the same runtime. It keeps no process registry: `start_process`, `read_process_output`, `interact_with_process`, `force_terminate` and the other process tools call `process.*` on the device, so a fresh MCP session resumes work by `execution_id`. The adapter binds the runtime epoch it discovered to each id, so a restarted runtime that reuses an id answers `[stale]` instead of taking writes or cancels. To act on the new run behind that id, call `list_processes`, `get_process` with its `epoch`, or `start_process` with the same id; each rebinds the id to the epoch it returns. The adapter keeps the 10,000 most recent bindings; an older id is read without the epoch check.
+Process records expose `execution_id`, `epoch`, state, stream cursors, exit code and signal. A fresh MCP client can recover a record with `get_process` or `list_processes`. Pass the observed epoch when sending input, closing stdin or cancelling. For compatibility, an adapter can supply an epoch it previously observed for an id. If no binding is available, mutations require an explicit epoch. A lost start reply is ambiguous. Look up the original id and epoch before retrying. An identical start is idempotent while the original record is retained in that epoch.
 
-File tools (`read_file`, `write_file`, `edit_block`, `list_directory`, `get_file_info`, `move_file`, `create_directory`, `read_multiple_files`) run a stdlib helper on the device as `python -c`, with arguments in an environment variable, so paths never pass through a shell. `write_file` uses the existing atomic upload. Boundaries:
+`create_terminal` starts a PTY without a streaming attachment. Use `get_terminal` or `list_terminals` to recover its epoch and instance. Pass both to `write_terminal`, `resize_terminal`, `signal_terminal` and `close_terminal`. `read_terminal_output` returns a byte cursor and keeps the output available for other readers. The SDK's `open_terminal` and `attach_terminal` and POSIX `rdr connect --attach` provide live streaming and replay. These callers can detach without stopping the PTY.
 
-- Text is decoded as UTF-8 with replacement and says so (`replaced_invalid_utf8`). A process or terminal output page that ends inside a character stops before it, and `next` points at that character. Files with a NUL byte in the first 8 KiB are reported as `binary` with their size; use `rdr download` for them. Reads stop at 1 MiB (`clipped_at_bytes`).
-- `edit_block` replaces an exact string and fails without writing unless the occurrence count equals `expected_replacements`. The rewrite is atomic and keeps the file mode.
-- No document conversion (PDF, Office). Run the converter you need with `start_process`.
-- `start_search` runs as a runtime-owned process. Results are JSON lines read by byte cursor through `get_more_search_results`; a page never splits a line. `finished` is set by the summary line, and also when the output ends without one (`stop_search`, revoke, or a helper that could not start); `state` then tells which.
+Native filesystem tools share `fs.v1` with the SDK and the CLI.
+
+```bash
+rdr doctor HOST:19090
+rdr fs read HOST:19090 /work/app.py --offset 100 --length 50
+rdr fs read-many HOST:19090 /work/app.py /work/test_app.py
+rdr fs search HOST:19090 /work symbol --content --id search-symbol
+rdr process read HOST:19090 search-symbol --follow
+rdr terminal create HOST:19090 debug --remote-command 'python -i'
+rdr terminal get HOST:19090 debug
+```
+
+- `read_file` uses LF-delimited line offsets, supports negative offsets from EOF and preserves CRLF bytes. It returns UTF-8 text, a revision and a byte cursor. Continue with `next_cursor`, the same revision and no line offset. Keep the remaining line count client-side if you page a limited range. A byte budget can split a line but keeps UTF-8 characters whole. `replaced_invalid_utf8` reports replacement of invalid bytes. A NUL byte in the first 8 KiB marks a file as binary. Use `rdr get` to read exact bytes. The total line count is available for small reads and tail requests.
+- Each read response has a byte budget of up to 1 MiB of source bytes. `read_multiple_files` shares the budget across up to 50 paths and returns per-file errors and cursors. Directory pages use traversal order. Use the cursor while the directory tree is unchanged.
+- `write_file` verifies the declared size and SHA-256 before atomic replacement. Append copies the existing file into the replacement and preserves file mode. Inline writes and edited files are capped at 8 MiB. Edit arguments also fit within the 1 MiB protocol header. Use `rdr put` for large rewrites. `edit_block` checks the expected occurrence count. The Runtime serializes native filesystem mutations, and edit and append check for external changes before replacement. External writers can still race the final filesystem operation.
+- `start_search` launches a Python worker by argv and uses the existing Runtime process record. Resume from `next_cursor` or cancel with the search id and epoch. The summary reports matches, the result limit and skipped files, including files with lines above 1 MiB. A cancelled search can end without a summary.
+- The Runtime admits up to four native filesystem and system process I/O calls at once. `[busy]` means you can retry after capacity frees up. A cancelled write or an interrupted transport can leave an ambiguous result. Inspect the file before retrying an append or an edit.
+- An adapter falls back to the original helper only when the server lacks `fs.v1`. The fallback requires a POSIX runtime with Python and has the original one-shot read and batch limits. It rejects pagination and custom budgets. The `rdr fs` commands and the SDK's native file methods require `fs.v1`.
+
+Install `rdr-runtime[system]` on the device for `list_system_processes` and `terminate_system_process`. The list exposes visible PIDs and creation times. Termination needs the observed PID, creation time and epoch. It signals a single OS process. Use `force_terminate` for a Runtime-owned process group. Linux uses a PID file descriptor when available. On other platforms psutil checks for PID reuse before signaling, and the OS still determines which signals are permitted.
 
 Waiting is a client hint: `wait_seconds` bounds how long a call blocks for new output, and the reply always carries the next cursor. Prompt detection is not used as process state.
 
-Tool errors start with a category: `[offline]`, `[timeout]`, `[exit]`, `[unsupported]`, `[stale]`, `[not_found]`, `[conflict]`, `[invalid]`, `[limit]`, `[denied]`, `[internal]`. `get_usage_stats` and `get_recent_tool_calls` report calls, failures, reconnects, elapsed time, first-output time and byte counts; they never record tokens or file contents.
+Tool errors start with a category: `[offline]`, `[timeout]`, `[exit]`, `[unsupported]`, `[stale]`, `[not_found]`, `[conflict]`, `[invalid]`, `[limit]`, `[busy]`, `[denied]`, `[integrity]`, `[io]`, `[internal]`. `get_usage_stats` and `get_recent_tool_calls` report calls, failures, reconnects, elapsed time, first-output time and byte counts; they never record tokens or file contents.
 
 ## Remote gateway (optional)
 
@@ -384,21 +400,19 @@ RDR should also remain in a failure domain that survives the failures it is expe
 
 | Component | Linux | macOS | Windows |
 |---|---|---|---|
-| `rdr` CLI/SDK, `rdr-mcp`, `rdr-gateway`, `rdr-relay` | verified | expected (pure Python), not run | imports checked with POSIX modules removed; not run |
-| Runtime: one-shot exec, runtime-owned processes | verified (`bash -lc`, new session, group TERM→KILL) | same POSIX code path, not run | `%COMSPEC% /c` in a new process group, cancel by `taskkill /T /F`; not run |
-| Runtime: PTY terminals (`terminal.*`) | verified | POSIX PTY code path, not run | ConPTY through pywinpty (`pip install 'rdr-runtime[windows]'`, pywinpty ≥ 3.1.2, MIT); same `TerminalHandle` history/attach/read/resize/close; Ctrl-C is sent as input, other signals end the tree; API contract checked on Linux, **not run on Windows** |
-| MCP file tools and searches (`read_file`, `write_file`, `edit_block`, `start_search`, …) | verified | expected, not run | **not supported**: the device helper runs through `exec … "$VAR"`, a POSIX-shell construct, and the runtime's Windows shell is `cmd.exe`; process and terminal tools still work |
-| `rdr server start/stop` (managed) | verified | `ps` fallback for the `/proc` check, not run | not supported (the pid probe uses `tasklist`; signals and managed start are POSIX-only) |
+| Native filesystem and search | Verified from 0.8.0 wheel | Fresh-wheel CI configured, pending for 0.8.0 | Native device paths and argv worker; fresh-wheel CI configured, pending for 0.8.0 |
+| Processes and detached PTY controls | Verified from 0.8.0 wheel | POSIX PTY; fresh-wheel CI configured, pending for 0.8.0 | ConPTY via `rdr-runtime[windows]`; fresh-wheel CI configured, pending for 0.8.0 |
+| System process observation and signal | Verified from wheel with `[system]` | psutil backend, pending platform run | psutil backend, pending platform run |
+| MCP direct and Relay | Both verified on loopback from 0.8.0 wheel | Fresh-wheel CI configured, pending for 0.8.0 | Direct MCP scenario in CI, pending for 0.8.0 |
+| Interactive `rdr connect` and managed `rdr server start/stop` | POSIX | POSIX | Use native detached PTY tools and run `rdr-server` directly |
 
-"Verified" means the suite and `build.sh` ran on that platform. The workflow `.github/workflows/rdr-platforms.yml` runs the full suite on Linux and macOS and `tests/test_platform.py` (processes through `cmd.exe`, tree cancel, a ConPTY terminal round trip) on Windows, each against the installed package. Do not treat macOS or Windows as supported until that workflow has passed.
+The [platform workflow](../.github/workflows/rdr-platforms.yml) builds a wheel on each runner and tests the installed artifact. See [Agent-native validation](validation/agent-native-results.md) for the measured runs for 0.8.0 and [0.7.1 platform results](validation/rdc-parity-results.md) for the earlier matrix.
 
 ## Known limits
 
 Current baseline does not provide:
 
-- a verified Windows or macOS runtime (code and CI exist; no run on those platforms yet)
-- interactive `rdr terminal attach` from a Windows client (raw console mode uses `termios`); SDK and MCP terminal reads work
-
+- interactive `rdr connect --attach` from a Windows client (raw console mode uses `termios`)
 - terminal/session persistence across an RDR server process restart
 - per-terminal or per-process ACLs
 - durable output spool beyond the bounded in-memory history

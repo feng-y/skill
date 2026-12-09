@@ -4,6 +4,8 @@ import asyncio
 import hashlib
 import json
 import os
+import sys
+import sysconfig
 import tempfile
 import threading
 import unittest
@@ -144,6 +146,32 @@ class FilesystemTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RDRClientError) as error:
             await asyncio.wait_for(self.client.filesystem("read", path=str(fifo)), 1)
         self.assertEqual(error.exception.code, "invalid")
+
+    async def test_fresh_cli_processes_share_native_api(self):
+        access = self.root / "device.json"
+        access.write_text(json.dumps({"tokens": [self.client.token]}), encoding="utf-8")
+        endpoint = f"{self.client.host}:{self.client.port}"
+        path = self.root / "旧 文件.txt"
+        executable = Path(sysconfig.get_path("scripts")) / ("rdr.exe" if os.name == "nt" else "rdr")
+        command = [str(executable)] if os.environ.get("RDR_EXPECT_INSTALLED") == "1" else [sys.executable, "-m", "rdr.cli"]
+
+        async def cli(*args: str, input: bytes | None = None):
+            proc = await asyncio.create_subprocess_exec(
+                *command, *args, "--access-config", str(access),
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, stderr = await asyncio.wait_for(proc.communicate(input), 10)
+            self.assertEqual(proc.returncode, 0, stderr)
+            return json.loads(stdout)
+
+        doctor = await cli("doctor", endpoint)
+        self.assertIn("fs.v1", doctor["capabilities"])
+        self.assertEqual(doctor["epoch"], self.client.epoch)
+        await cli("fs", "write", endpoint, str(path), input="旧值\n".encode())
+        await cli("fs", "edit", endpoint, str(path), "旧值", "新值")
+        result = await cli("fs", "read", endpoint, str(path))
+        self.assertEqual(result["text"], "新值\n")
+        self.assertEqual(path.read_bytes(), "新值\n".encode())
 
     async def test_missing_capability_is_explicit(self):
         self.client.capabilities = self.client.capabilities - {"fs.v1"}

@@ -416,7 +416,7 @@ async def _run_exec(client: RDRClient, args: argparse.Namespace) -> int:
 
 
 def _print_json(value: Any) -> None:
-    print(json.dumps(value, indent=2, ensure_ascii=False), flush=True)
+    print(json.dumps(value, indent=2), flush=True)
 
 
 async def _run_read(read: Any, args: argparse.Namespace) -> int:
@@ -429,7 +429,7 @@ async def _run_read(read: Any, args: argparse.Namespace) -> int:
         )
         if args.json:
             print(
-                json.dumps({**meta, "text": data.decode("utf-8", "replace")}, ensure_ascii=False),
+                json.dumps({**meta, "text": data.decode("utf-8", "replace")}),
                 flush=True,
             )
         else:
@@ -464,14 +464,14 @@ async def _run_process(client: RDRClient, args: argparse.Namespace) -> int:
                 cwd=args.cwd,
                 timeout=args.timeout,
                 stdin=args.stdin,
-                epoch=args.epoch,
+                epoch=args.epoch or client.epoch,
             )
         except RDRClientError as exc:
             if exc.code == "connection_closed":
                 host, port = args.endpoint
                 raise RDRClientError(
                     f"{exc}; start may have happened, check with: "
-                    f"rdr process get {host}:{port} {execution_id}"
+                    f"rdr process get {host}:{port} {execution_id} --epoch {args.epoch or client.epoch}"
                 ) from exc
             raise
         _print_json(record)

@@ -167,6 +167,7 @@ def _list(args: dict[str, Any], stop: threading.Event) -> dict[str, Any]:
     limit = min(_integer(args, "max_entries", 1000, 1), 1000)
     cursor = _integer(args, "cursor", 0, 0)
     entries: list[dict[str, Any]] = []
+    remaining = MAX_READ_BYTES
 
     def walk(directory: str, level: int) -> Iterator[dict[str, Any]]:
         with os.scandir(directory) as scan:
@@ -192,8 +193,10 @@ def _list(args: dict[str, Any], stop: threading.Event) -> dict[str, Any]:
         for index, entry in enumerate(iterator):
             if index < cursor:
                 continue
-            if len(entries) == limit:
+            size = len(json.dumps(entry, ensure_ascii=True, separators=(",", ":"))) + 1
+            if len(entries) == limit or size > remaining:
                 return {"path": root, "entries": entries, "truncated": True, "next_cursor": index}
+            remaining -= size
             entries.append(entry)
     return {"path": root, "entries": entries, "truncated": False, "next_cursor": None}
 
