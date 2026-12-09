@@ -15,7 +15,7 @@ class Conflict(RuntimeError):
 # rook: create/link/update the Rook Task and its collaboration writes; accept: Rook accept/return.
 AUTHORITY={"send","launch","worktree","merge","rook","accept"}
 # v7 adds Rook links; an RC6 Chief (max 6) refuses to open a v7 profile and so cannot bypass the Rook gate.
-SCHEMA_VERSION=7
+SCHEMA_VERSION=9
 
 
 def now():
@@ -44,6 +44,10 @@ CREATE TABLE IF NOT EXISTS chief (
   binding TEXT, health TEXT NOT NULL DEFAULT 'unbound', observed_at REAL, activated_at REAL,
   native_session TEXT, worktree TEXT NOT NULL DEFAULT '', transfer_id TEXT
 );
+CREATE TABLE IF NOT EXISTS topics (
+  id TEXT PRIMARY KEY, goal TEXT NOT NULL, brief TEXT NOT NULL DEFAULT '',
+  cursor INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS todos (
   id TEXT PRIMARY KEY, goal TEXT NOT NULL, acceptance TEXT NOT NULL,
   priority INTEGER NOT NULL DEFAULT 0,
@@ -53,7 +57,7 @@ CREATE TABLE IF NOT EXISTS todos (
   evidence TEXT NOT NULL DEFAULT '[]', decision TEXT, updated REAL NOT NULL,
   project TEXT NOT NULL DEFAULT '', spec_ref TEXT NOT NULL DEFAULT '',
   depends_on TEXT NOT NULL DEFAULT '[]', decision_id TEXT, decision_basis TEXT,
-  decision_answer TEXT
+  decision_answer TEXT, topic_id TEXT REFERENCES topics(id)
 );
 CREATE TABLE IF NOT EXISTS workers (
   todo_id TEXT NOT NULL REFERENCES todos(id), address TEXT NOT NULL UNIQUE,
@@ -73,7 +77,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_open_wake ON wakes((1))
 CREATE TABLE IF NOT EXISTS inbox (
   id TEXT PRIMARY KEY, todo_id TEXT REFERENCES todos(id), kind TEXT NOT NULL,
   payload TEXT NOT NULL, created REAL NOT NULL, wake_id TEXT REFERENCES wakes(id),
-  settled INTEGER NOT NULL DEFAULT 0, disposition TEXT
+  settled INTEGER NOT NULL DEFAULT 0, disposition TEXT, topic_id TEXT REFERENCES topics(id)
 );
 CREATE TABLE IF NOT EXISTS timers (
   id TEXT PRIMARY KEY, todo_id TEXT REFERENCES todos(id), due REAL NOT NULL,
@@ -228,6 +232,19 @@ class Store:
                 if "rook_spec" not in {r[1] for r in self.db.execute("PRAGMA table_info(actions)")}:
                     self.db.execute("ALTER TABLE actions ADD COLUMN rook_spec TEXT")
                 self.db.execute("PRAGMA user_version=7")
+            if version<8:
+                # v8: a Topic owns the direction, brief and event cursor; a Todo is one task under it.
+                if "topic_id" not in {r[1] for r in self.db.execute("PRAGMA table_info(todos)")}:
+                    self.db.execute("ALTER TABLE todos ADD COLUMN topic_id TEXT REFERENCES topics(id)")
+                self.db.execute("PRAGMA user_version=8")
+            if version<9:
+                # v9: an inbox event records the Topic it belonged to when it happened, so moving a
+                # Todo later cannot re-attribute or replay its history.
+                if "topic_id" not in {r[1] for r in self.db.execute("PRAGMA table_info(inbox)")}:
+                    self.db.execute("ALTER TABLE inbox ADD COLUMN topic_id TEXT REFERENCES topics(id)")
+                    self.db.execute("UPDATE inbox SET topic_id=(SELECT topic_id FROM todos WHERE todos.id=inbox.todo_id)"
+                                    " WHERE topic_id IS NULL")
+                self.db.execute("PRAGMA user_version=9")
             self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS workers_logical_id ON workers(worker_id)")
             self.db.execute("INSERT OR IGNORE INTO chief(slot,id,mode) VALUES(1,?,'stopped')",
                             (uuid.uuid4().hex,))
@@ -263,6 +280,52 @@ class Store:
 
     def open_wake(self):
         return self.row("SELECT * FROM wakes WHERE state IN ('sending','awaiting','uncertain','running')")
+
+    def topics(self):
+        return self.rows("SELECT * FROM topics ORDER BY updated DESC,id")
+
+    def topic(self, topic_id):
+        r = self.row("SELECT * FROM topics WHERE id=?", (topic_id,))
+        if not r:
+            raise Conflict("unknown topic: " + topic_id)
+        r["todos"] = [x["id"] for x in self.rows(
+            "SELECT id FROM todos WHERE topic_id=? ORDER BY priority DESC,updated DESC,id", (topic_id,))]
+        return r
+
+    def create_topic(self, topic_id, goal, brief=""):
+        if not topic_id.strip() or not goal.strip():
+            raise Conflict("topic id and goal are required")
+        with self.tx():
+            if self.row("SELECT id FROM topics WHERE id=?", (topic_id,)):
+                raise Conflict("topic id already used")
+            self.db.execute("INSERT INTO topics(id,goal,brief,cursor,created,updated) VALUES(?,?,?,0,?,?)",
+                            (topic_id, goal, brief, now(), now()))
+        return self.topic(topic_id)
+
+    def change_topic(self, topic_id, brief=None, goal=None, generation=None):
+        if goal is not None and not goal.strip():
+            raise Conflict("topic goal cannot be empty")
+        with self.tx():
+            t = self.topic(topic_id)
+            if brief is None and goal is None:
+                raise Conflict("nothing to change")
+            if goal is not None and generation is not None:
+                raise Conflict("an automatic Chief cannot change the user's Topic direction; use ask")
+            self.db.execute("UPDATE topics SET goal=?,brief=?,updated=? WHERE id=?",
+                            (t["goal"] if goal is None else goal, t["brief"] if brief is None else brief, now(), topic_id))
+        return self.topic(topic_id)
+
+    def topic_events(self, topic_id, advance=False):
+        """Since last turn: this Topic's inbox events after its persisted cursor."""
+        t = self.topic(topic_id)
+        rows = self.rows("SELECT i.rowid AS seq,i.* FROM inbox i WHERE i.topic_id=? AND i.rowid>? ORDER BY i.rowid",
+                         (topic_id, t["cursor"]))
+        for r in rows:
+            r["payload"] = decode(r["payload"])
+        if advance and rows:
+            with self.tx():
+                self.db.execute("UPDATE topics SET cursor=? WHERE id=?", (rows[-1]["seq"], topic_id))
+        return rows
 
     def todo(self, todo_id):
         r = self.row("SELECT * FROM todos WHERE id=?", (todo_id,))
@@ -414,37 +477,43 @@ class Store:
         self.db.execute("UPDATE inbox SET wake_id=NULL WHERE wake_id=? AND settled=0",(wake_id,))
 
     def _event(self, event_id, todo_id, kind, payload):
-        terminal=todo_id and self.todo(todo_id)["status"] in ("completed","cancelled")
-        self.db.execute("INSERT OR IGNORE INTO inbox(id,todo_id,kind,payload,created,settled,disposition) VALUES(?,?,?,?,?,?,?)",
-                        (event_id, todo_id, kind, encode(payload), now(),int(bool(terminal)),
+        terminal = topic = None
+        if todo_id:
+            t = self.todo(todo_id)
+            terminal = t["status"] in ("completed","cancelled")
+            topic = t["topic_id"]
+        self.db.execute("INSERT OR IGNORE INTO inbox(id,todo_id,topic_id,kind,payload,created,settled,disposition) VALUES(?,?,?,?,?,?,?,?)",
+                        (event_id, todo_id, topic, kind, encode(payload), now(),int(bool(terminal)),
                          "terminal todo on event arrival" if terminal else None))
 
     def event(self, event_id, todo_id, kind, payload):
         with self.tx():
             self._event(event_id, todo_id, kind, payload)
 
-    def create_todo(self, todo_id, goal, acceptance, authority, priority=0, auto=False, project="",spec_ref="",depends_on=None):
+    def create_todo(self, todo_id, goal, acceptance, authority, priority=0, auto=False, project="",spec_ref="",depends_on=None,topic=""):
         with self.tx():
-            return self._create_todo(todo_id,goal,acceptance,authority,priority,auto,project,spec_ref,depends_on)
+            return self._create_todo(todo_id,goal,acceptance,authority,priority,auto,project,spec_ref,depends_on,topic)
 
-    def _create_todo(self, todo_id, goal, acceptance, authority, priority=0, auto=False, project="",spec_ref="",depends_on=None):
+    def _create_todo(self, todo_id, goal, acceptance, authority, priority=0, auto=False, project="",spec_ref="",depends_on=None,topic=""):
         """Same canonical create operation, callable inside a batch transaction."""
         if not goal.strip() or not acceptance.strip():
             raise Conflict("goal and acceptance are required")
         if not set(authority) <= AUTHORITY:
             raise Conflict("unknown automatic action scope")
+        if topic and not self.row("SELECT id FROM topics WHERE id=?", (topic,)):
+            raise Conflict("unknown topic: " + topic)
         deps=self._dependencies(todo_id,depends_on or [])
         self.db.execute(
-            "INSERT INTO todos(id,goal,acceptance,priority,status,mode,authority,next_action,updated,project,spec_ref,depends_on)"
-            " VALUES(?,?,?,?,'pending',?,?,?,?,?,?,?)",
+            "INSERT INTO todos(id,goal,acceptance,priority,status,mode,authority,next_action,updated,project,spec_ref,depends_on,topic_id)"
+            " VALUES(?,?,?,?,'pending',?,?,?,?,?,?,?,?)",
             (todo_id, goal, acceptance, priority, "auto" if auto else "manual", encode(authority),
-             "inspect current facts", now(),project,spec_ref,encode(deps)))
+             "inspect current facts", now(),project,spec_ref,encode(deps),topic or None))
         self._event("todo:"+todo_id+":1", todo_id, "todo.changed", {"revision": 1})
         return self.todo(todo_id)
 
     def change_todo(self, todo_id, expected, *, generation=None, mode=None, status=None,
                     next_action=None, evidence=None, decision=None, goal=None,
-                    acceptance=None, authority=None, priority=None,project=None,spec_ref=None,depends_on=None):
+                    acceptance=None, authority=None, priority=None,project=None,spec_ref=None,depends_on=None,topic=None):
         with self.tx():
             t = self.todo(todo_id)
             if t["revision"] != expected:
@@ -457,6 +526,8 @@ class Store:
                     raise Conflict("only the user can cancel a goal")
                 if any(x is not None for x in (mode,goal,acceptance,authority,priority,project,spec_ref,depends_on,decision)):
                     raise Conflict("automatic chief cannot change user authority or goal; use ask for decisions")
+                if topic is not None and t["topic_id"] and topic != t["topic_id"]:
+                    raise Conflict("an automatic Chief cannot move a Todo to another Topic; ask the user")
                 if not self.ready(t):
                     raise Conflict("Todo awaits dependency or user decision")
             if authority is not None and not set(authority) <= AUTHORITY:
@@ -484,6 +555,10 @@ class Store:
                             project=project,spec_ref=spec_ref).items():
                 if v is not None:
                     new[k] = v
+            if topic is not None:
+                new["topic_id"] = topic or None
+            if new["topic_id"] and not self.row("SELECT id FROM topics WHERE id=?", (new["topic_id"],)):
+                raise Conflict("unknown topic: " + new["topic_id"])
             if depends_on is not None:
                 new["depends_on"]=self._dependencies(todo_id,depends_on)
             if not new["goal"].strip() or not new["acceptance"].strip():
@@ -503,11 +578,11 @@ class Store:
                     new["evidence"]=[]
             new["revision"] += 1
             self.db.execute(
-                "UPDATE todos SET goal=?,acceptance=?,status=?,mode=?,authority=?,next_action=?,evidence=?,decision=?,revision=?,updated=?,priority=?,project=?,spec_ref=?,depends_on=?,decision_id=?,decision_basis=?,decision_answer=? WHERE id=?",
+                "UPDATE todos SET goal=?,acceptance=?,status=?,mode=?,authority=?,next_action=?,evidence=?,decision=?,revision=?,updated=?,priority=?,project=?,spec_ref=?,depends_on=?,decision_id=?,decision_basis=?,decision_answer=?,topic_id=? WHERE id=?",
                 (new["goal"], new["acceptance"], new["status"], new["mode"], encode(new["authority"]),
                  new["next_action"], encode(new["evidence"]), new["decision"], new["revision"], now(),new["priority"],
                  new["project"],new["spec_ref"],encode(new["depends_on"]),new["decision_id"],new["decision_basis"],
-                 encode(new["decision_answer"]) if new["decision_answer"] else None,todo_id))
+                 encode(new["decision_answer"]) if new["decision_answer"] else None,new["topic_id"],todo_id))
             self.db.execute("UPDATE actions SET state='cancelled',updated=? WHERE todo_id=? AND state='prepared'",
                             (now(), todo_id))
             if new["status"] in ("completed","cancelled"):

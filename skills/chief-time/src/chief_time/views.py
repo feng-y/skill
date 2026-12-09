@@ -14,11 +14,15 @@ def history(s,todo_id=None,limit=20):
 
 def brief(s):
     from . import survey
-    todos=[s.todo(r["id"]) for r in s.rows("SELECT id FROM todos ORDER BY priority DESC,updated DESC")]
+    todos=[s.todo(r["id"]) for r in s.rows("SELECT id FROM todos ORDER BY priority DESC,updated DESC,id")]
     active=[t for t in todos if t["status"] not in ("completed","cancelled")]
     workers=s.workers()
     return {
         "chief":s.profile(),"completed":sum(t["status"]=="completed" for t in todos),
+        "topics":[{**{k:r[k] for k in ("id","goal","brief","cursor","updated")},
+                   "todos":[t["id"] for t in active if t["topic_id"]==r["id"]],
+                   "pending_events":s.row("SELECT COUNT(*) AS n FROM inbox WHERE topic_id=? AND settled=0",(r["id"],))["n"]}
+                  for r in s.topics()],
         "todos":[{**{k:t[k] for k in ("id","project","goal","priority","status","mode","revision","spec_ref","next_action","unmet_dependencies","decision_id","decision")},
                   "eligible":s.ready(t),"workers":[{"address":w["address"],"status":(w["observed"] or {}).get("status")}
                       for w in workers if w["todo_id"]==t["id"]]} for t in active],
@@ -36,7 +40,9 @@ def brief(s):
 def inspect_todo(s,todo_id):
     t=s.todo(todo_id)
     scopes=tuple(dict.fromkeys(["global",todo_id,t["project"]]));marks=",".join("?" for _ in scopes)
-    return {"todo":t,"eligible":s.ready(t),"workers":[w for w in s.workers(active_only=False) if w["todo_id"]==todo_id],
+    return {"todo":t,"eligible":s.ready(t),
+            "topic":s.row("SELECT * FROM topics WHERE id=?",(t["topic_id"],)) if t["topic_id"] else None,
+            "workers":[w for w in s.workers(active_only=False) if w["todo_id"]==todo_id],
             "history":history(s,todo_id,12),"timers":s.rows("SELECT id,due,payload FROM timers WHERE todo_id=? AND fired=0 AND cancelled=0 ORDER BY due",(todo_id,)),
             "memory":s.rows("SELECT id,kind,scope,source,updated FROM memory WHERE active=1 AND scope IN ("+marks+") ORDER BY updated DESC LIMIT 30",scopes),
             "pending_launches":[a for a in s.pending_launches() if a["todo_id"]==todo_id],

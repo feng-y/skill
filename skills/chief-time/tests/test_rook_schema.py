@@ -1,4 +1,4 @@
-"""The v7 Rook schema fences the RC6 Chief: an older binary refuses the profile instead of bypassing the Rook gate."""
+"""The current schema fences the RC6 Chief: an older binary refuses the profile instead of bypassing the Rook gate."""
 from pathlib import Path
 import subprocess
 import sys
@@ -35,10 +35,12 @@ class RookSchema(unittest.TestCase):
         code = "import sys;sys.path.insert(0,sys.argv[1]);from chief_time.store import Store;Store(sys.argv[2]);print('opened')"
         return subprocess.run([sys.executable, "-I", "-c", code, str(src / "skills/chief-time/src"), str(root)], capture_output=True, text=True)
 
-    def test_rc6_opens_its_own_profile_but_refuses_v7(self):
+    def test_rc6_opens_its_own_profile_but_refuses_a_newer_schema(self):
         old = self.rc6(self.base / "old")
         self.assertEqual("opened", old.stdout.strip(), old.stderr)
-        Store(self.base / "old").close()
+        migrated = Store(self.base / "old")
+        self.assertEqual(9, migrated.db.execute("PRAGMA user_version").fetchone()[0])
+        migrated.close()
         refused = self.rc6(self.base / "old")
         self.assertIn("state schema is newer than this Chief", refused.stderr)
 

@@ -299,14 +299,18 @@ def parser():
     p=cmd("ack");p.add_argument("ids",nargs="+")
     cmd("profile-add","name","argv_json")
     cmd("profiles")
+    p=cmd("topic-add","id","goal");p.add_argument("--brief",default="");p.add_argument("--generation",type=int)
+    p=cmd("topic-update","id");p.add_argument("--brief");p.add_argument("--goal");p.add_argument("--generation",type=int)
+    p=cmd("topic-show","id");p.add_argument("--advance",action="store_true")
+    cmd("topics")
     p=cmd("add","id","goal");p.add_argument("--acceptance",required=True);p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept"],default=[])
     p.add_argument("--priority",type=int,default=0);p.add_argument("--auto",action="store_true")
     p.add_argument("--project",default="");p.add_argument("--spec-ref",default="")
-    p.add_argument("--depends-on",action="append",default=[])
+    p.add_argument("--depends-on",action="append",default=[]);p.add_argument("--topic",default="")
     p=cmd("update","id");p.add_argument("--revision",type=int,required=True);p.add_argument("--generation",type=int)
     p.add_argument("--mode",choices=["auto","manual","paused"]);p.add_argument("--status",choices=["pending","active","reviewing","blocked","completed","cancelled"])
     for a in ("next-action","goal","acceptance","project","spec-ref"):p.add_argument("--"+a)
-    p.add_argument("--priority",type=int)
+    p.add_argument("--priority",type=int);p.add_argument("--topic")
     p.add_argument("--depends-on",action="append");p.add_argument("--clear-dependencies",action="store_true")
     p.add_argument("--evidence",action="append");p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept"])
     p=cmd("bind","id","address");p.add_argument("--generation",type=int)
@@ -480,7 +484,17 @@ def main():
         elif c=="profile-add":s.save_launch_profile(a.name,json.loads(a.argv_json));out({"profile":a.name})
         elif c=="profiles":out([r["name"] for r in s.rows("SELECT name FROM launch_profiles ORDER BY name")])
         elif c=="page":out({"page":page(s)})
-        elif c=="add":out(s.create_todo(a.id,a.goal,a.acceptance,a.allow,a.priority,a.auto,a.project,a.spec_ref,a.depends_on))
+        elif c=="topic-add":
+            if a.generation is None:group_chat.human_only(s)
+            else:actor(s,h,a.generation)
+            out(s.create_topic(a.id,a.goal,a.brief))
+        elif c=="topic-update":
+            if a.generation is None:group_chat.human_only(s)
+            else:actor(s,h,a.generation)
+            out(s.change_topic(a.id,a.brief,a.goal,a.generation))
+        elif c=="topic-show":out({**s.topic(a.id),"events":s.topic_events(a.id,a.advance)})
+        elif c=="topics":out(s.topics())
+        elif c=="add":out(s.create_todo(a.id,a.goal,a.acceptance,a.allow,a.priority,a.auto,a.project,a.spec_ref,a.depends_on,a.topic))
         elif c=="ask":
             actor(s,h,a.generation);out(s.ask(a.id,a.revision,a.generation,a.question,a.basis))
         elif c=="answer":out(s.answer(a.id,a.revision,a.decision_id,a.answer))
@@ -488,7 +502,7 @@ def main():
             if a.generation is not None:actor(s,h,a.generation)
             out(s.change_todo(a.id,a.revision,generation=a.generation,mode=a.mode,status=a.status,
                               next_action=a.next_action,evidence=a.evidence,goal=a.goal,acceptance=a.acceptance,authority=a.allow,
-                              priority=a.priority,project=a.project,spec_ref=a.spec_ref,
+                              priority=a.priority,project=a.project,spec_ref=a.spec_ref,topic=a.topic,
                               depends_on=[] if a.clear_dependencies else a.depends_on))
         elif c=="bind":
             if a.generation is not None:
