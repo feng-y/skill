@@ -115,7 +115,7 @@ async def run_server(args: argparse.Namespace) -> None:
     )
     print(
         f"RDR server ready on {bound} (pid={os.getpid()}, "
-        f"uid={os.getuid()}, tokens={len(policy.tokens)}, "
+        f"uid={getattr(os, 'getuid', lambda: None)()}, tokens={len(policy.tokens)}, "
         f"terminal-max-attachments={args.terminal_max_attachments}, "
         f"worst-case output memory="
         f"{server.limits['worst_case_output_bytes'] / (1 << 20):.0f} MiB); "

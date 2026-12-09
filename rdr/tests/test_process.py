@@ -5,6 +5,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -35,6 +36,10 @@ class OutputHistoryTest(unittest.TestCase):
 
 def live_group_members(pgid: int) -> list[int]:
     """Non-zombie processes in a process group (zombies hold no resources)."""
+    if not Path("/proc/self").exists():  # macOS/BSD
+        out = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,stat="], capture_output=True, text=True).stdout
+        rows = (line.split() for line in out.splitlines())
+        return [int(pid) for pid, group, state in rows if int(group) == pgid and not state.startswith("Z")]
     members = []
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():

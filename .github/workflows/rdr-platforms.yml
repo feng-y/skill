@@ -1,0 +1,46 @@
+name: rdr platform matrix
+on:
+  pull_request:
+    paths:
+      - 'rdr/**'
+      - '.github/workflows/rdr-platforms.yml'
+permissions:
+  contents: read
+jobs:
+  posix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ['3.10', '3.12']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: rdr
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install pytest 'mcp>=1.26,<2'
+      - name: Full suite (runtime, PTY, MCP stdio, gateway)
+        run: PYTHONPATH=src python -m pytest -q
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: rdr
+    env:
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pytest 'mcp>=1.26,<2'
+      - name: Client and gateway entry points import
+        run: python -c "import rdr.cli, rdr.mcp_adapter, rdr.mcp_tools, rdr.relay, rdr.gateway, rdr.server"
+      - name: Runtime-owned processes (cmd.exe, taskkill tree cancel)
+        run: python -m pytest -q tests/test_platform.py

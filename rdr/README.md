@@ -380,9 +380,22 @@ RDR must see the runtime it is expected to diagnose. Depending on the workload, 
 
 RDR should also remain in a failure domain that survives the failures it is expected to diagnose. If the main service OOMs and kills RDR with it, fix the deployment boundary rather than adding another RDR API.
 
+## Platform support
+
+| Component | Linux | macOS | Windows |
+|---|---|---|---|
+| `rdr` CLI/SDK, `rdr-mcp`, `rdr-gateway`, `rdr-relay` | verified | expected (pure Python), not run | imports checked with POSIX modules removed; not run |
+| Runtime: one-shot exec, runtime-owned processes | verified (`bash -lc`, new session, group TERM→KILL) | same POSIX code path, not run | `%COMSPEC% /c` in a new process group, cancel by `taskkill /T /F`; not run |
+| Runtime: PTY terminals (`terminal.*`) | verified | POSIX PTY code path, not run | not available: `terminal.open` fails with an explicit error; no ConPTY backend yet |
+| `rdr server start/stop` (managed) | verified | `ps` fallback for the `/proc` check, not run | not supported |
+
+"Verified" means the suite and `build.sh` ran on that platform. The workflow `.github/workflows/rdr-platforms.yml` runs the full suite on Linux and macOS and `tests/test_platform.py` (processes through `cmd.exe`, tree cancel) on Windows. Do not treat macOS or Windows as supported until that workflow has passed.
+
 ## Known limits
 
 Current baseline does not provide:
+
+- Windows PTY terminals (ConPTY) or a verified Windows/macOS runtime
 
 - terminal/session persistence across an RDR server process restart
 - per-terminal or per-process ACLs

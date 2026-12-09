@@ -88,3 +88,21 @@ Gaps, stated rather than claimed:
 - No Keycloak/Dex/Auth0 instance was available (no Docker on this host). The gateway uses standard OIDC discovery + JWKS via PyJWT and was tested against a local issuer that serves the same documents. A run against a real provider is still owed.
 - JWT access ends at expiry; there is no token introspection or per-subject deny list.
 - One RDR client connection per device is shared by all MCP sessions on the gateway; per-session channel fairness is not enforced beyond TCP backpressure.
+
+## T4 — Product parity (platforms, observability, device operations)
+
+Reproduce: `cd rdr && PYTHONPATH=src python3 -m pytest -q tests/test_platform.py`; the import check below; `.github/workflows/rdr-platforms.yml` for macOS/Windows.
+
+| Obligation | Evidence | Result |
+|---|---|---|
+| Linux | full suite 110 passed; `build.sh` core wheel 106 passed + 4 skipped, `wheel[mcp]` 4 passed | pass |
+| Portable process smoke | `tests/test_platform.py`: commands quoted for the platform shell from `sys.executable`; stdout/stderr/exit 4; cancel kills a grandchild (POSIX `kill 0`, Windows `tasklist`) | pass on Linux |
+| Modules import without POSIX-only modules | `fcntl, termios, pty, resource, pwd, grp, tty` set to `None` in `sys.modules`, every `rdr.*` module imported: no failures (`config.py` imported `fcntl` at top level before) | pass (simulated) |
+| Windows runtime backend | `process.spawn_shell`: `create_subprocess_shell` (`%COMSPEC% /c`) + `CREATE_NEW_PROCESS_GROUP`; `terminate_process_group`: `taskkill /T /F /PID` | implemented, **not run** (no Windows host) |
+| Windows PTY | `terminal.open` fails with "no Windows ConPTY backend yet" | **gap**: ConPTY (pywinpty) backend not implemented; it could not be exercised here and an unrun PTY backend would be an unverifiable claim |
+| macOS | POSIX runtime path; `deploy._is_rdr_server` and the test group scan fall back to `ps` when `/proc` is absent (the `ps` branch was cross-checked against `/proc` on Linux) | **not run** (no macOS host) |
+| CI matrix | `rdr-platforms.yml`: ubuntu/macos × py3.10/3.12 full suite; windows py3.12 import check + `test_platform.py` | written, **not run** (local-only branch, no push) |
+| Observability | per call: tool, device, ok/category, `elapsed_ms`, `bytes`, `first_output_ms`; counters per tool/failure; per-device reconnects and relay sessions; gateway/relay lifecycle JSON events; no tokens or file contents (T2 test asserts no content in recent calls; T3 test scans logs for all tokens) | pass |
+| Device visibility and revocation without UI | `rdr-gateway device add/list/revoke` (registry), `list_devices` (live presence/readiness/epoch/identity/channels), revocation effective within one poll | pass (T3 test) |
+
+Not done in T4: document/PDF facades (use `start_process` with the converter on the device; stated in the README), RDC-vs-RDR performance comparison (no measurement, no claim).

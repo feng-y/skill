@@ -60,7 +60,7 @@ class TerminalHandle:
         history_limit: int = _REPLAY_LIMIT,
     ) -> "TerminalHandle":
         if os.name != "posix" or not hasattr(os, "posix_spawn"):
-            raise RuntimeError("PTY terminals require POSIX posix_spawn support")
+            raise RuntimeError("PTY terminals require POSIX posix_spawn support; there is no Windows ConPTY backend yet")
         if max_attachments < 1:
             raise ValueError("max_attachments must be >= 1")
 

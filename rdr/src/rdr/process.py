@@ -3,11 +3,31 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
+import subprocess
 import time
 from typing import Any
 
 from .history import OutputHistory, read_history
 from .protocol import OperationError
+
+
+WINDOWS = os.name == "nt"
+
+
+async def spawn_shell(command: str, **kwargs: Any) -> asyncio.subprocess.Process:
+    """Run ``command`` in the platform shell as the leader of a new process group.
+
+    POSIX: ``/bin/bash -lc`` in a new session. Windows: ``%COMSPEC% /c`` (via
+    create_subprocess_shell, which applies cmd.exe quoting) in a new process
+    group, killed as a tree by ``taskkill /T``.
+    """
+    if WINDOWS:
+        return await asyncio.create_subprocess_shell(
+            command, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP, **kwargs
+        )
+    return await asyncio.create_subprocess_exec(
+        "/bin/bash", "-lc", command, start_new_session=True, **kwargs
+    )
 
 
 async def terminate_process_group(
@@ -21,7 +41,15 @@ async def terminate_process_group(
     TERM must not hide members that ignore it. Linux and BSD/macOS do not
     reuse a number while it still names a live process group, so signalling
     the group is safe until it reports ESRCH, after which we stop.
+    On Windows the tree under ``pid`` is force-killed with ``taskkill /T /F``.
     """
+    if WINDOWS:
+        killer = await asyncio.create_subprocess_exec(
+            "taskkill", "/T", "/F", "/PID", str(pid),
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+        )
+        await killer.wait()
+        return
     if not _signal_group(pid, signal.SIGTERM):
         return
     if await _wait_group_gone(pid, grace_seconds):
@@ -115,16 +143,13 @@ class ProcessHandle:
         if env:
             child_env.update({str(k): str(v) for k, v in env.items()})
         try:
-            self.process = await asyncio.create_subprocess_exec(
-                "/bin/bash",
-                "-lc",
+            self.process = await spawn_shell(
                 self.params["command"],
                 cwd=self.params.get("cwd"),
                 env=child_env,
                 stdin=asyncio.subprocess.PIPE if self.stdin_open else asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                start_new_session=True,
             )
         except Exception as exc:
             self.error = str(exc)

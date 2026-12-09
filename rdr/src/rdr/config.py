@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
@@ -89,6 +88,10 @@ def import_installer_token(script: str, path: Path) -> None:
         raise ConfigError("expected one token in the RDR installer")
     (token,) = _tokens(source, path="in RDR installer")
 
+    try:
+        import fcntl
+    except ImportError as exc:  # Windows: the installer flow is POSIX-only
+        raise ConfigError("importing an installer token needs a POSIX host") from exc
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
