@@ -451,12 +451,35 @@ class ProcessRuntimeTest(unittest.IsolatedAsyncioTestCase):
     # A3: cancel / revoke / shutdown leave no process groups behind.
     async def test_cancel_kills_whole_process_group(self) -> None:
         client = await self.connect()
-        record = await client.start_process("sleep 30 & sleep 30 & wait", execution_id="grp")
-        for _ in range(100):
-            if len(live_group_members(record["pid"])) >= 2:
-                break
-            await asyncio.sleep(0.05)
-        self.assertGreaterEqual(len(live_group_members(record["pid"])), 2)
+        script = (
+            "import subprocess, sys\n"
+            "argv = [sys.executable, '-I', '-c', 'import time; time.sleep(30)']\n"
+            "children = [subprocess.Popen(argv) for _ in range(2)]\n"
+            "print('CHILDREN', *(child.pid for child in children), flush=True)\n"
+            "for child in children:\n"
+            "    child.wait()\n"
+        )
+        record = await client.start_process(
+            f"exec {shlex.quote(sys.executable)} -I -c {shlex.quote(script)}", execution_id="grp"
+        )
+
+        async def child_pids() -> tuple[int, int]:
+            cursor, output = 0, b""
+            while True:
+                page, data = await client.read_process("grp", cursor=cursor, wait=1)
+                cursor = page["next"]
+                output += data
+                for line in output.split(b"\n")[:-1]:
+                    if line.startswith(b"CHILDREN "):
+                        _, first, second = line.split()
+                        return int(first), int(second)
+                if page["eof"]:
+                    stderr, _ = await self.read_all(client, "grp", "stderr")
+                    self.fail(f"process exited before reporting its children: {stderr!r}")
+
+        first, second = await asyncio.wait_for(child_pids(), timeout=10)
+        group = live_group_members(record["pid"])
+        self.assertTrue({record["pid"], first, second}.issubset(group), (first, second, group))
         cancelled = await client.cancel_process("grp")
         self.assertEqual(cancelled["state"], "cancelled")
         self.assertEqual(cancelled["cancel_reason"], "client")
