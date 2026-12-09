@@ -1,0 +1,330 @@
+import copy
+import http.server
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+import uuid
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from chief_time.store import Store, Conflict, now, encode
+from chief_time import delivery as d
+from chief_time import group as g
+
+HOST, PROJECT, IID = "gitlab.example.test", "team/app", 7
+A, B = "a" * 40, "b" * 40
+
+
+def binding(address, pid, session=None):
+    return {"address": address, "core": "core-test", "created_ms": 1, "pid": pid,
+            "foreground_pid": pid, "app": "claude-code", "session": session}
+
+
+class FakeGitLab:
+    """In-memory GitLab MR/pipeline/merge semantics; records every call."""
+
+    def __init__(self):
+        self.calls = []
+        self.merge_error = None
+        self.set(A)
+
+    def set(self, sha, status="success", jobs=("test", "lint")):
+        self.mr_state = {"iid": IID, "state": "opened", "sha": sha, "target_branch": "main",
+                         "web_url": f"https://{HOST}/{PROJECT}/-/merge_requests/{IID}",
+                         "diff_refs": {"base_sha": "c" * 40, "head_sha": sha, "start_sha": "c" * 40},
+                         "detailed_merge_status": "mergeable", "head_pipeline": {"id": 50, "sha": sha},
+                         "merge_commit_sha": None}
+        self.job_list = [{"id": 900 + i, "name": n, "status": status, "pipeline": {"id": 50}, "commit": {"id": sha}}
+                         for i, n in enumerate(jobs)]
+
+    def mr(self, host, project, iid):
+        self.calls.append(("mr", host, project, iid))
+        return copy.deepcopy(self.mr_state)
+
+    def jobs(self, host, project, pipeline_id):
+        self.calls.append(("jobs", pipeline_id))
+        return copy.deepcopy(self.job_list)
+
+    def merge(self, host, project, iid, sha):
+        self.calls.append(("merge", host, project, iid, sha))
+        if self.merge_error:
+            raise self.merge_error
+        if sha != self.mr_state["sha"]:
+            return 409, {"message": "SHA does not match HEAD of source branch"}
+        self.mr_state.update(state="merged", merge_commit_sha="d" * 40)
+        return 200, copy.deepcopy(self.mr_state)
+
+    def merges(self):
+        return [c for c in self.calls if c[0] == "merge"]
+
+
+class DeliveryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.s = Store(self.tmp.name)
+        self.s.db.executescript(d.DDL)
+        self.g = self.s.activate(binding("t1", 100), auto=True)["generation"]
+        self.s.create_todo("impl", "ship feature", "tests pass", ["send", "launch"], auto=True)
+        self.s.create_todo("rev", "review deliveries", "independent verdicts", ["send"], auto=True)
+        self.grant_merge()
+        self.s.bind("impl", binding("t2", 200))
+        self.s.bind("rev", binding("t3", 300))
+        self.impl = self.worker("t2")
+        self.reviewer = self.worker("t3")
+        self.gl = FakeGitLab()
+        d.register_target(self.s, "impl", HOST, PROJECT, IID, ["test", "lint"])
+
+    def tearDown(self):
+        self.s.close()
+        self.tmp.cleanup()
+
+    def grant_merge(self, authority=("send", "launch", "merge")):
+        # Main's CLI grants the separate "merge" scope; stand in for it here.
+        self.s.db.execute("UPDATE todos SET authority=? WHERE id='impl'", (encode(list(authority)),))
+
+    def worker(self, address):
+        return self.s.row("SELECT worker_id FROM workers WHERE address=?", (address,))["worker_id"]
+
+    def post(self, address, body, kind="native_reply"):
+        m = next(m for m in g.members(self.s) if m["address"] == address)
+        mid = uuid.uuid4().hex
+        self.s.capture_group(m, [{"id": mid, "kind": kind, "body": body, "created": now(), "source": "fixture"}])
+        return mid
+
+    def verdict(self, review, sha, word):
+        return f"checked it\n[chief-review:{review['id']} sha={sha} verdict={word}]"
+
+    def passed(self):
+        r = d.open_review(self.s, self.gl, "impl", self.reviewer)
+        mid = self.post("t3", self.verdict(r, A, "pass"))
+        self.assertEqual([{"review": r["id"], "state": "passed", "message_id": mid}], d.collect_verdicts(self.s))
+        return r
+
+    def action(self, key):
+        return self.s.row("SELECT * FROM actions WHERE id=?", (key,))
+
+    def test_target_must_be_exact_and_user_registered(self):
+        for host, project, mr in (("https://gitlab.example.test", PROJECT, 1), ("gitlab.example.test:8443", PROJECT, 1),
+                                  (HOST, "app", 1), (HOST, "team/../x", 1), (HOST, PROJECT, 0), (HOST, PROJECT, "7")):
+            with self.assertRaises(Conflict):
+                d.register_target(self.s, "rev", host, project, mr, ["test"])
+        with self.assertRaises(Conflict):
+            d.register_target(self.s, "rev", HOST, PROJECT, IID, ["test"])  # MR belongs to impl
+        with self.assertRaises(Conflict):
+            d.register_target(self.s, "rev", HOST, PROJECT, 8, [])
+        with self.assertRaisesRegex(Conflict, "no user-registered"):
+            d.open_review(self.s, self.gl, "rev", self.impl)
+        self.gl.mr_state["web_url"] = f"https://{HOST}/other/app/-/merge_requests/{IID}"
+        with self.assertRaisesRegex(Conflict, "not the registered"):
+            d.open_review(self.s, self.gl, "impl", self.reviewer)
+
+    def test_reviewer_must_be_bound_and_independent(self):
+        for who in (self.impl, "w-unknown"):
+            with self.assertRaises(Conflict):
+                d.open_review(self.s, self.gl, "impl", who)
+        # The implementation process released and rebound under a new Worker id is still the implementer.
+        self.s.unbind("impl", "t2")
+        self.s.bind("rev", binding("t2", 200))
+        with self.assertRaisesRegex(Conflict, "implementation member"):
+            d.open_review(self.s, self.gl, "impl", self.worker("t2"))
+        self.assertEqual(0, self.s.row("SELECT count(*) n FROM delivery_reviews")["n"])
+
+    def test_verdict_only_from_reviewer_message_with_exact_review_and_sha(self):
+        r = d.open_review(self.s, self.gl, "impl", self.reviewer)
+        self.assertIn(f"sha={A} verdict=<pass|fail>", r["request"])
+        self.post("t2", self.verdict(r, A, "pass"))  # implementer cannot self-approve
+        self.post("t3", self.verdict(r, B, "pass"))  # stale/other SHA
+        self.post("t3", self.verdict({"id": "f" * 32}, A, "pass"))  # other review
+        self.post("t3", self.verdict(r, A, "pass") + "\n" + self.verdict(r, A, "fail"))  # ambiguous
+        self.post("t3", r["request"])  # echoing the template is not a verdict
+        self.assertEqual([], d.collect_verdicts(self.s))
+        mid = self.post("t3", self.verdict(r, A, "pass"), kind="worker_post")
+        self.assertEqual([{"review": r["id"], "state": "passed", "message_id": mid}], d.collect_verdicts(self.s))
+        self.assertEqual(1, self.s.row("SELECT count(*) n FROM inbox WHERE kind='review.verdict'")["n"])
+
+    def test_failed_review_blocks_merge_and_same_candidate_reshopping(self):
+        r = d.open_review(self.s, self.gl, "impl", self.reviewer)
+        self.post("t3", self.verdict(r, A, "fail"))
+        self.assertEqual("failed", d.collect_verdicts(self.s)[0]["state"])
+        with self.assertRaisesRegex(Conflict, "no passed independent review"):
+            d.merge(self.s, self.gl, self.g, "impl")
+        with self.assertRaisesRegex(Conflict, "failed independent review"):
+            d.open_review(self.s, self.gl, "impl", self.reviewer)
+        self.gl.set(B)  # a new head may be reviewed again
+        self.assertEqual(B, d.open_review(self.s, self.gl, "impl", self.reviewer)["head_sha"])
+        self.assertEqual([], self.gl.merges())
+
+    def test_head_target_contract_or_registration_change_invalidates(self):
+        r = self.passed()
+        self.gl.set(B)
+        with self.assertRaisesRegex(Conflict, "no passed"):
+            d.merge(self.s, self.gl, self.g, "impl")
+        self.assertEqual("invalidated", self.s.row("SELECT state FROM delivery_reviews WHERE id=?", (r["id"],))["state"])
+        self.gl.set(A)
+        self.passed()
+        self.gl.mr_state["target_branch"] = "release"
+        d.refresh(self.s, self.gl, "impl")
+        self.assertIsNone(self.s.row("SELECT id FROM delivery_reviews WHERE state='passed'"))
+        self.gl.set(A)
+        r = d.open_review(self.s, self.gl, "impl", self.reviewer)
+        t = self.s.todo("impl")
+        self.s.change_todo("impl", t["revision"], acceptance="tests and docs pass")
+        self.post("t3", self.verdict(r, A, "pass"))
+        self.assertEqual([], d.collect_verdicts(self.s))
+        self.assertEqual("invalidated", self.s.row("SELECT state FROM delivery_reviews WHERE id=?", (r["id"],))["state"])
+        self.passed()
+        d.register_target(self.s, "impl", HOST, PROJECT, IID, ["test"])
+        self.assertIsNone(self.s.row("SELECT id FROM delivery_reviews WHERE state='passed'"))
+        self.assertEqual([], self.gl.merges())
+
+    def test_merge_needs_separate_authority(self):
+        self.passed()
+        self.grant_merge(("send", "launch"))
+        with self.assertRaisesRegex(Conflict, "not authorized"):
+            d.merge(self.s, self.gl, self.g, "impl")
+        self.assertEqual([], self.gl.merges())
+
+    def test_required_checks_must_be_verified_on_remote(self):
+        self.passed()
+        cases = [lambda: self.gl.set(A, status="failed"), lambda: self.gl.set(A, jobs=("test",)),
+                 lambda: self.gl.set(A, jobs=("test", "lint", "lint")),
+                 lambda: self.gl.mr_state.update(head_pipeline=None),
+                 lambda: self.gl.mr_state.update(head_pipeline={"id": 50, "sha": "e" * 40}),
+                 lambda: self.gl.mr_state.update(detailed_merge_status="checking"),
+                 lambda: setattr(self.gl, "jobs", mock.Mock(side_effect=d.TransportError("HTTP 502")))]
+        for make in cases:
+            self.gl.set(A)
+            make()
+            with self.assertRaisesRegex(Conflict, "blocked"):
+                d.merge(self.s, self.gl, self.g, "impl")
+        self.assertEqual([], self.gl.merges())
+        self.assertIsNone(self.s.row("SELECT id FROM actions WHERE kind='merge'"))
+
+    def test_automatic_completion_requires_matching_merge_receipt(self):
+        self.passed()
+        rev=self.s.todo("impl")["revision"]
+        with self.assertRaisesRegex(Conflict,"merge receipt"):
+            self.s.change_todo("impl",rev,generation=self.g,status="completed",evidence=["claimed"])
+        d.merge(self.s,self.gl,self.g,"impl")
+        self.s.change_todo("impl",rev,generation=self.g,status="completed",evidence=["confirmed exact merge"])
+        self.assertEqual("completed",self.s.todo("impl")["status"])
+
+    def test_conditional_merge_uses_exact_sha_and_ledger(self):
+        r = self.passed()
+        out = d.merge(self.s, self.gl, self.g, "impl")
+        self.assertEqual([("merge", HOST, PROJECT, IID, A)], self.gl.merges())
+        self.assertEqual("confirmed", out["state"])
+        a = self.action(out["action"])
+        self.assertEqual(("merge", "confirmed", {"sha": A, "review": r["id"]}),
+                         (a["kind"], a["state"], json.loads(a["intent"])))
+        self.assertEqual("d" * 40, json.loads(a["receipt"])["merge_commit_sha"])
+        self.gl.mr_state["state"] = "opened"
+        with self.assertRaisesRegex(Conflict, "already confirmed"):
+            d.merge(self.s, self.gl, self.g, "impl")
+        self.assertEqual(1, len(self.gl.merges()))
+
+    def test_head_moving_after_checks_is_rejected_by_gitlab(self):
+        self.passed()
+        orig = self.gl.jobs
+
+        def jobs_then_push(*a):
+            res = orig(*a)
+            self.gl.mr_state["sha"] = B  # pushed between check and merge
+            return res
+        self.gl.jobs = jobs_then_push
+        with self.assertRaisesRegex(Conflict,"recheck review"):
+            d.merge(self.s,self.gl,self.g,"impl")
+        self.assertEqual([],self.gl.merges())
+        self.assertEqual("absent",self.s.row("SELECT state FROM actions WHERE kind='merge'")["state"])
+        self.assertEqual("opened",self.gl.mr_state["state"])
+
+    def test_unknown_outcome_stays_unknown_until_remote_evidence(self):
+        self.passed()
+        self.gl.merge_error = TimeoutError("timed out")
+        out = d.merge(self.s, self.gl, self.g, "impl")
+        key = out["action"]
+        self.assertEqual("unknown", self.action(key)["state"])
+        with self.assertRaisesRegex(Conflict, "already recorded: unknown"):
+            d.merge(self.s, self.gl, self.g, "impl")
+        self.assertEqual(1, len(self.gl.merges()))
+        self.assertEqual("unknown", d.reconcile_merge(self.s, self.gl, key)["state"])
+        self.assertEqual("unknown", self.action(key)["state"])
+        self.gl.mr = mock.Mock(side_effect=d.TransportError("HTTP 503"))
+        with self.assertRaises(Conflict):
+            d.reconcile_merge(self.s, self.gl, key)
+        self.assertEqual("unknown", self.action(key)["state"])
+        del self.gl.mr
+        self.gl.mr_state.update(state="merged", merge_commit_sha="d" * 40)
+        res = d.reconcile_merge(self.s, self.gl, key)
+        self.assertEqual(("confirmed", "d" * 40), (res["state"], res["receipt"]["merge_commit_sha"]))
+        self.assertEqual("confirmed", self.action(key)["state"])
+
+    def test_unknown_reconciles_absent_when_remote_moved_or_closed(self):
+        for change in ({"sha": B}, {"state": "closed"}):
+            self.tearDown()
+            self.setUp()
+            self.passed()
+            self.gl.merge_error = ConnectionResetError("reset")
+            key = d.merge(self.s, self.gl, self.g, "impl")["action"]
+            self.gl.mr_state.update(change)
+            self.assertEqual("absent", d.reconcile_merge(self.s, self.gl, key)["state"])
+
+
+class Fixture(http.server.BaseHTTPRequestHandler):
+    seen = []
+
+    def _reply(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(n).decode()
+        Fixture.seen.append((self.command, self.path, body, self.headers.get("PRIVATE-TOKEN") == "fixture-token"))
+        code, out = 200, {"iid": IID, "sha": A}
+        if self.path.endswith("/jobs?per_page=100"):
+            out = [{"id": 1, "name": "test"}]
+        if self.command == "PUT":
+            code, out = {A: (200, {"state": "merged", "sha": A}), B: (409, {"message": "SHA mismatch"})}.get(
+                json.loads(body)["sha"], (502, {"message": "bad gateway"}))
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(out).encode())
+
+    do_GET = do_PUT = _reply
+
+    def log_message(self, *a):
+        pass
+
+
+@unittest.skipUnless(shutil.which("glab"), "glab not installed")
+class GlabTransportTests(unittest.TestCase):
+    def test_real_glab_against_local_fixture(self):
+        srv = http.server.HTTPServer(("127.0.0.1", 0), Fixture)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        with tempfile.TemporaryDirectory() as cfg:
+            Path(cfg, "config.yml").write_text(
+                f"check_update: false\nhosts:\n  {HOST}:\n    token: fixture-token\n"
+                f"    api_protocol: http\n    api_host: 127.0.0.1:{srv.server_port}\n")
+            os.chmod(Path(cfg, "config.yml"), 0o600)
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("GITLAB_", "GLAB_", "OAUTH_", "CI_"))}
+            env.update(GLAB_CONFIG_DIR=cfg, HOME=cfg, XDG_CONFIG_HOME=cfg)
+            with mock.patch.dict(os.environ, env, clear=True):
+                t = d.GlabTransport()
+                self.assertEqual({"iid": IID, "sha": A}, t.mr(HOST, PROJECT, IID))
+                self.assertEqual([{"id": 1, "name": "test"}], t.jobs(HOST, PROJECT, 50))
+                self.assertEqual((200, {"state": "merged", "sha": A}), t.merge(HOST, PROJECT, IID, A))
+                self.assertEqual((409, {"message": "SHA mismatch"}), t.merge(HOST, PROJECT, IID, B))
+                self.assertEqual(502, t.merge(HOST, PROJECT, IID, "e" * 40)[0])
+        srv.shutdown()
+        srv.server_close()
+        method, path, body, _ = Fixture.seen[2]
+        self.assertEqual(("PUT", "/api/v4/projects/team%2Fapp/merge_requests/7/merge", {"sha": A}),
+                         (method, path, json.loads(body)))
+        self.assertTrue(all(s[3] for s in Fixture.seen), "only the fixture token may reach the fixture server")
+
+
+if __name__ == "__main__":
+    unittest.main()

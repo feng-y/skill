@@ -28,6 +28,8 @@ npx skills@latest add feng-y/skill --skill eval
 npx skills@latest add feng-y/skill --skill unknowns-first
 npx skills@latest add feng-y/skill --skill wake
 npx skills@latest add feng-y/skill --skill to-pages
+npx skills@latest add feng-y/skill --skill chief-time
+# Chief Time 推荐先安装 Python Package，再执行 chief-time install-skill（见 skills/chief-time/README.md）
 ```
 
 ## Skills
@@ -40,6 +42,8 @@ npx skills@latest add feng-y/skill --skill to-pages
 - `eval` — agent behavioral evaluation engineering skill. 从 repo / agent surface / traces 中选择 material capability 或 failure，构建 Task + Environment + Verifier，运行并检查 agent/verifier trajectory，形成可重复 behavioral measurement。
 - `unknowns-first` — factual map-versus-territory specialist. 只关闭会改变下一步判断的 repo/runtime/data/source fact，不接管 Intent、Beacon、Architecture、engineering proof 或 agent behavioral eval judgment。
 - `wake` — Human-invoked review of the trail left by past work. Wake 指工作留下的航迹： 读真实 session transcript（Claude Code / Codex）与项目 feedback log，找出被纠正或吃亏的具体时刻，先对照当时生效的 contract 归因，再把改进候选分流到目标 repo（最强可成立修复）或本 Skill system 的 ledger；Human 逐条选中前不改任何东西。
+
+- [`chief-time`](skills/chief-time/) — Human 显式激活的常驻研发大主管；复用 Codex/Claude Code、hc、RDR，持久化 Todos、Memory、事件、授权及动作回执。仅管理已授权目标，保留人工直接使用 hc 的能力。
 
 - [`to-pages`](skills/to-pages/) — 默认生成高质量本地 HTML / 静态报告，显式要求发布时才推送到配置的 GitHub / Cloudflare 站点并核对远端内容；使用方法见独立的 [README](skills/to-pages/README.md)。
 

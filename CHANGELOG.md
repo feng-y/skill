@@ -1,5 +1,14 @@
 # Semantic Changelog
 
+## 2026-12-09 — chief-time business Tasks move to Rook Kanban
+
+Change: `feat/chief-time-rook-alignment-20261209`.
+
+- **Old surface → new owner:** the local SQLite Todo was the business Task source for delegated goals → Rook Kanban is the only Task source. A delegated goal becomes a Rook Task (`rook-create` from the user's own group message, `rook-advance` to ready); the local Todo is the control anchor that references the RK-* Task. Local `add` remains only as legacy history and cannot dispatch once a Rook account is configured; `rook-link` is the user's explicit import of an existing Task or legacy Todo.
+- **Preserved:** the human delegation as the only authority; explicit scopes; the action ledger and unknown-result reconciliation; independent review and version-bound GitLab delivery; wake/timer/inbox semantics; the captured Todos role text and its frozen eleven-case eval unchanged.
+- **Not kept:** a locally invented business Task or second business status/Spec store; dispatch or completion on an unobserved or stale Rook Task; automatic Chief edits to the user's Spec fields (criteria, description, title, priority, relatedUrl, projectId) or self-confirmation of them; completion without Rook's own done state.
+- **Evidence boundary:** isolated real Rook API (14 tests), bound Chief CLI end to end (1 test), unit suite 131, and a frozen six-case Rook binding eval. Production DNS/SSO, remote `--on` execution, agent-identity writes (no authorizeAgent) and activity text over 2000 chars remain unverified or out of scope. No deployment.
+
 ## 2026-12-08 — to-pages private report by default
 
 - Old: ordinary publish also created a temporary anonymous-reading capability.
