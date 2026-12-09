@@ -44,7 +44,6 @@ def handle(to):
 
 
 TOOLS = [
-    # Chief
     Tool("todos", "chief", "Board overview: `brief` (active goals by priority, gates, open events), or one Topic's record and pending events with `topic` (read only, does not advance).",
          {"topic": S}, [], lambda a: cli("topic-show", a["topic"]) if a.get("topic") else cli("brief")),
     Tool("read_todo", "chief", "One Todo in full: `inspect` (goal, Worker bindings, memory index, follow-ups, recent actions) and its Rook Task through `rook-show` (`refresh_rook` reads Rook live). Returns {todo, rook}; rook is an error object when the Todo has no Rook Task.",
@@ -110,13 +109,11 @@ TOOLS = [
          lambda a: cli("note", a["id"], a["kind"], "topic:" + a["topic_only_topic"] if a.get("topic_only_topic") else a.get("scope") or "global", a["body"], a["source"], generation=a["generation"])),
     Tool("group_message", "chief", "Read one captured group record (worker.post, worker.reply or native message) by id." + EVIDENCE,
          {"id": S}, ["id"], lambda a: cli("group-message", a["id"])),
-    # Worker on the Chief's machine
     Tool("message_chief", "worker", "Post progress, a question, a decision request, completion or a review result to your Chief. It records a worker.post event without interrupting the Chief. A stable 32-hex message_id deduplicates retries; reply_to links a delivered Chief instruction (its action id)." + EVIDENCE,
          {"message": S, "kind": KIND, "message_id": S, "reply_to": S}, ["message", "kind"],
          lambda a: cli("post", "@chief", a["message"], kind=a["kind"], message_id=a.get("message_id"), reply_to=a.get("reply_to"))),
     Tool("read_mail", "worker", "Read the Chief's queued replies to one of your posts (`request` is the post's message_id). Local Workers only: a Worker on another hc machine receives replies by hc send when its turn is idle or done.",
          {"request": S}, ["request"], lambda a: cli("mail", request=a["request"])),
-    # Worker on another hc machine
     Tool("message_chief", "remote", "Post progress, a question, a decision request, completion or a review result to your Chief from another hc machine. The record is spooled on this machine after verifying this terminal's labels; the Chief's driver pulls it through hc exec and accepts it only for the exact bound terminal. Replies arrive by hc send when this session is idle or done; there is no remote mailbox read. A stable 32-hex message_id deduplicates retries." + EVIDENCE,
          {"message": S, "kind": KIND, "message_id": S, "reply_to": S}, ["message", "kind"],
          lambda a: cli("post-remote", a["message"], kind=a["kind"], message_id=a.get("message_id"), reply_to=a.get("reply_to"))),

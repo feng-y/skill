@@ -554,9 +554,10 @@ class Store:
         if todo_id:
             t = self.todo(todo_id)
             terminal = t["status"] in ("completed","cancelled")
-            # The Topic that armed the latest watch on this Todo owns its follow-ups.
-            watch = self.row("SELECT topic_id FROM watches WHERE todo_id=?", (todo_id,))
-            topic = watch["topic_id"] if watch else t["topic_id"]
+            if topic is None:
+                # The Topic that armed the latest watch on this Todo owns its follow-ups.
+                watch = self.row("SELECT topic_id FROM watches WHERE todo_id=?", (todo_id,))
+                topic = watch["topic_id"] if watch else t["topic_id"]
         added = self.db.execute("INSERT OR IGNORE INTO inbox(id,todo_id,topic_id,kind,payload,created,settled,disposition) VALUES(?,?,?,?,?,?,?,?)",
                                 (event_id, todo_id, topic, kind, encode(payload), now(),int(bool(terminal)),
                                  "terminal todo on event arrival" if terminal else None)).rowcount
@@ -573,12 +574,6 @@ class Store:
     def open_wait(self, todo_id):
         return self.row("SELECT * FROM waits WHERE todo_id=? AND closed IS NULL", (todo_id,))
 
-    def _wake_guard(self, generation, wake_id):
-        if wake_id:
-            w = self.row("SELECT * FROM wakes WHERE id=?", (wake_id,))
-            if not w or w["generation"] != generation or w["state"] != "running":
-                raise Conflict("wake is not running")
-
     def set_wait(self, todo_id, expected, generation, condition, due_seconds, wake_id=None):
         """An explicit external wait: work outside a build turn that fires no wake of its own.
 
@@ -594,7 +589,9 @@ class Store:
             t = self.todo(todo_id)
             if t["revision"] != expected or not self.ready(t):
                 raise Conflict("Todo changed or not eligible for a wait")
-            self._wake_guard(generation, wake_id)
+            w = wake_id and self.row("SELECT * FROM wakes WHERE id=?", (wake_id,))
+            if wake_id and (not w or w["generation"] != generation or w["state"] != "running"):
+                raise Conflict("wake is not running")
             old = self.open_wait(todo_id)
             if old and old["condition"] == condition.strip():
                 return old
@@ -959,8 +956,6 @@ class Store:
                 else:
                     # A check-in set from a Topic wakes that Topic, not the Todo's owner.
                     self._event("timer:"+r["id"],r["todo_id"],"timer.due",payload,r["topic_id"])
-                    if r["topic_id"]:
-                        self.db.execute("UPDATE inbox SET topic_id=? WHERE id=?",(r["topic_id"],"timer:"+r["id"]))
                 self.db.execute("UPDATE timers SET fired=1 WHERE id=?",(r["id"],))
         return len(rs)
 
