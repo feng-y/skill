@@ -28,6 +28,7 @@ npx skills@latest add feng-y/skill --skill eval
 npx skills@latest add feng-y/skill --skill unknowns-first
 npx skills@latest add feng-y/skill --skill wake
 npx skills@latest add feng-y/skill --skill to-pages
+npx skills@latest add feng-y/skill --skill weekly-report
 npx skills@latest add feng-y/skill --skill chief-time
 # Chief Time 推荐先安装 Python Package，再执行 chief-time install-skill（见 skills/chief-time/README.md）
 ```
@@ -46,6 +47,7 @@ npx skills@latest add feng-y/skill --skill chief-time
 - [`chief-time`](skills/chief-time/) — Human 显式激活的常驻研发大主管；复用 Codex/Claude Code、hc、RDR，持久化 Todos、Memory、事件、授权及动作回执。仅管理已授权目标，保留人工直接使用 hc 的能力。
 
 - [`to-pages`](skills/to-pages/) — 默认生成高质量本地 HTML / 静态报告，显式要求发布时才推送到配置的 GitHub / Cloudflare 站点并核对远端内容；使用方法见独立的 [README](skills/to-pages/README.md)。
+- [`weekly-report`](skills/weekly-report/) — 根据一个或多个 Git 仓库整理工作周报，支持 Markdown、腾讯文档粘贴文本和 to-pages 交付。
 
 ## Invocation model
 

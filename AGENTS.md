@@ -43,6 +43,8 @@
 
 - **`to-pages`**：拥有从 HTML / 静态报告生成到配置的 Pages 交付的完整链路。用户明确调用 `to-pages` 交付报告，即授权按该 Skill 的默认流程保留本地原件、将独立脱密副本发布到配置的 GitHub / Cloudflare 并核对匿名阅读入口；最终交付本地文件和免密码远端链接。明确仅本地、只读或指定其他平台时尊重该范围；Agent 自行选择渲染工具、安装或修改 Skill 不制造上传授权。其他平台的上传由对应 Skill 负责。
 
+- **`weekly-report`**：根据指定 Git 仓库的事实整理工作周报，负责成果选择、归属与表达；HTML 渲染和 Pages 发布复用 to-pages，不接管发布授权或工程验收。
+
 不要复制 owner：Northstar 不判 proof sufficiency，也不把“什么 improvement 值得推进”的开放判断隐式吞进 Intent maintenance；Bearing 不接管 canonical Intent / Taskbook、Human commitment、Target Architecture、proof 或 implementation；Verify 不重写 Intent、设计 Target 或承担 agent behavioral eval；Eval 不验证产品 outcome 或改写 engineering semantics；Beacon 不接管 caller 的 semantic ownership；AE 不用 Program convenience 反推 Intent；Unknowns First 不把 factual probe 扩成 intent interview、concrete shaping、architecture design、proof judgment 或 eval design。
 
 **Beacon routing rule:** Northstar、Bearing、AE、Verify、Unknowns First 或其他 caller 在一个局部功能或故障需要核心原型、或已有原型需要局部修订时，可 model-invoke `$beacon`。不必先制造多个候选或查清全部故障根因；需要独立结构候选时，caller 在独立 context 中并行调用 Beacon，而不是串行逐个生成。Beacon 返回一个基于 repo 的核心原型（可含 caller 指定的变体）及必要 Evidence / correction；原 caller 继续判断，Northstar 负责完整 Intent 的组合与编译。不要把 Beacon 做成 Human 必经入口或固定阶段。

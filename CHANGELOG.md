@@ -1,5 +1,15 @@
 # Semantic Changelog
 
+## 2026-12-10 — Manage weekly-report in the skill repository
+
+Change: `feat/weekly-report-20261210`.
+
+- **Old surface → new owner:** locally maintained user Skill `weekly-report` → versioned `skills/weekly-report/`; the invocation name is unchanged.
+- **Preserved:** Git-backed concise Chinese reporting, the current repository as default, truthful delivery status and natural wording.
+- **Extended:** explicitly selected multiple repositories, existing Git/CLI authentication, paste-ready Tencent Docs text and delegation to to-pages for HTML and publication.
+- **Not kept in public source:** personal author identities and historical internal reports; aliases remain local, the public example is fictional.
+- **Evidence boundary:** migration and local format checks do not establish behavioral improvement or actual Tencent Docs clipboard fidelity.
+
 ## 2026-12-09 — chief-time business Tasks move to Rook Kanban
 
 Change: `feat/chief-time-rook-alignment-20261209`.
