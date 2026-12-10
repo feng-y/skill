@@ -89,5 +89,5 @@ RDR_EXPECT_INSTALLED=1 python -m pytest -q tests/test_gateway_keycloak.py
 ### macOS credential store 的证据边界
 
 - Controller 在 Mac 真机上用 `baa3802` 做了原生 Keychain fixture 验证。验证使用单独的临时 keychain 和 synthetic record，覆盖 `Account._save`、`_current` 和 `logout`，证明真实 backend 能保存 marker、读回凭据并删除。该验证没有使用默认用户 Keychain，也没有覆盖锁定或交互授权提示。
-- 本次修复改变了 `_save` 中 credential store 写入失败的分支，成功分支的行为不变。refresh 只调整了保存时机。该 Mac fixture 需要在最终 SHA 上重跑。锁定状态的默认用户 Keychain 只用 fake backend 验证过，未在真机验证。
+- 本次修复改变了 `_save` 中 credential store 写入失败的分支，成功分支的行为不变。refresh 只调整了保存时机。Controller 在 `a4e9004` 上用同一 fixture 重跑并通过。日志保存在 Mac 的 `~/.local/share/rdr-gateway-deployment/evidence/`。锁定状态的默认用户 Keychain 只用 fake backend 验证过，未在真机验证。
 - Linux 目标机没有 Secret Service daemon，原生 Secret Service 集成未验证。文件凭据路径已验证。
