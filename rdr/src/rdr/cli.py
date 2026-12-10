@@ -12,6 +12,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from . import account
 from .client import RDRClient, RDRClientError
 from .config import ConfigError, import_installer_token, resolve_access_token
 from .deploy import default_log_file, default_state_dir, run_server_command
@@ -81,6 +82,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
+    account.add_parser(sub)
 
     connect_parser = sub.add_parser(
         "connect",
@@ -647,6 +649,8 @@ async def _run_fs(client: RDRClient, args: argparse.Namespace) -> int:
 
 
 async def run(args: argparse.Namespace) -> int:
+    if args.command == "account":
+        return await account.run(args)
     if args.command == "server":
         return await run_server_command(args)
     if args.command == "config":

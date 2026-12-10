@@ -58,7 +58,7 @@ class Issuer:
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:  # noqa: N802
                 if self.path == "/.well-known/openid-configuration":
-                    body = {"issuer": issuer.url, "jwks_uri": f"{issuer.url}/jwks"}
+                    body = {"issuer": issuer.url, "jwks_uri": f"{issuer.url}/jwks", **issuer.metadata()}
                 elif self.path == "/jwks":
                     body = {"keys": [jwk]}
                 else:
@@ -71,6 +71,18 @@ class Issuer:
                 self.end_headers()
                 self.wfile.write(data)
 
+            def do_POST(self) -> None:  # noqa: N802
+                from urllib.parse import parse_qs
+
+                form = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+                status, body = issuer.post(self.path, {key: values[0] for key, values in form.items()})
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
             def log_message(self, *args) -> None:
                 pass
 
@@ -78,18 +90,25 @@ class Issuer:
         self.url = f"http://127.0.0.1:{self.http.server_address[1]}"
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
 
-    def token(self, scope: str, *, audience: str = AUDIENCE, ttl: int = 600, key=None) -> str:
+    def metadata(self) -> dict:
+        return {}
+
+    def post(self, path: str, form: dict) -> tuple[int, dict]:
+        return 404, {}
+
+    def token(self, scope: str, *, audience: str = AUDIENCE, ttl: int = 600, key=None,
+              typ: str = "JWT", **extra) -> str:
         now = int(time.time())
         claims = {"iss": self.url, "sub": "agent-1", "aud": audience, "iat": now, "exp": now + ttl,
-                  "scope": scope, "azp": "test-client"}
-        return jwt.encode(claims, key or self.key, algorithm="RS256", headers={"kid": "test-key"})
+                  "scope": scope, "azp": "test-client", **extra}
+        return jwt.encode(claims, key or self.key, algorithm="RS256", headers={"kid": "test-key", "typ": typ})
 
     def close(self) -> None:
         self.http.shutdown()
 
 
 @unittest.skipIf(ClientSession is None, "optional MCP dependency not installed")
-class GatewayTest(unittest.IsolatedAsyncioTestCase):
+class GatewayFixture(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
@@ -154,13 +173,13 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         )
         return int(re.search(r"', (\d+)\)", self.first_line(proc)).group(1))
 
-    def start_gateway(self, agent_port: int = 0, http_port: int = 0) -> tuple[int, str]:
+    def start_gateway(self, agent_port: int = 0, http_port: int = 0, *options: str) -> tuple[int, str]:
         proc = self.spawn(
             "gateway",
             ["-m", "rdr.gateway", "serve", "--registry", str(self.registry),
              "--agent-listen", f"127.0.0.1:{agent_port}", "--tls-cert", str(self.cert), "--tls-key", str(self.key),
              "--http-listen", f"127.0.0.1:{http_port}", "--oidc-issuer", self.issuer.url, "--audience", AUDIENCE,
-             "--heartbeat", "0.5", "--registry-poll", "0.2"],
+             "--heartbeat", "0.5", "--registry-poll", "0.2", *options],
             self.env(),
         )
         ready = json.loads(self.first_line(proc))
@@ -234,8 +253,7 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             text += output["text"]
         return text
 
-    # -- tests --------------------------------------------------------------------
-
+class GatewayTest(GatewayFixture):
     async def test_agent_scenario_after_relay_reconnect(self) -> None:
         async def ready() -> None:
             async with self.session("rdr:device:a") as session:

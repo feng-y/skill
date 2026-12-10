@@ -1,0 +1,252 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import unittest
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import test_gateway
+from rdr.oidc import CONNECT_SCOPE, DEVICE_GRANT, ENROLL_SCOPE
+from test_gateway import AUDIENCE, ClientSession, GatewayFixture, Issuer
+
+CLIENT_ID = "rdr-public-device-client"
+ALICE, BOB, UNKNOWN = "person-a", "person-b", "person-c"
+SCOPES = f"{CONNECT_SCOPE} {ENROLL_SCOPE} rdr:device:*"
+
+
+class AccountIssuer(Issuer):
+    """Signed access tokens and a device grant for loopback tests."""
+
+    def __init__(self) -> None:
+        self.grants = {}
+        self.refreshes = {}
+        self.forms = []
+        super().__init__()
+
+    def metadata(self) -> dict:
+        return {"device_authorization_endpoint": self.url + "/device",
+                "token_endpoint": self.url + "/token"}
+
+    def user_token(self, subject: str, scope: str = SCOPES, **claims) -> str:
+        additional = {"client_id": CLIENT_ID, "sub": subject, "email": "shared@example.test", **claims}
+        return self.token(scope, typ=additional.pop("typ", "at+jwt"), **additional)
+
+    def post(self, path: str, form: dict) -> tuple[int, dict]:
+        self.forms.append(form)
+        if form.get("client_id") != CLIENT_ID:
+            return 400, {"error": "invalid_client"}
+        if path == "/device":
+            code = secrets.token_urlsafe(24)
+            user_code = secrets.token_hex(4)
+            self.grants[code] = {"user_code": user_code, "scope": form["scope"]}
+            return 200, {"device_code": code, "user_code": user_code, "expires_in": 30, "interval": 1,
+                         "verification_uri": self.url + "/confirm"}
+        if path == "/token" and form.get("grant_type") == DEVICE_GRANT:
+            grant = self.grants[form["device_code"]]
+            if "subject" not in grant:
+                return 400, {"error": "authorization_pending"}
+            return 200, self._token_response(grant)
+        if path == "/token" and form.get("grant_type") == "refresh_token":
+            grant = self.refreshes.pop(form["refresh_token"], None)
+            if grant is not None:
+                return 200, self._token_response(grant)
+        return 400, {"error": "invalid_grant"}
+
+    def approve(self, code: str, subject: str) -> None:
+        for grant in self.grants.values():
+            if grant["user_code"] == code:
+                grant["subject"] = subject
+                return
+        raise AssertionError("unknown user code")
+
+    def _token_response(self, grant: dict) -> dict:
+        refresh = secrets.token_urlsafe(24)
+        self.refreshes[refresh] = grant
+        return {"access_token": self.user_token(grant["subject"], grant["scope"]), "token_type": "Bearer",
+                "refresh_token": refresh, "id_token": "ignore-id-token", "expires_in": 600}
+
+
+@unittest.skipIf(ClientSession is None, "optional MCP dependency not installed")
+class AccountGatewayTest(GatewayFixture):
+    def new_issuer(self):
+        return AccountIssuer()
+
+    async def asyncSetUp(self) -> None:
+        original = test_gateway.Issuer
+        test_gateway.Issuer = self.new_issuer
+        try:
+            await super().asyncSetUp()
+        finally:
+            test_gateway.Issuer = original
+        self.profile = self.dir / "profile" / "session.json"
+
+    def start_gateway(self, agent_port: int = 0, http_port: int = 0, *options: str) -> tuple[int, str]:
+        return super().start_gateway(
+            agent_port, http_port,
+            "--http-tls-cert", str(self.cert), "--http-tls-key", str(self.key),
+            "--account-client-id", CLIENT_ID, "--account-subject", ALICE, "--account-subject", BOB, *options,
+        )
+
+    def cli_args(self, *args: str, profile: Path | None = None) -> list[str]:
+        if os.environ.get("RDR_EXPECT_INSTALLED") == "1":
+            rdr = [str(Path(sys.executable).with_name("rdr"))]
+        else:
+            rdr = [sys.executable, "-m", "rdr.cli"]
+        return [*rdr, "account", "--profile", str(profile or self.profile), *args]
+
+    async def cli(self, *args: str, profile: Path | None = None) -> subprocess.CompletedProcess:
+        return await asyncio.to_thread(
+            subprocess.run, self.cli_args(*args, profile=profile), env=self.env(),
+            capture_output=True, timeout=30, text=True,
+        )
+
+    @property
+    def gateway_url(self) -> str:
+        return self.mcp_url.removesuffix("/mcp")
+
+    async def login(self, subject: str, *, profile: Path | None = None, scope: str = SCOPES):
+        proc = await asyncio.create_subprocess_exec(
+            *self.cli_args("login", "--issuer", self.issuer.url, "--gateway", self.gateway_url,
+                           "--ca", str(self.cert), "--audience", AUDIENCE, "--client-id", CLIENT_ID,
+                           "--scope", scope, "--timeout", "20", profile=profile),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=self.env(),
+        )
+        try:
+            prompt = (await asyncio.wait_for(proc.stderr.readline(), 10)).decode()
+            code = re.search(r"enter code ([^.]+)\.", prompt)
+            self.assertIsNotNone(code, prompt)
+            await self.approve(code[1], subject)
+            out, err = await asyncio.wait_for(proc.communicate(), 25)
+            return proc.returncode, out.decode(), prompt + err.decode()
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+
+    async def approve(self, code: str, subject: str) -> None:
+        self.issuer.approve(code, subject)
+
+    @asynccontextmanager
+    async def account_session(self, token: str):
+        import ssl
+
+        import httpx
+        from mcp.client.streamable_http import streamable_http_client
+
+        async with httpx.AsyncClient(verify=ssl.create_default_context(cafile=str(self.cert)),
+                                     headers={"Authorization": "Bearer " + token}) as http:
+            async with streamable_http_client(self.mcp_url, http_client=http) as (read, write, _):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    yield session
+
+
+class AccountLoginTest(AccountGatewayTest):
+    async def test_device_login_list_refresh_logout(self) -> None:
+        code, out, err = await self.login(ALICE)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["subject"], ALICE)
+        record = json.loads(self.profile.read_text())
+        self.assertEqual(self.profile.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.profile.parent.stat().st_mode & 0o777, 0o700)
+        result = await self.cli("list")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"devices": []})
+        self.assertEqual(self.issuer.forms[0]["audience"], AUDIENCE)
+        record["expires_at"] = 0
+        self.profile.write_text(json.dumps(record))
+        result = await self.cli("status")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["subject"], ALICE)
+        self.assertNotEqual(json.loads(self.profile.read_text())["refresh_token"], record["refresh_token"])
+        code, output, error = await self.login(UNKNOWN)
+        self.assertEqual(code, 1, error)
+        self.assertEqual(output, "")
+        self.assertIn("401", error)
+        self.assertEqual(json.loads(self.profile.read_text())["subject"], ALICE)
+        self.assertEqual((await self.cli("logout")).returncode, 0)
+        self.assertFalse(self.profile.exists())
+        self.assertEqual((await self.cli("status")).returncode, 1)
+        logs = out + err + "".join(p.read_text(errors="replace") for p in self.dir.glob("*.log"))
+        for secret in (record["access_token"], record["refresh_token"], "ignore-id-token", *self.issuer.grants):
+            self.assertNotIn(secret, logs)
+
+    async def test_verified_subject_and_access_token_type(self) -> None:
+        import ssl
+
+        import httpx
+        from cryptography.hazmat.primitives.asymmetric import rsa
+
+        issuer = self.issuer
+        async with httpx.AsyncClient(verify=ssl.create_default_context(cafile=str(self.cert))) as http:
+            for subject, expected in ((ALICE, 200), (BOB, 200), (UNKNOWN, 401)):
+                token = issuer.user_token(subject)
+                response = await http.get(self.gateway_url + "/account", headers={"Authorization": f"Bearer {token}"})
+                self.assertEqual(response.status_code, expected)
+                if expected == 200:
+                    self.assertEqual(response.json()["subject"], subject)
+            for token in (
+                issuer.user_token(ALICE, typ="JWT"),
+                issuer.user_token(ALICE, client_id="other-client"),
+                issuer.user_token(ALICE, gty="client-credentials"),
+                issuer.user_token(ALICE, preferred_username="service-account-client"),
+                issuer.user_token(ALICE, iss="https://other-issuer.test/"),
+                issuer.user_token(ALICE, audience="other-audience"),
+                issuer.user_token(ALICE, ttl=-1),
+                issuer.user_token(ALICE, key=rsa.generate_private_key(public_exponent=65537, key_size=2048)),
+            ):
+                response = await http.get(self.gateway_url + "/account", headers={"Authorization": f"Bearer {token}"})
+                self.assertEqual(response.status_code, 401)
+            token = issuer.user_token(ALICE, scope="rdr:device:*")
+            response = await http.get(self.gateway_url + "/account", headers={"Authorization": f"Bearer {token}"})
+            self.assertEqual(response.status_code, 403)
+
+
+class DeviceGrantTest(unittest.IsolatedAsyncioTestCase):
+    async def test_poll_slow_down_deadline_and_optional_audience(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+
+        from rdr import oidc
+
+        issuer = "https://issuer.example"
+        clock = 0
+        intervals = []
+
+        async def sleep(seconds):
+            nonlocal clock
+            intervals.append(seconds)
+            clock += seconds
+
+        discover = {"issuer": issuer, "device_authorization_endpoint": issuer + "/device",
+                    "token_endpoint": issuer + "/token"}
+        grant = {"device_code": "private-device-code", "user_code": "USER-CODE",
+                 "verification_uri": issuer + "/confirm", "expires_in": 25, "interval": 2}
+        prompts = []
+        replies = [
+            discover, grant, oidc.HTTPError(400, "authorization_pending"), oidc.HTTPError(400, "slow_down"),
+            {"token_type": "Bearer", "access_token": "access", "id_token": "id", "expires_in": 180},
+        ]
+        request = AsyncMock(side_effect=replies)
+        with (patch.object(oidc, "time", SimpleNamespace(monotonic=lambda: clock, time=lambda: 1000)),
+              patch.object(oidc.asyncio, "sleep", sleep), patch.object(oidc, "request_json", request)):
+            tokens = await oidc.device_login(issuer, CLIENT_ID, SCOPES, None,
+                                             lambda uri, code: prompts.append((uri, code)))
+        self.assertEqual(intervals, [2, 2, 7])
+        self.assertEqual(prompts, [(issuer + "/confirm", "USER-CODE")])
+        self.assertNotIn("audience", request.call_args_list[1].kwargs["form"])
+        self.assertEqual(tokens, {"access_token": "access", "refresh_token": None, "expires_at": 1180})
+
+        request = AsyncMock(side_effect=[discover, grant])
+        with patch.object(oidc, "request_json", request):
+            with self.assertRaisesRegex(oidc.OIDCError, "expired"):
+                await oidc.device_login(issuer, CLIENT_ID, SCOPES, None, lambda *_: None, max_wait=1)
+        self.assertEqual(request.call_count, 2)
+        with self.assertRaisesRegex(oidc.OIDCError, "HTTPS"):
+            oidc.provider_endpoint(issuer, "http://127.0.0.1/steal-credentials")

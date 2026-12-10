@@ -23,7 +23,6 @@ import argparse
 import asyncio
 import hashlib
 import hmac
-import ipaddress
 import json
 import logging
 import os
@@ -33,14 +32,13 @@ import ssl
 import sys
 import tempfile
 import time
-import urllib.request
 import uuid
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
+from . import oidc
 from .client import RDRClient, RDRClientError
 from .protocol import ProtocolError, read_frame, write_frame
 from .relay import event
@@ -341,89 +339,138 @@ class RelayDevices:
 # -- OAuth resource server ----------------------------------------------------
 
 
-def _is_loopback(host: str) -> bool:
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
-
-
 class OIDCVerifier:
-    """Bearer JWT verification against an OIDC issuer's discovery document and JWKS.
+    """Verify the issuer's JWT and retain its subject for account authorization."""
 
-    Works with any standards-conforming provider (Keycloak, Dex, Auth0, Entra
-    ID, Okta). Scopes come from ``scope`` (space separated) or ``scp``.
-    """
+    def __init__(
+        self, issuer: str, audience: str, *, account_subjects: frozenset[str] = frozenset(),
+        account_client_id: str | None = None,
+    ) -> None:
+        from mcp.server.auth.provider import AccessToken
 
-    def __init__(self, issuer: str, audience: str, *, leeway: float = 30.0) -> None:
-        parsed = urlparse(issuer)
-        if parsed.scheme != "https" and not (parsed.scheme == "http" and _is_loopback(parsed.hostname or "")):
-            raise SystemExit("rdr-gateway: --oidc-issuer must be https (http only for a loopback test issuer)")
-        self.issuer = issuer
+        class VerifiedToken(AccessToken):
+            issuer: str
+            subject: str
+
+        self.token_model = VerifiedToken
+        self.issuer = oidc.endpoint_url(issuer, allow_loopback_http=True)
         self.audience = audience
-        self.leeway = leeway
+        self.account_subjects = account_subjects
+        self.account_client_id = account_client_id
         self._jwks: Any = None
+        self._discovery_lock = asyncio.Lock()
 
-    def _discover(self) -> Any:
+    def _decode(self, token: str) -> tuple[dict[str, Any], dict[str, Any]]:
         import jwt
 
-        url = self.issuer.rstrip("/") + "/.well-known/openid-configuration"
-        with urllib.request.urlopen(url, timeout=10) as response:
-            document = json.load(response)
-        if document.get("issuer") != self.issuer:
-            raise ValueError(f"discovery issuer {document.get('issuer')!r} != {self.issuer!r}")
-        return jwt.PyJWKClient(document["jwks_uri"], cache_keys=True, lifespan=300, timeout=10)
-
-    def _decode(self, token: str) -> dict[str, Any]:
-        import jwt
-
-        if self._jwks is None:
-            self._jwks = self._discover()
         key = self._jwks.get_signing_key_from_jwt(token)
-        return jwt.decode(
-            token,
-            key.key,
+        verified = jwt.decode_complete(
+            token, key.key,
             algorithms=["RS256", "RS384", "RS512", "ES256", "ES384", "PS256"],
             audience=self.audience,
             issuer=self.issuer,
-            leeway=self.leeway,
+            leeway=0 if self.account_client_id else 30,
             options={"require": ["exp", "iss", "aud", "sub"]},
+        )
+        return verified["payload"], verified["header"]
+
+    def _account_allowed(self, claims: dict[str, Any], header: dict[str, Any]) -> bool:
+        token_type = header.get("typ")
+        if isinstance(token_type, str) and token_type.lower() in ("at+jwt", "application/at+jwt"):
+            client_id = claims.get("client_id")
+        elif token_type == "JWT" and claims.get("typ") == "Bearer":
+            client_id = claims.get("azp")  # Keycloak access token
+        else:
+            return False
+        grant_type = claims.get("gty")
+        username = claims.get("preferred_username")
+        subject = claims["sub"]
+        return (
+            client_id == self.account_client_id
+            and subject in self.account_subjects
+            and subject != client_id
+            and not subject.endswith("@clients")
+            and grant_type not in ("client-credentials", "client_credentials")
+            and not (isinstance(username, str) and username.startswith("service-account-"))
         )
 
     async def verify_token(self, token: str) -> Any:
-        from mcp.server.auth.provider import AccessToken
+        import jwt
 
         try:
-            claims = await asyncio.to_thread(self._decode, token)
+            if self._jwks is None:
+                async with self._discovery_lock:
+                    if self._jwks is None:
+                        document = await oidc.discovery(self.issuer)
+                        uri = oidc.provider_endpoint(self.issuer, document.get("jwks_uri"))
+                        self._jwks = jwt.PyJWKClient(uri, lifespan=300, timeout=10)
+            claims, header = await asyncio.to_thread(self._decode, token)
+            subject = claims["sub"]
+            if not isinstance(subject, str) or not subject.strip():
+                return None
+            if self.account_client_id and not self._account_allowed(claims, header):
+                return None
+            scopes = claims.get("scope")
+            scopes = scopes.split() if isinstance(scopes, str) else []
+            scp = claims.get("scp")
+            if isinstance(scp, str):
+                scopes.extend(scp.split())
+            elif isinstance(scp, list):
+                scopes.extend(value for value in scp if isinstance(value, str))
+            return self.token_model(
+                token=token,
+                client_id=str(claims.get("azp") or claims.get("client_id") or subject),
+                scopes=scopes,
+                expires_at=int(claims["exp"]),
+                subject=subject,
+                issuer=claims["iss"],
+            )
         except Exception as exc:
-            event("gateway.token_rejected", reason=f"{type(exc).__name__}: {exc}")
+            event("gateway.token_rejected", reason=type(exc).__name__)
             return None
-        scopes = claims.get("scope", "")
-        scopes = scopes.split() if isinstance(scopes, str) else []
-        scp = claims.get("scp")
-        scopes += scp.split() if isinstance(scp, str) else list(scp or [])
-        return AccessToken(
-            token=token,
-            client_id=str(claims.get("azp") or claims.get("client_id") or claims["sub"]),
-            scopes=scopes,
-            expires_at=int(claims["exp"]),
-        )
 
 
-def device_authorizer(auth_enabled: bool):
+def token_owner(token: Any) -> dict[str, str]:
+    return {"issuer": token.issuer, "subject": token.subject}
+
+
+def device_authorizer(registry: Registry, *, oidc_enabled: bool, account_mode: bool):
     from mcp.server.auth.middleware.auth_context import get_access_token
 
     def authorize(device: str) -> None:
-        if not auth_enabled:
+        entry = registry.devices.get(device, {})
+        if account_mode:
+            token = get_access_token()
+            if (not token or oidc.CONNECT_SCOPE not in token.scopes or entry.get("revoked")
+                    or entry.get("owner") != token_owner(token)):
+                raise PermissionError("device is not available to this account")
             return
-        token = get_access_token()
-        scopes = set(token.scopes) if token else set()
-        if f"{DEVICE_SCOPE}*" not in scopes and f"{DEVICE_SCOPE}{device}" not in scopes:
-            raise PermissionError(f"token lacks scope {DEVICE_SCOPE}{device}")
+        if "owner" in entry:
+            raise PermissionError("device requires account authorization")
+        if oidc_enabled:
+            token = get_access_token()
+            scopes = token.scopes if token else ()
+            if f"{DEVICE_SCOPE}*" not in scopes and f"{DEVICE_SCOPE}{device}" not in scopes:
+                raise PermissionError(f"token lacks scope {DEVICE_SCOPE}{device}")
 
     return authorize
+
+
+def account_status(app, required_scopes: set[str]) -> None:
+    from mcp.server.auth.middleware.auth_context import get_access_token
+    from starlette.responses import JSONResponse
+
+    async def status(request):
+        token = get_access_token()
+        if not token:
+            return JSONResponse({"error": "unauthorized"}, 401)
+        scopes = set(token.scopes)
+        if not required_scopes <= scopes or not scopes & {oidc.CONNECT_SCOPE, oidc.ENROLL_SCOPE}:
+            return JSONResponse({"error": "insufficient_scope"}, 403)
+        return JSONResponse({**token_owner(token), "scopes": sorted(scopes)},
+                            headers={"Cache-Control": "no-store"})
+
+    app.add_route("/account", status, methods=["GET"])
 
 
 # -- serve ----------------------------------------------------------------------
@@ -461,14 +508,30 @@ async def serve(args: argparse.Namespace) -> None:
 
     http_host, http_port = _endpoint(args.http_listen)
     http_tls = bool(args.http_tls_cert)
-    if not _is_loopback(http_host) and not http_tls:
+    if not oidc.is_loopback(http_host) and not http_tls:
         raise SystemExit("rdr-gateway: a non-loopback --http-listen needs --http-tls-cert/--http-tls-key")
     if bool(args.oidc_issuer) == bool(args.no_auth):
         raise SystemExit("rdr-gateway: pass --oidc-issuer and --audience, or --no-auth (loopback only)")
-    if args.no_auth and not _is_loopback(http_host):
+    if args.no_auth and not oidc.is_loopback(http_host):
         raise SystemExit("rdr-gateway: --no-auth is only allowed on a loopback --http-listen")
     if args.oidc_issuer and not args.audience:
         raise SystemExit("rdr-gateway: --audience is required with --oidc-issuer")
+
+    account_mode = args.account_client_id is not None
+    if bool(args.account_subject) != account_mode:
+        raise SystemExit("rdr-gateway: account mode requires --account-client-id and --account-subject")
+    if account_mode and (not args.oidc_issuer or not http_tls or not args.http_tls_key):
+        raise SystemExit("rdr-gateway: account mode requires OIDC and HTTPS")
+    if account_mode and (not args.account_client_id.strip() or args.audience == args.account_client_id
+                         or any(not subject.strip() for subject in args.account_subject)):
+        raise SystemExit("rdr-gateway: provide a public client ID, a distinct API audience, and non-empty subjects")
+    verifier = None
+    if args.oidc_issuer:
+        try:
+            verifier = OIDCVerifier(args.oidc_issuer, args.audience, account_subjects=frozenset(args.account_subject),
+                                   account_client_id=args.account_client_id)
+        except oidc.OIDCError as exc:
+            raise SystemExit(f"rdr-gateway: {exc}") from None
 
     agent_sock = _bind(*_endpoint(args.agent_listen))
     http_sock = _bind(http_host, http_port)
@@ -476,18 +539,25 @@ async def serve(args: argparse.Namespace) -> None:
     scheme = "https" if http_tls else "http"
     public_url = args.public_url or f"{scheme}://{http_host}:{http_port}/mcp"
 
-    usage = Usage()
+    usage = Usage(scoped=account_mode)
     devices = RelayDevices(Registry(Path(args.registry)), usage, heartbeat=args.heartbeat)
     settings: dict[str, Any] = {"host": http_host, "port": http_port}
-    if args.oidc_issuer:
-        settings["token_verifier"] = OIDCVerifier(args.oidc_issuer, args.audience)
+    required_scopes = set(args.required_scope or ())
+    if verifier:
+        settings["token_verifier"] = verifier
+        mcp_scopes = required_scopes | ({oidc.CONNECT_SCOPE} if account_mode else set())
         settings["auth"] = AuthSettings(
             issuer_url=args.oidc_issuer,
             resource_server_url=public_url,
-            required_scopes=args.required_scope or None,
+            required_scopes=sorted(mcp_scopes) or None,
         )
-    tools = RDRTools(devices, authorize=device_authorizer(bool(args.oidc_issuer)), usage=usage)
+    if account_mode:
+        settings["stateless_http"] = True
+    authorize = device_authorizer(devices.registry, oidc_enabled=bool(verifier), account_mode=account_mode)
+    tools = RDRTools(devices, authorize=authorize, usage=usage)
     app = build_server(tools, name="rdr-gateway", **settings).streamable_http_app()
+    if account_mode:
+        account_status(app, required_scopes)
 
     agent_server = await asyncio.start_server(
         devices.handle_agent, sock=agent_sock, ssl=_server_tls(args.tls_cert, args.tls_key),
@@ -560,6 +630,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--public-url", help="external MCP URL, used as the OAuth resource id")
     run.add_argument("--oidc-issuer", help="OIDC issuer URL whose JWKS signs bearer tokens")
     run.add_argument("--audience", help="required JWT audience")
+    run.add_argument("--account-client-id", help="public OAuth client ID for account mode")
+    run.add_argument("--account-subject", action="append", default=[],
+                     help="allow an exact subject of --oidc-issuer in account mode (repeatable)")
     run.add_argument("--required-scope", action="append", help="scope every token must carry")
     run.add_argument("--no-auth", action="store_true", help="no bearer auth; loopback HTTP only")
     run.add_argument("--heartbeat", type=float, default=5.0, help="agent heartbeat seconds (offline after 3 missed)")

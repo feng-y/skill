@@ -66,26 +66,37 @@ class Devices(Protocol):
 class Usage:
     """In-memory call observability. Records names, sizes and timings only."""
 
-    def __init__(self, recent: int = 100) -> None:
+    def __init__(self, recent: int = 100, *, scoped: bool = False) -> None:
         self.started_at = time.time()
-        self.calls: Counter[str] = Counter()
-        self.failures: Counter[str] = Counter()
+        self.scoped = scoped
+        self.calls: Counter[tuple[str | None, str]] = Counter()
+        self.failures: Counter[tuple[str | None, str]] = Counter()
         self.reconnects: Counter[str] = Counter()
         self.recent: deque[dict[str, Any]] = deque(maxlen=recent)
 
     def record(self, entry: dict[str, Any]) -> None:
-        self.calls[entry["tool"]] += 1
+        device = entry["device"] if self.scoped else None
+        if self.scoped and (device is None or entry["error"] == "denied"):
+            return
+        self.calls[device, entry["tool"]] += 1
         if not entry["ok"]:
-            self.failures[f"{entry['tool']}:{entry['error']}"] += 1
+            self.failures[device, f"{entry['tool']}:{entry['error']}"] += 1
         self.recent.append(entry)
         logger.info("rdr.mcp.call %s", json.dumps(entry, sort_keys=True))
 
-    def stats(self) -> dict[str, Any]:
+    def stats(self, allowed: Callable[[str], bool]) -> dict[str, Any]:
+        def counts(counter: Counter[tuple[str | None, str]]) -> dict[str, int]:
+            total: Counter[str] = Counter()
+            for (device, name), count in counter.items():
+                if device is None or allowed(device):
+                    total[name] += count
+            return dict(total)
+
         return {
             "since": self.started_at,
-            "calls": dict(self.calls),
-            "failures": dict(self.failures),
-            "reconnects": dict(self.reconnects),
+            "calls": counts(self.calls),
+            "failures": counts(self.failures),
+            "reconnects": {device: n for device, n in self.reconnects.items() if allowed(device)},
         }
 
 
@@ -312,9 +323,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
     @mcp.tool()
     async def get_usage_stats() -> dict[str, Any]:
         """Call counts, failures by category and reconnects since the adapter started."""
-        stats = tools.usage.stats()
-        stats["reconnects"] = {d: n for d, n in stats["reconnects"].items() if tools.allowed(d)}
-        return stats
+        return tools.usage.stats(tools.allowed)
 
     @mcp.tool()
     async def get_recent_tool_calls(limit: int = 20) -> dict[str, Any]:
