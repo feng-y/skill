@@ -1,6 +1,6 @@
 # 工作周报
 
-默认汇报当前仓库；显式指定多个仓库时，可汇总或分别输出。
+默认汇报当前仓库；显式指定多个仓库时，可汇总或分别输出。每个仓库独立核对事实，多个输出格式由同一份周报生成。
 
 ```bash
 npx skills@latest add feng-y/skill --skill weekly-report
@@ -16,7 +16,7 @@ npx skills@latest add feng-y/skill --skill to-pages
 - `$weekly-report 整理本周进展并用 to-pages 交付`
 - `$weekly-report git@gitlab.example.com:team/service.git 本周周报`
 
-Git 访问复用现有 SSH、HTTPS credential helper 或已认证的 glab/gh（支持环境中的 GitLab/GitHub Token）。无需在 Skill 写入凭据。远端读取失败时明确报告缺失范围。
+Git 访问复用现有 SSH、HTTPS credential helper 或已认证的 glab/gh（支持环境中的 GitLab/GitHub Token）。无需在 Skill 写入凭据。Token 由对应 CLI/API 使用，不假定 Git HTTPS 自动读取这些环境变量。远端读取失败时明确报告缺失范围。
 
 需要多个作者身份别名时，可在本机创建 `~/.config/weekly-report/identities.json`：
 
