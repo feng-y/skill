@@ -43,7 +43,7 @@ RDR_EXPECT_INSTALLED=1 python -m pytest -q tests/test_gateway_keycloak.py
 - Wheel 为 `rdr/dist/rdr_runtime-1.1.0rc1-py3-none-any.whl`。SHA-256 为 `01b819a460a6aea0ba696023cfb5725688caf9a1ea2c540ee1a132eab37a0d09`。
 - sdist 为 `rdr/dist/rdr_runtime-1.1.0rc1.tar.gz`。SHA-256 为 `6a65a2700afe5847a43a4d2629f08db40a1078f9ff31bd553f50eb0dde2f8e11`。
 - Auth0 采用 Native Device Code grant 和 custom API 的 RFC 9068 access token profile。Gateway 还要求显式配置 public client ID 和已验证 subject。真实 Auth0/Google 登录、生产 DNS 与证书待 owner 在 staging 验证。 [Auth0 Device Authorization](https://auth0.com/blog/device-authorization-flow-rust-cli-axum-api/) · [Auth0 access token profiles](https://auth0.com/blog/jwt-access-tokens-profiles-now-in-ga/)
-- [部署清单](../DEPLOYMENT.md#17-account-gateway-与设备配对) 记录 yhn2 的隔离 staging、DNS、证书、owner 迁移、切换和回退。现有 yhn2 Gateway、RDR、SSH 和 credential 未参与测试。提交均在本地。
+- [部署清单](../DEPLOYMENT.md#17-account-gateway-与设备配对) 记录隔离 staging、DNS、证书、owner 迁移、切换和回退。现有 gateway host、Runtime、SSH 和 credential 未参与测试。提交均在本地。
 - `rdr account logout` 删除本机账号凭据。IdP 登录会话和 refresh token 的远端撤销由 IdP 管理。登记响应丢失时，owner 或管理员可撤销该 ID，再用新 ID 配对。文件凭据路径经过验证，实际 macOS Keychain 和 Linux Secret Service 尚未验证。
 
 ## 独立验收（review owner，基线 `baa3802`）
@@ -73,7 +73,7 @@ RDR_EXPECT_INSTALLED=1 python -m pytest -q tests/test_gateway_keycloak.py
 - 登记请求在 Gateway 写入 registry 之后才超时或断开时，CLI 只显示 "account request timed out"。同一 ID 重试返回 409。处理方式已写在部署清单中：先撤销该 ID，再换新 ID 配对。CLI 的超时提示没有给出这条指引。
 - 无法解析为 JSON 的本地 profile 会让 `login` 和 `logout` 都失败，需要手工删除该文件。`write_private` 使用原子替换并 fsync，正常写入不会产生这种文件。
 - refresh 后，如果 Gateway 报告的 subject 与 profile 不一致，CLI 报错，但新 token 已经保存。Gateway 始终按 token 中经过验证的 `sub` 授权，所以这种情况不会扩大权限。符合规范的 IdP 不会为另一个账号的 refresh token 签发 token。
-- Gateway 的 OIDC discovery 使用 `httpx` 且 `trust_env=False`，不读取 `HTTPS_PROXY`。1.0 使用 `urllib`，会读取代理环境变量。JWKS 仍经 `PyJWKClient` 获取，仍会使用代理。依赖代理才能访问 IdP 的 legacy OIDC Gateway 需要直连 IdP。yhn2 使用 `--no-auth`，不受影响。
+- Gateway 的 OIDC discovery 使用 `httpx` 且 `trust_env=False`，不读取 `HTTPS_PROXY`。1.0 使用 `urllib`，会读取代理环境变量。JWKS 仍经 `PyJWKClient` 获取，仍会使用代理。依赖代理才能访问 IdP 的 legacy OIDC Gateway 需要直连 IdP。legacy Gateway 使用 `--no-auth` 时不受影响。
 
 ### 复验（全部修复后，候选 wheel `01b819a4…`）
 
@@ -89,5 +89,8 @@ RDR_EXPECT_INSTALLED=1 python -m pytest -q tests/test_gateway_keycloak.py
 ### macOS credential store 的证据边界
 
 - Controller 在 Mac 真机上用 `baa3802` 做了原生 Keychain fixture 验证。验证使用单独的临时 keychain 和 synthetic record，覆盖 `Account._save`、`_current` 和 `logout`，证明真实 backend 能保存 marker、读回凭据并删除。该验证没有使用默认用户 Keychain，也没有覆盖锁定或交互授权提示。
-- 本次修复改变了 `_save` 中 credential store 写入失败的分支，成功分支的行为不变。refresh 只调整了保存时机。Controller 在 `a4e9004` 上用同一 fixture 重跑并通过。日志保存在 Mac 的 `~/.local/share/rdr-gateway-deployment/evidence/`。锁定状态的默认用户 Keychain 只用 fake backend 验证过，未在真机验证。
+- 本次修复改变了 `_save` 中 credential store 写入失败的分支，成功分支的行为不变。refresh 只调整了保存时机。Controller 在 `a4e9004` 上用同一 fixture 重跑并通过。日志保存在 Mac 的私有 deployment evidence 目录。锁定状态的默认用户 Keychain 只用 fake backend 验证过，未在真机验证。
 - Linux 目标机没有 Secret Service daemon，原生 Secret Service 集成未验证。文件凭据路径已验证。
+
+staging 安装、配对、owner 隔离、重连、撤销和回滚的真实验收见
+[account-staging-results.md](account-staging-results.md)。

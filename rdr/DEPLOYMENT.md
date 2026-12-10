@@ -549,10 +549,37 @@ Python Agent 可通过 `rdr.account.Account().mcp()` 获得经过认证的 MCP S
 - 对已有设备，管理员先确认 IdP subject，再以运行 Gateway 的系统用户执行 `rdr-gateway device --registry "$REGISTRY" bind-owner "$DEVICE_ID" --issuer "$ISSUER" --subject "$VERIFIED_SUBJECT"`。绑定保留 Relay token，并让现有 Relay 重新连接。
 - 未绑定设备仍可在 legacy Gateway 使用 `rdr:device:<id>` 或 `rdr:device:*` 访问。绑定后，RDR 1.1 仅通过 Account Gateway 向设备 owner 开放 MCP。不要让运行 RDR 1.0 的 Gateway 同时读取账号 registry。
 
-### yhn2 切换与回退
+### 可复现 staging 入口
 
-1. 保持现有 yhn2 的 Relay 7443 和 MCP 8765 服务，先用 staging 的独立端口与测试设备验证。
-2. 由 owner 配置 `relay.lemonyhn.top` 的 DNS-only A 记录指向 `104.223.112.111`。为 Relay 签发匹配的 TLS 证书。由 owner 配置 `rdr.lemonyhn.top` 的 DNS 与 HTTPS 证书。
-3. 公开入口只转发经过认证的 HTTPS Gateway。现有 `--no-auth` MCP 8765 仅供认证后的 SSH 隧道连接。
-4. 在 staging 验证真实 Google device login、两个 owner 的隔离、未知账号拒绝和撤销。获得明确批准后，再备份现有 registry 和服务配置，并为已确认身份的设备绑定 owner。
+使用 [`scripts/account-staging.sh`](scripts/account-staging.sh) 在一个独立版本目录中安装 account Gateway。脚本不修改现有服务，只创建独立 systemd unit、registry、venv 和 loopback listener。配置文件保持在 repo 之外（`0600`），只包含路径和公开标识，不包含 token 或私钥。
+
+```bash
+cp scripts/account-staging.env.example /secure/account-staging.env
+chmod 600 /secure/account-staging.env
+# 按实际主机、端口、证书、issuer/audience/client/subject 编辑
+
+bash scripts/account-staging.sh preflight /secure/account-staging.env
+bash scripts/account-staging.sh stage /secure/account-staging.env
+bash scripts/account-staging.sh status /secure/account-staging.env
+```
+
+- `preflight` 检查远端 root、Python 3.10+、systemd/openssl/curl、端口空闲、磁盘空间和本地 wheel SHA-256。
+- `stage` 把 wheel 复制到 `ARTIFACT_DIR/VERSION`，创建版本化 venv，安装 `[mcp]` 或 `EXTRAS`，初始化独立 registry，安装独立 systemd unit，并只绑定 loopback。启动后脚本要求未认证请求返回 `401`，并验证 Relay 与 MCP 两张 TLS 证书。
+- `status` 只读报告 unit、listener、未认证请求状态和 registry 设备数量。
+- `rollback` 停止并删除 staging unit；`PURGE=1` 还删除版本化 venv、config、registry 和 log。`ARTIFACT_DIR` 中的 wheel 保留，便于重新部署。
+- `stage` 不做原地升级：同一 `VERSION` 的 venv 已存在或 staging 端口被占用时会拒绝。先 `rollback`，或用新的 `VERSION` 目录重新 stage。
+- 若已有 Gateway 使用固定端口，staging 不得复用这些端口或改动其 unit/registry。测试通过已认证 SSH forwarding 访问 loopback MCP；不要把 staging listener 暴露到公网。
+
+### 身份提供方验证
+
+staging 可以使用真实 IdP fixture，也可以使用 loopback signed test issuer。使用 signed test issuer 时，它只验证协议、配对、owner 隔离和重连路径，**不是 Google/Auth0 验证**；必须在 evidence 中明确标记。
+
+真实 Google/Auth0 验证仍需要：tenant/API/app 配置、允许的 Google social connection、公开 client ID、API audience、至少两个已验证 subject。缺少这些条件时保留 legacy live 部署，不切换账号路径。
+
+### 切换与回退
+
+1. 保持现有 live Gateway/Relay 端口、unit、registry 和凭据不变，先用独立 staging 端口与测试设备验证。
+2. 由 owner 配置公开 Relay/MCP DNS 记录，并为 Relay 与 HTTPS MCP 签发匹配证书。不要改动其他 DNS 记录或既有 `443` 反向代理。
+3. 公开入口只转发经过认证的 HTTPS Gateway。不要让 legacy no-auth MCP 或 staging listener 暴露到公网。
+4. 在 staging 验证真实 IdP 登录、两个 owner 的隔离、未知账号拒绝、撤销和重连。获得明确批准后，再备份现有 registry 和服务配置，并为已确认身份的设备绑定 owner。
 5. 回退时先停止账号 Gateway，再恢复原服务配置及 legacy registry。恢复前核对备份后的撤销记录，避免重新启用已撤销的设备。账号模式新登记的设备留在账号 registry。
