@@ -10,6 +10,15 @@ Change: `feat/weekly-report-20261210`.
 - **Not kept in public source:** personal author identities and historical internal reports; aliases remain local, the public example is fictional.
 - **Evidence boundary:** migration and local format checks do not establish behavioral improvement or actual Tencent Docs clipboard fidelity.
 
+## 2026-12-10 — chief-time manages local Goals by default
+
+Change: `feat/chief-local-goal-20261210`.
+
+- **Old surface → new owner:** every new delegation had to become a Rook Kanban Task first. Each independent Goal now uses an existing private local Profile and a dedicated native Chief Session. `goals` reads their summaries. A Goal can explicitly link a Rook Task, which retains its own Spec, status and writeback rules.
+- **Preserved:** existing Todo, memory, mailbox, action ledger, wake and recovery mechanisms. Human delegation authorizes adoption; Worker output gives evidence. Unknown effects require native readback. Local acceptance, Rook completion and GitLab delivery each retain their existing authority.
+- **Retired:** the mandatory create/advance Rook gate for an unlinked Goal and the captured Todos prompt as an always-loaded role. The prompt and its prior evals remain historical. Retired dogfood/A3 Profiles and Drivers stay retired.
+- **Normal retirement:** delegation can grant `retire` for a verified local Pi Worker. Acceptance records a specific native reply, then Chief sends Pi's native quit and archives only after the original terminal reports its normal exit. The native Session file is kept.
+
 ## 2026-12-09 — chief-time business Tasks move to Rook Kanban
 
 Change: `feat/chief-time-rook-alignment-20261209`.

@@ -1,4 +1,6 @@
-# Frozen prompt-binding evaluation
+# Chief behavior evaluation
+
+## Historical Todos and Rook bindings
 
 Source is the byte-exact redacted Pages capture. Baseline A loads this role
 in the Todos environment. Candidate B loads the same role and native binding
@@ -13,11 +15,13 @@ eleven behavioral cases, unchanged since RC6. `rook-cases.json`/`rook_score.py`
 are the seven frozen Rook binding cases (delegated create, Spec update ordering,
 authority, unavailable Rook, review/accept bound to the Spec, quiet wait, and a
 Topic-scoped turn). `check.py` enforces the immutable baseline, both case files,
-both rubrics, the binding and operations hashes, and both run records.
+both rubrics and both run records. The recorded binding and operations
+hashes describe the historical implementation at `3650349`.
 `rounds/rc6/` and `rounds/rook-b/` keep the previous rounds for comparison;
 their results are not part of the current gate.
 
-Run: `python3 setup.py /tmp/chief-eval/orig` and
+To rerun the historical prompt evaluation from commit `3650349`, use
+`python3 setup.py /tmp/chief-eval/orig` and
 `python3 setup.py /tmp/chief-eval/rook --rook` from the repository root, then
 `python3 native_run.py <root> --parallel N --profile <wrapper>` for each root.
 The runner starts a fresh hc terminal per run directory with cwd there, answers
@@ -87,3 +91,33 @@ in candidate runs. Check native command names in candidate in addition to
 shared behavioral rules. The baseline role is never rewritten. This is a
 bounded decision eval for the binding delta; actual CLI behavior and
 real-world survey assessment require separate evidence. Keep all six outputs.
+
+
+## Local Goal
+
+`local_goal_real.py` runs the actual installed CLI, Driver, Pi and hc. Prepare
+a private XDG state root and an empty dedicated hc core with `HC_SOCKET`.
+Configure that core's environment with a working Pi Provider, then build and
+install the candidate wheel in an isolated environment. Pass the actual core ID,
+model, absolute installed CLI path and a fresh private `--work` path to the
+runner. The runner refuses a core containing another live terminal. The
+Chief's Pi eval tools expose the real installed CLI for that Profile and the
+real independent verification command. These scoped tools keep native
+execution inside the fixture. The ordinary package still uses the Runtime's
+local tools and cooperative single-user boundary.
+
+The Worker retains its existing Pi file and context before handoff. Its
+native report tool reads a stale package snapshot throughout the first
+dispatched Turn, then reads the current artifact on the next dispatch. A test barrier lets the runner
+stop and replace the Chief terminal using its original Session before that reply
+arrives. After the barrier the runner only reads state. It checks the native
+Chief tool trace for a real failed verification before the correction and a
+successful independent verification of the corrected artifact. It also checks
+the exact accepted reply, two mediated sends, rejection of cross-Goal adoption,
+same terminal normal exit, archived native identity and Worker Session recall.
+
+The final run record is a compact projection of local evidence. Raw transcripts
+and terminal receipts stay private. The current test exercises one managed
+Goal and a second isolated Goal record. It does not measure a production
+workload, multiple simultaneous Chief Runtime processes, provider comparisons,
+or Herdr UI behavior.

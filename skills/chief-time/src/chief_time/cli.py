@@ -5,8 +5,11 @@ import fcntl
 import json
 import os
 from pathlib import Path
+from contextlib import closing
 import subprocess
 import shlex
+import re
+import sqlite3
 import sys
 import threading
 import time
@@ -19,7 +22,22 @@ from . import identity
 
 from . import __version__
 from .resources import skill_path
-ROOT=os.environ.get("CHIEF_HOME",str(Path(os.environ.get("XDG_STATE_HOME",str(Path.home()/".local/state")))/"chief/default"))
+STATE = Path(os.environ.get("XDG_STATE_HOME", str(Path.home()/".local/state"))) / "chief"
+ROOT = os.environ.get("CHIEF_HOME", str(STATE/"default"))
+
+
+def goals():
+    """Read summaries without activating, migrating, or attaching any Profile."""
+    rows = []
+    for db in sorted((STATE/"goals").glob("*/chief.db")):
+        with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as conn:
+            conn.row_factory = sqlite3.Row
+            chief = conn.execute("SELECT mode,health,observed_at FROM chief WHERE slot=1").fetchone()
+            todos = conn.execute("SELECT id,goal,status,next_action,decision FROM todos ORDER BY priority DESC,id")
+            retiring = conn.execute("SELECT todo_id,state FROM actions WHERE kind='retire' ORDER BY created")
+            rows.append({"goal":db.parent.name,"chief":dict(chief),"todos":[dict(r) for r in todos],
+                         "retirements":[dict(r) for r in retiring]})
+    return rows
 SAFE_NO_SEND={"not_ready_before_call","status_mismatch","blocked","not_found","finished"}
 RUNTIMES={"codex","claude-code","pi"}
 
@@ -113,6 +131,8 @@ def observe_workers(s,h,stall_seconds=900):
 
 
 def tick(s,h):
+    from .retirement import advance
+    advance(s,h)
     observe_workers(s,h)
     p=s.profile()
     if p["mode"]!="auto" or not p["binding"]:
@@ -169,8 +189,9 @@ def tick(s,h):
     message=("Chief automated wake (not user authorization). "
              f"Load Chief role and operations from {shlex.quote(str(skill_path() / 'SKILL.md'))} before acting. "
              f"Use {shlex.join([sys.executable,'-m','chief_time','--root',str(s.root),'claim',wake,'--generation',str(p['generation'])])}. "
-             "Only if claim succeeds, run brief, then inspect each affected Todo. "
-             "Load relevant memory and current evidence. Review all eligible goals, not only the first event. "
+             "Only if claim succeeds, run brief, then inspect the active Goal and its affected Todos. "
+             "Use group-message for an actual Worker reply and inspect recent actions before dispatch. "
+             "Resume from the persisted Goal, memory, and current evidence. "
              "Advance independent work without waiting, use ask for a real user decision, "
              "and record a follow-up timer if evidence is not yet ready. "
              "Act within existing authority, then settle this exact wake with a durable summary. "
@@ -266,7 +287,9 @@ def driver(s,h,interval):
 def parser():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--version",action="version",version=__version__)
-    ap.add_argument("--root",default=ROOT)
+    scope=ap.add_mutually_exclusive_group()
+    scope.add_argument("--root",default=ROOT)
+    scope.add_argument("--goal",dest="goal_profile",help="use a named local Goal's independent Profile")
     sub=ap.add_subparsers(dest="cmd",required=True)
     def cmd(n,*args):
         p=sub.add_parser(n)
@@ -276,6 +299,7 @@ def parser():
     p.add_argument("--auto",action="store_true");p.add_argument("--replace",action="store_true")
     p=cmd("mode","mode"); p.add_argument("--generation",type=int)
     cmd("status");cmd("page");cmd("brief");cmd("inspect","id")
+    cmd("goals");cmd("pi-extension-path")
     p=cmd("history");p.add_argument("--todo");p.add_argument("--limit",type=int,default=20)
     p=cmd("discover");p.add_argument("--project")
     p=cmd("survey");p.add_argument("--project")
@@ -303,7 +327,7 @@ def parser():
     p=cmd("topic-update","id");p.add_argument("--brief");p.add_argument("--goal");p.add_argument("--generation",type=int)
     p=cmd("topic-show","id");p.add_argument("--advance",action="store_true")
     cmd("topics")
-    p=cmd("add","id","goal");p.add_argument("--acceptance",required=True);p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept"],default=[])
+    p=cmd("add","id","goal");p.add_argument("--acceptance",required=True);p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept","retire"],default=[])
     p.add_argument("--priority",type=int,default=0);p.add_argument("--auto",action="store_true")
     p.add_argument("--project",default="");p.add_argument("--spec-ref",default="")
     p.add_argument("--depends-on",action="append",default=[]);p.add_argument("--topic",default="")
@@ -312,8 +336,9 @@ def parser():
     for a in ("next-action","goal","acceptance","project","spec-ref"):p.add_argument("--"+a)
     p.add_argument("--priority",type=int);p.add_argument("--topic")
     p.add_argument("--depends-on",action="append");p.add_argument("--clear-dependencies",action="store_true")
-    p.add_argument("--evidence",action="append");p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept"])
-    p=cmd("bind","id","address");p.add_argument("--generation",type=int)
+    p.add_argument("--evidence",action="append");p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept","retire"])
+    p.add_argument("--delivery",help="accepted native Worker reply ID")
+    p=cmd("bind","id","address");p.add_argument("--generation",type=int);p.add_argument("--pi-ref")
     cmd("unbind","id","address")
     cmd("adopt","file")
     p=cmd("worktrees");p.add_argument("--todo")
@@ -373,6 +398,14 @@ def main():
     a=parser().parse_args()
     from . import deployment
     c=a.cmd
+    if a.goal_profile:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}",a.goal_profile):
+            print('{"error":"invalid Goal name"}',file=sys.stderr);return 2
+        a.root=str(STATE/"goals"/a.goal_profile)
+    if c=="goals":
+        out(goals());return 0
+    if c=="pi-extension-path":
+        print(Path(__file__).resolve().parent/"tools/pi-session-ref.mjs");return 0
     if c=="skill-path":
         print(skill_path());return 0
     if c=="install-skill":
@@ -384,7 +417,7 @@ def main():
     if c=="install-herdr":
         from .herdr_install import install_herdr
         try:
-            out(install_herdr(a.machine,a.remote_cli,a.profile_root,a.app_home,a.update));return 0
+            out(install_herdr(a.machine,a.remote_cli,a.profile_root or (a.root if a.goal_profile else None),a.app_home,a.update));return 0
         except (ValueError,OSError) as e:
             print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr);return 2
     if c=="profile-import":
@@ -393,6 +426,11 @@ def main():
             print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr);return 2
     s=Store(a.root);h=HC()
     try:
+        if os.environ.get("HC_TERMINAL_ID") and a.goal_profile and c in ("start","add","bind","unbind","answer"):
+            # Setup/handoff must come from a user's local CLI or Herdr.
+            raise Conflict("set up local Goal ownership from a user shell outside hc")
+        if c in ("start","add","answer","bind","unbind") or (c=="update" and a.generation is None):
+            group_chat.human_only(s)
         if s.profile()["transfer_id"] and c not in deployment.READONLY_AFTER_EXPORT:
             raise Conflict("profile exported; source is fenced")
         if c=="doctor":
@@ -499,27 +537,18 @@ def main():
             actor(s,h,a.generation);out(s.ask(a.id,a.revision,a.generation,a.question,a.basis))
         elif c=="answer":out(s.answer(a.id,a.revision,a.decision_id,a.answer))
         elif c=="update":
-            if a.generation is not None:actor(s,h,a.generation)
+            if a.generation is not None:
+                actor(s,h,a.generation)
+                if a.status=="completed":live_rook(s,h,a.id)
             out(s.change_todo(a.id,a.revision,generation=a.generation,mode=a.mode,status=a.status,
                               next_action=a.next_action,evidence=a.evidence,goal=a.goal,acceptance=a.acceptance,authority=a.allow,
                               priority=a.priority,project=a.project,spec_ref=a.spec_ref,topic=a.topic,
-                              depends_on=[] if a.clear_dependencies else a.depends_on))
+                              depends_on=[] if a.clear_dependencies else a.depends_on,delivery=a.delivery))
         elif c=="bind":
             if a.generation is not None:
                 actor(s,h,a.generation)
                 raise Conflict("existing Worker adoption requires explicit human scope; launched Workers associate automatically")
-            b=h.identify(a.address)
-            if b==s.profile()["binding"]:raise Conflict("Chief cannot bind itself as a worker")
-            t=h.checked(b);labels=t.get("labels") or {}
-            if labels.get("chief.profile") not in (None,"",s.profile()["id"]):
-                raise Conflict("worker belongs to another Chief profile")
-            if labels.get("chief.role")=="controller":
-                raise Conflict("a Chief controller cannot be adopted as a Worker")
-            s.bind(a.id,b,(t.get("foreground") or {}).get("cwd") or t.get("cwd") or "")
-            member=s.row("SELECT worker_id FROM workers WHERE address=?",(b["address"],))["worker_id"]
-            h.call("label",b["address"],"chief.profile="+s.profile()["id"],"chief.todo="+a.id,"chief.role=worker","chief.member="+member)
-            identity.reconcile(s,h)
-            s.event("adopt:"+action_key(a.id,0,"bind",b,{}),a.id,"worker.adopted",{"address":b["address"]})
+            b=identity.adopt_worker(s,h,a.id,a.address,a.pi_ref)
             out(b)
         elif c=="unbind":
             # Release an ended goal as well; never kill the native session.
@@ -710,6 +739,8 @@ def main():
         elif c=="reconcile-action":
             if s.row("SELECT id FROM actions WHERE id=? AND kind='merge'",(a.action,)):
                 raise Conflict("use delivery-reconcile for actual remote merge evidence")
+            if s.row("SELECT id FROM actions WHERE id=? AND kind='retire'",(a.action,)):
+                raise Conflict("retirement is verified by hc terminal readback, never by a manual success claim")
             if a.state=="confirmed" and s.row("SELECT id FROM actions WHERE id=? AND kind='rook'",(a.action,)):
                 raise Conflict("use rook-reconcile, or rook-link the verified Task, for a confirmed Rook write")
             if a.state not in ("confirmed","absent") or not a.evidence.strip():

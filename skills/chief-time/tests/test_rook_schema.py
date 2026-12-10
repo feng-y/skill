@@ -44,7 +44,7 @@ class RookSchema(unittest.TestCase):
         refused = self.rc6(self.base / "old")
         self.assertIn("state schema is newer than this Chief", refused.stderr)
 
-    def test_v7_gate_blocks_unlinked_dispatch_once_rook_is_configured(self):
+    def test_rook_account_does_not_gate_an_unlinked_goal(self):
         s = Store(self.base / "p")
         try:
             g = s.activate(binding("t1", 1), auto=True)["generation"]
@@ -53,8 +53,8 @@ class RookSchema(unittest.TestCase):
             s.cancel_action("k1", "probe")
             s.db.execute("INSERT INTO rook_account(slot,username,script,node,machine,script_sha,interface_sha,scopes,interval,configured)"
                          " VALUES(1,'u','/s','/n','','x','y','[]',60,0)")
-            with self.assertRaisesRegex(Conflict, "Rook is the Task source"):
-                s.prepare_action(g, "legacy", 1, "k2", "launch", {"cwd": "/tmp"}, {"argv": ["y"]})
+            s.prepare_action(g, "legacy", 1, "k2", "launch", {"cwd": "/tmp"}, {"argv": ["y"]})
+            self.assertIsNone(s.row("SELECT rook_spec FROM actions WHERE id='k2'")["rook_spec"])
         finally:
             s.close()
 

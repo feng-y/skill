@@ -44,7 +44,7 @@ npx skills@latest add feng-y/skill --skill chief-time
 - `unknowns-first` — factual map-versus-territory specialist. 只关闭会改变下一步判断的 repo/runtime/data/source fact，不接管 Intent、Beacon、Architecture、engineering proof 或 agent behavioral eval judgment。
 - `wake` — Human-invoked review of the trail left by past work. Wake 指工作留下的航迹： 读真实 session transcript（Claude Code / Codex）与项目 feedback log，找出被纠正或吃亏的具体时刻，先对照当时生效的 contract 归因，再把改进候选分流到目标 repo（最强可成立修复）或本 Skill system 的 ledger；Human 逐条选中前不改任何东西。
 
-- [`chief-time`](skills/chief-time/) — Human 显式激活的常驻研发大主管；复用 Codex/Claude Code、hc、RDR，持久化 Todos、Memory、事件、授权及动作回执。仅管理已授权目标，保留人工直接使用 hc 的能力。
+- [`chief-time`](skills/chief-time/) — Human 显式委托的本地研发 Goal 管理 Agent。每个 Goal 使用独立原生 Session，复用 hc、持久状态与事件；Rook 链接可选。仅推进明确托管的 Worker，验收后可正常退出已授权的本地 Pi Worker。
 
 - [`to-pages`](skills/to-pages/) — 默认生成高质量本地 HTML / 静态报告，显式要求发布时才推送到配置的 GitHub / Cloudflare 站点并核对远端内容；使用方法见独立的 [README](skills/to-pages/README.md)。
 - [`weekly-report`](skills/weekly-report/) — 根据一个或多个 Git 仓库整理工作周报，支持 Markdown、腾讯文档粘贴文本和 to-pages 交付。

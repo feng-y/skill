@@ -253,14 +253,9 @@ def fresh(s, r):
 
 
 def gate(s, t, kind):
-    """Inside a tx. Returns the Rook Spec version an effect is admitted against, or None for a Todo outside Rook.
-
-    With a Rook account configured every dispatching Todo must be Rook-backed; local Todos are history only.
-    """
+    """Return the current Spec gate for a linked Todo, or None for a local Goal."""
     r = s.row("SELECT * FROM rook_tasks WHERE todo_id=?", (t["id"],))
     if not r:
-        if kind in ("send", "launch", "merge") and (s.row("SELECT 1 FROM rook_account WHERE slot=1") or "rook" in t["authority"]):
-            raise Conflict("blocked: Rook is the Task source; create or link this Todo's Rook Task before %s" % kind)
         return None
     task = "RK-%s" % r["task_id"]
     if r["error"]:
@@ -278,7 +273,7 @@ def gate(s, t, kind):
 
 def gated(kind, intent):
     """Effects that dispatch, merge or judge a review run only against a confirmed current Rook Spec."""
-    return kind in ("send", "launch", "merge") or (kind == "rook" and intent.get("op") in REVIEW_OPS)
+    return kind in ("send", "launch", "merge", "retire") or (kind == "rook" and intent.get("op") in REVIEW_OPS)
 
 
 def admitted(s, t, a):

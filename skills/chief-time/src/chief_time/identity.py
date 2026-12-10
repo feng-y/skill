@@ -76,6 +76,7 @@ def reconcile(s,h):
 def attach(s,h,member_id,address):
     w=s.row("SELECT * FROM workers WHERE worker_id=?",(member_id,))
     if not w or w["route_state"]!="detached":raise Conflict("attach requires a migrated detached Worker")
+    if decode(w["binding"]).get("pi_ref"):raise Conflict("release and explicitly bind the local Pi Session again")
     t=h.read(address);b=h.identify(address,t)
     m={"member_id":member_id,"role":"worker","todo_id":w["todo_id"]}
     if owner_conflict(t.get("labels") or {},s.profile()["id"],m):
@@ -104,6 +105,7 @@ def recover_detached(s,h):
     except (HCError,KeyError,TypeError):return []
     dirs={};events=[]
     for w in ws:
+        if w["binding"].get("pi_ref"):continue
         old=w["binding"];orig=old.get("origin_core") or old["core"]
         hosts=[name for name,core in locations.items() if core==orig]
         if len(hosts)!=1:continue
@@ -157,7 +159,9 @@ def _reconcile(s,h):
         return t and t.get("state")=="live" and (t.get("status") or {}).get("app") and t.get("reported")
 
     for m in ms:
-        old=m["binding"];address=old["address"];machine=machine_of(address)
+        old=m["binding"]
+        if old.get("pi_ref"):continue
+        address=old["address"];machine=machine_of(address)
         t,error=terminal(address)
         # Disconnection is not proof of absence. Do not adopt on another host.
         if error and error.kind!="not_found":continue
@@ -219,3 +223,41 @@ def _reconcile(s,h):
         if changed:events.append({"member":m["member_id"],"previous":address,"address":b["address"],
                                    "native_session":sid,"reason":reason})
     return events
+
+
+def adopt_worker(s, h, todo_id, address, pi_ref=None):
+    """User handoff of one existing native terminal. Keep labels as ownership fence."""
+    from pathlib import Path
+    import os
+    from . import pi_session
+    from .bridge import action_key
+    # Separate Goal Profiles have separate SQLite writers. Serialize adoption
+    # on this host across Profiles, then check the existing hc ownership label.
+    state = Path(os.environ.get("XDG_STATE_HOME", str(Path.home()/".local/state"))) / "chief"
+    state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (state/"adopt.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        b=h.identify(address)
+        t=h.checked(b);labels=t.get("labels") or {}
+        if b==s.profile()["binding"] or labels.get("chief.role")=="controller":
+            raise Conflict("a Chief controller cannot be adopted as a Worker")
+        if labels.get("chief.profile") not in (None,"",s.profile()["id"]):
+            raise Conflict("worker belongs to another Chief profile")
+        if pi_ref:
+            path=Path(pi_ref).expanduser().resolve()
+            if "/" in b["address"] or b["app"]!="pi":
+                raise Conflict("a Pi reference can only bind a local Pi terminal")
+            pin,_=pi_session.live(t,path)
+            b.update(pin)
+        if "retire" in s.todo(todo_id)["authority"] and not b.get("pi_ref"):
+            raise Conflict("normal retirement requires bind --pi-ref for a local Pi Worker")
+        previous=s.row("SELECT binding FROM workers WHERE todo_id=? AND address=?",(todo_id,b["address"]))
+        if previous and decode(previous["binding"])!=b:
+            raise Conflict("release the previous Worker identity before binding a replacement")
+        s.bind(todo_id,b,(t.get("foreground") or {}).get("cwd") or t.get("cwd") or "")
+        member=s.row("SELECT worker_id FROM workers WHERE address=?",(b["address"],))["worker_id"]
+        h.call("label",b["address"],"chief.profile="+s.profile()["id"],"chief.todo="+todo_id,
+               "chief.role=worker","chief.member="+member)
+        s.event("adopt:"+action_key(todo_id,0,"bind",b,{}),todo_id,"worker.adopted",{"address":b["address"]})
+    reconcile(s,h)
+    return b
