@@ -36,10 +36,10 @@ Do not rerun expensive builds or tests merely to write the report. Existing veri
 
 ## Writing contract
 
-Write the report once from verified facts, then render the requested format(s). Default to one fenced Markdown block. For several formats, save the final Markdown and derive each output from it without re-summarizing.
+Write the report once from verified facts, then render the requested format(s). Default to one fenced Markdown block. For several formats, save the final Markdown and derive each output from it without re-summarizing. Return the report itself, not the evidence-gathering process; put any missing repository coverage in one brief note, and omit author emails, commit IDs, branch names and unchanged drafts unless requested or essential.
 
 - Markdown: copyable source, rendered Markdown or UTF-8 .md file as requested.
-- Plain text / 腾讯文档: paste-ready text with clear headings, blank lines and simple bullets such as “•”; no code fences, Markdown heading markers or raw HTML. Use rendered headings and lists for rich-text paste when supported, with plain text as fallback. Do not claim actual Tencent Docs paste fidelity or upload without verification.
+- Plain text / 腾讯文档: use headings, blank lines and “•” bullets, without fences or Markdown markers. For the standard report (headings, plain paragraphs and lists), run `python3 <skill-dir>/scripts/render_plain.py report.md > report.txt` on the final Markdown; deliver the UTF-8 text file or unfenced text. Keep inline formatting out of standard Markdown intended for this conversion; for custom templates use a suitable text conversion. Use rendered headings and lists for rich-text paste when supported, with plain text as fallback. Do not claim actual Tencent Docs paste fidelity or upload without verification.
 - HTML / to-pages: save the same report as Markdown and reuse the existing to-pages Skill and its current instructions. HTML alone means local rendering; an explicit to-pages delivery request follows its publication and verification workflow. Return actual artifacts/links and failed steps, or keep the Markdown if the renderer is unavailable.
 
 Every requested format must preserve the date range, repository scope, outcomes, numbers and status. Respect user-supplied templates.
