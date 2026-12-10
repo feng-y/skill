@@ -21,7 +21,7 @@
 | Linux POSIX suite | Python 3.10.12 与 3.12.11 各通过 141 项，跳过 6 项可选 fixture，各通过 9 项 subtest。包括 legacy 直连 MCP stdio、loopback no-auth 和 legacy OIDC scope。 |
 | MCP 依赖下限 | Python 3.13 的已安装 wheel 使用 MCP SDK 1.26.0。账号登录与 access token 验证 2 项通过。 |
 | Core wheel | Python 3.10 在全新 venv 安装 core wheel。`rdr account pair --help` 和 `rdr-gateway device --help` 通过。该 venv 没有 MCP 依赖。 |
-| macOS | [.github/workflows/rdr-platforms.yml](../../.github/workflows/rdr-platforms.yml) 配置 Ubuntu/macOS × Python 3.10/3.12。每个 job 构建并安装 wheel，再运行 HTTPS 配对 fixture 和 POSIX suite。PR #195 上 `baa3802` 的四组 job 全部成功（run 48514209572）。最终 SHA 的 CI 见下方独立验收一节。 |
+| macOS | [.github/workflows/rdr-platforms.yml](../../.github/workflows/rdr-platforms.yml) 配置 Ubuntu/macOS × Python 3.10/3.12。每个 job 构建并安装 wheel，再运行 HTTPS 配对 fixture 和 POSIX suite。PR #195 上 `baa3802` 的四组 job 全部成功（run 48514209572）。修复后的 CI 见下方独立验收一节。 |
 
 默认 suite 从安装包加载 RDR。初次运行在本机 stdio 场景收到信号，基线也复现。使用独立父 shell 运行 pytest 后，两组 suite 完整通过。Python 3.10 的 GDB PTY 测试报告了一条 asyncio 清理 warning。Keycloak 和真实 HC fixture 单独启用。原始测试输出保存在本地 `.scratch/rdr-account-pairing/`。
 
@@ -84,6 +84,7 @@ RDR_EXPECT_INSTALLED=1 python -m pytest -q tests/test_gateway_keycloak.py
 | Linux 已安装 wheel，Python 3.10.12 和 3.12.11（fresh venv，`RDR_EXPECT_INSTALLED=1`） | 各 142 passed，6 skipped，9 subtests passed |
 | 真实 Keycloak 26.0.8，已安装 wheel，Python 3.12，Chromium 浏览器 device grant | 4 passed，1 skipped。验收方用同一 tarball 在新 loopback 端口启动全新实例，使用新数据目录和新生成的 fixture admin 密码。原开发实例未参与。 |
 | 修复前对照 | 三个回归在 `baa3802` 代码上失败，修复后通过 |
+| GitHub Actions，PR #195，`d54cc1c` | Ubuntu/macOS × Python 3.10/3.12 四组 job 全部成功（run 48516913291）。每组构建并安装 wheel，再运行包括 HTTPS 配对 fixture 的 POSIX suite。 |
 
 ### macOS credential store 的证据边界
 
