@@ -337,7 +337,7 @@ MCP client ──HTTPS + OIDC bearer──▶ rdr-gateway ◀──outbound TLS�
 
 ```bash
 # gateway host
-rdr-gateway device add lab-1 --registry /etc/rdr/gateway-devices.json --alias build-box   # prints the token once
+rdr-gateway device --registry /etc/rdr/gateway-devices.json add lab-1 --alias build-box   # prints the token once
 rdr-gateway serve --registry /etc/rdr/gateway-devices.json \
   --agent-listen 0.0.0.0:7443 --tls-cert gw.pem --tls-key gw.key \
   --http-listen 0.0.0.0:443 --http-tls-cert mcp.pem --http-tls-key mcp.key \
@@ -348,11 +348,13 @@ rdr-gateway serve --registry /etc/rdr/gateway-devices.json \
 RDR_DEVICE_TOKEN=... rdr-relay --gateway rdr.example.com:7443 --device lab-1 --runtime 127.0.0.1:19090
 ```
 
+For account login and automatic device pairing, see [Account Gateway 与设备配对](DEPLOYMENT.md#17-account-gateway-与设备配对).
+
 Trust boundary and defaults:
 
 - The agent listener is TLS only. The TLS handshake and the device hello each have a 10 s limit, and at most 64 connections may wait for their hello at once; further connections are closed on accept. A device proves itself with its registry token; the registry stores only the SHA-256 digest. `rdr-gateway device revoke ID` takes effect within one registry poll (default 1 s): the gateway closes the device's control and data connections and refuses reconnects, and the agent exits with code 3. Runtime token revocation on the device still works as before.
 - MCP HTTP binds `127.0.0.1:8765` by default. A non-loopback bind refuses to start without `--http-tls-cert`. `--no-auth` is accepted only on loopback.
-- Bearer tokens are JWTs from any OIDC provider (Keycloak, Dex, Auth0, Entra ID, Okta). The gateway reads the issuer's discovery document and JWKS and checks the signature, `iss`, `aud`, `exp` and `sub`. It publishes RFC 9728 protected-resource metadata so MCP clients can find the provider. Scopes pick devices: `rdr:device:<id>` or `rdr:device:*`. Devices outside the token's scopes are hidden from `list_devices`, `get_config` and recent calls, and calls to them fail with `[denied]`. Access ends when the JWT expires; keep provider token lifetimes short. The gateway does not do token introspection.
+- Account Gateway accepts RFC 9068 JWT access tokens and Keycloak access tokens. Legacy Gateway accepts scoped JWTs from OIDC providers. The gateway reads the issuer's discovery document and JWKS and checks the signature, `iss`, `aud`, `exp` and `sub`. It publishes RFC 9728 protected-resource metadata so MCP clients can find the provider. Legacy Gateway uses `rdr:device:<id>` or `rdr:device:*` for unbound devices. Account Gateway requires `rdr:connect` and checks the device's owner. Devices outside the token's scopes are hidden from `list_devices`, `get_config` and recent calls, and calls to them fail with `[denied]`. Access ends when the JWT expires; keep provider token lifetimes short. The gateway does not do token introspection.
 - `list_devices` separates presence (`online`: the relay is connected) from readiness (`ready`: the relay's last heartbeat could authenticate to the local runtime). It also reports `alias`, `revoked`, `epoch`, `identity`, `last_seen_seconds`, `relay_sessions` and open `channels`. A device that misses three heartbeats goes offline. The gateway announces its `--heartbeat` in `relay.welcome`, and an agent configured slower beats at the gateway's interval.
 - Retries are safe only by id. After `[offline]` during `start_process`, call `start_process` again with the same `execution_id`. The runtime returns the existing record instead of running the command twice. Recovery after a disconnect is not exactly-once for commands started without an id.
 - Lifecycle events (`gateway.device_online/offline/ready/not_ready/revoked`, `gateway.agent_denied`, `gateway.token_rejected`, `relay.connected/disconnected/channel_*`) are JSON lines on stderr. They never contain tokens or file contents.

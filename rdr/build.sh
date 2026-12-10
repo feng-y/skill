@@ -55,7 +55,7 @@ import zipfile
 
 wheel = glob.glob("dist/*.whl")[0]
 names = zipfile.ZipFile(wheel).namelist()
-for module in ("server", "history", "filesystem", "fs_helper", "system_process", "mcp_tools", "mcp_adapter", "relay", "gateway"):
+for module in ("server", "history", "filesystem", "fs_helper", "system_process", "mcp_tools", "mcp_adapter", "relay", "gateway", "account", "oidc"):
     assert f"rdr/{module}.py" in names, f"rdr/{module}.py missing from wheel"
 assert not any(name.startswith("tests/") for name in names), "tests leaked into wheel"
 print("wheel contents ok")
@@ -63,6 +63,7 @@ EOF
 
 "$verify_python" -c "import rdr; print('version:', rdr.__version__)"
 "$rdr_bin" --help > /dev/null
+"$rdr_bin" account pair --help > /dev/null
 "$workdir/verify-venv/bin/rdr-server" --help > /dev/null
 "$workdir/verify-venv/bin/rdr-relay" --help > /dev/null
 "$workdir/verify-venv/bin/rdr-gateway" --help > /dev/null

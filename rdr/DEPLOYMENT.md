@@ -483,3 +483,76 @@ RDR 1.0 提供 Runtime-owned process/PTY、独立 output cursor、terminal disco
 - perf/log/core/OOM 专用 API
 
 这些能力只有在真实使用 Evidence 证明存在稳定需求时再增加。当前验收标准仍是 Local Parity：与直接进入目标运行环境相比，Agent/工程师不应因为远程边界失去主要调查能力。
+
+## 17. Account Gateway 与设备配对
+
+RDR 1.1 的 Account Gateway 使用 IdP 签发的 API access token。Gateway 以 token 中经过验证的 `iss` 和 `sub` 标识 owner，并要求对应的 API scope。
+
+### 配置 Auth0
+
+1. 创建 custom API。设置 API identifier，选择 RS256 和 **RFC 9068** access token profile。启用 RBAC，并将 `rdr:connect` 和 `rdr:enroll` 授予需要对应权限的用户。若要使用 refresh token，启用 API 的 Allow Offline Access。
+2. 创建 Native application。将 Token Endpoint Authentication Method 设为 None，并启用 Device Code grant。若要使用 refresh token，同时启用 Refresh Token grant。为该应用启用 Google social connection。Device Code flow 不支持使用 Auth0 developer keys 的 social connection，除非租户使用 Universal Login。为 Google connection 配置自己的 Google OAuth client。RDR CLI 使用 public client ID。
+3. 在 IdP 管理端确认获准账号的稳定 subject。将每个 subject 作为 `--account-subject` 交给 Gateway。Gateway 使用 `--oidc-issuer` 配置的同一 issuer，保留 URL 原有的尾部斜杠。
+
+[Auth0 device authorization](https://auth0.com/blog/device-authorization-flow-rust-cli-axum-api/) ·
+[Auth0 access token profiles](https://auth0.com/blog/jwt-access-tokens-profiles-now-in-ga/) ·
+[Google social connection](https://developer.auth0.com/resources/labs/authentication/google-social-connection-to-login)
+
+### 在隔离环境验证
+
+为 staging 使用单独的 registry、端口、证书和测试设备。以下环境变量由部署者配置。它们保存公开的 issuer、audience、client ID、已验证 subject 和本地文件路径。
+
+```bash
+rdr-gateway serve --registry "$STAGING_REGISTRY" \
+  --agent-listen 0.0.0.0:17443 --tls-cert "$RELAY_CERT" --tls-key "$RELAY_KEY" \
+  --http-listen 0.0.0.0:18443 --http-tls-cert "$GATEWAY_CERT" --http-tls-key "$GATEWAY_KEY" \
+  --public-url "$GATEWAY_URL/mcp" \
+  --oidc-issuer "$ISSUER" --audience "$API_AUDIENCE" \
+  --account-client-id "$PUBLIC_CLIENT_ID" \
+  --account-subject "$VERIFIED_SUBJECT_A" --account-subject "$VERIFIED_SUBJECT_B"
+```
+
+在设备或 Agent 端安装 `rdr-runtime[mcp]`。由用户在浏览器中打开 CLI 提示的 verification URI，输入 user code 并同意。Auth0 需要 `--audience`。Keycloak fixture 使用 audience mapper，CLI 省略 `--audience`。
+
+```bash
+rdr account login --gateway "$GATEWAY_URL" --issuer "$ISSUER" \
+  --client-id "$PUBLIC_CLIENT_ID" --audience "$API_AUDIENCE"
+rdr account status
+```
+
+如果 staging 使用私有 CA，给 `login` 提供 `--ca`。该选项也适用于后续 MCP 请求。`pair` 的 `--ca` 校验 Relay listener 的证书。
+
+在设备上运行 `pair`。该命令使用本机的 Runtime access config，并在前台运行 Relay。按本机实际 Runtime 地址设置 `--runtime`。
+
+```bash
+rdr account pair --device "$DEVICE_ID" --gateway "$RELAY_HOST:17443" \
+  --runtime 127.0.0.1:19090 --access-config /etc/rdr/access.json --yes
+```
+
+CLI 默认将 Relay token 写入 `~/.config/rdr/relay/<id>.token`。设置了 `XDG_CONFIG_HOME` 时，CLI 使用该目录。也可以用 `--device-token-file` 指向已有的用户私有目录。记下 CLI 显示的路径。重启设备后，使用 `rdr-relay --device-token-file` 和同一组 Relay 参数启动。Relay 之后使用独立的 Relay token 自动重连。
+
+在 Agent 端用同一账号执行 `login`，然后检查设备：
+
+```bash
+rdr account list
+rdr account doctor "$DEVICE_ID"
+rdr account call list_processes --arguments "{\"device\":\"$DEVICE_ID\"}"
+```
+
+Python Agent 可通过 `rdr.account.Account().mcp()` 获得经过认证的 MCP SDK session。`--profile` 可指定不同的本地账号 profile。CLI 优先使用可用的系统 credential store。该路径需要当前 Python 环境已安装 `keyring`，并可访问 macOS Keychain 或 Linux Secret Service。文件保存路径使用仅当前用户可访问的目录和 `0600` 文件。CLI 在 access token 到期前尝试 refresh。`rdr account logout` 删除本机账号凭据。IdP 管理员可另行撤销 refresh token。
+
+### 登记、撤销和迁移
+
+- `rdr:connect` 允许通过 MCP 使用自己尚未撤销的设备。`rdr:enroll` 允许登记和撤销自己的设备。Gateway 在账号模式下只接受配置的 public client 和 allowlist 中的 subject。
+- 如果登记响应丢失或 Relay token 写入失败，先用 `rdr account revoke "$DEVICE_ID" --yes` 撤销该 ID，再用新 ID 配对。Gateway 为已撤销设备保留 ID。
+- 撤销后 Gateway 关闭 Relay 控制和数据连接，并拒绝重连。设备 Runtime 继续运行，已启动的进程仍由设备 Runtime 管理。移除账号授权需要将该 subject 从 Gateway 启动参数移除并重启账号 Gateway。
+- 对已有设备，管理员先确认 IdP subject，再以运行 Gateway 的系统用户执行 `rdr-gateway device --registry "$REGISTRY" bind-owner "$DEVICE_ID" --issuer "$ISSUER" --subject "$VERIFIED_SUBJECT"`。绑定保留 Relay token，并让现有 Relay 重新连接。
+- 未绑定设备仍可在 legacy Gateway 使用 `rdr:device:<id>` 或 `rdr:device:*` 访问。绑定后，RDR 1.1 仅通过 Account Gateway 向设备 owner 开放 MCP。不要让运行 RDR 1.0 的 Gateway 同时读取账号 registry。
+
+### yhn2 切换与回退
+
+1. 保持现有 yhn2 的 Relay 7443 和 MCP 8765 服务，先用 staging 的独立端口与测试设备验证。
+2. 由 owner 配置 `relay.lemonyhn.top` 的 DNS-only A 记录指向 `104.223.112.111`。为 Relay 签发匹配的 TLS 证书。由 owner 配置 `rdr.lemonyhn.top` 的 DNS 与 HTTPS 证书。
+3. 公开入口只转发经过认证的 HTTPS Gateway。现有 `--no-auth` MCP 8765 仅供认证后的 SSH 隧道连接。
+4. 在 staging 验证真实 Google device login、两个 owner 的隔离、未知账号拒绝和撤销。获得明确批准后，再备份现有 registry 和服务配置，并为已确认身份的设备绑定 owner。
+5. 回退时先停止账号 Gateway，再恢复原服务配置及 legacy registry。恢复前核对备份后的撤销记录，避免重新启用已撤销的设备。账号模式新登记的设备留在账号 registry。

@@ -73,6 +73,22 @@ class AccessConfig:
         return cls(tokens=_tokens(value, path=path))
 
 
+def write_private(path: Path, value: str, *, replace: bool = True) -> None:
+    fd, temporary = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as output:
+            os.fchmod(output.fileno(), 0o600)
+            output.write(value)
+            output.flush()
+            os.fsync(output.fileno())
+        if replace:
+            os.replace(temporary, path)
+        else:
+            os.link(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
 def import_installer_token(script: str, path: Path) -> None:
     blocks = _INSTALLER_CONFIG.findall(script)
     if len(blocks) != 1:
