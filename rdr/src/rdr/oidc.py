@@ -179,7 +179,7 @@ async def refresh(
 ) -> dict[str, Any]:
     document = await discovery(issuer, ca=ca)
     token_url = provider_endpoint(issuer, document.get("token_endpoint"))
-    response = await request_json(token_url, ca=ca, form={
+    response = await asyncio.wait_for(request_json(token_url, ca=ca, form={
         "grant_type": "refresh_token", "client_id": client_id, "refresh_token": refresh_token,
-    })
+    }), _HTTP_TIMEOUT)
     return _token_fields(response, refresh_token)

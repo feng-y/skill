@@ -173,12 +173,15 @@ class GatewayFixture(unittest.IsolatedAsyncioTestCase):
         )
         return int(re.search(r"', (\d+)\)", self.first_line(proc)).group(1))
 
+    def gateway_auth(self) -> list[str]:
+        return ["--oidc-issuer", self.issuer.url, "--audience", AUDIENCE]
+
     def start_gateway(self, agent_port: int = 0, http_port: int = 0, *options: str) -> tuple[int, str]:
         proc = self.spawn(
             "gateway",
             ["-m", "rdr.gateway", "serve", "--registry", str(self.registry),
              "--agent-listen", f"127.0.0.1:{agent_port}", "--tls-cert", str(self.cert), "--tls-key", str(self.key),
-             "--http-listen", f"127.0.0.1:{http_port}", "--oidc-issuer", self.issuer.url, "--audience", AUDIENCE,
+             "--http-listen", f"127.0.0.1:{http_port}", *self.gateway_auth(),
              "--heartbeat", "0.5", "--registry-poll", "0.2", *options],
             self.env(),
         )
@@ -393,6 +396,25 @@ class GatewayTest(GatewayFixture):
         )
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("needs --http-tls-cert", refused.stderr)
+
+
+class LoopbackGatewayTest(GatewayFixture):
+    def gateway_auth(self) -> list[str]:
+        return ["--no-auth"]
+
+    async def test_legacy_loopback_without_account_routes(self) -> None:
+        from mcp.client.streamable_http import streamable_http_client
+
+        async with streamable_http_client(self.mcp_url) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                await self.until(session, lambda ds: ds["a"]["ready"])
+                self.assertEqual(list(await self.devices(session)), ["a", "b"])
+                self.assertEqual((await self.call(session, "doctor", device="a"))["device"], "a")
+        async with httpx.AsyncClient() as http:
+            root = self.mcp_url.removesuffix("/mcp")
+            self.assertEqual((await http.get(root + "/account")).status_code, 404)
+            self.assertEqual((await http.post(root + "/account/devices/enroll", json={})).status_code, 404)
 
 
 class RegistryTest(unittest.TestCase):

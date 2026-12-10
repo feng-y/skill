@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import test_gateway
+from rdr.client import RDRClient
 from rdr.oidc import CONNECT_SCOPE, DEVICE_GRANT, ENROLL_SCOPE
 from test_gateway import AUDIENCE, ClientSession, GatewayFixture, Issuer
 
@@ -87,11 +88,15 @@ class AccountGatewayTest(GatewayFixture):
             test_gateway.Issuer = original
         self.profile = self.dir / "profile" / "session.json"
 
+    def account_subjects(self):
+        return ALICE, BOB
+
     def start_gateway(self, agent_port: int = 0, http_port: int = 0, *options: str) -> tuple[int, str]:
+        allowlist = [value for subject in self.account_subjects() for value in ("--account-subject", subject)]
         return super().start_gateway(
             agent_port, http_port,
             "--http-tls-cert", str(self.cert), "--http-tls-key", str(self.key),
-            "--account-client-id", CLIENT_ID, "--account-subject", ALICE, "--account-subject", BOB, *options,
+            "--account-client-id", CLIENT_ID, *allowlist, *options,
         )
 
     def cli_args(self, *args: str, profile: Path | None = None) -> list[str]:
@@ -111,18 +116,20 @@ class AccountGatewayTest(GatewayFixture):
     def gateway_url(self) -> str:
         return self.mcp_url.removesuffix("/mcp")
 
-    async def login(self, subject: str, *, profile: Path | None = None, scope: str = SCOPES):
+    async def login(self, subject: str, *, profile: Path | None = None, scope: str = SCOPES,
+                    audience: str | None = AUDIENCE):
+        audience_option = ("--audience", audience) if audience is not None else ()
         proc = await asyncio.create_subprocess_exec(
             *self.cli_args("login", "--issuer", self.issuer.url, "--gateway", self.gateway_url,
-                           "--ca", str(self.cert), "--audience", AUDIENCE, "--client-id", CLIENT_ID,
-                           "--scope", scope, "--timeout", "20", profile=profile),
+                           "--ca", str(self.cert), "--client-id", CLIENT_ID, *audience_option,
+                           "--scope", scope, "--timeout", "40", profile=profile),
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=self.env(),
         )
         try:
             prompt = (await asyncio.wait_for(proc.stderr.readline(), 10)).decode()
-            code = re.search(r"enter code ([^.]+)\.", prompt)
-            self.assertIsNotNone(code, prompt)
-            await self.approve(code[1], subject)
+            verification = re.fullmatch(r"Open (\S+) and enter code ([^.]+)\.\n", prompt)
+            self.assertIsNotNone(verification, prompt)
+            await self.approve(verification[1], verification[2], subject)
             out, err = await asyncio.wait_for(proc.communicate(), 25)
             return proc.returncode, out.decode(), prompt + err.decode()
         finally:
@@ -130,7 +137,7 @@ class AccountGatewayTest(GatewayFixture):
                 proc.kill()
                 await proc.wait()
 
-    async def approve(self, code: str, subject: str) -> None:
+    async def approve(self, verification_uri: str, code: str, subject: str) -> None:
         self.issuer.approve(code, subject)
 
     @asynccontextmanager
@@ -253,7 +260,27 @@ class DeviceGrantTest(unittest.IsolatedAsyncioTestCase):
             oidc.provider_endpoint(issuer, "http://127.0.0.1/steal-credentials")
 
 
-class AccountPairingTest(AccountGatewayTest):
+class AccountPairingFixture(AccountGatewayTest):
+    def pair_args(self, device: str, runtime: str, token_file: Path) -> list[str]:
+        return [
+            "pair", "--gateway", f"127.0.0.1:{self.agent_port}", "--ca", str(self.cert),
+            "--device", device, "--device-token-file", str(token_file), "--runtime",
+            f"127.0.0.1:{self.runtime_port[runtime]}", "--access-config", str(self.dir / f"access-{runtime}.json"),
+            "--max-backoff", "1", "--yes",
+        ]
+
+    async def start_pair(self, device: str, args: list[str], token_file: Path, *, profile: Path | None = None) -> None:
+        argv = self.cli_args(*args, profile=profile)
+        log_path = self.dir / f"pair-{device}.log"
+        with log_path.open("ab") as log:
+            proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=log, env=self.env())
+        self.procs[f"pair-{device}"] = proc
+        line = await asyncio.wait_for(asyncio.to_thread(proc.stdout.readline), 15)
+        self.assertTrue(line, log_path.read_text())
+        self.assertEqual(json.loads(line), {"device": device, "relay_token_file": str(token_file)})
+
+
+class AccountPairingTest(AccountPairingFixture):
     async def test_pair_reconnect_retained_process_and_revoke(self) -> None:
         import signal
 
@@ -311,6 +338,9 @@ class AccountPairingTest(AccountGatewayTest):
             await self.until(mcp, lambda ds: ds["owned-a"]["ready"])
             self.assertEqual(await self.read_all(mcp, "owned-a", process["execution_id"]), "retained")
             self.assertEqual((await self.call(mcp, "doctor", device="owned-a"))["epoch"], process["epoch"])
+            running = (await self.call(mcp, "start_process", device="owned-a",
+                                       command='read line; printf "%s" "$line"', stdin=True,
+                                       timeout_seconds=30, wait_seconds=0))["process"]
 
         denied = await self.cli("revoke", "owned-a", "--yes", profile=bob)
         self.assertEqual(denied.returncode, 1)
@@ -318,7 +348,16 @@ class AccountPairingTest(AccountGatewayTest):
         revoked = await self.cli("revoke", "owned-a", "--yes")
         self.assertEqual(revoked.returncode, 0, revoked.stderr)
         self.assertEqual(await self.exit_code("pair-owned-a"), 3)
-        self.assertIsNone(self.procs["runtime-a"].poll())
+        direct = RDRClient("127.0.0.1", self.runtime_port["a"], test_gateway.RUNTIME_TOKEN["a"])
+        try:
+            await direct.connect()
+            execution, epoch = running["execution_id"], running["epoch"]
+            self.assertEqual((await direct.get_process(execution, epoch=epoch))["state"], "running")
+            await direct.write_process(execution, b"retained-after-revoke\n", eof=True, epoch=epoch)
+            _, output = await direct.read_process(execution, wait=5, epoch=epoch)
+            self.assertEqual(output, b"retained-after-revoke")
+        finally:
+            await direct.close()
         result = await self.cli("list")
         self.assertEqual(json.loads(result.stdout), {"devices": []})
         self.assertEqual((await self.cli("revoke", "owned-a", "--yes")).returncode, 0)
@@ -335,24 +374,6 @@ class AccountPairingTest(AccountGatewayTest):
             self.assertNotIn(credentials["refresh_token"], logs)
         for credential in test_gateway.RUNTIME_TOKEN.values():
             self.assertNotIn(credential, logs)
-
-    def pair_args(self, device: str, runtime: str, token_file: Path) -> list[str]:
-        return [
-            "pair", "--gateway", f"127.0.0.1:{self.agent_port}", "--ca", str(self.cert),
-            "--device", device, "--device-token-file", str(token_file), "--runtime",
-            f"127.0.0.1:{self.runtime_port[runtime]}", "--access-config", str(self.dir / f"access-{runtime}.json"),
-            "--max-backoff", "1", "--yes",
-        ]
-
-    async def start_pair(self, device: str, args: list[str], token_file: Path, *, profile: Path | None = None) -> None:
-        argv = self.cli_args(*args, profile=profile)
-        log_path = self.dir / f"pair-{device}.log"
-        with log_path.open("ab") as log:
-            proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=log, env=self.env())
-        self.procs[f"pair-{device}"] = proc
-        line = await asyncio.wait_for(asyncio.to_thread(proc.stdout.readline), 15)
-        self.assertTrue(line, log_path.read_text())
-        self.assertEqual(json.loads(line), {"device": device, "relay_token_file": str(token_file)})
 
     async def test_registry_concurrency_scopes_and_legacy_admin_bind(self) -> None:
         import ssl

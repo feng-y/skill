@@ -130,7 +130,7 @@ class Account:
             print(f"Open {uri} and enter code {code}.", file=sys.stderr, flush=True)
 
         tokens = await oidc.device_login(issuer, client_id, scope, audience, show_code, ca=ca, max_wait=max_wait)
-        identity = await oidc.request_json(gateway + "/account", token=tokens["access_token"], ca=ca)
+        identity = await _gateway_request({"gateway": gateway, "ca": ca, **tokens}, "/account")
         if identity.get("issuer") != issuer or not isinstance(identity.get("subject"), str):
             raise oidc.OIDCError("Gateway returned a different account issuer or an invalid subject")
         record = {"issuer": issuer, "subject": identity["subject"], "client_id": client_id,
@@ -168,8 +168,7 @@ class Account:
                 if exc.error == "invalid_grant":
                     raise oidc.OIDCError("account refresh expired or was revoked. Run rdr account login again") from None
                 raise
-            identity = await oidc.request_json(record["gateway"] + "/account", token=tokens["access_token"],
-                                               ca=record["ca"])
+            identity = await _gateway_request({**record, **tokens}, "/account")
             if (identity.get("issuer"), identity.get("subject")) != (record["issuer"], record["subject"]):
                 raise oidc.OIDCError("refreshed token belongs to a different account")
             record.update(tokens)

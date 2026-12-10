@@ -62,9 +62,9 @@ def _load_registry(path: Path) -> dict[str, dict[str, Any]]:
         return {}
     with path.open(encoding="utf-8") as f:
         record = json.load(f)
-    if not isinstance(record, dict) or "devices" not in record:
-        raise ValueError(f"{path}: missing 'devices' object")
-    devices = record["devices"]
+    if not isinstance(record, dict):
+        raise ValueError(f"{path}: expected a registry object")
+    devices = record.get("devices", {})
     if not isinstance(devices, dict) or any(not isinstance(entry, dict) for entry in devices.values()):
         raise ValueError(f"{path}: 'devices' must map device IDs to objects")
     return devices
