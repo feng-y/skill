@@ -1,8 +1,8 @@
 # Chief Time
 
-原生 Claude Code / Codex 研发主管产品。使用 hc 定向派发、监督与独立验收；
-Group Chat、Todos、Memory 共享持久 Profile。不引入新 Runtime、Web 服务，
-不修改 Rook。
+Chief Time 是本地研发 Goal 管理 Agent。每个独立 Goal 有自己的原生 Chief
+Session 和持久 Profile。CLI 和 Herdr 读取同一份状态。Rook Kanban 可按 Goal
+显式链接，已链接 Task 的 Spec 和状态继续由 Rook 管理。
 
 ## 安装：Python Package + 原生 Skill
 
@@ -11,9 +11,9 @@ Python 3.10+、hc、用户已经配置的 Agent Provider 是运行前提。
 
 ```sh
 # 已取得 wheel 时，离线安装，无运行时第三方 Python 依赖
-pipx install ./chief_time-0.1.0rc6-py3-none-any.whl
+pipx install ./chief_time-0.1.0rc7-py3-none-any.whl
 # 或者在已激活的 venv 内：
-python -m pip install ./chief_time-0.1.0rc6-py3-none-any.whl
+python -m pip install ./chief_time-0.1.0rc7-py3-none-any.whl
 chief-time --version
 chief-time doctor
 ```
@@ -37,29 +37,52 @@ Wheel 及 sdist 由本目录的标准 pyproject 构建：
 `python -m pip wheel --no-deps .`。
 不依赖自定义 tar 安装器、开发 worktree 或 PyPI 已发布的假设。
 
-## 开始与停止
+## 交办、查询与恢复
 
-在选定的原生 hc 会话显式调用 Chief Skill，或使用用户终端：
+准备一个专用于该 Goal 的原生 Chief hc 终端。保留 Runtime 的原生 Session。
+以下命令在用户 shell 执行。每个独立 Goal 换一个名字和 Chief 终端。
+`HERDR_SPACE` 和 `HERDR_TAB` 使用本机 Herdr 的实际 ID。
 
 ```sh
-chief-time profile-add native '["claude"]'
-chief-time start --profile native
-chief-time doctor --runtime-profile native
-chief-time chat
-chief-time stop
+hc run --bg --keep --name chief-package-fix \
+  --label "herdr.space=$HERDR_SPACE" --label "herdr.tab=$HERDR_TAB" \
+  -- pi --session /private/package-fix-chief.jsonl
+
+chief-time --goal package-fix discover --project /path/to/checkout
+chief-time --goal package-fix add work '修复包安装失败' \
+  --acceptance '原始安装命令通过，保存对应提交和命令输出' --auto --allow send
+chief-time --goal package-fix bind work <明确移交的-worker-hc-address>
+chief-time --goal package-fix start --terminal <chief-hc-address>
+chief-time --goal package-fix chat
+chief-time goals
+chief-time --goal package-fix inspect work
 ```
 
-已有 Provider wrapper 可以通过显式 argv 注册，例如
-`["zsh","-ic","pro_cc"]`。也可以 `chief-time start --terminal <address>`。
-安装不会启动 Agent 或接管任何目标；stop 只停止管理/Driver，不杀 Worker。
+已知当前目标、报告和证据可从 `inspect`、`history`、`group` 读回。需要用户
+决定时，Chief 开一条带影响和建议的 `ask`，由用户执行 `answer`，其余进展
+从事件继续。用户可随时把 Todo 切到 manual 或 paused。
+
+要托管到正常退出，交办时再加 `--allow retire`，绑定时再加
+`--pi-ref /private/pinned-worker.ref`。该 Worker 需要通过
+`pi --session /private/worker.jsonl --extension "$(chief-time pi-extension-path)"`
+运行，并在其环境中设置
+`CHIEF_PI_SESSION_REF=/private/pinned-worker.ref`。可以用原 Pi Session 文件和
+工作目录继续已经开始的工作。真实研发终端沿用 hc 的 keep 和 Herdr 归属。
+交接前先确认无人继续操作该 Worker。普通绑定适合只读监督或明确授权的推进。
+只有指定原生回复经过实际验证和验收，Chief 才能发正常退出并读回归档。
+
+关闭 Chat 或 Herdr 面板不停止管理。若需更换 Chief 终端，先执行
+`chief-time --goal package-fix stop`，在新 hc 终端打开原 Runtime Session，
+再 `start --terminal ADDRESS --replace`。Goal、进展、证据、待处理事件均留在
+原 Profile。保留不确定动作并先核对回执。停止 Chief 不关闭 Worker。
 
 ## Herdr 桌面
 
 在桌面机器安装同一 wheel 后：
 
 ```sh
-# 本机
-chief-time install-herdr
+# 本机，固定到一个 Goal
+chief-time --goal package-fix install-herdr
 # 远程 Chief host（使用目标机器实际 CLI 路径）
 chief-time install-herdr --machine <hc-machine-alias> \
   --remote-cli /absolute/path/to/chief-time
@@ -106,24 +129,12 @@ chief-time --root /new/private/profile start --profile native
 - [操作契约](references/operations.md)
 
 
-## Current-work assessment and prompt evaluation
+## 验证
 
-The complete captured Todos Chief role is installed verbatim from
-references/todos-chief-prompt-v2.md. SKILL.md is the native host binding;
-references/operations.md describes actual tool mechanics. The repo's
-evals/chief-time/prompt-eval/check.py rejects changes to the role, bindings
-or operations without matching evaluated artifacts and a passing frozen rubric.
-
-```sh
-chief-time survey
-chief-time survey-read <address>
-chief-time survey-status
-```
-
-Ask the Chief to understand the current work. It uses the collected sources
-and saves a goal-level assessment with survey-assess, visible in the Todos
-view. This is observation, not authorization or implicit adoption.
-
+`python3 -m unittest discover -s skills/chief-time/tests -v` 运行专项回归。
+真实行为复跑见仓库的 `evals/chief-time/prompt-eval/local_goal_real.py`。
+它要求独立空 hc core、已配置 Provider 的 Pi 和从候选构建的 wheel。
+旧 Todos prompt 与 Rook 绑定 eval 保留在原历史记录下。
 
 ## P0 管理能力
 
@@ -134,7 +145,4 @@ view. This is observation, not authorization or implicit adoption.
 - `delivery-target`、`review-open`、`review-status --refresh`、`delivery-merge`、`delivery-reconcile`：GitLab MR 的独立评审、版本校验与授权合入。需要已有 glab 认证、明确 MR 与必要 CI 检查；不自动推断合入授权。
 
 详细命令、权限与恢复边界见 [操作契约](references/operations.md)。
-RC6 使用 schema 6，升级前停止旧 Driver；迁移工作区归属后需重新核对。
-验证范围：113 项本地测试、6 组原生 Claude 决策 Eval（每组 11 个场景）、
-原生 hc 批量接管/主动求助/跨目标协作回放。真实生产 GitLab 合入、
-跨主机主动消息、完整主机重启恢复尚未完成实际验收。
+本地正常退出验收目标为 Pi。Herdr 桌面、其他 Runtime 的正常退出、跨主机和整机重启分别验收。

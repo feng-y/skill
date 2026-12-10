@@ -30,9 +30,10 @@ class HC:
     def __init__(self, executable=None):
         self.executable=executable or os.environ.get("CHIEF_HC") or shutil.which("hc") or str(Path.home()/".local/bin/hc")
 
-    def call(self,*args,timeout=20):
+    def call(self,*args,timeout=20,anonymous=False):
         try:
-            p=subprocess.run([self.executable,*args],capture_output=True,text=True,timeout=timeout)
+            env={k:v for k,v in os.environ.items() if k!="HC_TERMINAL_ID"} if anonymous else None
+            p=subprocess.run([self.executable,*args],capture_output=True,text=True,timeout=timeout,env=env)
         except (OSError,subprocess.TimeoutExpired) as e:
             raise HCError(str(e)) from e
         if p.returncode:
@@ -124,6 +125,9 @@ class HC:
         t=self.read(binding["address"])
         if not same_identity(binding,self.identify(binding["address"],t)):
             raise Conflict("terminal identity changed; reconcile the logical member before dispatch")
+        if binding.get("pi_ref"):
+            from .pi_session import checked
+            checked(binding,t)
         return t
 
     def observe(self,binding):
@@ -133,6 +137,9 @@ class HC:
                 return {"status":"finished","turn":t.get("turn"),"exit_code":t.get("exit_code")}
             if not same_identity(binding,self.identify(binding["address"],t)):
                 return {"status":"identity_changed"}
+            if binding.get("pi_ref"):
+                from .pi_session import checked
+                checked(binding,t)
             return {"status":(t.get("status") or {}).get("state"),"turn":t.get("turn"),
                     "status_ms":t.get("status_ms")}
         except Conflict:
@@ -142,7 +149,7 @@ class HC:
                 return {"status":"missing"}
             raise
 
-    def send(self,binding,message,*,ready_only=True):
+    def send(self,binding,message,*,ready_only=True,anonymous=False):
         t=self.checked(binding)
         status=(t.get("status") or {}).get("state")
         if ready_only and status not in ("idle","done"):
@@ -152,6 +159,8 @@ class HC:
             args+=["--if","idle"]
         # hc 0.1.23 has no --if done. Never --force or send to a known busy
         # target. The message itself is inert until its durable claim succeeds.
+        if anonymous:
+            return self.call(*args,binding["address"],message,timeout=8,anonymous=True)
         return self.call(*args,binding["address"],message,timeout=80)
 
     def discover(self,project=None):
