@@ -298,6 +298,11 @@ def sync_member(s,h,m):
 
 
 def sync_native(s,h,m,t):
+    binding=m["binding"]
+    if binding.get("pi_ref"):
+        if t.get("state")!="live":return 0
+        from .pi_session import records
+        return capture_records(s,m,"pi",binding["pi_id"],records(binding,t))
     old=s.row("SELECT * FROM group_streams WHERE member=?",(m["key"],))
     located=None
     if old:
@@ -314,13 +319,18 @@ def sync_native(s,h,m,t):
     path=batch["path"];inode=batch["inode"];cursor=batch["cursor"];rs=batch["records"]
     if old and not rs and not batch["reset"] and cursor==old["cursor"]:return 0
     relation=old["relation"] if old and not batch["reset"] else None
+    return capture_records(s,m,fmt,sid,rs,relation,{"format":fmt,"session_id":sid,"path":str(path),
+                                                    "cursor":cursor,"inode":inode})
+
+
+def capture_records(s,m,fmt,sid,rs,relation=None,stream=None):
     allowed=known_markers(s,m);records=[]
     for r in rs:
-        if r.get("session_id") not in (None,sid):continue
-        if r["created"]<m["joined"] or (m["ended"] and r["created"]>m["ended"]):continue
         if r["kind"]=="boundary":
             relation=None
             continue
+        if r.get("session_id") not in (None,sid):continue
+        if r["created"]<m["joined"] or (m["ended"] and r["created"]>m["ended"]):continue
         if r["kind"]=="input":
             relation=correlated_input(s,m,r["body"],allowed)
             # The exact outbound action or wake already represents the input.
@@ -330,8 +340,8 @@ def sync_native(s,h,m,t):
         rid=key(fmt,sid,r["native_id"],kind)
         records.append({"id":rid,"kind":kind,"body":r["body"],"created":r["created"],"session_id":sid,
                         "source":fmt+" native transcript / "+r["native_id"],"relation":relation})
-        if fmt=="codex" and kind=="native_reply":relation=None
-    return s.capture_group(m,records,{"format":fmt,"session_id":sid,"path":str(path),"cursor":cursor,"inode":inode,"relation":relation})
+        if fmt in ("codex","pi") and kind=="native_reply":relation=None
+    return s.capture_group(m,records,{**stream,"relation":relation} if stream else None)
 
 
 def sync(s,h):

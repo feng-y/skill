@@ -66,7 +66,8 @@ def group_section(s):
         stream=s.row("SELECT session_id,format FROM group_streams WHERE member=?",(m["key"],))
         label="Chief" if m["role"]=="chief" else m["address"]+" · "+m["todo_id"]
         state=(m.get("observed") or {}).get("status") or ("controller" if m["role"]=="chief" else "尚未观测")
-        people.append('<span class="member">'+e(label)+' <small>'+e(state)+' · '+e(stream["format"]+" 原生回复" if stream else "等待原生关联")+'</small></span>')
+        runtime="pi" if m["binding"].get("pi_ref") else stream["format"] if stream else None
+        people.append('<span class="member">'+e(label)+' <small>'+e(state)+' · '+e(runtime+" 原生回复" if runtime else "等待原生关联")+'</small></span>')
     body=['<section class="group"><h2>Group Chat</h2><p class="meta">异步研发协作 · 原生 Session 仍独立 · 私有快照</p><div class="members">',''.join(people),'</div><div class="messages">']
     if not rows:body.append('<p class="meta">还没有群聊消息。通过 Chief Time 的 chat 或原生 Chief 对话交办。</p>')
     for r in rows:

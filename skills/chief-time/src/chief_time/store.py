@@ -13,7 +13,7 @@ class Conflict(RuntimeError):
 
 
 # rook: create/link/update the Rook Task and its collaboration writes; accept: Rook accept/return.
-AUTHORITY={"send","launch","worktree","merge","rook","accept"}
+AUTHORITY={"send","launch","worktree","merge","rook","accept","retire"}
 # v7 adds Rook links; an RC6 Chief (max 6) refuses to open a v7 profile and so cannot bypass the Rook gate.
 SCHEMA_VERSION=9
 
@@ -515,7 +515,8 @@ class Store:
 
     def change_todo(self, todo_id, expected, *, generation=None, mode=None, status=None,
                     next_action=None, evidence=None, decision=None, goal=None,
-                    acceptance=None, authority=None, priority=None,project=None,spec_ref=None,depends_on=None,topic=None):
+                    acceptance=None, authority=None, priority=None,project=None,spec_ref=None,depends_on=None,topic=None,
+                    delivery=None):
         with self.tx():
             t = self.todo(todo_id)
             if t["revision"] != expected:
@@ -547,6 +548,9 @@ class Store:
                     raise Conflict("completion requires explicit acceptance evidence")
                 if self.row("SELECT id FROM actions WHERE todo_id=? AND state='unknown' LIMIT 1",(todo_id,)):
                     raise Conflict("reconcile unknown actions before completing the todo")
+                if generation is not None and "retire" in t["authority"]:
+                    if not delivery or self.row("SELECT id FROM actions WHERE todo_id=? AND state='prepared' LIMIT 1",(todo_id,)):
+                        raise Conflict("retirement requires accepted native delivery and no pending action")
             if t["status"] in ("completed","cancelled") and generation is not None:
                 raise Conflict("terminal todo")
             if decision is not None:
@@ -587,6 +591,9 @@ class Store:
                  encode(new["decision_answer"]) if new["decision_answer"] else None,new["topic_id"],todo_id))
             self.db.execute("UPDATE actions SET state='cancelled',updated=? WHERE todo_id=? AND state='prepared'",
                             (now(), todo_id))
+            if status=="completed" and generation is not None and "retire" in t["authority"]:
+                from .retirement import prepare
+                prepare(self,new,generation,delivery)
             if new["status"] in ("completed","cancelled"):
                 self.db.execute("UPDATE timers SET cancelled=1 WHERE todo_id=? AND fired=0",(todo_id,))
                 self.db.execute("UPDATE inbox SET settled=1,disposition=? WHERE todo_id=? AND settled=0 AND wake_id IS NULL",
