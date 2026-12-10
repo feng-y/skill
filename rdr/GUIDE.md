@@ -1,12 +1,12 @@
 # RDR 快速上手 Guide
 
-当前基线：RDR `0.6.x`。最短可执行路径：构建 package → 安装并启动 server → 配 token → 安装 client → 验证。
+当前版本：RDR `1.0.0`（Linux / macOS）。最短可执行路径：构建 package → 安装并启动 server → 配 token → 安装 client → 验证。
 本文是可直接执行的上手路径；更完整的部署背景、长期运维和诊断场景见 [`DEPLOYMENT.md`](DEPLOYMENT.md)。
 
 ## 0. 前置
 
 - Server 与 Client 都需要 Python 3.10+
-- 开发环境能访问 server 的 TCP 端口（默认 `19090`），SSH 可以不开
+- 直连模式要求开发环境能访问 server 的 TCP 端口（默认 `19090`）；不能直连时可使用 [Remote Gateway / Relay](README.md#remote-gateway-optional)，SSH 可以不开
 - `perf` / `gdb` / `pidstat` 等诊断工具 RDR 不负责安装，目标机缺什么先装什么
 - Server 与 Client 推荐安装**同一个 wheel**；滚动升级时先升级 server，再升级 client
 
@@ -19,7 +19,21 @@ bash rdr/build.sh          # 产出 rdr/dist/*.whl + *.tar.gz，并执行测试�
 ls rdr/dist/*.whl
 ```
 
-把同一个 `rdr_runtime-*.whl` 分发到 server host 与开发机。分发方式使用现有制品系统、文件共享或已有拷贝通道；RDR 本身不要求 SSH。
+把同一个 `rdr_runtime-1.0.0-py3-none-any.whl` 分发到 server host 与开发机。
+
+按需从该 wheel 安装扩展：
+
+```bash
+# MCP adapter / gateway
+pip install '/path/to/rdr_runtime-1.0.0-py3-none-any.whl[mcp]'
+# 目标设备上的 OS process API
+pip install '/path/to/rdr_runtime-1.0.0-py3-none-any.whl[system]'
+python -c 'import rdr; print(rdr.__version__)'
+```
+
+升级前先完成或明确处理现存 Runtime-owned process / PTY；重启 Runtime 不保留这些状态。保留旧 wheel 和既有 access config，先升级 server 再升级 client，并用 `rdr doctor HOST:19090` 核实 identity、capabilities 与 epoch。需要回退时在相同部署边界安装旧 wheel 并重新验证，不能恢复已结束的进程。
+
+分发方式使用现有制品系统、文件共享或已有拷贝通道；RDR 本身不要求 SSH。
 
 不需要 wheel 时，也可以在有 repo 的机器直接安装：
 
@@ -59,7 +73,7 @@ chmod 600 /etc/rdr/access.json
 
 有效 token 是 local config、global config 与启动时 `RDR_TOKEN` 的**并集**。`enabled` 没有任何 runtime 语义；历史配置里即使存在也会被忽略。把某一个配置文件改成 `tokens: []` 只会撤销该来源；如果要临时拒绝所有认证，需要确保所有 token 来源都为空。启动时注入的 `RDR_TOKEN` 不会被 watcher 热更新，移除它需要重启 server。
 
-0.6.x 起，terminal/process 可以在 transport 断开后继续存在。为了保持 access boundary，**token revoke 会终止当前 active/detached terminal**；server shutdown 也会清理全部 terminal。
+Runtime-owned process 和 PTY 可以在 transport 断开后继续存在；同步 `exec` 不属于这一模式。Token revoke 或 server shutdown 会清理 Runtime-owned 执行状态。
 
 ### Stateful terminal attachment 数
 
@@ -173,7 +187,7 @@ rdr connect HOST:19090                           # 交互 PTY
 
 `identity / exec / get / put` 是一次请求即可完成的无状态操作。GDB、shell、Python REPL、`top`、`perf report` 等交互程序不同：状态保存在远端进程和 PTY 中，需要跨多轮 Agent 交互继续存在。
 
-RDR 0.6.x 的 terminal 生命周期属于 **RDR runtime**，不是某条 TCP connection：
+RDR 的 terminal 生命周期属于 **RDR runtime**，不是某条 TCP connection：
 
 ```text
 Agent connection A ----\
