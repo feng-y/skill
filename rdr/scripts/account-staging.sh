@@ -48,9 +48,14 @@ done
 [[ ${#ACCOUNT_SUBJECTS[@]} -gt 0 ]] || die "ACCOUNT_SUBJECTS must contain at least one verified subject"
 [[ ${#STAGE_ROOTS[@]} -gt 0 ]] || die "STAGE_ROOTS must list the allowed staging directories"
 [[ ${#LIVE_ROOTS[@]} -gt 0 ]] || die "LIVE_ROOTS must list the production directories to protect"
+[[ $VERSION =~ ^[A-Za-z0-9._+-]+$ ]] || die "VERSION contains unsupported characters"
+[[ $WHEEL_SHA256 =~ ^[0-9a-fA-F]{64}$ ]] || die "WHEEL_SHA256 must be 64 hex characters"
+[[ $RUN_USER =~ ^[A-Za-z_][A-Za-z0-9_.-]*$ ]] || die "RUN_USER contains unsupported characters"
 
 RUN_GROUP=${RUN_GROUP:-$RUN_USER}
 EXTRAS=${EXTRAS:-mcp}
+[[ $EXTRAS =~ ^[A-Za-z0-9_,.-]*$ ]] || die "EXTRAS contains unsupported characters"
+[[ $RUN_GROUP =~ ^[A-Za-z_][A-Za-z0-9_.-]*$ ]] || die "RUN_GROUP contains unsupported characters"
 ARTIFACT_DIR=${ARTIFACT_DIR:-$REMOTE_ROOT/artifacts}
 REMOTE_TLS_DIR=${REMOTE_TLS_DIR:-$CONFIG_DIR/tls}
 REMOTE_CA=${REMOTE_CA:-$REMOTE_TLS_DIR/ca.pem}
