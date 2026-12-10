@@ -567,7 +567,7 @@ bash scripts/account-staging.sh status /secure/account-staging.env
 - `stage` 把 wheel 复制到 `ARTIFACT_DIR/VERSION`，创建版本化 venv，安装 `[mcp]` 或 `EXTRAS`，初始化独立 registry，安装独立 systemd unit，并只绑定 loopback。启动后脚本要求未认证请求返回 `401`，并验证 Relay 与 MCP 两张 TLS 证书。
 - `status` 只读报告 unit、listener、未认证请求状态和 registry 设备数量。
 - 测试设备的隔离 Runtime 继续使用 `rdr server start/status/stop`（`rdr/deploy.py`）管理；Gateway 使用已有的 `rdr-gateway serve` 和 systemd unit，不引入新的控制平面。
-- `rollback` 停止并删除 staging unit；`PURGE=1` 还删除版本化 venv、config、registry 和 log。`ARTIFACT_DIR` 中的 wheel 保留，便于重新部署。
+- `rollback` 只管理 staging Gateway；先停止测试设备的隔离 Runtime（`rdr server stop`）。`PURGE=1` 还删除版本化 venv、config、registry 和 log。`ARTIFACT_DIR` 中的 wheel 保留，便于重新部署。
 - `stage` 不做原地升级：同一 `VERSION` 的 venv 已存在或 staging 端口被占用时会拒绝。先 `rollback`，或用新的 `VERSION` 目录重新 stage。
 - 若已有 Gateway 使用固定端口，staging 不得复用这些端口或改动其 unit/registry。测试通过已认证 SSH forwarding 访问 loopback MCP；不要把 staging listener 暴露到公网。
 
