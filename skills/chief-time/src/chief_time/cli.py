@@ -5,10 +5,8 @@ import fcntl
 import json
 import os
 from pathlib import Path
-from contextlib import closing
 import subprocess
 import shlex
-import re
 import sqlite3
 import sys
 import threading
@@ -16,7 +14,7 @@ import time
 
 from .store import Store, Conflict, now, decode, encode
 from .bridge import HC, HCError, action_key
-from .views import brief, inspect_todo, history
+from .views import brief, goal_roots, goal_summary, inspect_todo, history, valid_goal_name
 from . import group as group_chat
 from . import identity
 
@@ -26,18 +24,6 @@ STATE = Path(os.environ.get("XDG_STATE_HOME", str(Path.home()/".local/state"))) 
 ROOT = os.environ.get("CHIEF_HOME", str(STATE/"default"))
 
 
-def goals():
-    """Read summaries without activating, migrating, or attaching any Profile."""
-    rows = []
-    for db in sorted((STATE/"goals").glob("*/chief.db")):
-        with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as conn:
-            conn.row_factory = sqlite3.Row
-            chief = conn.execute("SELECT mode,health,observed_at FROM chief WHERE slot=1").fetchone()
-            todos = conn.execute("SELECT id,goal,status,next_action,decision FROM todos ORDER BY priority DESC,id")
-            retiring = conn.execute("SELECT todo_id,state FROM actions WHERE kind='retire' ORDER BY created")
-            rows.append({"goal":db.parent.name,"chief":dict(chief),"todos":[dict(r) for r in todos],
-                         "retirements":[dict(r) for r in retiring]})
-    return rows
 SAFE_NO_SEND={"not_ready_before_call","status_mismatch","blocked","not_found","finished"}
 RUNTIMES={"codex","claude-code","pi"}
 
@@ -288,7 +274,7 @@ def parser():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--version",action="version",version=__version__)
     scope=ap.add_mutually_exclusive_group()
-    scope.add_argument("--root",default=ROOT)
+    scope.add_argument("--root")
     scope.add_argument("--goal",dest="goal_profile",help="use a named local Goal's independent Profile")
     sub=ap.add_subparsers(dest="cmd",required=True)
     def cmd(n,*args):
@@ -300,6 +286,8 @@ def parser():
     p=cmd("mode","mode"); p.add_argument("--generation",type=int)
     cmd("status");cmd("page");cmd("brief");cmd("inspect","id")
     cmd("goals");cmd("pi-extension-path")
+    p=cmd("serve");p.add_argument("--port",type=int,default=8765)
+    p.add_argument("--host",default="127.0.0.1")
     p=cmd("history");p.add_argument("--todo");p.add_argument("--limit",type=int,default=20)
     p=cmd("discover");p.add_argument("--project")
     p=cmd("survey");p.add_argument("--project")
@@ -384,7 +372,7 @@ def parser():
     cmd("profile-export","archive")
     cmd("profile-import","archive")
     cmd("attach","member","address")
-    p=cmd("start");p.add_argument("--terminal");p.add_argument("--profile");p.add_argument("--cwd");p.add_argument("--manual",action="store_true");p.add_argument("--replace",action="store_true")
+    p=cmd("start");p.add_argument("--terminal");p.add_argument("--pi-ref");p.add_argument("--profile");p.add_argument("--cwd");p.add_argument("--manual",action="store_true");p.add_argument("--replace",action="store_true")
     cmd("stop")
     p=cmd("service-spec");p.add_argument("--platform",choices=["linux","macos"],required=True);p.add_argument("--out",required=True)
     cmd("skill-path")
@@ -398,12 +386,18 @@ def main():
     a=parser().parse_args()
     from . import deployment
     c=a.cmd
-    if a.goal_profile:
-        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}",a.goal_profile):
+    if c=="serve":
+        from .web_api import serve
+        if a.root is not None or a.goal_profile is not None:
+            print("serve uses the named Goal catalog under XDG_STATE_HOME",file=sys.stderr);return 2
+        return serve(STATE/"goals",a.host,a.port)
+    a.root=a.root or ROOT
+    if a.goal_profile is not None:
+        if not valid_goal_name(a.goal_profile):
             print('{"error":"invalid Goal name"}',file=sys.stderr);return 2
         a.root=str(STATE/"goals"/a.goal_profile)
     if c=="goals":
-        out(goals());return 0
+        out([goal_summary(root) for root in goal_roots(STATE/"goals")]);return 0
     if c=="pi-extension-path":
         print(Path(__file__).resolve().parent/"tools/pi-session-ref.mjs");return 0
     if c=="skill-path":
@@ -440,7 +434,7 @@ def main():
         if c=="attach":
             group_chat.human_only(s);out(identity.attach(s,h,a.member,a.address));page(s);return 0
         if c=="start":
-            group_chat.human_only(s);out(deployment.start(s,h,a.terminal,a.profile,a.cwd,not a.manual,a.replace));page(s);return 0
+            group_chat.human_only(s);out(deployment.start(s,h,a.terminal,a.profile,a.cwd,not a.manual,a.replace,a.pi_ref));page(s);return 0
         if c=="stop":
             group_chat.human_only(s);out(s.set_mode("stopped"));page(s);return 0
         if c=="service-spec":

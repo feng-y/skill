@@ -11,9 +11,9 @@ Python 3.10+、hc、用户已经配置的 Agent Provider 是运行前提。
 
 ```sh
 # 已取得 wheel 时，离线安装，无运行时第三方 Python 依赖
-pipx install ./chief_time-0.1.0rc7-py3-none-any.whl
+pipx install ./chief_time-0.1.0rc8-py3-none-any.whl
 # 或者在已激活的 venv 内：
-python -m pip install ./chief_time-0.1.0rc7-py3-none-any.whl
+python -m pip install ./chief_time-0.1.0rc8-py3-none-any.whl
 chief-time --version
 chief-time doctor
 ```
@@ -93,6 +93,69 @@ chief-time install-herdr --machine <hc-machine-alias> \
 `--profile-root`。Herdr 命令面板搜索 Chief Time，使用原生窗口。
 Mod 直接调用 pip 安装的 console entry point，使用其解释器，不调用
 桌面的 python3 去加载远程包。
+
+## 本机 Web
+
+`chief-time serve` 在浏览器列出 `chief-time goals` 的本机 Goal。每个 Goal
+读取自己的 Profile。使用「交办 Goal」填写名称、目标和验收条件。
+交办创建一个待推进的 `work` Todo，默认没有 Worker 操作授权。使用已有
+CLI 显式启动该 Goal 的专用 Chief、授予操作权限和绑定已移交的 Worker。
+已有 Goal 可直接选择。群聊消息进入同一个 inbox，决策沿用同一个
+revision 校验。Todos 显示当前进展、下一行动和验收证据。
+
+在用户 shell 中启动。保留现有 Chief 使用的 `XDG_STATE_HOME`。
+
+```sh
+chief-time serve --port 8768
+```
+
+打开打印的启动 URL。页面会用 URL fragment 换取 HttpOnly Cookie，
+并从地址栏清除 fragment。启动 URL 拥有该用户对这个 Goal 目录的
+浏览器访问权限。请当作本地凭据保管。按 Ctrl+C 停止 Web。
+Chief 和 Driver 可以继续接收 CLI、Worker 和定时事件。重启 Web 后
+用新启动 URL 重新打开原 Goal。
+
+已启动的 Chief 可通过现有 `settle` 将回执显示在时间线中。若要同时记录
+Pi 的原生助手回复，给新的专用 Pi Chief 使用现有 Session 扩展与私有
+引用文件。先在该 Session 完成一轮普通交互，让 Pi 建立 Session 文件，
+再绑定 Chief。
+
+```sh
+CHIEF_PI_SESSION_REF=/private/chief.ref \
+  pi --session /private/chief.jsonl --extension "$(chief-time pi-extension-path)"
+# 上面的 Pi 命令在专用 hc 终端中运行。下面在用户 shell 中运行。
+chief-time --goal package-fix start --terminal <chief-hc-address> --pi-ref /private/chief.ref
+```
+
+Web 监听 `127.0.0.1`。已有授权 SSH 路径可以从 Mac 转发到同一
+lemon_32t 进程所在的主机或容器。先通过已有 SSH 别名核对远端身份和
+Web 页面，再建立转发。下例的 Mac 端口为 18768。
+
+```sh
+ssh <existing-authorized-alias> 'hostname -s; curl -fsS -o /dev/null http://127.0.0.1:8768/'
+ssh -o ExitOnForwardFailure=yes -N \
+  -L 127.0.0.1:18768:127.0.0.1:8768 <existing-authorized-alias>
+```
+
+将启动 URL 的端口改为 `18768`，其余部分保持原样，在 Mac 浏览器打开。
+核对 Goal 列表、切换和刷新。会触发执行的操作使用明确为验收移交的
+Goal。RDC/RDR 的命令可达性尚未证明存在浏览器转发路径。
+
+在已有 Chief 运行时，可以另建 venv 安装 Web wheel，仅从该 venv
+运行 `serve`。这样可以继续使用原安装的 Driver 和 CLI。当前 Web
+要求 Profile schema 与安装包一致。对已导出的 Profile，Web 可以
+读取历史，Store 拒绝写入。
+
+构建 Web wheel 需要 Node 22.18+。安装 wheel 后只需要 Python。
+
+```sh
+npm --prefix web ci
+npm --prefix web run build
+python -m pip wheel --no-deps .
+```
+
+重复构建时使用干净的 Python build 目录。真实验收说明见
+[本机 Web 验收](../../evals/chief-time/LOCAL-WEB-ACCEPTANCE.md)。
 
 ## Profile 迁移 / 升级
 
