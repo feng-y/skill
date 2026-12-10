@@ -109,6 +109,15 @@ done
 for root in "${STAGE_ROOTS[@]}" "${LIVE_ROOTS[@]}"; do
     safe_path "root entry" "$root"
 done
+[[ $REMOTE_ROOT != */ ]] || die "REMOTE_ROOT must not end with /"
+case "$VENV" in
+    "$REMOTE_ROOT"/*) ;;
+    *) die "VENV must be under REMOTE_ROOT so rollback cannot purge an unrelated path" ;;
+esac
+case "$ARTIFACT_DIR" in
+    "$REMOTE_ROOT"/*) ;;
+    *) die "ARTIFACT_DIR must be under REMOTE_ROOT so rollback retains it safely" ;;
+esac
 for root in "${STAGE_ROOTS[@]}"; do
     case "$root" in
         /|/etc|/var|/opt|/usr|/home|/root|/tmp)
