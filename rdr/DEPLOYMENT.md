@@ -491,7 +491,7 @@ RDR 1.1 的 Account Gateway 使用 IdP 签发的 API access token。Gateway 以 
 ### 配置 Auth0
 
 1. 创建 custom API。设置 API identifier，选择 RS256 和 **RFC 9068** access token profile。启用 RBAC，并将 `rdr:connect` 和 `rdr:enroll` 授予需要对应权限的用户。若要使用 refresh token，启用 API 的 Allow Offline Access。
-2. 创建 Native application。启用 Device Code grant。若要使用 refresh token，同时启用 Refresh Token grant。为该应用启用 Google social connection。RDR CLI 使用 public client ID。
+2. 创建 Native application。将 Token Endpoint Authentication Method 设为 None，并启用 Device Code grant。若要使用 refresh token，同时启用 Refresh Token grant。为该应用启用 Google social connection。Device Code flow 不支持使用 Auth0 developer keys 的 social connection，除非租户使用 Universal Login。为 Google connection 配置自己的 Google OAuth client。RDR CLI 使用 public client ID。
 3. 在 IdP 管理端确认获准账号的稳定 subject。将每个 subject 作为 `--account-subject` 交给 Gateway。Gateway 使用 `--oidc-issuer` 配置的同一 issuer，保留 URL 原有的尾部斜杠。
 
 [Auth0 device authorization](https://auth0.com/blog/device-authorization-flow-rust-cli-axum-api/) ·

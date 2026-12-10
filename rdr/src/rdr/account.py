@@ -110,15 +110,19 @@ class Account:
         backend = None
         if prior is None or prior == {"keyring": True}:
             backend = self._keyring(required=prior is not None)
-        if backend is None:
-            write_private(self.path, json.dumps(record) + "\n")
-            return
-        if prior is None:
-            write_private(self.path, '{"keyring": true}\n')
-        try:
-            backend.set_password(_KEYRING_SERVICE, str(self.path), json.dumps(record))
-        except Exception:
-            raise oidc.OIDCError("could not save the account in the OS credential store") from None
+        if backend is not None:
+            if prior is None:
+                write_private(self.path, '{"keyring": true}\n')
+            try:
+                backend.set_password(_KEYRING_SERVICE, str(self.path), json.dumps(record))
+                return
+            except Exception:
+                if prior is not None:
+                    raise oidc.OIDCError("could not save the account in the OS credential store") from None
+            # A store that refuses the first write (e.g. a locked Keychain over SSH) is not usable.
+            print("OS credential store refused the account; saving it to the private profile file.",
+                  file=sys.stderr, flush=True)
+        write_private(self.path, json.dumps(record) + "\n")
 
     async def login(self, *, issuer: str, client_id: str, scope: str, audience: str | None,
                     gateway: str, ca: str | None, max_wait: float) -> dict[str, Any]:
@@ -168,11 +172,12 @@ class Account:
                 if exc.error == "invalid_grant":
                     raise oidc.OIDCError("account refresh expired or was revoked. Run rdr account login again") from None
                 raise
-            identity = await _gateway_request({**record, **tokens}, "/account")
-            if (identity.get("issuer"), identity.get("subject")) != (record["issuer"], record["subject"]):
-                raise oidc.OIDCError("refreshed token belongs to a different account")
+            # Save first: the IdP may have rotated the refresh token, and a Gateway outage must not lose it.
             record.update(tokens)
             self._save(record)
+            identity = await _gateway_request(record, "/account")
+            if (identity.get("issuer"), identity.get("subject")) != (record["issuer"], record["subject"]):
+                raise oidc.OIDCError("refreshed token belongs to a different account")
             return record
 
     async def request(self, path: str, *, body: dict[str, Any] | None = None) -> dict[str, Any]:

@@ -7,6 +7,7 @@ import re
 import secrets
 import subprocess
 import sys
+import time
 import unittest
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -169,7 +170,12 @@ class AccountLoginTest(AccountGatewayTest):
         self.assertEqual(self.issuer.forms[0]["audience"], AUDIENCE)
         record["expires_at"] = 0
         self.profile.write_text(json.dumps(record))
-        result = await self.cli("status")
+        gateway = self.procs["gateway"]
+        gateway.kill()
+        gateway.wait()
+        self.assertEqual((await self.cli("status")).returncode, 1)
+        self.start_gateway(self.agent_port, urlsplit(self.mcp_url).port)
+        result = await self.cli("status")  # the rotated refresh token survived the Gateway outage
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["subject"], ALICE)
         self.assertNotEqual(json.loads(self.profile.read_text())["refresh_token"], record["refresh_token"])
@@ -193,8 +199,9 @@ class AccountLoginTest(AccountGatewayTest):
 
         issuer = self.issuer
         async with httpx.AsyncClient(verify=ssl.create_default_context(cafile=str(self.cert))) as http:
+            skewed = {"iat": int(time.time()) + 2}  # IdP clock ahead of the Gateway
             for subject, expected in ((ALICE, 200), (BOB, 200), (UNKNOWN, 401)):
-                token = issuer.user_token(subject)
+                token = issuer.user_token(subject, **skewed)
                 response = await http.get(self.gateway_url + "/account", headers={"Authorization": f"Bearer {token}"})
                 self.assertEqual(response.status_code, expected)
                 if expected == 200:
@@ -214,6 +221,35 @@ class AccountLoginTest(AccountGatewayTest):
             token = issuer.user_token(ALICE, scope="rdr:device:*")
             response = await http.get(self.gateway_url + "/account", headers={"Authorization": f"Bearer {token}"})
             self.assertEqual(response.status_code, 403)
+
+
+class CredentialStoreTest(unittest.IsolatedAsyncioTestCase):
+    async def test_refused_first_write_falls_back_to_private_file(self) -> None:
+        import tempfile
+        from unittest.mock import patch
+
+        from rdr import account
+
+        class LockedKeychain:
+            def get_password(self, *_):
+                raise RuntimeError("locked")
+
+            def set_password(self, *_):
+                raise RuntimeError("locked")
+
+        record = {"issuer": "https://issuer.example/", "subject": ALICE, "client_id": CLIENT_ID,
+                  "gateway": "https://gateway.example", "ca": None, "access_token": "access",
+                  "refresh_token": None, "expires_at": 2**40}
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(account, "_native_keyring", LockedKeychain):
+            profile = account.Account(Path(directory) / "account" / "session.json")
+            async with account.private_directory(profile.path.parent):
+                profile._save(record)
+            self.assertEqual(json.loads(profile.path.read_text()), record)
+            self.assertEqual(profile.path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual((await profile._current())["subject"], ALICE)
+            await profile.logout()
+            self.assertFalse(profile.path.exists())
 
 
 class DeviceGrantTest(unittest.IsolatedAsyncioTestCase):

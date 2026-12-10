@@ -75,6 +75,7 @@ class Usage:
         self.recent: deque[dict[str, Any]] = deque(maxlen=recent)
 
     def record(self, entry: dict[str, Any]) -> None:
+        logger.info("rdr.mcp.call %s", json.dumps(entry, sort_keys=True))
         device = entry["device"] if self.scoped else None
         if self.scoped and (device is None or entry["error"] == "denied"):
             return
@@ -82,7 +83,6 @@ class Usage:
         if not entry["ok"]:
             self.failures[device, f"{entry['tool']}:{entry['error']}"] += 1
         self.recent.append(entry)
-        logger.info("rdr.mcp.call %s", json.dumps(entry, sort_keys=True))
 
     def stats(self, allowed: Callable[[str], bool]) -> dict[str, Any]:
         def counts(counter: Counter[tuple[str | None, str]]) -> dict[str, int]:

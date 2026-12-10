@@ -403,7 +403,8 @@ class OIDCVerifier:
             audience=self.audience,
             issuer=self.issuer,
             leeway=0 if self.account_client_id else 30,
-            options={"require": ["exp", "iss", "aud", "sub"]},
+            # A fresh token's iat is ahead of a Gateway whose clock trails the IdP; RFC 9068 only requires exp.
+            options={"require": ["exp", "iss", "aud", "sub"], "verify_iat": False},
         )
         return verified["payload"], verified["header"]
 
