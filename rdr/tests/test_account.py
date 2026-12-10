@@ -10,6 +10,7 @@ import sys
 import unittest
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import test_gateway
 from rdr.oidc import CONNECT_SCOPE, DEVICE_GRANT, ENROLL_SCOPE
@@ -250,3 +251,148 @@ class DeviceGrantTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.call_count, 2)
         with self.assertRaisesRegex(oidc.OIDCError, "HTTPS"):
             oidc.provider_endpoint(issuer, "http://127.0.0.1/steal-credentials")
+
+
+class AccountPairingTest(AccountGatewayTest):
+    async def test_pair_reconnect_retained_process_and_revoke(self) -> None:
+        import signal
+
+        code, _, err = await self.login(ALICE)
+        self.assertEqual(code, 0, err)
+        bob = self.dir / "bob" / "session.json"
+        code, _, err = await self.login(BOB, profile=bob)
+        self.assertEqual(code, 0, err)
+
+        # The account and Relay files can share a directory without recursive locking.
+        alice_relay = self.profile.parent / "relay-a.token"
+        bob_relay = bob.parent / "relay-b.token"
+        pair_a = self.pair_args("owned-a", "a", alice_relay)
+        pair_b = self.pair_args("owned-b", "b", bob_relay)
+        incomplete = await self.cli(*pair_a[:-1])
+        self.assertNotEqual(incomplete.returncode, 0)
+        self.assertFalse(alice_relay.exists())
+        await self.start_pair("owned-a", pair_a, alice_relay)
+        await self.start_pair("owned-b", pair_b, bob_relay, profile=bob)
+        for path, subject, device in ((alice_relay, ALICE, "owned-a"), (bob_relay, BOB, "owned-b")):
+            import hashlib
+
+            entry = json.loads(self.registry.read_text())["devices"][device]
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(entry["owner"], {"issuer": self.issuer.url, "subject": subject})
+            self.assertEqual(entry["token_sha256"], hashlib.sha256(path.read_bytes().strip()).hexdigest())
+        self.assertEqual(self.registry.stat().st_mode & 0o777, 0o600)
+        duplicate = await self.cli(*self.pair_args("owned-a", "b", bob_relay.with_name("collision.token")), profile=bob)
+        self.assertEqual(duplicate.returncode, 1)
+        self.assertIn("409", duplicate.stderr)
+        legacy = await self.cli(*self.pair_args("a", "a", alice_relay.with_name("claim.token")))
+        self.assertIn("409", legacy.stderr)
+
+        token_a, token_b = self.issuer.user_token(ALICE), self.issuer.user_token(BOB)
+        async with self.account_session(token_a) as mcp:
+            await self.until(mcp, lambda ds: ds["owned-a"]["ready"])
+            self.assertEqual(list(await self.devices(mcp)), ["owned-a"])
+            self.assertIn("[denied]", await self.call_error(mcp, "doctor", device="owned-b"))
+            process = (await self.call(mcp, "start_process", device="owned-a", command="printf retained",
+                                       wait_seconds=1))["process"]
+        async with self.account_session(token_b) as mcp:
+            await self.until(mcp, lambda ds: ds["owned-b"]["ready"])
+            self.assertEqual(list(await self.devices(mcp)), ["owned-b"])
+            self.assertIn("[denied]", await self.call_error(mcp, "list_processes", device="owned-a"))
+            self.assertEqual((await self.call(mcp, "get_usage_stats"))["calls"], {})
+            self.assertEqual((await self.call(mcp, "get_recent_tool_calls"))["calls"], [])
+        status = await self.cli("doctor", "owned-a")
+        self.assertEqual(status.returncode, 0, status.stderr)
+        self.assertEqual(json.loads(status.stdout)["epoch"], process["epoch"])
+
+        port = int(urlsplit(self.mcp_url).port)
+        self.stop("gateway", signal.SIGTERM)
+        self.agent_port, self.mcp_url = self.start_gateway(self.agent_port, port)
+        async with self.account_session(token_a) as mcp:
+            await self.until(mcp, lambda ds: ds["owned-a"]["ready"])
+            self.assertEqual(await self.read_all(mcp, "owned-a", process["execution_id"]), "retained")
+            self.assertEqual((await self.call(mcp, "doctor", device="owned-a"))["epoch"], process["epoch"])
+
+        denied = await self.cli("revoke", "owned-a", "--yes", profile=bob)
+        self.assertEqual(denied.returncode, 1)
+        self.assertIn("404", denied.stderr)
+        revoked = await self.cli("revoke", "owned-a", "--yes")
+        self.assertEqual(revoked.returncode, 0, revoked.stderr)
+        self.assertEqual(await self.exit_code("pair-owned-a"), 3)
+        self.assertIsNone(self.procs["runtime-a"].poll())
+        result = await self.cli("list")
+        self.assertEqual(json.loads(result.stdout), {"devices": []})
+        self.assertEqual((await self.cli("revoke", "owned-a", "--yes")).returncode, 0)
+        self.assertIn("409", (await self.cli(*self.pair_args("owned-a", "a", alice_relay.with_name("retry.token")))).stderr)
+
+        self.spawn("revoked-relay", ["-m", "rdr.relay", *pair_a[1:-1]], self.env())
+        self.assertEqual(await self.exit_code("revoked-relay"), 3)
+        logs = "".join(p.read_text(errors="replace") for p in self.dir.glob("*.log"))
+        for path in (alice_relay, bob_relay):
+            self.assertNotIn(path.read_text().strip(), logs)
+        for profile in (self.profile, bob):
+            credentials = json.loads(profile.read_text())
+            self.assertNotIn(credentials["access_token"], logs)
+            self.assertNotIn(credentials["refresh_token"], logs)
+        for credential in test_gateway.RUNTIME_TOKEN.values():
+            self.assertNotIn(credential, logs)
+
+    def pair_args(self, device: str, runtime: str, token_file: Path) -> list[str]:
+        return [
+            "pair", "--gateway", f"127.0.0.1:{self.agent_port}", "--ca", str(self.cert),
+            "--device", device, "--device-token-file", str(token_file), "--runtime",
+            f"127.0.0.1:{self.runtime_port[runtime]}", "--access-config", str(self.dir / f"access-{runtime}.json"),
+            "--max-backoff", "1", "--yes",
+        ]
+
+    async def start_pair(self, device: str, args: list[str], token_file: Path, *, profile: Path | None = None) -> None:
+        argv = self.cli_args(*args, profile=profile)
+        log_path = self.dir / f"pair-{device}.log"
+        with log_path.open("ab") as log:
+            proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=log, env=self.env())
+        self.procs[f"pair-{device}"] = proc
+        line = await asyncio.wait_for(asyncio.to_thread(proc.stdout.readline), 15)
+        self.assertTrue(line, log_path.read_text())
+        self.assertEqual(json.loads(line), {"device": device, "relay_token_file": str(token_file)})
+
+    async def test_registry_concurrency_scopes_and_legacy_admin_bind(self) -> None:
+        import ssl
+
+        import httpx
+
+        a, b = self.issuer.user_token(ALICE), self.issuer.user_token(BOB)
+        connect = self.issuer.user_token(ALICE, CONNECT_SCOPE + " rdr:device:*")
+        async with httpx.AsyncClient(verify=ssl.create_default_context(cafile=str(self.cert))) as http:
+            async def enroll(device, token, confirm=True):
+                return await http.post(self.gateway_url + "/account/devices/enroll", json={
+                    "device": device, "confirm": confirm,
+                }, headers={"Authorization": "Bearer " + token})
+
+            self.assertEqual((await enroll("scope-denied", connect)).status_code, 403)
+            self.assertEqual((await enroll("unconfirmed", a, False)).status_code, 400)
+            self.assertEqual((await enroll("unknown-subject", self.issuer.user_token(UNKNOWN))).status_code, 401)
+            self.assertEqual((await enroll("a", a)).status_code, 409)
+            results = await asyncio.gather(
+                *(enroll(f"remote-{i}", a) for i in range(5)), enroll("race", a), enroll("race", b),
+                *(asyncio.to_thread(self.device_cli, "add", f"admin-{i}") for i in range(5)),
+                asyncio.to_thread(self.device_cli, "revoke", "b"),
+                asyncio.to_thread(self.device_cli, "bind-owner", "a", "--issuer", self.issuer.url, "--subject", ALICE),
+            )
+        self.assertEqual([r.status_code for r in results[:5]], [201] * 5)
+        self.assertEqual(sorted(r.status_code for r in results[5:7]), [201, 409])
+        devices = json.loads(self.registry.read_text())["devices"]
+        self.assertEqual(set(devices), {"a", "b", "race", *(f"remote-{i}" for i in range(5)),
+                                        *(f"admin-{i}" for i in range(5))})
+        self.assertTrue(devices["b"]["revoked"])
+        import hashlib
+
+        self.assertEqual(devices["a"]["token_sha256"], hashlib.sha256(self.device_token["a"].encode()).hexdigest())
+        other = subprocess.run([sys.executable, "-m", "rdr.gateway", "device", "--registry", str(self.registry),
+                                "bind-owner", "a", "--issuer", self.issuer.url, "--subject", BOB],
+                               env=self.env(), capture_output=True)
+        self.assertEqual(other.returncode, 1)
+        async with self.account_session(a) as mcp:
+            await self.until(mcp, lambda ds: ds["a"]["ready"])
+            self.assertEqual((await self.call(mcp, "doctor", device="a"))["device"], "a")
+        async with self.account_session(b) as mcp:
+            self.assertNotIn("a", await self.devices(mcp))
+            self.assertIn("[denied]", await self.call_error(mcp, "doctor", device="a"))

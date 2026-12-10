@@ -10,14 +10,14 @@ import os
 import ssl
 import stat
 import sys
-import tempfile
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from . import oidc
+from . import oidc, relay
 from .client import RDRClientError
+from .config import ConfigError, write_private
 
 _KEYRING_SERVICE = "rdr-account"
 
@@ -50,21 +50,6 @@ async def private_directory(path: Path):
         os.close(fd)
 
 
-def write_private(path: Path, value: str, *, replace: bool = True) -> None:
-    fd, temporary = tempfile.mkstemp(dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as output:
-            output.write(value)
-            output.flush()
-            os.fsync(output.fileno())
-        if replace:
-            os.replace(temporary, path)
-        else:
-            os.link(temporary, path)
-    finally:
-        Path(temporary).unlink(missing_ok=True)
-
-
 def _native_keyring():
     try:
         if sys.platform == "darwin":
@@ -76,6 +61,11 @@ def _native_keyring():
     except (ImportError, RuntimeError):
         pass
     return None
+
+
+async def _gateway_request(record: dict[str, Any], path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    return await asyncio.wait_for(oidc.request_json(record["gateway"] + path, body=body,
+                                                   token=record["access_token"], ca=record["ca"]), 10)
 
 
 class Account:
@@ -186,12 +176,10 @@ class Account:
             self._save(record)
             return record
 
-    async def request(self, path: str, *, body: dict[str, Any] | None = None, method: str = "GET") -> dict[str, Any]:
+    async def request(self, path: str, *, body: dict[str, Any] | None = None) -> dict[str, Any]:
         if not path.startswith("/") or path.startswith("//") or "\\" in path:
             raise oidc.OIDCError("expected a Gateway path")
-        record = await self._current()
-        return await oidc.request_json(record["gateway"] + path, body=body, method=method,
-                                       token=record["access_token"], ca=record["ca"])
+        return await _gateway_request(await self._current(), path, body)
 
     @asynccontextmanager
     async def mcp(self):
@@ -209,6 +197,43 @@ class Account:
                     yield session
 
 
+async def pair(account: Account, args: argparse.Namespace) -> int:
+    if not relay.DEVICE_ID.fullmatch(args.device):
+        raise oidc.OIDCError(
+            "device ID must start with a letter or digit and contain at most 64 letters, digits, dots, "
+            "underscores, or hyphens"
+        )
+    if not all(math.isfinite(value) and value > 0 for value in (args.heartbeat, args.max_backoff)):
+        raise oidc.OIDCError("--heartbeat and --max-backoff must be positive and finite")
+    agent = relay.build_agent(args, device_token="")
+    default_path = account_directory().with_name("relay") / (args.device + ".token")
+    path = Path(args.device_token_file or default_path).expanduser()
+    record = await account._current()
+    async with private_directory(path.parent):
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            raise oidc.OIDCError(f"Relay token file already exists: {path}")
+        result = await _gateway_request(record, "/account/devices/enroll", {
+            "device": args.device, "alias": args.alias, "confirm": args.yes,
+        })
+        token = result.get("relay_token")
+        if result.get("device") != args.device or not isinstance(token, str) or not token:
+            raise oidc.OIDCError("Gateway returned an invalid enrollment response")
+        try:
+            write_private(path, token + "\n", replace=False)
+        except OSError:
+            raise oidc.OIDCError(
+                f"Gateway enrolled {args.device}, but the Relay token could not be saved at {path}. "
+                "Revoke the device before pairing with a new ID"
+            ) from None
+    print(json.dumps({"device": args.device, "relay_token_file": str(path)}), flush=True)
+    agent.device_token = token
+    return await relay.run_agent(agent)
+
+
 def add_parser(sub) -> None:
     account = sub.add_parser("account", help="log in to an account Gateway and use its devices")
     account.add_argument("--profile", type=Path, help="account profile file in a private directory")
@@ -224,6 +249,13 @@ def add_parser(sub) -> None:
     commands.add_parser("logout")
     commands.add_parser("status", help="show the verified account and API scopes")
     commands.add_parser("list", help="list the account's devices")
+    pairing = commands.add_parser("pair", parents=[relay.build_parser(add_help=False, pairing=True)],
+                                  help="enroll this device and run its Relay in the foreground")
+    pairing.add_argument("--alias")
+    pairing.add_argument("--yes", action="store_true", required=True, help="confirm enrolling this device")
+    revoke = commands.add_parser("revoke", help="revoke an owned device's Relay token")
+    revoke.add_argument("device")
+    revoke.add_argument("--yes", action="store_true", required=True, help="confirm revoking this device")
     doctor = commands.add_parser("doctor", help="check an owned device's runtime")
     doctor.add_argument("device")
     call = commands.add_parser("call", help="call a Gateway MCP tool")
@@ -245,6 +277,12 @@ async def run(args: argparse.Namespace) -> int:
             return 0
         elif command == "status":
             result = await account.request("/account")
+        elif command == "pair":
+            return await pair(account, args)
+        elif command == "revoke":
+            result = await account.request("/account/devices/revoke", body={
+                "device": args.device, "confirm": args.yes,
+            })
         else:
             tool, arguments = "list_devices", {}
             if command == "doctor":
@@ -269,7 +307,7 @@ async def run(args: argparse.Namespace) -> int:
         raise RDRClientError("rdr account needs the optional MCP dependency: pip install 'rdr-runtime[mcp]'") from None
     except asyncio.TimeoutError:
         raise RDRClientError("account request timed out") from None
-    except (oidc.OIDCError, OSError) as exc:
+    except (oidc.OIDCError, OSError, ConfigError) as exc:
         raise RDRClientError(str(exc)) from None
     except (ValueError, KeyError, TypeError):
         raise RDRClientError("invalid account profile or command input") from None

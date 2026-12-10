@@ -88,7 +88,8 @@ async def request_json(
         value = None
     if status >= 300:
         error = value.get("error") if isinstance(value, dict) else None
-        known = ("authorization_pending", "slow_down", "access_denied", "expired_token", "invalid_grant")
+        known = ("authorization_pending", "slow_down", "access_denied", "expired_token", "invalid_grant",
+                 "device_id_in_use", "unknown_device", "insufficient_scope", "registry_unavailable")
         raise HTTPError(status, error if error in known else None)
     if not isinstance(value, dict):
         raise OIDCError("expected a JSON object")

@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import random
+import re
 import ssl
 import sys
 import time
@@ -34,6 +35,7 @@ from .protocol import ProtocolError, read_frame, write_frame
 logger = logging.getLogger("rdr.relay")
 
 DENIED_EXIT = 3
+DEVICE_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}")
 _CONNECT_TIMEOUT = 10.0
 _CHUNK = 64 * 1024
 
@@ -216,7 +218,7 @@ def tls_client_context(ca_file: str | None) -> ssl.SSLContext:
 
 def _endpoint(value: str) -> tuple[str, int]:
     host, sep, port = value.rpartition(":")
-    if not sep or not host or not port.isdigit():
+    if not sep or not host.strip("[]") or not port.isascii() or not port.isdigit() or not 0 < int(port) < 65536:
         raise SystemExit(f"expected HOST:PORT, got {value!r}")
     return host.strip("[]"), int(port)
 
@@ -232,15 +234,18 @@ def _secret_from(file: str | None, env: str, what: str) -> str:
     return value
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(*, add_help: bool = True, pairing: bool = False) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Connect this device's RDR runtime to an rdr-gateway over outbound TLS."
+        description="Connect this device's RDR runtime to an rdr-gateway over outbound TLS.", add_help=add_help,
     )
     parser.add_argument("--gateway", required=True, metavar="HOST:PORT", help="gateway agent listener (TLS)")
     parser.add_argument("--ca", help="CA bundle that signs the gateway certificate (default: system trust)")
     parser.add_argument("--server-name", help="TLS name to verify (default: the --gateway host)")
-    parser.add_argument("--device", required=True, help="device id registered on the gateway")
-    parser.add_argument("--device-token-file", help="device token file (default: RDR_DEVICE_TOKEN)")
+    parser.add_argument("--device", required=True,
+                        help="device ID to enroll" if pairing else "device ID registered on the gateway")
+    parser.add_argument("--device-token-file",
+                        help="new Relay token file in a private directory" if pairing else
+                        "device token file (default: RDR_DEVICE_TOKEN)")
     parser.add_argument("--runtime", default="127.0.0.1:19090", metavar="HOST:PORT", help="local RDR server")
     parser.add_argument("--access-config", default=os.environ.get("RDR_ACCESS_CONFIG", "/etc/rdr/access.json"),
                         help="local runtime token (default: RDR_TOKEN, else this access config)")
@@ -249,30 +254,42 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main() -> None:
-    args = build_parser().parse_args()
-    logging.basicConfig(level=logging.WARNING, stream=sys.stderr, format="%(message)s")
+def build_agent(args: argparse.Namespace, *, device_token: str | None = None) -> RelayAgent:
     gateway = _endpoint(args.gateway)
-    try:
-        runtime_token = resolve_access_token(args.access_config)
-    except ConfigError as exc:
-        raise SystemExit(f"rdr-relay: {exc}") from exc
-    agent = RelayAgent(
+    runtime_token = resolve_access_token(args.access_config)
+    if device_token is None:
+        device_token = _secret_from(args.device_token_file, "RDR_DEVICE_TOKEN", "device token")
+    return RelayAgent(
         gateway=gateway,
         tls=tls_client_context(args.ca),
         server_name=args.server_name or gateway[0],
         device=args.device,
-        device_token=_secret_from(args.device_token_file, "RDR_DEVICE_TOKEN", "device token"),
+        device_token=device_token,
         runtime=_endpoint(args.runtime),
         runtime_token=runtime_token,
         heartbeat=args.heartbeat,
         max_backoff=args.max_backoff,
     )
+
+
+async def run_agent(agent: RelayAgent) -> int:
     try:
-        asyncio.run(agent.run())
+        await agent.run()
     except Denied as exc:
-        event("relay.denied", device=args.device, error=str(exc))
-        sys.exit(DENIED_EXIT)
+        event("relay.denied", device=agent.device, error=str(exc))
+        return DENIED_EXIT
+    return 0
+
+
+def main() -> None:
+    args = build_parser().parse_args()
+    logging.basicConfig(level=logging.WARNING, stream=sys.stderr, format="%(message)s")
+    try:
+        agent = build_agent(args)
+    except ConfigError as exc:
+        raise SystemExit(f"rdr-relay: {exc}") from exc
+    try:
+        raise SystemExit(asyncio.run(run_agent(agent)))
     except KeyboardInterrupt:
         pass
 

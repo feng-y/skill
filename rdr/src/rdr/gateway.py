@@ -30,18 +30,19 @@ import secrets
 import socket
 import ssl
 import sys
-import tempfile
 import time
 import uuid
 from collections import Counter, defaultdict
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from . import oidc
 from .client import RDRClient, RDRClientError
+from .config import write_private
 from .protocol import ProtocolError, read_frame, write_frame
-from .relay import event
+from .relay import DEVICE_ID, event
 
 DEVICE_SCOPE = "rdr:device:"
 _HELLO_TIMEOUT = 10.0
@@ -60,19 +61,43 @@ def _load_registry(path: Path) -> dict[str, dict[str, Any]]:
     if not path.exists():
         return {}
     with path.open(encoding="utf-8") as f:
-        devices = json.load(f).get("devices", {})
-    if not isinstance(devices, dict):
-        raise ValueError(f"{path}: 'devices' must be an object")
+        record = json.load(f)
+    if not isinstance(record, dict) or "devices" not in record:
+        raise ValueError(f"{path}: missing 'devices' object")
+    devices = record["devices"]
+    if not isinstance(devices, dict) or any(not isinstance(entry, dict) for entry in devices.values()):
+        raise ValueError(f"{path}: 'devices' must map device IDs to objects")
     return devices
 
 
 def _save_registry(path: Path, devices: dict[str, dict[str, Any]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp = tempfile.mkstemp(prefix=".rdr-registry-", dir=path.parent)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump({"devices": devices}, f, indent=2, sort_keys=True)
-    os.chmod(temp, 0o600)
-    os.replace(temp, path)
+    write_private(path, json.dumps({"devices": devices}, indent=2, sort_keys=True) + "\n")
+
+
+@contextmanager
+def _edit_registry(path: Path):
+    import fcntl
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        devices = _load_registry(path)
+        yield devices
+        _save_registry(path, devices)
+    finally:
+        os.close(directory)
+
+
+def _new_device(alias: str | None) -> tuple[dict[str, Any], str]:
+    token = secrets.token_urlsafe(32)
+    return {"alias": alias, "token_sha256": _digest(token), "created_at": time.time()}, token
+
+
+def _revoke(entry: dict[str, Any]) -> None:
+    if not entry.get("revoked"):
+        entry.update(revoked=True, revoked_at=time.time())
 
 
 class Registry:
@@ -80,15 +105,15 @@ class Registry:
 
     def __init__(self, path: Path) -> None:
         self.path = path
-        self._stamp: tuple[int, int] | None = None
-        self._bad_stamp: tuple[int, int] | None = None
+        self._stamp: tuple[int, int, int, int] | None = None
+        self._bad_stamp: tuple[int, int, int, int] | None = None
         self.devices: dict[str, dict[str, Any]] = {}
         self.reload()
 
     def reload(self) -> bool:
         try:
             st = self.path.stat()
-            stamp = (st.st_mtime_ns, st.st_size)
+            stamp = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
         except FileNotFoundError:
             stamp = None
         if stamp == self._stamp or (stamp is not None and stamp == self._bad_stamp):
@@ -171,6 +196,7 @@ class RelayDevices:
     # Devices protocol -------------------------------------------------------
 
     def names(self) -> list[str]:
+        self.refresh_registry()
         return sorted(self.registry.devices)
 
     async def client(self, name: str) -> RDRClient:
@@ -201,8 +227,9 @@ class RelayDevices:
             except (RDRClientError, OSError, EOFError, ProtocolError, asyncio.TimeoutError) as exc:
                 writer.close()
                 raise self._offline(f"{name} runtime not ready: {type(exc).__name__}: {exc}") from exc
-            link.channels = {w for w in link.channels if not w.is_closing()}
-            link.channels.add(writer)
+            if self.links.get(name) is not link or writer.is_closing():
+                await client.close()
+                raise self._offline(f"{name} relay closed while dialing")
             if name in self._dialed:
                 self.usage.reconnects[name] += 1
             self._dialed.add(name)
@@ -253,6 +280,7 @@ class RelayDevices:
         finally:
             self._unauthenticated -= 1
         device, role = header.get("device"), header.get("role")
+        self.refresh_registry()
         reason = self.registry.check(device, header.get("token"))
         if header.get("type") != "relay.hello" or role not in ("control", "data"):
             reason = "expected relay.hello"
@@ -280,6 +308,8 @@ class RelayDevices:
             writer.close()
             future.set_exception(self._offline(f"{device} runtime not ready: {header['error']}"))
             return
+        link.channels = {w for w in link.channels if not w.is_closing()}
+        link.channels.add(writer)
         future.set_result((reader, writer))
 
     async def _control(self, device: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter,
@@ -319,21 +349,24 @@ class RelayDevices:
         if entry is not None and (link is None or entry[0] is link):
             self.drop(device, entry[1])
 
+    def refresh_registry(self) -> None:
+        previous = self.registry.devices
+        if not self.registry.reload():
+            return
+        for device, link in list(self.links.items()):
+            before, after = previous.get(device, {}), self.registry.devices.get(device, {})
+            if not self.registry.active(device):
+                event("gateway.device_revoked", device=device)
+            elif (before.get("token_sha256"), before.get("owner")) == (after.get("token_sha256"), after.get("owner")):
+                continue
+            self.links.pop(device)
+            self._forget_client(device, link)
+            link.close()
+
     async def watch_registry(self, interval: float = 1.0) -> None:
         while True:
             await asyncio.sleep(interval)
-            if not self.registry.reload():
-                continue
-            for device, link in list(self.links.items()):
-                if not self.registry.active(device):
-                    event("gateway.device_revoked", device=device)
-                    try:
-                        await asyncio.wait_for(link.send({"type": "relay.denied", "error": "device revoked"}), 1)
-                    except (OSError, asyncio.TimeoutError):
-                        pass
-                    self.links.pop(device, None)
-                    self._forget_client(device)
-                    link.close()
+            self.refresh_registry()
 
 
 # -- OAuth resource server ----------------------------------------------------
@@ -434,11 +467,12 @@ def token_owner(token: Any) -> dict[str, str]:
     return {"issuer": token.issuer, "subject": token.subject}
 
 
-def device_authorizer(registry: Registry, *, oidc_enabled: bool, account_mode: bool):
+def device_authorizer(devices: RelayDevices, *, oidc_enabled: bool, account_mode: bool):
     from mcp.server.auth.middleware.auth_context import get_access_token
 
     def authorize(device: str) -> None:
-        entry = registry.devices.get(device, {})
+        devices.refresh_registry()
+        entry = devices.registry.devices.get(device, {})
         if account_mode:
             token = get_access_token()
             if (not token or oidc.CONNECT_SCOPE not in token.scopes or entry.get("revoked")
@@ -456,21 +490,81 @@ def device_authorizer(registry: Registry, *, oidc_enabled: bool, account_mode: b
     return authorize
 
 
-def account_status(app, required_scopes: set[str]) -> None:
+def account_routes(app, devices: RelayDevices, required_scopes: set[str]) -> None:
     from mcp.server.auth.middleware.auth_context import get_access_token
     from starlette.responses import JSONResponse
 
-    async def status(request):
+    def response(body: dict[str, Any], status: int = 200) -> JSONResponse:
+        return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
+
+    def authorized(scopes: set[str]):
         token = get_access_token()
-        if not token:
-            return JSONResponse({"error": "unauthorized"}, 401)
-        scopes = set(token.scopes)
-        if not required_scopes <= scopes or not scopes & {oidc.CONNECT_SCOPE, oidc.ENROLL_SCOPE}:
-            return JSONResponse({"error": "insufficient_scope"}, 403)
-        return JSONResponse({**token_owner(token), "scopes": sorted(scopes)},
-                            headers={"Cache-Control": "no-store"})
+        if token is None:
+            return None, response({"error": "unauthorized"}, 401)
+        granted = set(token.scopes)
+        if not required_scopes <= granted or not scopes & granted:
+            return None, response({"error": "insufficient_scope"}, 403)
+        return token, None
+
+    async def status(request):
+        token, error = authorized({oidc.CONNECT_SCOPE, oidc.ENROLL_SCOPE})
+        if error is not None:
+            return error
+        return response({**token_owner(token), "scopes": sorted(set(token.scopes))})
+
+    async def change_device(request):
+        token, error = authorized({oidc.ENROLL_SCOPE})
+        if error is not None:
+            return error
+        data = bytearray()
+        async for chunk in request.stream():
+            data.extend(chunk)
+            if len(data) > 4096:
+                return response({"error": "request_too_large"}, 413)
+        try:
+            body = json.loads(data)
+        except (ValueError, RecursionError):
+            return response({"error": "invalid_request"}, 400)
+        if not isinstance(body, dict) or body.get("confirm") is not True:
+            return response({"error": "confirmation_required"}, 400)
+        device, alias = body.get("device"), body.get("alias")
+        enroll = request.url.path.endswith("/enroll")
+        if not isinstance(device, str) or not device or (enroll and not DEVICE_ID.fullmatch(device)):
+            return response({"error": "invalid_device"}, 400)
+        if alias is not None and (not isinstance(alias, str) or len(alias) > 128 or not alias.isprintable()):
+            return response({"error": "invalid_alias"}, 400)
+
+        owner = token_owner(token)
+
+        def update():
+            with _edit_registry(devices.registry.path) as registry:
+                if enroll:
+                    if device in registry:
+                        raise FileExistsError
+                    entry, relay_token = _new_device(alias)
+                    registry[device] = {**entry, "owner": owner}
+                    return response({"device": device, "relay_token": relay_token}, 201)
+                entry = registry.get(device)
+                if entry is None or entry.get("owner") != owner:
+                    raise KeyError(device)
+                _revoke(entry)
+                return response({"device": device, "revoked": True})
+
+        try:
+            result = await asyncio.to_thread(update)
+        except FileExistsError:
+            return response({"error": "device_id_in_use"}, 409)
+        except KeyError:
+            return response({"error": "unknown_device"}, 404)
+        except (OSError, ValueError) as exc:
+            event("gateway.registry_error", error=type(exc).__name__)
+            return response({"error": "registry_unavailable"}, 503)
+        devices.refresh_registry()
+        return result
 
     app.add_route("/account", status, methods=["GET"])
+    app.add_route("/account/devices/enroll", change_device, methods=["POST"])
+    app.add_route("/account/devices/revoke", change_device, methods=["POST"])
 
 
 # -- serve ----------------------------------------------------------------------
@@ -540,7 +634,7 @@ async def serve(args: argparse.Namespace) -> None:
     public_url = args.public_url or f"{scheme}://{http_host}:{http_port}/mcp"
 
     usage = Usage(scoped=account_mode)
-    devices = RelayDevices(Registry(Path(args.registry)), usage, heartbeat=args.heartbeat)
+    devices = RelayDevices(Registry(Path(args.registry).resolve()), usage, heartbeat=args.heartbeat)
     settings: dict[str, Any] = {"host": http_host, "port": http_port}
     required_scopes = set(args.required_scope or ())
     if verifier:
@@ -553,11 +647,11 @@ async def serve(args: argparse.Namespace) -> None:
         )
     if account_mode:
         settings["stateless_http"] = True
-    authorize = device_authorizer(devices.registry, oidc_enabled=bool(verifier), account_mode=account_mode)
+    authorize = device_authorizer(devices, oidc_enabled=bool(verifier), account_mode=account_mode)
     tools = RDRTools(devices, authorize=authorize, usage=usage)
     app = build_server(tools, name="rdr-gateway", **settings).streamable_http_app()
     if account_mode:
-        account_status(app, required_scopes)
+        account_routes(app, devices, required_scopes)
 
     agent_server = await asyncio.start_server(
         devices.handle_agent, sock=agent_sock, ssl=_server_tls(args.tls_cert, args.tls_key),
@@ -594,24 +688,40 @@ async def serve(args: argparse.Namespace) -> None:
 
 
 def device_command(args: argparse.Namespace) -> None:
-    path = Path(args.registry)
-    devices = _load_registry(path)
-    if args.device_command == "add":
-        if args.id in devices and not devices[args.id].get("revoked"):
-            raise SystemExit(f"device {args.id} already registered; revoke it first to rotate the token")
-        token = secrets.token_urlsafe(32)
-        devices[args.id] = {"alias": args.alias, "token_sha256": _digest(token), "created_at": time.time()}
-        _save_registry(path, devices)
-        print(token)  # shown once; the registry stores only the digest
-    elif args.device_command == "revoke":
-        if args.id not in devices:
+    path = Path(args.registry).resolve()
+    command = args.device_command
+    if command == "list":
+        for device, entry in sorted(_load_registry(path).items()):
+            item = {"device": device, "alias": entry.get("alias"), "revoked": bool(entry.get("revoked"))}
+            if "owner" in entry:
+                item["owner"] = entry["owner"]
+            print(json.dumps(item))
+        return
+
+    with _edit_registry(path) as devices:
+        entry = devices.get(args.id)
+        if command == "add":
+            if entry is not None and not entry.get("revoked"):
+                raise SystemExit(f"device {args.id} already registered; revoke it first to rotate the token")
+            device, token = _new_device(args.alias)
+            if entry is not None and "owner" in entry:
+                device["owner"] = entry["owner"]
+            devices[args.id] = device
+        elif entry is None:
             raise SystemExit(f"unknown device {args.id}")
-        devices[args.id]["revoked"] = True
-        devices[args.id]["revoked_at"] = time.time()
-        _save_registry(path, devices)
-    else:
-        for device, entry in sorted(devices.items()):
-            print(json.dumps({"device": device, "alias": entry.get("alias"), "revoked": bool(entry.get("revoked"))}))
+        elif command == "bind-owner":
+            issuer = oidc.endpoint_url(args.issuer, allow_loopback_http=True)
+            if not args.subject.strip():
+                raise SystemExit("owner subject must be non-empty")
+            owner = {"issuer": issuer, "subject": args.subject}
+            if "owner" in entry and entry["owner"] != owner:
+                raise SystemExit(f"device {args.id} already has an owner")
+            entry["owner"] = owner
+        else:
+            _revoke(entry)
+
+    if command == "add":
+        print(token)  # shown once; the registry stores only the digest
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -648,13 +758,20 @@ def build_parser() -> argparse.ArgumentParser:
     dsub.add_parser("list")
     revoke = dsub.add_parser("revoke", help="revoke a device; connected relays are closed")
     revoke.add_argument("id")
+    owner = dsub.add_parser("bind-owner", help="bind a device to an issuer and subject without rotating its token")
+    owner.add_argument("id")
+    owner.add_argument("--issuer", required=True)
+    owner.add_argument("--subject", required=True)
     return parser
 
 
 def main() -> None:
     args = build_parser().parse_args()
     if args.command == "device":
-        device_command(args)
+        try:
+            device_command(args)
+        except (oidc.OIDCError, OSError, ValueError) as exc:
+            raise SystemExit(f"rdr-gateway: {exc}") from None
         return
     try:
         import mcp  # noqa: F401
