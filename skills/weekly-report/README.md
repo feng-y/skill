@@ -8,6 +8,10 @@ npx skills@latest add feng-y/skill --skill weekly-report
 npx skills@latest add feng-y/skill --skill to-pages
 ```
 
+## 表达方法
+
+借鉴 [pstack 的 in-your-own-words](https://github.com/backnotprop/pstack/blob/main/skills/in-your-own-words/SKILL.md)：先用自己的话说明工作要解决的问题，再核对实际变化和结果，最后决定怎样汇报。周报内部使用这一方法，不依赖额外 Skill，也不要求用户逐项确认。
+
 ## 使用示例
 
 - `$weekly-report 周报时间`
