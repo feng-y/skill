@@ -1,6 +1,6 @@
 # RDR 部署与使用手册
 
-本文描述 RDR（Remote Diagnostic Runtime）`0.6.x` 的部署、访问与运行边界。
+本文描述 RDR（Remote Diagnostic Runtime）`1.0.0`（Linux / macOS）的部署、访问与运行边界。
 
 RDR 的定位是远端运行环境：Claude Code、Codex 或工程师留在开发环境做 reasoning、代码阅读和决策，RDR Server 只把真实 Runtime Host 以接近本地 Terminal 的方式暴露出来。RDR 不运行 AI，也不提供 `perf` / `gdb` / OOM 等专用诊断 API。
 
@@ -42,7 +42,7 @@ Server 与 Client 都需要 Python 3.10+。推荐安装同一个 wheel：
 
 ```bash
 python3 -m venv /opt/rdr/venv
-/opt/rdr/venv/bin/python -m pip install /path/to/rdr_runtime-0.7.1-py3-none-any.whl
+/opt/rdr/venv/bin/python -m pip install /path/to/rdr_runtime-1.0.0-py3-none-any.whl
 ```
 
 RDR 核心 runtime 无第三方依赖，但目标环境需要自行提供实际使用的系统工具，例如：
@@ -231,7 +231,7 @@ rdr connect HOST:19090 --attach debug
 
 ## 7. Stateful Terminal
 
-RDR `0.6.x` 的核心语义是：
+Runtime-owned PTY 的核心语义是：
 
 > terminal/process lifetime belongs to the RDR runtime; TCP connections attach to it.
 
@@ -470,13 +470,14 @@ bash rdr/build.sh
 
 ## 16. 当前边界
 
-RDR `0.6.x` 当前不提供：
+RDR 1.0 提供 Runtime-owned process/PTY、独立 output cursor、terminal discovery、原生文件操作、MCP adapter 和自托管 Gateway/Relay。无法直连的环境参照 [Remote Gateway](README.md#remote-gateway-optional) 配置 TLS、设备认证和外部 OIDC Provider。原生 TCP 直连仍需可信网络。
 
-- 跨 RDR server process restart 的 terminal/session persistence
-- per-attachment output cursor / large-output spool
-- terminal discovery/listing 与 per-terminal ACL
-- MCP adapter
-- fleet management / central gateway
+当前不提供：
+
+- 跨 RDR server process restart 的进程/terminal/session persistence
+- 超出有界内存历史的持久化 output spool
+- per-terminal / per-process ACL
+- Gateway Registry 之外的 fleet management 平台
 - parallel multi-connection download
 - resumable upload
 - perf/log/core/OOM 专用 API

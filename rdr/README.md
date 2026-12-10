@@ -4,7 +4,11 @@ RDR is a small remote runtime for system diagnosis when SSH is unavailable or sh
 
 The AI agent, source code, and diagnostic reasoning stay in the development environment. The remote side only exposes local-like runtime primitives: shell execution, stateful PTY sessions, file transfer, and runtime identity. Existing Linux tools such as `perf`, `gdb`, `pidstat`, `rg`, `/proc`, cgroup files, and service logs remain the diagnostic interface.
 
-Current baseline: **RDR 0.6.x**, Python **3.10+**.
+Current release: **RDR 1.0.0**, Python **3.10+**, Linux and macOS.
+
+The 1.0 release freezes the Agent-native execution surface delivered in 0.8.0 (PR #193). It retains protocol version 1 and the existing CLI, SDK, MCP, and Relay contracts. Search performance tuning remains a follow-up; no new execution implementation is introduced in 1.0.
+
+Build the wheel with `bash rdr/build.sh`. Install the same wheel on the device and client; use the optional `[mcp]` extra for the adapter/gateway and `[system]` for OS process observation on the device. See [GUIDE.md](GUIDE.md) for install and upgrade instructions.
 
 For the executable install/use path, start with [`GUIDE.md`](GUIDE.md). For longer-running deployment, failure isolation, token rotation, and log/perf/core/OOM workflows, see [`DEPLOYMENT.md`](DEPLOYMENT.md).
 
@@ -400,17 +404,9 @@ RDR should also remain in a failure domain that survives the failures it is expe
 
 ## Platform support
 
-RDR 0.8.0 supports Linux and macOS.
+The supported release targets are Linux and macOS. Windows is outside the product and release-test scope.
 
-| Component | Linux | macOS |
-|---|---|---|
-| Native filesystem and search | Verified from 0.8.0 wheel | Fresh-wheel CI pending for 0.8.0 |
-| Processes and detached PTY controls | Verified from 0.8.0 wheel | POSIX PTY, fresh-wheel CI pending for 0.8.0 |
-| System process observation and signal | Verified from wheel with `[system]` | psutil backend, fresh-wheel CI pending for 0.8.0 |
-| MCP direct and Relay | Both verified on loopback from 0.8.0 wheel | Fresh-wheel CI pending for 0.8.0 |
-| Interactive `rdr connect` and managed `rdr server start/stop` | POSIX | POSIX |
-
-The [platform workflow](../.github/workflows/rdr-platforms.yml) builds a wheel on each runner and tests the installed artifact. See [Agent-native validation](validation/agent-native-results.md) for the measured runs for 0.8.0 and [0.7.1 platform results](validation/rdc-parity-results.md) for the earlier matrix.
+The unchanged 0.8.0 implementation passed the installed-wheel platform matrix on Linux and macOS with Python 3.10 and 3.12 ([CI run 48378195996](https://github.com/feng-y/skill/actions/runs/48378195996)). The [platform workflow](../.github/workflows/rdr-platforms.yml) validates each release candidate from its own installed wheel. See [Agent-native validation](validation/agent-native-results.md) for capability and benchmark evidence and [0.7.1 platform results](validation/rdc-parity-results.md) for the previous NAT and Keycloak fixtures. A public deployment and a production IdP are environment-specific and are not certified by loopback CI.
 
 ## Known limits
 
