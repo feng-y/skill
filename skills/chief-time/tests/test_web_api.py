@@ -1,6 +1,7 @@
 """Exercise real local HTTP requests against private temporary Goal Profiles."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+import fcntl
 import http.client
 import json
 import os
@@ -159,6 +160,31 @@ class WebApiTest(unittest.TestCase):
         agent = state["thread"]["agents"][0]["id"]
         events = self.request("goals/main/agents/" + agent)[1]["events"]
         self.assertTrue(any(e["id"].startswith("outbox:answer:") for e in events))
+
+    def test_a_schema_9_profile_upgrades_only_after_its_driver_stops_and_keeps_its_open_ask(self):
+        self.login()
+        root = self.create("old")
+        with closing(Store(root)) as s:
+            g = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
+            asked = s.ask("work", 1, g, "Ship it?", "Recommend ship")
+        # What a schema 9 Driver leaves behind: the Ask only in the todos columns, no decisions table.
+        with closing(sqlite3.connect(root / "chief.db")) as db:
+            db.executescript("DROP TABLE decisions; PRAGMA user_version=9;")
+        self.assertEqual(503, self.request("goals/old/state")[0])
+        self.assertEqual([{"thread": "old", "unavailable": True}], self.request("goals")[1])
+        with open(root / "driver.lock", "a") as running:
+            fcntl.flock(running, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaisesRegex(Conflict, "running Driver"):
+                Store(root)
+        with closing(sqlite3.connect(root / "chief.db")) as db:
+            self.assertEqual(9, db.execute("PRAGMA user_version").fetchone()[0])
+        Store(root).close()
+        state = self.request("goals/old/state")[1]
+        ask = state["thread"]["asks"][0]
+        self.assertEqual((asked["decision_id"], "Ship it?", 1), (ask["id"], ask["question"], state["thread"]["counts"]["asks"]))
+        body = {"todoId": "work", "decisionId": ask["id"], "expectedRevision": ask["revision"], "answer": "ship"}
+        self.assertEqual(200, self.request("goals/old/decisions", body)[0])
+        self.assertEqual(0, self.request("goals/old/state")[1]["thread"]["counts"]["asks"])
 
     def test_artifact_is_readable_only_while_its_bytes_match(self):
         self.login()

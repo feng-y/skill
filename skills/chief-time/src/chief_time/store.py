@@ -1,6 +1,7 @@
 """Chief durable state. SQLite owns transitions; hc owns real execution facts."""
 from contextlib import contextmanager
 from pathlib import Path
+import fcntl
 import json
 import os
 import sqlite3
@@ -15,7 +16,7 @@ class Conflict(RuntimeError):
 # rook: create/link/update the Rook Task and its collaboration writes; accept: Rook accept/return.
 AUTHORITY={"send","launch","worktree","merge","rook","accept","retire"}
 # v7 adds Rook links; an RC6 Chief (max 6) refuses to open a v7 profile and so cannot bypass the Rook gate.
-SCHEMA_VERSION=9
+SCHEMA_VERSION=10
 
 
 def now():
@@ -250,6 +251,15 @@ class Store:
                     self.db.execute("UPDATE inbox SET topic_id=(SELECT topic_id FROM todos WHERE todos.id=inbox.todo_id)"
                                     " WHERE topic_id IS NULL")
                 self.db.execute("PRAGMA user_version=9")
+            if version<10:
+                # v10: open decisions live in their own table. A Driver of the previous schema keeps asking and
+                # answering in the todos columns only, so it must be stopped first; afterwards its Store refuses v10.
+                with (self.root/"driver.lock").open("a") as lock:
+                    try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                    except BlockingIOError:raise Conflict("stop this Profile's running Driver before upgrading its schema")
+                for t in self.rows("SELECT * FROM todos WHERE decision IS NOT NULL AND decision!=''"):
+                    self._legacy_decision(t)
+                self.db.execute("PRAGMA user_version=10")
             self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS workers_logical_id ON workers(worker_id)")
             self.db.execute("INSERT OR IGNORE INTO chief(slot,id,mode) VALUES(1,?,'stopped')",
                             (uuid.uuid4().hex,))
