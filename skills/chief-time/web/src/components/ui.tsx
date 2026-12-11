@@ -29,6 +29,17 @@ const clockFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute
 export const formatClock = (epoch: number) => clockFormat.format(epoch * 1000);
 export const formatDay = (epoch: number) => { const d = new Date(epoch * 1000); return `${d.getMonth() + 1} 月 ${d.getDate()} 日`; };
 
+// Compact, honest recency for the summary card; the exact timestamp stays in the title tooltip.
+export function relativeTime(epoch: number | null | undefined, now = Date.now()): string {
+  if (!epoch) return '尚未观测';
+  const ms = Math.max(0, now - epoch * 1000);
+  if (ms < 60_000) return '刚刚';
+  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)} 分钟前`;
+  if (ms < 86_400_000) return `${Math.floor(ms / 3_600_000)} 小时前`;
+  if (ms < 7 * 86_400_000) return `${Math.floor(ms / 86_400_000)} 天前`;
+  return formatTime(epoch);
+}
+
 export type Tone = 'input' | 'model' | 'tool' | 'neutral' | 'danger' | 'warn' | 'success';
 
 export function Tag({ tone = 'neutral', children }: { tone?: Tone; children: ReactNode }) {
