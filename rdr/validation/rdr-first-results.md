@@ -67,7 +67,7 @@
 | token 拒绝诊断：固定 reason、封顶 segment、固定 header 类别、claim 存在性、allowlist 布尔；无库异常原文/header/claim 值 | `tests/test_account.py::test_rejected_token_diagnostics_are_non_secret` | pass；opaque、native profile、wrong audience、other client、非字符串 client_id/sub 均 401 |
 | 诊断不影响认证结论 | 同上 | pass；非字符串 claim fail closed，不出现 500；`_shape` 异常被吞掉并标记 `shape_error` |
 | 纯 OAuth 决策 | 本文件与计划 T0.4 | 保持服务端 JWT；未实现混合 OAuth |
-| 全量回归 | core: `PYTHONPATH=src python3 -m pytest -q`；mcp: `PYTHONPATH=src /tmp/rdr-mcp-venv/bin/python -m pytest -q --ignore=tests/test_conpty_contract.py` | core 127 passed / 27 skipped；mcp 145 passed / 7 skipped |
+| 全量回归 | core: `PYTHONPATH=src python3 -m pytest -q`；mcp: `PYTHONPATH=src python3 -m pytest -q --ignore=tests/test_conpty_contract.py` | core 127 passed / 27 skipped；mcp 145 passed / 7 skipped |
 
 尚未完成（真实客户端）：
 

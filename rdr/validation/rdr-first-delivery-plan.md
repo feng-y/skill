@@ -59,7 +59,7 @@ workflow 仍是真实客户端验收方式，33 项契约是逐项兼容基线�
   （MCP 可选依赖未安装，相关测试跳过）。
 
 ChatGPT 真实客户端缺口单独追踪：当前 ChatGPT 报 DNS 解析失败且插件工具为 0；生产 journal
-尚无真实 ChatGPT `initialize`/`tools/list`。根因未定，不能归因 token、schema 或 yhn2 的 DNS；
+尚无真实 ChatGPT `initialize`/`tools/list`。当时根因未定，尚不能归因于 token、schema 或公网入口的 DNS；
 先拿到 ChatGPT 错误中的实际 hostname。不能用模拟 MCP 调用冒充 ChatGPT 验收。
 
 ## 3. 任务与状态
@@ -171,8 +171,7 @@ ChatGPT `initialize`/`tools/list`；真实 E2E 仍未验收，根因未定。等
 
 ### P0-0b 33/33 RDC 工具契约兼容
 
-契约基线：`/tmp/rdr-rdc-contract.M6i7t6/rdc-mcp-contract.json`（33 项，现场导出的 RDC
-connector descriptors）。逐项矩阵见 [`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)，列为
+契约基线为现场导出的 33 项 RDC connector descriptors。逐项矩阵见 [`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)，列为
 name / schema / behavior / evidence / remaining gap。
 
 | 组 | 任务 | 状态 |
