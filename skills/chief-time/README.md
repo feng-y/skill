@@ -243,6 +243,19 @@ chief-time --root /new/private/profile start --profile native
 `chief-time install-skill` 安装匹配 wheel 的 Skill，更新 Herdr Mod。不要在旧 Driver
 运行期间升级 Python 包。旧 tar 发行保留为历史证据，不作为主安装入口。
 
+schema 9（rc7）升到 10（rc8）时，新包在该 Profile 的 Driver 持有 `driver.lock`
+期间拒绝迁移，旧包拒绝打开 schema 10。新旧版本各装一个 venv，按 Profile 逐个切换：
+
+```sh
+hc kill <chief-loop-…>                       # 只停该 Profile 的 Driver 终端，Chief 终端保留
+/new/venv/bin/chief-time --goal NAME status   # 迁移到 schema 10，历史 Ask 转入 decisions
+/new/venv/bin/chief-time --goal NAME start-driver
+```
+
+Chief 终端、原生会话、已发送动作和未结束的 Worker 不变；新 Driver 从数据库继续，
+不重发已发送的请求。旧包不读 schema 10，所以迁移前先用 SQLite backup 保存
+`chief.db`；回退时停新 Driver，恢复该备份，再用旧包 `start-driver`。
+
 `service-spec --platform linux|macos --out PATH` 生成可选 Driver
 监督配置，使用安装环境的解释器 `python -m chief_time`。
 系统服务与 native hc 的无人值守恢复须在目标机器实际验证；生成配置

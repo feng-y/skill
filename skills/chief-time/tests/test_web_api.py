@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import threading
@@ -176,6 +177,10 @@ class WebApiTest(unittest.TestCase):
             fcntl.flock(running, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with self.assertRaisesRegex(Conflict, "running Driver"):
                 Store(root)
+            cli = subprocess.run([sys.executable, "-m", "chief_time", "--root", str(root), "status"], capture_output=True,
+                                 text=True, env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
+            self.assertEqual((2, "stop this Profile's running Driver before upgrading its schema"),
+                             (cli.returncode, json.loads(cli.stderr)["error"]))
         with closing(sqlite3.connect(root / "chief.db")) as db:
             self.assertEqual(9, db.execute("PRAGMA user_version").fetchone()[0])
         Store(root).close()

@@ -434,7 +434,10 @@ def main():
         try:out(deployment.import_profile(a.root,a.archive));return 0
         except (Conflict,ValueError,OSError) as e:
             print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr);return 2
-    s=Store(a.root);h=HC()
+    try:s=Store(a.root)
+    except Conflict as e:
+        print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr);return 2
+    h=HC()
     try:
         if os.environ.get("HC_TERMINAL_ID") and a.goal_profile and c in ("start","add","bind","unbind","answer"):
             # Setup/handoff must come from a user's local CLI or Herdr.
