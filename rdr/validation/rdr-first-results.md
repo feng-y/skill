@@ -80,12 +80,12 @@
 
 | 项目 | 值 |
 |---|---|
-| 部署 commit | `$CODE_COMMIT` |
+| 部署 commit | `620c7a5d0eadca6e761e5a4152d1f1de60692357` |
 | wheel | `rdr/dist/rdr_runtime-1.1.0rc2-py3-none-any.whl` |
 | wheel SHA-256 | `02554335460b596a9634963ccde55cba995a47ac36c70a2e24e47a6eda31acfd` |
 | sdist SHA-256 | `79f3c4d2f6673b436700a51b0aaffc1597665659bce86a975043bc8c634e0ad7` |
 | `build.sh` | rc=0；core wheel venv 125 passed / 27 skipped；`wheel[mcp]` 146 passed / 6 skipped；`version: 1.1.0rc2` |
-| wheel 源文件核对 | 25/25 个 `rdr/*.py` 与 commit `$CODE_COMMIT` 逐字节一致；无缺失/多余；无 tests；METADATA version 1.1.0rc2 |
+| wheel 源文件核对 | 25/25 个 `rdr/*.py` 与 commit `620c7a5d0eadca6e761e5a4152d1f1de60692357` 逐字节一致；无缺失/多余；无 tests；METADATA version 1.1.0rc2 |
 | 工具数 | 34（21 同名 + 13 RDR 专有；本 P0-0 commit 不新增工具；`get_account`/`read_image` 在后续分支） |
 | 工具元数据快照 | 34/34 带 `_meta.securitySchemes=[{"type":"oauth2","scopes":["rdr:connect"]}]` 与 annotations |
 
@@ -112,7 +112,7 @@
 
 ## 2026-12-11 生产部署回执（controller）
 
-controller 已把 commit `$CODE_COMMIT` 对应、wheel SHA-256
+controller 已把 commit `620c7a5d0eadca6e761e5a4152d1f1de60692357` 对应、wheel SHA-256
 `02554335460b596a9634963ccde55cba995a47ac36c70a2e24e47a6eda31acfd` 的 rc2 安装并切换到
 生产 Gateway。以下为脱敏证据：
 
