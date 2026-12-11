@@ -105,6 +105,22 @@ class WebApiTest(unittest.TestCase):
         with patch.object(handoff, "start", blocked):
             self.assertEqual("blocked", self.request("goals/%s/chief" % created["thread"], {})[1]["state"])
 
+    def test_web_started_chief_gets_the_same_herdr_labels_as_a_handoff(self):
+        self.login()
+        calls = []
+
+        class Recorder:
+            def call(self, *args):
+                calls.append(args)
+                return {}
+        with patch.object(handoff, "start", lambda *a: {"state": "waiting_for_native_readiness", "address": "t8"}), \
+                patch.object(web_api, "HC", Recorder):
+            created = self.request("goals", {"project": "Rook", "title": ""})[1]
+        name = "chief-" + created["thread"]
+        self.assertEqual({"state": "labelled", "space": name, "tab": name, "keep": True}, created["start"]["herdr"])
+        self.assertEqual([("read", "t8", "--json"), ("keep", "t8", "--json"),
+                          ("label", "t8", "--json", "herdr.space=" + name, "herdr.tab=" + name)], calls)
+
     def test_pending_counts_distinct_agents_and_drop_only_when_all_their_asks_resolve(self):
         self.login()
         root = self.create("main")
@@ -151,6 +167,8 @@ class WebApiTest(unittest.TestCase):
         self.create("main")
         self.assertEqual(400, self.request("goals/main/artifacts", {"path": "relative.md", "url": "", "title": ""})[0])
         self.assertEqual(200, self.request("goals/main/artifacts", {"path": str(plan), "url": "", "title": "方案"})[0])
+        self.assertEqual(200, self.request("goals/main/artifacts", {"path": str(plan), "url": "", "title": "方案"})[0])
+        self.assertEqual([["web"]], [a["requests"] for a in self.request("goals/main/state")[1]["thread"]["artifacts"]])
         self.assertEqual((True, "# plan"), tuple(self.request("goals/main/artifacts/0")[1][k] for k in ("current", "content")))
         plan.write_text("# changed")
         self.assertEqual((False, None), tuple(self.request("goals/main/artifacts/0")[1][k] for k in ("current", "content")))

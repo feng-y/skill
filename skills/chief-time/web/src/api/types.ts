@@ -140,8 +140,8 @@ export interface ThreadCounts {
 }
 
 export type ArtifactDto =
-  | { title: string; path: string; sha256: string; size: number; request?: string }
-  | { title: string; url: string; version: string; request?: string };
+  | { title: string; path: string; sha256: string; size: number; requests: string[] } // one entry per path+sha256
+  | { title: string; url: string; version: string; requests: string[] }; // one entry per url+version
 
 export interface ArtifactReadDto {
   title: string;
@@ -271,6 +271,9 @@ export interface ChiefStart {
   state: string; // started | running | waiting_for_native_readiness | blocked | unavailable
   address?: string | null;
   reason?: string;
+  // A known native screen the Chief terminal stopped on; only the user answers it.
+  prompt?: 'hooks_review' | 'update' | 'directory_trust' | null;
+  herdr?: { state: string; space?: string; tab?: string; keep?: boolean; reason?: string };
 }
 
 export type ThreadSummary = { thread: string; unavailable: true } | {

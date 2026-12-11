@@ -1,5 +1,6 @@
 """ChatGPT handoff into a catalog Thread: creation, idempotency, conflicts and receipts on real Profiles."""
 from contextlib import closing
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -40,11 +41,11 @@ class HandoffTest(unittest.TestCase):
             s.activate({"address": "t9"}, auto=True)
             return {"state": "started"}
 
-        for mock in (patch.object(handoff, "start", start), patch.object(handoff, "WEB_URL", "http://127.0.0.1:1"),
-                     patch.dict(os.environ)):
+        for mock in (patch.object(handoff, "start", start), patch.dict(os.environ)):
             mock.start()
             self.addCleanup(mock.stop)
         os.environ.pop("HC_TERMINAL_ID", None)
+        os.environ["CHIEF_TIME_WEB_URL"] = "http://127.0.0.1:1"
 
     def body(self, **kw):
         return {"requestId": "req-1", "source": {"system": "chatgpt", "conversation": "conv-a", "turn": "7"},
@@ -81,6 +82,36 @@ class HandoffTest(unittest.TestCase):
         other = handoff.handoff(self.catalog, HC(), self.body(source={"system": "chatgpt", "conversation": "conv-b"}))
         self.assertNotEqual(first["thread"], other["thread"])
         self.assertEqual(2, len(list(self.catalog.glob("*/chief.db"))))
+
+    def test_an_artifact_is_recorded_once_per_file_version_with_every_citing_request(self):
+        first = handoff.handoff(self.catalog, HC(), self.body())
+        handoff.handoff(self.catalog, HC(), self.body())
+        handoff.handoff(self.catalog, HC(), self.body(requestId="req-2", summary="追加：同一方案"))
+        root = self.catalog / first["thread"]
+        items = handoff.meta(root)["artifacts"]
+        self.assertEqual([["req-1", "req-2"]], [a["requests"] for a in items])
+        self.plan.write_text("# Plan v2\n")
+        handoff.handoff(self.catalog, HC(), self.body(requestId="req-3", summary="追加：方案已更新"))
+        items = handoff.meta(root)["artifacts"]
+        v1, v2 = (hashlib.sha256(b).hexdigest() for b in ("# Plan\n只读检查。\n".encode(), b"# Plan v2\n"))
+        self.assertEqual([(["req-1", "req-2"], v1), (["req-3"], v2)], [(a["requests"], a["sha256"]) for a in items])
+
+    def test_duplicates_written_before_identity_merge_are_folded(self):
+        a = {"title": "plan.md", "path": "/p/plan.md", "sha256": "ab", "size": 3}
+        legacy = [dict(a, request="req-1"), dict(a, request="req-2"), {"title": "x", "url": "https://x.test/a", "version": "1", "request": "req-1"},
+                  {"title": "x", "url": "https://x.test/a", "version": "2", "request": "req-2"}]
+        self.assertEqual([dict(a, requests=["req-1", "req-2"]), {"title": "x", "url": "https://x.test/a", "version": "1", "requests": ["req-1"]},
+                          {"title": "x", "url": "https://x.test/a", "version": "2", "requests": ["req-2"]}], handoff.merge_artifacts(legacy))
+
+    def test_thread_link_uses_the_configured_entry_or_says_it_has_none(self):
+        os.environ.pop("CHIEF_TIME_WEB_URL")
+        first = handoff.handoff(self.catalog, HC(), self.body())
+        self.assertEqual((None, "not_configured"), (first["link"], first["web"]))
+        handoff.record_web_url(self.catalog, "http://127.0.0.1:2")
+        status = handoff.status(self.catalog, first["thread"], "req-1")
+        self.assertEqual(("http://127.0.0.1:2/?thread=" + first["thread"], "unreachable"), (status["link"], status["web"]))
+        os.environ["CHIEF_TIME_WEB_URL"] = "http://127.0.0.1:3/"
+        self.assertEqual("http://127.0.0.1:3/?thread=" + first["thread"], handoff.status(self.catalog, first["thread"])["link"])
 
     def test_invalid_request_creates_nothing(self):
         for bad in (self.body(artifacts=[{"path": "/no/such/plan.md"}]), self.body(summary=" "),
@@ -127,10 +158,27 @@ class HandoffTest(unittest.TestCase):
 
     def test_herdr_labels_are_applied_to_the_chief_on_every_request(self):
         h = HC()
-        r = handoff.handoff(self.catalog, h, self.body(), herdr=("chief-time", "thread-x"))
-        self.assertEqual({"state": "labelled", "space": "chief-time", "tab": "thread-x", "keep": True}, r["chief"]["herdr"])
+        r = handoff.handoff(self.catalog, h, self.body())
+        name = "chief-" + r["thread"]
+        self.assertEqual({"state": "labelled", "space": name, "tab": name, "keep": True}, r["chief"]["herdr"])
         handoff.handoff(self.catalog, h, self.body(), herdr=("chief-time", "thread-x"))
-        self.assertEqual([("keep", "t9", "--json"), ("label", "t9", "--json", "herdr.space=chief-time", "herdr.tab=thread-x")] * 2, h.calls)
+        handoff.handoff(self.catalog, h, self.body())
+        keep, labelled = ("keep", "t9", "--json"), ("label", "t9", "--json", "herdr.space=chief-time", "herdr.tab=thread-x")
+        self.assertEqual([keep, ("label", "t9", "--json", "herdr.space=" + name, "herdr.tab=" + name), keep, labelled, keep, labelled], h.calls)
+
+    def test_a_chief_waiting_on_a_native_dialog_names_it_and_is_already_shown_in_herdr(self):
+        class Dialog(HC):
+            def call(self, *args):
+                super().call(*args)
+                return {"text": "\n  Hooks need review\n  4 hooks are new or changed.\n"} if args[0] == "read" else {}
+        h = Dialog()
+        with patch.object(handoff, "start", lambda *a: {"state": "waiting_for_native_readiness", "address": "t8"}), \
+                patch.object(handoff.time, "sleep", lambda _: None):
+            r = handoff.handoff(self.catalog, h, self.body())
+        self.assertEqual(("waiting_for_native_readiness", "hooks_review", "labelled", "not_queued"),
+                         (r["chief"]["state"], r["chief"]["prompt"], r["chief"]["herdr"]["state"], r["message"]["state"]))
+        self.assertIn(("keep", "t8", "--json"), h.calls)
+        self.assertFalse([c for c in h.calls if c[0] in ("send", "keys")], "the dialog is left to the user")
 
 
 if __name__ == "__main__":

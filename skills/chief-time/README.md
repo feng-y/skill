@@ -101,8 +101,7 @@ ChatGPT 或其他外部会话通过 `chief-time handoff` 交办。同一个
 Thread、启动它的 Chief 并投递交办消息。后续交办追加到同一 Thread。
 
 ```sh
-CHIEF_TIME_WEB_URL=http://127.0.0.1:8768 \
-chief-time handoff request.json --herdr-space "$HERDR_SPACE" --herdr-tab "$HERDR_TAB"
+chief-time handoff request.json
 chief-time thread-status <thread> --request <requestId>
 ```
 
@@ -114,26 +113,39 @@ chief-time thread-status <thread> --request <requestId>
 - `authorization`：用户实际给出的授权。缺省时 Chief 只讨论，不实施。
 - `openQuestions`、`progress`、`remaining`：可选。
 - `artifacts`：`[{path|url, title?}]`。`path` 必须是本机已有文件，交办时记录 sha256。
-  URL 不得带 token、key、secret 或 auth 参数。
+  URL 不得带 token、key、secret 或 auth 参数。同一文件版本（canonical path + sha256，
+  URL 为地址 + version）只记录一次，并累计引用它的 `requestId`。文件内容变化后
+  再次引用，记录为新版本。
 - `workers`：`[{address, scope}]`，仅供 Chief 参考，不授权接管。
 - `delegate`：`{id?, goal, acceptance, allow}`，创建一次带授权的 Todo。
 
 输出包含：
 
-- `thread` 和 `link`：`CHIEF_TIME_WEB_URL` + `/?thread=…`，不含启动凭据。
-- `web`：链接可达状态，为 `open`、`login_required` 或 `unreachable`。
+- `thread` 和 `link`：Web 入口 + `/?thread=…`，不含启动凭据。Web 入口依次取
+  `CHIEF_TIME_WEB_URL`、`chief-time serve` 写入 catalog 的 `.web.json`。两者都没有时
+  `link` 为 `null`，`web` 为 `not_configured`，`note` 说明如何配置。
+- `web`：链接可达状态，为 `open`、`login_required`、`unavailable`、`unreachable`
+  或 `not_configured`。
 - `chief.state`：为 `started`、`running`、`waiting_for_native_readiness` 或 `blocked`，附原因。
+  等待原生就绪时，`chief.prompt` 标出终端停在的已知对话框：`hooks_review`、`update`
+  或 `directory_trust`。
+- `chief.herdr`：Chief 终端的 keep 和 Herdr 标签结果。
 - `message.state`：为 `not_queued`、`queued`、`delivered`、`processed` 或 `replied`。
 
-Chief 未就绪时消息不入队。处理掉原生对话框后，用同一请求重试。
-`--herdr-space/--herdr-tab` 会对 Chief 终端执行 `hc keep` 和 Herdr 标签。
-每次交办都重新应用，可以给漏标的 Chief 补上。
+Chief 未就绪时消息不入队。Chief Time 不代替用户回答原生对话框，hooks 信任由
+用户在终端里决定。处理掉对话框后，用同一请求重试。
+
+交办和 Web 用同一套 Chief 启动：Chief 终端执行 `hc keep`，并打上
+`herdr.space`/`herdr.tab` 标签，默认都是 `chief-<thread>`。`--herdr-space/--herdr-tab`
+可以改成本机 Herdr 的实际 ID，改后写入该 Thread 的 `thread.json`，Web 启动也沿用。
+每次启动都重新应用，可以给漏标的 Chief 补上。
 
 可选环境变量：
 
 - `CHIEF_TIME_CATALOG`：换用独立 catalog，例如隔离测试。
-- `CHIEF_TIME_CHIEF_ARGV`：Chief 的启动命令，JSON 数组。默认是 `["codex"]`。
-  建议加 `-c check_for_update_on_startup=false`，避免更新提示阻塞启动。
+- `CHIEF_TIME_CHIEF_ARGV`：Chief 的启动命令，JSON 数组。默认是
+  `["codex", "-c", "check_for_update_on_startup=false"]`，更新提示不阻塞 Chief 启动。
+- `CHIEF_TIME_WEB_URL`：Thread 链接的 Web 入口，覆盖 `.web.json`。
 
 ## 本机 Web
 
@@ -145,7 +157,8 @@ Chief 未就绪时消息不入队。处理掉原生对话框后，用同一请�
 
 项目旁的 ＋ 新建空白 Thread，第一条消息创建它并启动 Chief。标题和关联上下文
 可选，没有必填的目标或验收字段。Chief 无法启动时，页面显示实际原因，
-草稿保留在输入框中，可重试「启动 Chief」。
+草稿保留在输入框中。Chief 终端停在原生对话框（例如 codex 的 Hooks need review）时，
+提示条给出终端地址和 Herdr 位置。用户在终端处理后点「重新检查」，草稿随即发送。
 
 在用户 shell 中启动。保留现有 Chief 使用的 `XDG_STATE_HOME`。
 
@@ -171,17 +184,20 @@ CHIEF_PI_SESSION_REF=/private/chief.ref \
 chief-time --goal package-fix start --terminal <chief-hc-address> --pi-ref /private/chief.ref
 ```
 
-Web 监听 `127.0.0.1`。已有授权 SSH 路径可以从 Mac 转发到同一
+Web 监听 `127.0.0.1`。返回的 `link` 里的 `127.0.0.1` 是服务所在机器的 loopback，
+不等于 Mac 已能打开。已有授权 SSH 路径可以从 Mac 转发到同一
 lemon_32t 进程所在的主机或容器。先通过已有 SSH 别名核对远端身份和
-Web 页面，再建立转发。下例的 Mac 端口为 18768。
+Web 页面，再建立转发。Mac 端口与服务端口相同，返回的 Thread 链接就能原样打开。
 
 ```sh
 ssh <existing-authorized-alias> 'hostname -s; curl -fsS -o /dev/null http://127.0.0.1:8768/'
 ssh -o ExitOnForwardFailure=yes -N \
-  -L 127.0.0.1:18768:127.0.0.1:8768 <existing-authorized-alias>
+  -L 127.0.0.1:8768:127.0.0.1:8768 <existing-authorized-alias>
 ```
 
-将启动 URL 的端口改为 `18768`，其余部分保持原样，在 Mac 浏览器打开。
+Mac 端口被占用时换一个端口，并把启动 URL 和 Thread 链接的端口改成同一个值。
+启动 URL 只经同一受控连接私下读取，例如 `ssh <alias> cat <serve 输出文件>`，
+不粘贴到聊天或报告。在 Mac 浏览器先打开启动 URL 登录一次，再打开 Thread 链接。
 核对 Goal 列表、切换和刷新。会触发执行的操作使用明确为验收移交的
 Goal。RDC/RDR 的命令可达性尚未证明存在浏览器转发路径。
 

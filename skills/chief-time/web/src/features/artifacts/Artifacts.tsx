@@ -25,7 +25,7 @@ export function Artifacts() {
       {items.map((a, i) => (
         <div key={i} className="ct-card">
           <button type="button" className="ct-link" aria-expanded={open === i} onClick={() => setOpen(open === i ? null : i)}><b>{a.title}</b></button>
-          <p className="ct-meta">{'url' in a ? a.url : `${a.path} · sha256 ${a.sha256.slice(0, 12)}… · ${a.size} B`}{a.request ? ' · 来源 ' + a.request : ''}</p>
+          <p className="ct-meta">{'url' in a ? a.url : `${a.path} · sha256 ${a.sha256.slice(0, 12)}… · ${a.size} B`}{a.requests.length ? ' · 来源 ' + a.requests.join('、') : ''}</p>
           {open === i ? !read ? <p className="ct-meta">正在读取…</p>
             : 'error' in read ? <p className="ct-error">{ERROR_TEXT[read.error]}</p>
             : read.current === false ? <p className="ct-warn-text">文件已改变或不存在，与关联时的内容不一致。</p>

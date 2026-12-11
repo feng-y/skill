@@ -18,8 +18,11 @@ from .views import goal_roots, valid_goal_name
 
 META = "thread.json"
 CHIEF_PROFILE = "chief"
-DEFAULT_CHIEF_ARGV = ["codex"]
-WEB_URL = os.environ.get("CHIEF_TIME_WEB_URL", "http://127.0.0.1:8765").rstrip("/")
+# The update prompt is not a trust decision, so a Chief never stops on it; hook trust still goes to the user.
+DEFAULT_CHIEF_ARGV = ["codex", "-c", "check_for_update_on_startup=false"]
+# Native start dialogs a waiting Chief can show. The user answers them in the Chief's terminal; Chief Time never does.
+DIALOGS = (("Hooks need review", "hooks_review"), ("Update available", "update"), ("trust the contents", "directory_trust"))
+WEB_ENTRY = ".web.json"
 TEXT = 16000
 REQUEST_ID = re.compile(r"[A-Za-z0-9._:-]{1,200}")
 
@@ -66,6 +69,32 @@ def artifacts(items):
                 raise Conflict("artifact url must be http(s) without credentials or capabilities")
             out.append({"title": title or url, "url": url, "version": text(a, "version", limit=200)})
     return out
+
+
+def identity(a):
+    """A local file is its canonical path at one sha256; a link is its URL at one version."""
+    return ("path", a["path"], a["sha256"]) if "path" in a else ("url", a["url"], a.get("version", ""))
+
+
+def merge_artifacts(items):
+    """One entry per Artifact identity, keeping every request that cited it; also folds records written before this rule."""
+    out, seen = [], {}
+    for a in items:
+        cited = a.get("requests") or ([a["request"]] if a.get("request") else [])
+        k = identity(a)
+        if k not in seen:
+            seen[k] = {**{f: v for f, v in a.items() if f not in ("request", "requests")}, "requests": []}
+            out.append(seen[k])
+        seen[k]["requests"] += [r for r in cited if r not in seen[k]["requests"]]
+    return out
+
+
+def cite_artifacts(root, items, request):
+    m = meta(root)
+    old = m.get("artifacts", [])
+    merged = merge_artifacts(old + [dict(a, requests=[request]) for a in items])
+    if merged != old:
+        atomic_json(Path(root) / META, {**m, "artifacts": merged})
 
 
 def validate(b):
@@ -165,8 +194,32 @@ def create(catalog, name, project, title, source=None, chief_argv=None):
     return root
 
 
-def ensure_chief(s, h, attempts=4):
-    """Start or resume the native Chief; report a real blocker instead of claiming success."""
+def herdr_target(root, override=None):
+    """Where the Herdr App shows this Thread's Chief: --herdr-* if given, else the recorded pair, else chief-<thread>
+    for both, the convention of the other Chief Goals the App already shows."""
+    m = meta(root)
+    rec = m.get("herdr") or {}
+    if override:
+        space, tab = override
+    elif rec:
+        space, tab = rec["space"], rec["tab"]
+    else:
+        space = tab = "chief-" + Path(root).name
+    if rec != {"space": space, "tab": tab}:
+        atomic_json(Path(root) / META, {**m, "herdr": {"space": space, "tab": tab}})
+    return space, tab
+
+
+def ensure_chief(s, h, attempts=4, herdr=None):
+    """Start or resume the native Chief and show it in Herdr (keep + labels) as soon as its terminal exists, so a
+    Chief waiting on a native dialog can be opened there; report a real blocker instead of claiming success."""
+    r = start_chief(s, h, attempts)
+    if r.get("address") and r["state"] in ("started", "running", "waiting_for_native_readiness"):
+        r["herdr"] = show_in_herdr(h, r["address"], *herdr_target(s.root, herdr))
+    return r
+
+
+def start_chief(s, h, attempts):
     p = s.profile()
     if p["binding"] and p["mode"] != "stopped":
         try:
@@ -183,8 +236,17 @@ def ensure_chief(s, h, attempts=4):
         if r.get("state") == "started":
             return {"state": "started", "address": s.profile()["binding"]["address"], "mode": "auto"}
         time.sleep(1)
-    return {"state": r.get("state", "blocked"), "address": r.get("address"),
+    return {"state": r.get("state", "blocked"), "address": r.get("address"), "prompt": native_prompt(h, r.get("address")),
             "reason": "native Chief not ready; inspect the hc terminal, then repeat the same handoff"}
+
+
+def native_prompt(h, address):
+    """Name the start dialog on the waiting Chief's screen, or None when it shows none we know."""
+    try:
+        screen = h.call("read", address, "--json").get("text", "") if address else ""
+    except HCError:
+        return None
+    return next((code for text, code in DIALOGS if text in screen), None)
 
 
 def show_in_herdr(h, address, space, tab):
@@ -218,19 +280,37 @@ def receipt(s, mid, event=None):
     return out
 
 
-def web_access(name):
-    """Report whether the stable link is reachable; the login capability is never part of it."""
-    link = "%s/?thread=%s" % (WEB_URL, name)
+def web_url(catalog):
+    """The configured access entry: CHIEF_TIME_WEB_URL, else the address this catalog's serve recorded; never a guess."""
+    if os.environ.get("CHIEF_TIME_WEB_URL"):
+        return os.environ["CHIEF_TIME_WEB_URL"].rstrip("/")
     try:
-        with urlopen(WEB_URL + "/api/chief/v1/goals", timeout=2) as r:
+        url = json.loads((Path(catalog) / WEB_ENTRY).read_text())["url"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return url.rstrip("/") if isinstance(url, str) and re.match(r"https?://", url) else None
+
+
+def record_web_url(catalog, url):
+    atomic_json(Path(catalog) / WEB_ENTRY, {"url": url, "pid": os.getpid(), "started": now()})
+
+
+def web_access(catalog, name):
+    """Report whether the stable link is reachable; the login capability is never part of it."""
+    base = web_url(catalog)
+    if not base:
+        return {"link": None, "web": "not_configured",
+                "note": "此 catalog 没有已配置的 Web 入口：设置 CHIEF_TIME_WEB_URL，或在用户 shell 运行 chief-time serve 后重试"}
+    try:
+        with urlopen(base + "/api/chief/v1/goals", timeout=2) as r:
             state = "open" if r.status == 200 else "unknown"
     except HTTPError as e:
         state = "login_required" if e.code == 401 else "unavailable"
     except (URLError, OSError):
         state = "unreachable"
-    note = {"login_required": "首次在本机打开 chief-time serve 打印的启动链接登录，之后用此链接",
+    note = {"login_required": "首次打开 chief-time serve 打印的启动链接登录，之后用此链接",
             "unreachable": "Web 未运行：在用户 shell 运行 chief-time serve"}.get(state, "")
-    return {"link": link, "web": state, "note": note}
+    return {"link": "%s/?thread=%s" % (base, name), "web": state, "note": note}
 
 
 def summary(root, s, rid=None, mid=None, chief=None):
@@ -239,7 +319,7 @@ def summary(root, s, rid=None, mid=None, chief=None):
     out = {"thread": root.name, "profileId": p["id"], "project": m.get("project", ""), "title": m.get("title", ""),
            "source": m.get("source"), "chief": chief or {"state": p["health"], "mode": p["mode"],
                                                        "address": (p["binding"] or {}).get("address")},
-           **web_access(root.name)}
+           **web_access(root.parent, root.name)}
     if rid:
         out.update(request=rid, message=receipt(s, mid))
     return out
@@ -275,17 +355,10 @@ def handoff(catalog, h, body, chief_argv=None, herdr=None):
                 s.create_todo(d["id"], d["goal"], d["acceptance"], d["allow"], auto=True, project=r["project"])
             elif (t["goal"], t["acceptance"], sorted(decode(t["authority"]))) != (d["goal"], d["acceptance"], d["allow"]):
                 raise Conflict("Todo %s exists with different scope; change it with update" % d["id"])
-        chief = ensure_chief(s, h)
-        if herdr and chief.get("address"):
-            chief["herdr"] = show_in_herdr(h, chief["address"], *herdr)
+        chief = ensure_chief(s, h, herdr=herdr)
         if s.profile()["binding"]:
             group.say(s, None, "@chief", body_text, mid)
-        m = meta(root)
-        known = {json.dumps(a, sort_keys=True) for a in m.get("artifacts", [])}
-        added = [dict(a, request=r["requestId"]) for a in r["artifacts"]
-                 if json.dumps(dict(a, request=r["requestId"]), sort_keys=True) not in known]
-        if added:
-            atomic_json(root / META, {**m, "artifacts": m.get("artifacts", []) + added})
+        cite_artifacts(root, r["artifacts"], r["requestId"])
         return {**summary(root, s, r["requestId"], mid, chief), "created": created}
 
 

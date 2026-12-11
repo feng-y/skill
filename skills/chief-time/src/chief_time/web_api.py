@@ -280,7 +280,7 @@ def get_state(s, q):
             "messages": [message_dto(chat_receipt(s, r)) for r in group.timeline(s, limit, q.get("todo") or None, q.get("thread") or None, patrol == "true")],
             "messageLimit": limit, "patrolCount": group.patrol_count(s),
             "unreadOutbox": s.row("SELECT COUNT(*) AS n FROM outbox WHERE seen=0")["n"],
-            "thread": {**{k: m.get(k) for k in ("project", "title", "source")}, "artifacts": m.get("artifacts", []),
+            "thread": {**{k: m.get(k) for k in ("project", "title", "source")}, "artifacts": handoff.merge_artifacts(m.get("artifacts", [])),
                        **projection(s)},
             "wake": {"id": wake["id"], "state": wake["state"]} if wake else None,
             "rookConfigured": bool(s.row("SELECT 1 FROM rook_account WHERE slot=1"))}
@@ -352,7 +352,7 @@ def get_agent(s, member_id):
 
 def get_artifact(s, index):
     """Show a registered artifact only while its bytes still match the digest the handoff pinned."""
-    items = handoff.meta(s.root).get("artifacts", [])
+    items = handoff.merge_artifacts(handoff.meta(s.root).get("artifacts", []))
     if not index.isdigit() or int(index) >= len(items):
         raise ApiError(404, "not_found", "unknown artifact")
     a = items[int(index)]
@@ -377,8 +377,7 @@ def post_artifact(s, b):
         a = handoff.artifacts([{k: v for k, v in b.items() if v}])[0]
     except Conflict as e:
         raise ApiError(400, "invalid", str(e))
-    m = handoff.meta(s.root)
-    handoff.atomic_json(s.root / handoff.META, {**m, "artifacts": m.get("artifacts", []) + [dict(a, request="web")]})
+    handoff.cite_artifacts(s.root, [a], "web")
     return a
 
 
@@ -563,6 +562,8 @@ def serve(catalog, host, port):
     except StartupError as e:
         print("chief-time serve: %s" % e, file=sys.stderr)
         return 2
+    # Handoff and thread-status build Thread links from this entry unless CHIEF_TIME_WEB_URL says otherwise.
+    handoff.record_web_url(server.catalog, "http://127.0.0.1:%d" % server.server_address[1])
     print("http://127.0.0.1:%d/#cap=%s" % (server.server_address[1], server.capability), flush=True)
     try:
         server.serve_forever()

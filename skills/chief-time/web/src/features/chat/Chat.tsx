@@ -1,12 +1,14 @@
 import { ArrowDown, ArrowUp, Paperclip, RotateCw } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { errorCode } from '../../api/error.ts';
-import type { MessageDto, PostMessageInput, StateDto } from '../../api/types.ts';
+import type { ChiefStart, MessageDto, PostMessageInput, StateDto } from '../../api/types.ts';
 import { Markdown } from '../../components/Markdown.tsx';
 import { ERROR_TEXT, formatClock, formatDay, label } from '../../components/ui.tsx';
 import { useChief } from '../../module/context.ts';
-import { deliver, draftKey, newMessageId, pendingKey, readPending, type SendOutcome } from '../../module/send.ts';
+import { deliver, draftKey, newMessageId, pendingKey, readPending, startKey, type SendOutcome } from '../../module/send.ts';
+import type { DraftStore } from '../../module/types.ts';
 import { AskCard } from './AskCard.tsx';
+import { recordText, speakerText } from '../../components/coreText.ts';
 
 // The main Chat shows the user and the Chief. Agent traffic stays one line here; its detail is in the Agent timeline.
 type Row =
@@ -104,12 +106,12 @@ function Item({ item }: { item: Row }) {
   const { state } = useChief();
   const m = item.m;
   if (item.kind === 'trace') {
-    const who = m.kind === 'dispatch' ? `${m.speaker === 'Human' ? '我' : 'Chief'} → ${m.todoId ?? m.target}` : m.displayName ?? m.speaker;
+    const who = m.kind === 'dispatch' ? `${m.speaker === 'Human' ? '我' : 'Chief'} → ${m.todoId ?? m.target}` : speakerText(m.displayName ?? m.speaker);
     return (
       <details className="ct-trace" data-kind={m.kind}>
         <summary>
           <span className="ct-trace-who">{who}</span>
-          <span className="ct-trace-text">{m.body.split('\n')[0]}</span>
+          <span className="ct-trace-text">{recordText(m).split('\n')[0]}</span>
           {m.state ? <span className="ct-meta">{label(m.state)}</span> : null}
           <time className="ct-meta">{formatClock(m.created)}</time>
         </summary>
@@ -139,6 +141,30 @@ function Item({ item }: { item: Row }) {
 }
 
 type SendStatus = { kind: 'sending' } | SendOutcome | null;
+
+const PROMPT_TEXT: Record<string, string> = {
+  hooks_review: '在等你复核 codex hooks（Hooks need review）',
+  update: '停在 codex 更新提示（Update available）',
+  directory_trust: '在等你确认是否信任此目录',
+};
+
+function readStart(store: DraftStore, key: string): ChiefStart | null {
+  try {
+    return JSON.parse(store.get(key) ?? 'null') as ChiefStart | null;
+  } catch {
+    return null;
+  }
+}
+
+// The blocker names the terminal and where it is shown; Chief Time never answers a native dialog for the user.
+function startText(s: ChiefStart): string {
+  if (s.state === 'waiting_for_native_readiness' && s.address) {
+    const what = (s.prompt && PROMPT_TEXT[s.prompt]) || '尚未就绪';
+    const where = s.herdr?.state === 'labelled' ? `在 Herdr 的 ${s.herdr.space} 中打开它` : `用 hc 打开 ${s.address}`;
+    return `Chief 未就绪：终端 ${s.address} ${what}。请${where}处理，再点「重新检查」；草稿已保留，就绪后发送。`;
+  }
+  return `Chief 未就绪：${label(s.state)}${s.reason ? ' · ' + s.reason : ''}。草稿已保留。`;
+}
 
 function Composer({ onSent }: { onSent: () => void }) {
   const { api, draftStore, state, refresh } = useChief();
@@ -172,7 +198,8 @@ function Composer({ onSent }: { onSent: () => void }) {
 
   const frozen = state.profile.frozen;
   const bound = state.members.some(member => member.role === 'chief');
-  const [start, setStart] = useState<{ state: string; reason?: string } | null>(null);
+  const sKey = startKey(profileId);
+  const [start, setStart] = useState<ChiefStart | null>(() => readStart(draftStore, sKey));
   const [starting, setStarting] = useState(false);
 
   // The core accepts input only once a Chief is bound, so an unbound Thread starts it first and keeps the draft otherwise.
@@ -181,7 +208,10 @@ function Composer({ onSent }: { onSent: () => void }) {
     try {
       const r = await api.startChief();
       setStart(r);
-      return r.state === 'started' || r.state === 'running';
+      const ready = r.state === 'started' || r.state === 'running';
+      if (ready) draftStore.remove(sKey);
+      else draftStore.set(sKey, JSON.stringify(r));
+      return ready;
     } catch (failure) {
       setStart({ state: 'failed', reason: ERROR_TEXT[errorCode(failure)] });
       return false;
@@ -208,9 +238,9 @@ function Composer({ onSent }: { onSent: () => void }) {
     <form className="ct-composer" onSubmit={e => { e.preventDefault(); void send(); }}>
       {!bound && !frozen ? (
         <div className="ct-notice" role="status">
-          <span>Chief 未就绪（{label(state.profile.health)}）{start ? `：${label(start.state)}${start.reason ? ' · ' + start.reason : ''}。草稿已保留。` : '。发送时会先启动 Chief。'}</span>
-          <button type="button" className="ct-button" onClick={() => void startChief()} disabled={starting}>
-            <RotateCw size={14} aria-hidden /> {starting ? '启动中…' : '启动 Chief'}
+          <span>{start ? startText(start) : `Chief 未就绪（${label(state.profile.health)}）。发送时会先启动 Chief。`}</span>
+          <button type="button" className="ct-button" onClick={() => void (body.trim() ? send() : startChief())} disabled={starting}>
+            <RotateCw size={14} aria-hidden /> {starting ? '检查中…' : start ? '重新检查' : '启动 Chief'}
           </button>
         </div>
       ) : null}

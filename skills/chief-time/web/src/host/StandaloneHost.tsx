@@ -5,7 +5,7 @@ import { goalCatalog } from '../api/http.ts';
 import type { ApiErrorCode, StateDto, ThreadSummary } from '../api/types.ts';
 import { ERROR_TEXT, label } from '../components/ui.tsx';
 import { ChiefModule, type ChiefTheme, type DraftStore, type ThreadRoute, type ThreadTab } from '../module/index.ts';
-import { draftKey, newMessageId } from '../module/send.ts';
+import { draftKey, newMessageId, startKey } from '../module/send.ts';
 
 // localStorage can throw (private mode, blocked storage); drafts then live only for this page.
 function safeStorage(): Storage | null {
@@ -265,7 +265,9 @@ function NewThread({ project: initial, draftStore, onCreated, onRail }: {
       if (created.start.state === 'started' || created.start.state === 'running') {
         await api.postMessage({ recipient: '@chief', body, messageId: newMessageId() });
       } else {
-        draftStore.set(draftKey((await api.getState({ limit: 1 })).served.profileId, '@chief'), body);
+        const profileId = (await api.getState({ limit: 1 })).served.profileId;
+        draftStore.set(draftKey(profileId, '@chief'), body);
+        draftStore.set(startKey(profileId), JSON.stringify(created.start));
       }
       draftStore.remove('new:draft');
       onCreated(created.thread);

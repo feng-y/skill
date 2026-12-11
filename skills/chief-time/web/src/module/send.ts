@@ -18,6 +18,8 @@ export function newMessageId(): string {
 
 export const draftKey = (profileId: string, recipient: string) => `${profileId}:draft:${recipient}`;
 export const pendingKey = (profileId: string, recipient: string) => `${profileId}:pending:${recipient}`;
+// The last Chief start that did not reach ready, so a Thread opened later still shows what it waits on.
+export const startKey = (profileId: string) => `${profileId}:start:@chief`;
 
 export function readPending(store: DraftStore, key: string): PostMessageInput | null {
   try {

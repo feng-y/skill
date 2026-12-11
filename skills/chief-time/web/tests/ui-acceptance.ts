@@ -112,11 +112,11 @@ try {
   assert.match(page.url(), /\?thread=t-[0-9a-f]{10}/);
   assert.equal(await page.getByLabel('发给 Chief 的消息').inputValue(), '先讨论一下 Watch 方案的验收口径。');
   if (!mobile) await page.locator('#ct-agents').getByText(/暂无 Agent/).waitFor();
-  await page.getByRole('button', { name: '启动 Chief' }).click();
+  await page.getByRole('button', { name: '重新检查' }).click();
   await page.locator('.ct-notice', { hasText: '阻塞' }).waitFor();
   await shot('V02b-first-message', ['first message created the Thread and started its Chief',
     'start blocked for real (fixture points CHIEF_HC at a missing hc): blocker shown, text kept in the composer, nothing claimed as sent',
-    'composer stays editable; retry via 启动 Chief or send']);
+    'composer stays editable; retry via 重新检查 or send']);
   await page.getByRole('button', { name: '关键产出' }).click();
   await page.getByRole('button', { name: 'watch-plan.md' }).waitFor();
   await page.getByRole('button', { name: '对话' }).click();

@@ -1,6 +1,7 @@
 import type { TodoDto } from '../../api/types.ts';
 import { formatTime } from '../../components/ui.tsx';
 import { useChief } from '../../module/context.ts';
+import { nextActionText } from '../../components/coreText.ts';
 
 const RANK: Record<TodoDto['status'], number> = { completed: 0, cancelled: 0, reviewing: 1, active: 1, blocked: 1, pending: 2 };
 const STATUS: Record<TodoDto['status'], [string, string]> = {
@@ -39,7 +40,7 @@ export function Progress() {
           <div>
             <b>{t.goal}</b>
             <p className="ct-meta">
-              {[t.workers.map(handle).join('、'), t.status === 'completed' ? t.evidence.length ? '证据：' + t.evidence.join('；') : '' : t.nextAction,
+              {[t.workers.map(handle).join('、'), t.status === 'completed' ? t.evidence.length ? '证据：' + t.evidence.join('；') : '' : nextActionText(t.nextAction),
                 t.unmetDependencies.length ? '等待 ' + t.unmetDependencies.join('、') : ''].filter(Boolean).join(' · ')}
             </p>
             <p className="ct-meta">{t.id} · 更新于 {formatTime(t.updated)}</p>

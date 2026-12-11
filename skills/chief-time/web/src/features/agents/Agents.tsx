@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import type { AgentDto, MessageDto } from '../../api/types.ts';
 import { ERROR_TEXT, formatClock, label } from '../../components/ui.tsx';
 import { useChief } from '../../module/context.ts';
+import { conclusionText, nextActionText, recordText } from '../../components/coreText.ts';
 
 const initials = (handle: string) => handle.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || 'AG';
 
@@ -82,8 +83,8 @@ function AgentDetail({ agent }: { agent: AgentDto }) {
         <p className="ct-meta">Runtime {agent.runtime}　原生状态 {label(agent.nativeStatus)}</p>
         <div className="ct-card">
           <p className="ct-meta">当前管理结论</p>
-          <h3>{agent.conclusion}</h3>
-          {agent.nextAction ? <p>下一步：{agent.nextAction}</p> : null}
+          <h3 title={agent.conclusion}>{conclusionText(agent.conclusion)}</h3>
+          {agent.nextAction ? <p title={agent.nextAction}>下一步：{nextActionText(agent.nextAction)}</p> : null}
           {agent.lastReceipt ? <p className="ct-meta">最近收发：{agent.lastReceipt.kind} · {label(agent.lastReceipt.state)} · {formatClock(agent.lastReceipt.updated)}</p> : null}
           {agent.evidence.length ? <p className="ct-meta">证据：{agent.evidence.join('；')}</p> : null}
           {agent.asks.length ? (
@@ -134,7 +135,7 @@ function Timeline({ events, asks }: { events: MessageDto[]; asks: Set<string> })
           <li key={e.id} className="ct-event" data-open={decision && asks.has(decision) || undefined}>
             <time className="ct-meta">{formatClock(e.created)}</time>
             <strong>{title(e)}</strong>
-            <p className="ct-line">{e.body.split('\n')[0]}</p>
+            <p className="ct-line" title={e.body}>{recordText(e).split('\n')[0]}</p>
             {e.state ? <span className="ct-meta">{label(e.state)}</span> : null}
             {decision ? <button type="button" className="ct-link" onClick={() => go({ focus: decision, tab: 'chat' })}>查看原始决策 ›</button> : null}
           </li>
