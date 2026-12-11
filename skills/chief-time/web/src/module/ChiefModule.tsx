@@ -65,7 +65,7 @@ export function ChiefModule({ api, draftStore, title, theme = 'system', route, o
               <Users size={15} aria-hidden /> Agents {counts?.active ?? ''}
             </button>
           </div>
-          {thread?.conclusion ? <p className="ct-summary">{thread.conclusion}</p> : null}
+          {thread?.conclusion ? <p className="ct-summary ct-conclusion" title={thread.conclusion}>{thread.conclusion}</p> : null}
           {counts ? (
             <div className="ct-counts" data-testid="thread-counts">
               <span>{counts.active} 个活跃 Agent</span>
