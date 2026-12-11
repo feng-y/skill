@@ -31,3 +31,11 @@ test('the main Chat keeps user/Chief conversation and moves probes and dumps to 
   const records = managementRows(state(messages)).map(m => m.id).sort();
   assert.deepEqual(records, ['action:a1', 'input:probe', 'native:n2']);
 });
+
+test('a wake conclusion stays in Chat unless a native reply to the same wake exists', () => {
+  const wake = message('outbox:wake:w1', 'management_record', '已完成本轮核对。', 'Chief record');
+  assert.deepEqual(rows(state([wake])).map(r => r.m.id), ['outbox:wake:w1']);
+  const reply = { ...message('native:n1', 'native_reply', '已完成本轮核对。'), relation: 'chief-wake:w1' };
+  assert.deepEqual(rows(state([wake, reply])).map(r => r.m.id), ['native:n1']);
+  assert.deepEqual(managementRows(state([wake, reply])).map(m => m.id), ['outbox:wake:w1']);
+});

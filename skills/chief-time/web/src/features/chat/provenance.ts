@@ -56,11 +56,14 @@ export function rows(state: StateDto): Row[] {
     if (m.id.startsWith('outbox:decision:')) { out.push({ kind: 'ask', m, decisionId: m.id.slice(16) }); continue; }
     // An answer is a management_record in the wire kind but is the user's own message in this Chat.
     if (m.id.startsWith('outbox:answer:')) { out.push({ kind: 'user', m, answerTo: questions.get(m.id.slice(14)) ?? '' }); continue; }
+    // A wake is a Chief conclusion; a native reply to it carries the same content, so keep only one.
+    if (m.id.startsWith('outbox:wake:')) {
+      if (!replied.has(m.id.slice(12))) out.push({ kind: 'chief', m });
+      continue;
+    }
     if (isManagement(m)) continue;
     if (m.kind === 'human_input') out.push({ kind: 'user', m });
     else if (m.kind === 'native_reply' && m.speaker === 'Chief') out.push({ kind: 'chief', m });
-    // A wake record duplicates the Chief's own reply to that wake; keep it only when no reply exists.
-    else if (m.id.startsWith('outbox:wake:')) { if (!replied.has(m.id.slice(12))) out.push({ kind: 'chief', m }); }
   }
   return out;
 }
