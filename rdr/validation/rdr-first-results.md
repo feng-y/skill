@@ -382,23 +382,26 @@ P0 接入通过。以下仍按原计划推进：33/33 RDC 契约矩阵、host-A/
 closed` 且提示结果不确定；原 `execution_id`/epoch 查询均为 `not_found`；设备恢复，复盘记录
 epoch 不变。不得重放原调用或跨 provider 重放。
 
-本地隔离复现（`tests/test_start_registration.py`，4 passed）：
+本地隔离复现（`tests/test_start_registration.py` 5 passed；`tests/test_start_recovery.py` 1 passed）：
 
 | 窗口 | 复现 | 结果 |
 |---|---|---|
 | Runtime 登记前断连 | 只写 `process.start` header、声明 payload 但从不发送，随后断开 | `get_process` 原 id/epoch → `not_found`；请求未登记 |
 | 完整请求、回复丢失 | 发送完整 `process.start` 后立即断开、不读回复 | 新连接 `get_process` 原 id/epoch → 记录可查；启动已登记 |
-| 登记前断连后同 id+epoch 重试 | 部分请求断开，再以同一 id/epoch 发起 | 重试成功；marker 只写一次；不重复副作用 |
-| 登记后丢回复再重试 | 完整请求已登记，重试同一 id/epoch | 返回原记录；marker 只写一次；不重复执行 |
+| 登记前断连后同 id+epoch 重试 | 部分请求断开，再以同一 id/epoch 发起 | 记录仍保留时重试成功；marker 只写一次 |
+| 登记后丢回复再重试 | 完整请求已登记，重试同一 id/epoch | 返回原记录；marker 只写一次 |
+| 已确认启动、stdout 读断连 | MCP 层返回原 record；不再发 stderr 请求 | id/epoch 保留；`output_errors` 记录 |
 
 层级结论：本地窗口证明“登记前断连 → not_found”与“登记后丢回复 → 可恢复”两种语义。真实
-两次中断只能收敛到“Runtime 未登记”；现有证据不足以归因到 Gateway HTTP、Gateway→Relay
-control、data channel 或 Relay→Runtime TCP 的具体断点。yhn TCP443 23/24、TCP22 timeout 只是
-网络观察，不作为根因，也不据此切 Gateway。
+两次中断的后续查询均为 `not_found`；现有证据不足以区分未登记、注册延迟或记录裁剪，也不能
+归因到 Gateway HTTP、Gateway→Relay control、data channel 或 Relay→Runtime TCP 的具体断点。
+两条网络路径的首轮 ICMP/TCP 观测不同、第二轮无有效样本；仅为观察，不作为根因，也不据此切
+Gateway。
 
-恢复/fallback 判据见 `rdr-first-delivery-plan.md` P1-5：有记录则继续；同 epoch not_found 时
-只读可重试、有副作用先核对设备状态；epoch 变化时旧 runtime 可能已执行，不重放；未拿到启动
-确认的断连保留不确定性。`start_process` 的错误文案已补充 epoch 变化分支。
+恢复/fallback 判据见 `rdr-first-delivery-plan.md` P1-5：有记录则继续；当前查询未找到记录时
+不能自动以同 id 重试（记录裁剪后同 id 可重新执行），只读可重试、有副作用需确证未执行；
+epoch 变化时旧 runtime 可能已执行，不重放；跨 provider fallback 只在有确证未提交/未执行时
+安全。`start_process` 的错误文案已补充记录保留、epoch 变化和跨 provider 条件。
 
 ## 2026-12-11 33 项 RDC 契约
 

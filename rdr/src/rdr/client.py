@@ -131,10 +131,16 @@ class RDRClient:
         self._request_queues: dict[str, asyncio.Queue[tuple[dict[str, Any], bytes]]] = {}
         self._terminal_queues: dict[str, asyncio.Queue[tuple[dict[str, Any], bytes]]] = {}
         self._closed = False
+        self._reader_ended = False
 
     @property
     def connected(self) -> bool:
-        return not self._closed and self._reader_task is not None and not self._reader_task.done()
+        return (
+            not self._closed
+            and not self._reader_ended
+            and self._reader_task is not None
+            and not self._reader_task.done()
+        )
 
     async def connect(self) -> dict[str, Any]:
         reader, writer = await asyncio.open_connection(self.host, self.port)
@@ -163,6 +169,8 @@ class RDRClient:
         self.capabilities = frozenset(header.get("capabilities") or ())
         self.epoch = header.get("epoch")
         self.limits = header.get("limits") or {}
+        self._closed = False
+        self._reader_ended = False
         self._reader_task = asyncio.create_task(self._reader_loop())
         return self.identity or {}
 
@@ -195,6 +203,7 @@ class RDRClient:
             pass
         finally:
             # Also on local close(): pending exec/request callers must not wait forever.
+            self._reader_ended = True
             error = (
                 {"type": "connection.closed", "error": "RDR connection closed"},
                 b"",
@@ -210,8 +219,17 @@ class RDRClient:
         await self.sender.send(header, payload)
 
     def _request_queue(self, request_id: str) -> asyncio.Queue[tuple[dict[str, Any], bytes]]:
+        # A queue created after the reader ended would never receive the
+        # connection.closed broadcast and would hang forever.
+        if self._closed or self._reader_ended or (
+            self._reader_task is not None and self._reader_task.done()
+        ):
+            raise RDRClientError("RDR connection closed", "connection_closed")
         queue: asyncio.Queue[tuple[dict[str, Any], bytes]] = asyncio.Queue()
         self._request_queues[request_id] = queue
+        if self._reader_ended:
+            self._request_queues.pop(request_id, None)
+            raise RDRClientError("RDR connection closed", "connection_closed")
         return queue
 
     async def _call(

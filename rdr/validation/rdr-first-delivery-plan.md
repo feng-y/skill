@@ -134,8 +134,8 @@ ChatGPT `initialize`/`tools/list`；真实 E2E 仍未验收，根因未定。等
 
 | ID | 任务 | 状态 | 依赖 / 说明 |
 |---|---|---|---|
-| T2.1 | 新增 `read_image` MCP 工具，复用受授权文件传输，返回 `ImageContent` | in-progress | #205 已实现。审查传输上限与类型边界 |
-| T2.2 | 通过 MCP 读取 PNG/JPEG，核对 MIME、base64 和超限失败 | in-progress | #205 有本地测试；仍需核对完整边界 |
+| T2.1 | 新增 `read_image` MCP 工具，复用受授权文件传输，返回 `ImageContent` | done（本地） | `test_read_image_returns_image_content_and_keeps_text_reads`、`test_read_image_through_relay` |
+| T2.2 | 通过 MCP 读取图片，核对 MIME、base64 和超限失败 | in-progress | 隔离 PNG 已验证；`tests/test_resume_integrity.py` 覆盖声明尺寸超限及传输中增长；待补真实 JPEG 和客户端显示 |
 | T2.3 | 真实 CUA 截图读取；客户端显示验收 | blocked | 需要 device-B CUA Driver / ChatGPT 侧配合 |
 
 ### P0-3 host-A、host-B 接入
@@ -151,34 +151,35 @@ ChatGPT `initialize`/`tools/list`；真实 E2E 仍未验收，根因未定。等
 
 | ID | 任务 | 状态 | 依赖 / 说明 |
 |---|---|---|---|
-| T4.1 | 写清可路由执行入口、能力边界、fallback 判据 | pending | 只使用现有 execution_id/epoch/cursor |
-| T4.2 | 对照 RDC 真实 workflow，确认 RDR 已覆盖 / 缺口 | pending | 不新增无证据工具 |
-| T4.3 | 验证“已开始/不确定执行先查 execution_id/epoch，绝不盲目跨 provider 重放” | pending | 用现有 `get_process` / `get_terminal` |
+| T4.1 | 写清可路由执行入口、能力边界、fallback 判据 | done（判据） | 见「目标与边界」；恢复查询用 `execution_id`、epoch 和 cursor |
+| T4.2 | 对照 RDC 真实 workflow，确认 RDR 已覆盖 / 缺口 | in-progress | 独立 hc core 上通过 RDR MCP/Runtime 完成普通进程 fixture 的 `hc run/ls/get/label/send/wait/read`；Relay 重连 fixture 通过；真实 ChatGPT hc 调度待验收 |
+| T4.3 | 验证执行不确定时按原 `execution_id` 与 epoch 查询 | in-progress | 隔离验证覆盖登记前断连和登记后回执丢失；真实 ChatGPT 到 RDC 的 fallback 演练待验收 |
 
 ### P1-5 通用工具调用恢复
 
 | ID | 任务 | 状态 | 依赖 / 说明 |
 |---|---|---|---|
-| T5.1 | 隔离复现 `start_process` 请求写入前、写入后、Runtime 登记后，以及确认启动后读取首段输出时的断连 | done（本地窗口）：`tests/test_start_registration.py` 4 passed | 登记前断连 → `not_found`；完整请求但回复丢失 → 记录可查；同 id+epoch 重试 marker 只写一次 |
-| T5.2 | 确认 start / read / cursor / epoch 的已有覆盖，补齐使用原 `execution_id` 和 epoch 的回归 | done：既有 T1/T2 + 新窗口测试 | 不重放；`start_process` 错误文案补充 epoch 变化与“单次 not_found 不等于未执行” |
-| T5.3 | 定位两次真实中断发生层级 | pending：现有证据不足 | 需 Gateway/Relay 日志对齐请求写入与断连；yhn TCP443 23/24、TCP22 timeout 仅为网络观察，不作为根因 |
+| T5.1 | 隔离复现 `start_process` 请求写入前、写入后、Runtime 登记后，以及确认启动后读取首段输出时的断连 | done（本地窗口）：`tests/test_start_registration.py` 5 passed | 登记前断连 → 当前查询 `not_found`；完整请求但回复丢失 → 记录可查；同 id+epoch 重试只在记录仍保留时 marker 只写一次 |
+| T5.2 | 确认 start / read / cursor / epoch 的已有覆盖，补齐使用原 `execution_id` 和 epoch 的回归 | done：既有 T1/T2 + 新窗口测试 | 不重放；`start_process` 错误文案补充 epoch 变化、记录裁剪和“当前查询未找到不等于未执行” |
+| T5.3 | 定位两次真实中断发生层级 | pending：现有证据不足 | 需 Gateway/Relay 日志对齐请求写入与断连；两条网络路径的首轮 ICMP/TCP 观测不同、第二轮无有效样本，仅为观察，不作为根因 |
 
 现场证据：同一 ChatGPT 会话在两台设备上分别遇到一次 `start_process` 返回
 `[offline]` 与 `connection closed`，并提示启动结果不确定。按原 `execution_id` 与 epoch
 查询均为 `not_found`。设备随后恢复可用，复盘记录 epoch 不变。本地两个窗口已复现：
-登记前断连返回 `not_found`；完整请求但回复丢失时记录可查。真实两次中断可收敛到
-“Runtime 未登记”这一结果，但不能仅凭现有证据归因到 Gateway、Relay 或 Runtime 的具体断点；
-需要两侧日志对齐。
+登记前断连返回 `not_found`；完整请求但回复丢失时记录可查。真实两次中断的后续查询均为
+`not_found`，现有证据不足以区分未登记、注册延迟或记录裁剪，也不能归因到 Gateway、Relay
+或 Runtime 的具体断点；需要两侧日志对齐。
 
 恢复与 fallback 判据：
 
 - `get_process`/`get_terminal` 返回记录 → 继续使用该记录；不重放、不 fallback。
-- `not_found` 且 epoch 不变 → 当前 runtime 未登记。只读/无副作用操作可安全重试；
-  有副作用操作先检查设备可观察状态（marker、文件、进程列表），否则不重放。
+- 当前查询未找到记录 → 注册延迟或记录裁剪也可能；不能因此自动以同 id 重试。只读/无副作用
+  操作可重试；有副作用操作需先确证未提交/未执行（设备可观察状态），否则不重放。
+- 记录被裁剪后，同 id 可以重新执行；同 id+epoch 的幂等性只在记录仍保留时成立。
 - `epoch_mismatch` 或 epoch 改变 → 旧 runtime 可能已执行；不重放、不跨 provider 重放；
-  先核对设备状态，只有确认未执行才可重新发起。
+  只有确证未执行才可重新发起。
 - 任何 `[offline] connection closed` 且未拿到启动确认 → 保留执行不确定性；按原
-  `execution_id`/epoch 查询后才决定，绝不盲目走 RDC fallback。
+  `execution_id`/epoch 查询后才决定。跨 provider fallback 仅在有确证未提交/未执行时安全。
 
 两条网络路径的首轮 ICMP 和 TCP 探测表现不同。第二轮无有效样本。网络观测暂不能解释
 两次调用中断，Gateway 选择留待有足够证据和明确授权后处理。

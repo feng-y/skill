@@ -157,5 +157,16 @@ class StartRegistrationTest(unittest.IsolatedAsyncioTestCase):
                 await client.close()
 
 
+    async def test_request_after_reader_end_fails_closed(self) -> None:
+        client = await self.client()
+        try:
+            await self.server.close()
+            with self.assertRaises(RDRClientError) as raised:
+                await asyncio.wait_for(client.get_process("after-close", epoch=client.epoch), 2)
+            self.assertEqual(raised.exception.code, "connection_closed")
+        finally:
+            await client.close()
+
+
 if __name__ == "__main__":
     unittest.main()

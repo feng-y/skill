@@ -575,10 +575,14 @@ def build_server(
                     raise RDRClientError(
                         f"{exc}; the start was not confirmed and may have happened. Query "
                         f"get_process with execution_id={execution_id} and epoch={bound}. "
-                        "A record means continue it; not_found under the same epoch means this "
-                        "runtime did not register it, but a single not_found is not proof of no "
-                        "side effect; if the epoch changed, the old runtime may have executed it. "
-                        "Never replay a side-effecting command across providers.",
+                        "A record means continue it; retrying with the same id and epoch is "
+                        "idempotent only while the matching record is retained. After eviction "
+                        "the same id can execute again. If the query does not find the record, "
+                        "that alone does not prove it was not executed: registration delay or "
+                        "record retention can also produce not_found. If the epoch changed, the "
+                        "old runtime may have executed it. Fall back to another provider only "
+                        "with proof that the call was not submitted or not executed; never "
+                        "replay blindly.",
                         "connection_closed",
                     ) from exc
                 raise
@@ -588,6 +592,7 @@ def build_server(
                 result["compat_ignored"] = ["verbose_timing"]
             output_errors: list[dict[str, Any]] = []
             data = b""
+            stdout_down = False
             try:
                 meta, data = await client.read_process(
                     execution_id, cursor=0, wait=max(0.0, min(wait_seconds, 30.0)),
@@ -598,18 +603,25 @@ def build_server(
                 category, message = classify(exc)
                 result["stdout"] = {"text": "", "error": category, "message": message}
                 output_errors.append({"stream": "stdout", "category": category, "message": message})
+                stdout_down = category in ("offline", "stale")
                 data = b""
             err = b""
-            try:
-                err_meta, err = await client.read_process(
-                    execution_id, stream="stderr", epoch=record["epoch"]
-                )
-                result["stderr"] = _text(err_meta, err)
-            except (RDRClientError, OSError, asyncio.TimeoutError) as exc:
-                category, message = classify(exc)
+            if stdout_down:
+                # The reader is gone; a new stderr request would never be answered.
+                category, message = "offline", "skipped after stdout disconnect"
                 result["stderr"] = {"text": "", "error": category, "message": message}
                 output_errors.append({"stream": "stderr", "category": category, "message": message})
-                err = b""
+            else:
+                try:
+                    err_meta, err = await client.read_process(
+                        execution_id, stream="stderr", epoch=record["epoch"]
+                    )
+                    result["stderr"] = _text(err_meta, err)
+                except (RDRClientError, OSError, asyncio.TimeoutError) as exc:
+                    category, message = classify(exc)
+                    result["stderr"] = {"text": "", "error": category, "message": message}
+                    output_errors.append({"stream": "stderr", "category": category, "message": message})
+                    err = b""
             if output_errors:
                 result["output_errors"] = output_errors
             if data or err:
