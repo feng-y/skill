@@ -1,9 +1,9 @@
-import { AlertCircle, Clock, History, LogOut, Menu, MessageSquare, MoreHorizontal, RotateCw, Users } from 'lucide-react';
+import { AlertCircle, Check, ChevronRight, Clock, History, LogOut, Menu, MessageSquare, MoreHorizontal, RotateCw, Users } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { errorCode } from '../api/error.ts';
 import type { ApiErrorCode, TodoDto } from '../api/types.ts';
-import { ERROR_TEXT, formatTime } from '../components/ui.tsx';
-import { summaryText } from '../components/coreText.ts';
+import { ERROR_TEXT, formatTime, relativeTime } from '../components/ui.tsx';
+import { summaryText, threadName } from '../components/coreText.ts';
 import { Agents } from '../features/agents/Agents.tsx';
 import { Artifacts } from '../features/artifacts/Artifacts.tsx';
 import { Chat } from '../features/chat/Chat.tsx';
@@ -72,6 +72,8 @@ export function ChiefModule({ api, draftStore, title, theme = 'system', route, o
 
   const thread = snapshot?.state.thread;
   const counts = thread?.counts;
+  const rawTitle = thread?.title || title;
+  const shownTitle = threadName(rawTitle);
   const value: ChiefContextValue | null = snapshot ? { api, draftStore, snapshot, state: snapshot.state, route, go, refresh } : null;
   const agentsShown = wide || route.agentsOpen;
   return (
@@ -80,9 +82,12 @@ export function ChiefModule({ api, draftStore, title, theme = 'system', route, o
         <header className="ct-head">
           <div className="ct-head-top">
             {onOpenRail ? <button type="button" className="ct-icon-button ct-narrow-only" aria-label="打开项目列表" onClick={onOpenRail}><Menu size={18} aria-hidden /></button> : null}
-            <MessageSquare className="ct-head-icon" size={20} aria-hidden />
+            <MessageSquare className="ct-head-icon" size={21} aria-hidden />
             <div className="ct-head-title">
-              <h1 className="ct-title">{thread?.title || title}</h1>
+              <div className="ct-title-line">
+                <h1 className="ct-title">{shownTitle}</h1>
+                {rawTitle !== shownTitle ? <code className="ct-thread-id" title="原始 Thread ID">{rawTitle}</code> : null}
+              </div>
               {thread?.conclusion ? <p className="ct-summary" title={thread.conclusion}>{brief(thread.conclusion)}</p> : null}
             </div>
             <details className="ct-more">
@@ -102,21 +107,22 @@ export function ChiefModule({ api, draftStore, title, theme = 'system', route, o
           {counts ? (
             <div className="ct-stats" data-testid="thread-counts">
               <div className="ct-stat">
-                <Users size={16} aria-hidden />
+                <Users size={18} aria-hidden />
                 <div><span>活跃 Agent</span><b>{counts.active}</b></div>
               </div>
               <button type="button" className="ct-stat" data-tone={counts.pending ? 'pending' : undefined}
+                aria-label={`待处理 Agent ${counts.pending}`}
                 onClick={() => go({ tab: 'chat', focus: thread?.asks[0]?.id ?? null, agentsOpen: true })}>
-                <AlertCircle size={16} aria-hidden />
+                <AlertCircle size={18} aria-hidden />
                 <div><span>待处理 Agent</span><b>{counts.pending}</b></div>
               </button>
               <div className="ct-stat">
-                <LogOut size={16} aria-hidden />
+                <LogOut size={18} aria-hidden />
                 <div><span>待退出</span><b>{counts.retiring}</b></div>
               </div>
               <div className="ct-stat">
-                <Clock size={16} aria-hidden />
-                <div><span>最近更新</span><b className="ct-stat-when">{formatTime(thread?.updated)}</b></div>
+                <Clock size={18} aria-hidden />
+                <div><span>最近更新</span><b className="ct-stat-when" title={formatTime(thread?.updated)}>{relativeTime(thread?.updated)}</b></div>
               </div>
             </div>
           ) : null}
@@ -147,27 +153,29 @@ function ProgressStrip({ todos, go }: { todos: TodoDto[]; go: (patch: Partial<Th
   const steps = order(todos);
   const done = steps.filter(t => t.status === 'completed').length;
   const current = steps.find(t => t.status === 'active' || t.status === 'reviewing' || t.status === 'blocked');
-  const shown = steps.slice(0, 8);
   return (
     <section className="ct-progress-strip" aria-label="本 Thread 进度">
       <div className="ct-strip-info">
         <b>本 Thread 进度</b>
-        <span className="ct-strip-stage">{!steps.length ? '暂无进度' : current ? `当前：${current.goal}` : '没有进行中的步骤'}</span>
-        <span className="ct-meta">{steps.length ? `${done}/${steps.length} 已完成` : ''}</span>
-        <button type="button" className="ct-link" onClick={() => go({ tab: 'progress' })}>查看完整时间轴</button>
+        <span className="ct-strip-stage">
+          {!steps.length ? '暂无进度：Chief 尚未记录计划' : current ? `当前：${current.goal}` : done === steps.length ? '全部步骤已完成' : '没有进行中的步骤'}
+        </span>
+        <span className="ct-strip-count">{steps.length ? `${done}/${steps.length} 已完成` : ''}</span>
       </div>
       {steps.length ? (
-        <div className="ct-strip-track">
-          {shown.map((t, i) => (
-            <span key={t.id} className="ct-strip-step" data-status={t.status} title={t.goal}>
-              <i className="ct-strip-dot" aria-hidden />
+        <ol className="ct-strip-track" aria-label="进度节点">
+          {steps.map((t, i) => (
+            <li key={t.id} className="ct-strip-step" data-status={t.status} title={`${t.goal} · ${t.status}`} aria-label={`${t.goal}，${t.status}`}>
+              <span className="ct-strip-node" aria-hidden>{t.status === 'completed' ? <Check size={13} strokeWidth={3} /> : null}</span>
               <span className="ct-strip-label">{t.goal}</span>
-              {i < shown.length - 1 ? <span className="ct-strip-line" aria-hidden /> : null}
-            </span>
+              {i === steps.length - 1 ? null : <span className="ct-strip-connector" aria-hidden />}
+            </li>
           ))}
-          {steps.length > shown.length ? <span className="ct-meta">+{steps.length - shown.length}</span> : null}
-        </div>
-      ) : null}
+        </ol>
+      ) : <span className="ct-strip-track ct-strip-empty" aria-hidden />}
+      <button type="button" className="ct-button ct-strip-more" onClick={() => go({ tab: 'progress' })}>
+        查看完整时间轴 <ChevronRight size={14} aria-hidden />
+      </button>
     </section>
   );
 }

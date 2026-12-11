@@ -1,10 +1,10 @@
-import { ArrowUp, Menu, Paperclip, Plus, X } from 'lucide-react';
+import { ArrowUp, Boxes, ChevronRight, Folder, LayoutDashboard, Menu, Paperclip, Plus, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { errorCode } from '../api/error.ts';
 import { goalCatalog } from '../api/http.ts';
 import type { ApiErrorCode, StateDto, ThreadSummary } from '../api/types.ts';
 import { ERROR_TEXT, label } from '../components/ui.tsx';
-import { summaryText } from '../components/coreText.ts';
+import { summaryText, threadName } from '../components/coreText.ts';
 import { ChiefModule, type ChiefTheme, type DraftStore, type ThreadRoute, type ThreadTab } from '../module/index.ts';
 import { draftKey, newMessageId, startKey } from '../module/send.ts';
 
@@ -154,16 +154,26 @@ function Rail({ threads, error, page, onOverview, onNew, onOpen, onClose }: {
   const pending = [...projects.values()].flat().reduce((n, t) => n + t.counts.pending, 0);
   return (
     <nav className="host-rail" aria-label="项目与 Thread">
-      <div className="host-brand"><span>▣ Chief 管理界面</span><button type="button" className="host-icon host-narrow" aria-label="关闭项目列表" onClick={onClose}><X size={16} aria-hidden /></button></div>
-      <button type="button" className="host-nav" aria-current={page.view === 'overview' ? 'page' : undefined} onClick={onOverview}>
-        <span>▦ 全局概览</span>{pending ? <span className="host-small host-orange">{pending} 待处理</span> : null}
+      <div className="host-brand">
+        <span className="host-brand-name"><Boxes size={19} aria-hidden /> Chief 管理界面</span>
+        <button type="button" className="host-icon host-narrow" aria-label="关闭项目列表" onClick={onClose}><X size={16} aria-hidden /></button>
+      </div>
+      <button type="button" className="host-nav" aria-current={page.view === 'overview' ? 'page' : undefined} onClick={onOverview}
+        title="全局概览">
+        <span className="host-nav-label"><LayoutDashboard size={16} aria-hidden /> 工作台</span>{pending ? <span className="host-small host-orange">{pending} 待处理</span> : null}
       </button>
+      <p className="host-section">项目</p>
       {error && error !== 'unauthenticated' ? <p className="host-small" role="status">列表读取失败，正在重试。</p> : null}
       {[...projects].map(([project, list]) => {
         const ended = list.filter(t => t.ended);
         return (
           <details className="host-project" key={project} open>
-            <summary className="host-folder"><span>▱ {project}</span><span className="host-folder-count">{list.filter(t => !t.ended).length}</span></summary>
+            <summary className="host-folder">
+              <ChevronRight className="host-chevron" size={14} aria-hidden />
+              <Folder size={15} aria-hidden />
+              <span className="host-folder-name">{project}</span>
+              <span className="host-folder-count">{list.filter(t => !t.ended).length}</span>
+            </summary>
             <button type="button" className="host-plus" aria-label={`在 ${project} 新建 Thread`} title="新建 Thread" onClick={() => onNew(project)}><Plus size={15} aria-hidden /></button>
             {list.filter(t => !t.ended).map(t => <ThreadRow key={t.thread} t={t} page={page} onOpen={onOpen} />)}
             {ended.length ? (
@@ -185,11 +195,14 @@ function Rail({ threads, error, page, onOverview, onNew, onOpen, onClose }: {
 function ThreadRow({ t, page, onOpen }: { t: Live; page: Page; onOpen: (thread: string, patch?: Partial<ThreadRoute>) => void }) {
   const current = page.view === 'thread' && page.thread === t.thread;
   const tone = t.counts.pending || t.counts.threadAsks ? 'pending' : t.counts.active ? 'active' : 'idle';
+  const state = t.ended ? '已结束' : t.chief.mode === 'stopped' ? '已停用' : '';
+  const status = `${t.counts.active} 个活跃 Agent · ${t.counts.pending} 个待处理 Agent`;
   return (
-    <div className="host-thread" data-selected={current || undefined}>
-      <button type="button" className="host-thread-open" aria-current={current ? 'page' : undefined} onClick={() => onOpen(t.thread)}>
-        <span className="host-line"><i className="host-dot" data-tone={tone} aria-hidden /><b>{t.title}</b></span>
-        <span className="host-small">{t.counts.active} 个活跃 Agent · {t.counts.pending} 个待处理 Agent{t.chief.bound ? '' : ' · Chief ' + label(t.chief.health)}</span>
+    <div className="host-thread" data-selected={current || undefined} data-thread={t.thread}>
+      <button type="button" className="host-thread-open" aria-current={current ? 'page' : undefined}
+        title={`${t.thread}\n${t.title}`} onClick={() => onOpen(t.thread)}>
+        <span className="host-line"><i className="host-dot" data-tone={tone} aria-hidden /><b>{threadName(t.thread, t.title)}</b></span>
+        <span className="host-small">{status}{state ? ` · ${state}` : t.chief.bound ? '' : ' · Chief ' + label(t.chief.health)}</span>
       </button>
       {t.counts.pending ? (
         <button type="button" className="host-badge" aria-label={`${t.counts.pending} 个待处理 Agent，打开列表`} onClick={() => onOpen(t.thread, { agentsOpen: true })}>
@@ -222,27 +235,37 @@ function Notice({ children, onRail }: { children: ReactNode; onRail: () => void 
 }
 
 function Overview({ threads, loading, onOpen, onRail }: { threads: ThreadSummary[]; loading: boolean; onOpen: (thread: string) => void; onRail: () => void }) {
-  const live = threads.filter((t): t is Live => !t.unavailable && !t.ended).sort((a, b) => b.updated - a.updated);
-  const attention = live.filter(t => t.counts.pending || t.counts.threadAsks);
-  const rest = live.filter(t => !attention.includes(t));
-  const active = live.reduce((n, t) => n + t.counts.active, 0);
-  const pending = live.reduce((n, t) => n + t.counts.pending, 0);
-  const rows = (list: Live[]) => list.map(t => (
-    <button key={t.thread} type="button" className="ct-workrow" onClick={() => onOpen(t.thread)}>
-      <span className="ct-grow"><b>{t.title}</b><span className="ct-meta ct-line" title={t.project}>{projectLabel(t.project)}{t.conclusion ? ' · ' + summaryText(t.conclusion) : ''}</span></span>
-      <span>{t.counts.active} 活跃</span>
-      <span className={t.counts.pending ? 'ct-pending' : 'ct-meta'}>{t.counts.pending} 待处理</span>
-      <span aria-hidden>›</span>
-    </button>
-  ));
+  const available = threads.filter((t): t is Live => !t.unavailable).sort((a, b) => b.updated - a.updated);
+  const attention = available.filter(t => !t.ended && (t.counts.pending || t.counts.threadAsks));
+  const inactive = available.filter(t => t.ended || t.chief.mode === 'stopped');
+  const ongoing = available.filter(t => !attention.includes(t) && !inactive.includes(t));
+  const active = available.filter(t => !t.ended).reduce((n, t) => n + t.counts.active, 0);
+  const pending = available.filter(t => !t.ended).reduce((n, t) => n + t.counts.pending, 0);
+  const rows = (list: Live[]) => list.map(t => {
+    const state = t.ended ? '已结束' : t.chief.mode === 'stopped' ? '已停用' : '';
+    const summary = t.conclusion ? summaryText(t.conclusion) : state || '等待首次协作';
+    return (
+      <button key={t.thread} type="button" className="ct-workrow" onClick={() => onOpen(t.thread)}
+        title={`${t.thread}\n${t.conclusion || state}`}>
+        <span className="ct-grow">
+          <b>{threadName(t.thread, t.title)}</b>
+          <span className="ct-meta ct-line">{projectLabel(t.project)} · {summary}</span>
+        </span>
+        <span className="ct-meta">{t.counts.active} 活跃</span>
+        <span className={t.counts.pending ? 'ct-pending' : 'ct-meta'}>{t.counts.pending} 待处理</span>
+        <ChevronRight size={16} aria-hidden />
+      </button>
+    );
+  });
   return (
     <div data-chief-time="" className="ct-root"><main className="ct-main">
       <PageHead title="全局概览" sub={`${active} 个活跃 Agent · ${pending} 个待处理 Agent`} onRail={onRail} />
       <section className="ct-scroll ct-overview" aria-label="全局概览">
         {loading ? <p className="ct-meta">正在读取…</p> : null}
         {attention.length ? <><h2 className="ct-h2">需要你关注的 Thread</h2>{rows(attention)}</> : null}
-        {rest.length ? <><h2 className="ct-h2">{attention.length ? '其他进行中的 Thread' : '进行中的 Thread'}</h2>{rows(rest)}</> : null}
-        {!loading && !live.length ? <p className="ct-meta">还没有 Thread。在左侧项目旁点 ＋ 开始。</p> : null}
+        {ongoing.length ? <><h2 className="ct-h2">{attention.length ? '其他正在进行的 Thread' : '正在进行的 Thread'}</h2>{rows(ongoing)}</> : null}
+        {inactive.length ? <><h2 className="ct-h2">已停用或已结束</h2>{rows(inactive)}</> : null}
+        {!loading && !available.length ? <p className="ct-meta">还没有 Thread。在左侧项目旁点 ＋ 开始。</p> : null}
       </section>
     </main></div>
   );

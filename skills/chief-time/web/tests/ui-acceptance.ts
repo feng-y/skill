@@ -125,6 +125,13 @@ try {
   await page.getByTestId('thread-counts').waitFor();
   assert.match(await counts(), /活跃 Agent[\s\S]*2[\s\S]*待处理 Agent[\s\S]*2/);
   assert.deepEqual(await page.locator('.ct-stat span').allInnerTexts(), ['活跃 Agent', '待处理 Agent', '待退出', '最近更新']);
+  assert.equal(await page.locator('.ct-stat').count(), 4);
+  const recent = page.locator('.ct-stat-when');
+  assert.match(await text(recent), /刚刚|分钟前|小时前|天前|\d{2}\/\d{2}/);
+  assert.match((await recent.getAttribute('title')) ?? '', /\d{2}\/\d{2}/);
+  assert.equal(await page.locator('.ct-strip-node').count(), 5, 'one node per persisted Todo');
+  assert.equal(await page.locator('.ct-strip-connector').count(), 4, 'one connector between adjacent Todos');
+  assert.equal(await page.locator('.ct-strip-step[data-status="completed"] .ct-strip-node svg').count(), 1);
   assert.deepEqual((await page.locator('.ct-tabs button').allInnerTexts()), ['对话', '进度时间轴', '关键产出', '管理记录']);
   assert.match(await text(page.locator('.ct-progress-strip')), /本 Thread 进度[\s\S]*当前：Watch 方案实施[\s\S]*1\/5 已完成[\s\S]*查看完整时间轴/);
   assert.equal(await openCards(), 3);
@@ -137,7 +144,17 @@ try {
     assert.match(panels[1]!, /活跃 Agent\s*2/);
     assert.match(panels[2]!, /选中 Agent 时间轴/);
     assert.match(panels[3]!, /待退出\s*0/);
+    assert.equal(await page.locator('#ct-pending .ct-pending-agent').count(), 2);
     assert.equal(await page.getByRole('button', { name: '定位到主对话' }).count(), 2);
+    assert.equal(await page.locator('#ct-pending .ct-button.ct-primary.ct-locate').count(), 2);
+    assert.match(await text(await pendingAgent('watch-impl')), /watch-impl[\s\S]*claude-code[\s\S]*待批准/);
+    assert.match(await text(await pendingAgent('ui-review')), /ui-review[\s\S]*claude-code[\s\S]*待复核/);
+    const overlap = await page.evaluate(() => {
+      const count = document.querySelector('.host-project .host-folder-count')!.getBoundingClientRect();
+      const plus = document.querySelector('.host-project .host-plus')!.getBoundingClientRect();
+      return count.right > plus.left;
+    });
+    assert.equal(overlap, false, 'folder count and plus do not overlap');
     for (const option of ['批准实施', '要求修改', '通过复核', '退回修复', '正常退出', '保留会话', '其他答复']) {
       assert.equal(await page.locator('#ct-agents').getByRole('button', { name: option, exact: true }).count(), 0, 'no approval controls in the panel');
     }

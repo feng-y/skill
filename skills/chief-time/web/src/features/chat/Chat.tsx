@@ -33,7 +33,9 @@ function MessageList({ followNext }: { followNext: { current: boolean } }) {
   function show(el: HTMLElement, card: HTMLElement) {
     const box = el.getBoundingClientRect();
     const rect = card.getBoundingClientRect();
-    el.scrollTop += rect.top - box.top - (box.height - rect.height) / 2;
+    // A tall Ask cannot be centered without hiding its status and question; put its top just inside the log.
+    const top = rect.height >= box.height - 24 ? 10 : (box.height - rect.height) / 2;
+    el.scrollTop += rect.top - box.top - top;
   }
 
   useLayoutEffect(() => {

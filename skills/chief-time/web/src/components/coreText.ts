@@ -23,6 +23,25 @@ const RECORDS: [RegExp, (m: RegExpMatchArray) => string][] = [
   [/^From (\S+) \/ (\S+): ([\s\S]+)$/, m => `来自 ${m[1]} / ${m[2]}：${m[3]}`],
 ];
 
+// Display names for the known Threads. The raw id stays the route, tooltip and a small header label;
+// unknown Threads keep whatever human title the core stored, or the raw id.
+const THREAD_NAMES: Record<string, string> = {
+  'rook-work': 'Rook Work 交付',
+  'chief-local-web': 'Chief 管理能力建设',
+  'rook-bot': 'Rook Bot',
+  'rook-skill': 'Rook Skill',
+  'chatgpt-rdc': 'ChatGPT RDC',
+  'direction': 'Direction',
+  'one': 'One',
+};
+
+export function threadName(id: string, title?: string | null): string {
+  const key = (id || '').trim();
+  if (THREAD_NAMES[key]) return THREAD_NAMES[key];
+  const stored = (title || '').trim();
+  return stored && stored !== key ? stored : key || '未命名 Thread';
+}
+
 export const nextActionText = (raw: string) => NEXT_ACTION[raw] ?? raw;
 export const conclusionText = (raw: string) => ARCHIVE[raw] ?? raw;
 export const speakerText = (raw: string) => SPEAKER[raw] ?? raw;
@@ -36,17 +55,26 @@ export function recordText(m: Pick<MessageDto, 'id' | 'body'>): string {
   return m.body;
 }
 
-// One line for a Thread header or overview row: the Chief's conclusion without native identifiers.
+// One line for a Thread header, overview row or Agent event: readable prose without markdown or native ids.
 // The full text stays available as a tooltip / in the raw records.
 export function summaryText(raw: string): string {
-  const first = (raw || '').split(/[\n。]/)[0] ?? '';
-  const clean = first
-    .replace(/\b[Pp][Ii][Dd]\s*[=:]?\s*\d+(\/\d+)?/g, '')
-    .replace(/\bt1[a-z0-9]{2}\b/g, '')
-    .replace(/created_ms=\d+/g, '')
-    .replace(/Session\s+[0-9a-f-]{8,}/gi, '')
+  const clean = (raw || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/(^|\s)\/(?:[^\s/]+\/)+[^\s]*/g, '$1该路径')
+    .replace(/在\s+该路径\s+里/g, '在该路径里')
+    .replace(/\b(?:PID|created_ms)\s*[=:]?\s*\S+/gi, ' ')
+    .replace(/\bt1[a-z0-9]{2}\b/g, ' ')
+    .replace(/Session\s+[0-9a-f-]{8,}/gi, ' ')
+    .replace(/\b[A-Z]{3,}(?:-[A-Z0-9]+){2,}\b/g, ' ')
+    .replace(/[*_`#>|]+/g, ' ')
+    .replace(/^(?:timer\b[^：:]{0,80})[：:]\s*/, '')
+    .replace(/^(?:timer\s+)?[A-Za-z][\w.-]*[：:]\s+/, '')
+    .replace(/([一-鿿])\s+([的了吗呢，。；：])/g, '$1$2')
     .replace(/\s{2,}/g, ' ')
-    .replace(/[；;，,·\s]+$/, '')
     .trim();
-  return clean.slice(0, 120) || '与 Chief 的协作记录';
+  const first = (clean.split(/[\n。]/)[0] ?? '').replace(/[；;，,·\s]+$/, '').trim();
+  return first.slice(0, 120) || '与 Chief 的协作记录';
 }
