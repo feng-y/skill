@@ -135,7 +135,7 @@ ChatGPT `initialize`/`tools/list`；真实 E2E 仍未验收，根因未定。等
 | ID | 任务 | 状态 | 依赖 / 说明 |
 |---|---|---|---|
 | T2.1 | 新增 `read_image` MCP 工具，复用受授权文件传输，返回 `ImageContent` | done（本地） | `test_read_image_returns_image_content_and_keeps_text_reads`、`test_read_image_through_relay` |
-| T2.2 | 通过 MCP 读取图片，核对 MIME、base64 和超限失败 | in-progress | 隔离 PNG 已验证；`tests/test_resume_integrity.py` 覆盖声明尺寸超限及传输中增长；待补真实 JPEG 和客户端显示 |
+| T2.2 | 通过 MCP 读取图片，核对 MIME、base64 和超限失败 | done（本地） | MCP fixture 验证 PNG、JPEG 的 MIME 和原始字节。Relay fixture 验证 PNG。`tests/test_resume_integrity.py` 覆盖声明尺寸超限及传输中增长。真实截图显示见 T2.3 |
 | T2.3 | 真实 CUA 截图读取；客户端显示验收 | blocked | 需要 device-B CUA Driver / ChatGPT 侧配合 |
 
 ### P0-3 host-A、host-B 接入
@@ -160,8 +160,8 @@ ChatGPT `initialize`/`tools/list`；真实 E2E 仍未验收，根因未定。等
 | ID | 任务 | 状态 | 依赖 / 说明 |
 |---|---|---|---|
 | T5.1 | 隔离复现 `start_process` 请求写入前、写入后、Runtime 登记后，以及确认启动后读取首段输出时的断连 | done（本地窗口）：`tests/test_start_registration.py` 5 passed | 登记前断连 → 当前查询 `not_found`；完整请求但回复丢失 → 记录可查；同 id+epoch 重试只在记录仍保留时 marker 只写一次 |
-| T5.2 | 确认 start / read / cursor / epoch 的已有覆盖，补齐使用原 `execution_id` 和 epoch 的回归 | done：既有 T1/T2 + 新窗口测试 | 不重放；`start_process` 错误文案补充 epoch 变化、记录裁剪和“当前查询未找到不等于未执行” |
-| T5.3 | 定位两次真实中断发生层级 | pending：现有证据不足 | 需 Gateway/Relay 日志对齐请求写入与断连；两条网络路径的首轮 ICMP/TCP 观测不同、第二轮无有效样本，仅为观察，不作为根因 |
+| T5.2 | 确认 start / read / cursor / epoch 的已有覆盖，补齐使用原 `execution_id` 和 epoch 的回归 | done（本地） | `get_tool_result` 接受原 epoch 并拒绝旧 epoch。`start_process` 明确记录裁剪、epoch 变化和 `not_found` 的恢复边界 |
+| T5.3 | 定位两次真实中断发生层级 | pending：现场证据缺少请求关联 | 需要同一调用的 `gateway.http` 请求时间和 ID、Gateway 与 Relay 的设备会话/通道事件以及 Runtime 登记阶段。第二轮网络探测无有效样本 |
 
 现场证据：同一 ChatGPT 会话在两台设备上分别遇到一次 `start_process` 返回
 `[offline]` 与 `connection closed`，并提示启动结果不确定。按原 `execution_id` 与 epoch
@@ -188,7 +188,7 @@ ChatGPT `initialize`/`tools/list`；真实 E2E 仍未验收，根因未定。等
 
 | ID | 任务 | 状态 | 依赖 / 说明 |
 |---|---|---|---|
-| T6.1 | 最小 MCP 工具返回已验证的账号身份和授权范围 | in-progress | #205 增加 `get_account` / `who_am_i`；待核对 Gateway 授权边界与真实 ChatGPT 返回 |
+| T6.1 | 最小 MCP 工具返回已验证的账号身份和授权范围 | in-progress | 隔离 Gateway fixture 按两个账号验证 `who_am_i` 与设备 owner 隔离，响应不包含 token。真实 ChatGPT 返回待验收 |
 | T6.2 | 记录 401（未带 token / token 不可解码）、403（scope/owner）、offline/ready 的观测矩阵 | pending | 不输出 token/secret |
 
 ### P0-0b 33/33 RDC 工具契约兼容

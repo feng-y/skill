@@ -405,6 +405,10 @@ epoch 变化时旧 runtime 可能已执行，不重放；跨 provider fallback �
 
 ## 2026-12-11 33 项 RDC 契约
 
-逐项矩阵见 [`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)。当前 21 项同名、12 项缺失；
-`list_processes` 的 system vs managed 语义冲突、`pid`↔`execution_id`/`epoch` 安全映射、
-PDF/Office/URL、`review_device_call` fail-closed 和 RDR-native support 已列入矩阵。
+逐项矩阵见 [`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)。接手时有 21 项同名和 12 项缺失。
+PR #205 注册 33 个工具名，矩阵逐项记录候选实现、证据和剩余差异。
+
+审查回归：新增的 `get_tool_result` 测试在修复前复现了错误 epoch 查询仍成功。修复后，省略
+epoch 保持原有查询行为，匹配 epoch 返回原记录，旧 epoch 返回 `[stale]`。隔离源码快照的
+23 项定向测试通过，覆盖该回归、四个断连窗口、下载大小上限、文本文件读写、MCP PNG/JPEG、
+Relay PNG 和双账号 `who_am_i`／设备 owner 隔离。

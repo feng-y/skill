@@ -1420,13 +1420,14 @@ def build_server(
     @tool()
     async def get_tool_result(
         call_id: str, device: str | None = None, deviceId: str | None = None,
+        epoch: str | None = None,
     ) -> dict[str, Any]:
-        """RDC-compatible result lookup: call_id is an RDR execution_id."""
+        """Look up an RDR execution_id. Pass the original epoch when recovering a call."""
         device = device_id(device, deviceId)
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
-            record = tools.remember(device, await client.get_process(call_id))
+            record = tools.remember(device, await client.get_process(call_id, epoch=epoch))
             return {"provider": "rdr", "call_id": call_id, "process": record,
                     "state": record["state"]}
 

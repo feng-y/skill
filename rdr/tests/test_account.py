@@ -542,12 +542,19 @@ class AccountPairingTest(AccountPairingFixture):
                              (self.issuer.url, ALICE, CLIENT_ID))
             self.assertIn(CONNECT_SCOPE, account["scopes"])
             self.assertNotIn(token_a, json.dumps(account))
+            identity = await self.call(mcp, "who_am_i")
+            self.assertEqual(identity["provider"], "rdr")
+            self.assertEqual(identity["account"], account)
+            self.assertNotIn(token_a, json.dumps(identity))
             self.assertIn("[denied]", await self.call_error(mcp, "doctor", device="owned-b"))
             process = (await self.call(mcp, "start_process", device="owned-a", command="printf retained",
                                        wait_seconds=1))["process"]
         async with self.account_session(token_b) as mcp:
             await self.until(mcp, lambda ds: ds["owned-b"]["ready"])
             self.assertEqual(list(await self.devices(mcp)), ["owned-b"])
+            identity = await self.call(mcp, "who_am_i")
+            self.assertEqual(identity["account"]["subject"], BOB)
+            self.assertNotIn(token_b, json.dumps(identity))
             self.assertIn("[denied]", await self.call_error(mcp, "list_processes", device="owned-a"))
             self.assertEqual((await self.call(mcp, "get_usage_stats"))["calls"], {})
             self.assertEqual((await self.call(mcp, "get_recent_tool_calls"))["calls"], [])

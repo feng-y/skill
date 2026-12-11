@@ -120,6 +120,22 @@ class RDCCompatTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((killed["provider"], killed["mode"]), ("rdr", "managed"))
             self.assertIn(killed["process"]["state"], ("cancelled", "exited"))
 
+    async def test_get_tool_result_checks_original_epoch(self) -> None:
+        async with self.session() as mcp:
+            started = await self.call(
+                mcp, "start_process", deviceId="lab", execution_id="compat-result",
+                command="printf compat", wait_seconds=0,
+            )
+            process = started["process"]
+            args = {"deviceId": "lab", "call_id": process["execution_id"]}
+            for epoch in ({}, {"epoch": process["epoch"]}):
+                result = await self.call(mcp, "get_tool_result", **args, **epoch)
+                self.assertEqual(result["process"]["epoch"], process["epoch"])
+                self.assertEqual(result["call_id"], process["execution_id"])
+            self.assertIn("[stale]", await self.call_error(
+                mcp, "get_tool_result", **args, epoch="original-runtime-epoch",
+            ))
+
     async def test_file_aliases_and_unsupported_formats(self) -> None:
         async with self.session() as mcp:
             target = str(self.root / "compat.txt")
