@@ -80,13 +80,23 @@
 
 | 项目 | 值 |
 |---|---|
+| 部署 commit | `6c17135e731f2f8ce61d18b9978d7dc8f1b96f22` |
 | wheel | `rdr/dist/rdr_runtime-1.1.0rc2-py3-none-any.whl` |
-| wheel SHA-256 | 待 build 后填 |
-| sdist SHA-256 | 待 build 后填 |
-| `build.sh` | 待 build 后填 |
-| wheel 源文件核对 | 待 build 后逐文件与 commit 比对 |
+| wheel SHA-256 | `02554335460b596a9634963ccde55cba995a47ac36c70a2e24e47a6eda31acfd` |
+| sdist SHA-256 | `79f3c4d2f6673b436700a51b0aaffc1597665659bce86a975043bc8c634e0ad7` |
+| `build.sh` | rc=0；core wheel venv 125 passed / 27 skipped；`wheel[mcp]` 146 passed / 6 skipped；`version: 1.1.0rc2` |
+| wheel 源文件核对 | 25/25 个 `rdr/*.py` 与 commit `6c17135` 逐字节一致；无缺失/多余；无 tests；METADATA version 1.1.0rc2 |
 | 工具数 | 34（21 同名 + 13 RDR 专有；本 P0-0 commit 不新增工具；`get_account`/`read_image` 在后续分支） |
 | 工具元数据快照 | 34/34 带 `_meta.securitySchemes=[{"type":"oauth2","scopes":["rdr:connect"]}]` 与 annotations |
+
+部署风险 / 回滚：
+
+- 生产操作由 controller 审核后执行；本分支未部署。
+- 风险：Gateway 重启期间 MCP 请求短暂不可用；设备 Relay 自动重连，registry 不变；只新增日志与
+  工具 metadata，JWT/owner/scope 鉴权逻辑不变。AccessLog 只对 `POST /mcp` 做最多 64 KiB / 1 s
+  的认证前有界读取，其余请求直接透传；不记录 token、header、参数或结果正文。
+- 回滚：恢复原 unit 的 rc1 `ExecStart` 并重启；registry、证书、设备绑定、client ID/subject
+  allowlist 均未改动，无需数据迁移。
 
 最短刷新步骤（部署/重启后）：
 
