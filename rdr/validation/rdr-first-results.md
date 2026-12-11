@@ -131,6 +131,85 @@ controller 已把 commit `6c17135` 对应、wheel SHA-256
 这条回执证明新的认证前 method peek 在生产可用：未认证 `initialize` 在 401 时仍被记录。它不证明
 ChatGPT 会重新发现工具；需要用户实际 Refresh 后看 `tools_list` 的 `tools_count`。
 
+## 2026-12-11 16:45–16:50 UTC 生产 journal 复核
+
+- 只有 controller 的 PRM `GET` 200 和 `initialize` `POST` 401 两条 MCP 相关探针；没有真实
+  ChatGPT `initialize`/`tools/list`。
+- 三台设备仍 `Ready`；ChatGPT 当前会话仍 0 tools。
+- 这不能作为 Auth0 或 schema 根因证据；只说明 ChatGPT 没有把请求发到 Gateway（或请求未离开
+  ChatGPT 客户端）。
+
+## offline_access 证据（候选原因，未证明）
+
+- Auth0 discovery 现在列出 `offline_access`（controller 刚启用 Allow Offline Access）。
+- 生产 PRM 的 `scopes_supported` 仍只有 `rdr:connect`。
+- ChatGPT 已记录的授权是 `openid` / `email` / `rdr:connect`，没有 `offline_access`；这发生在
+  Allow Offline Access 打开之前。
+- 官方 Help Center：没有 `offline_access` 时，ChatGPT 可能在原始授权过期后失去访问；provider
+  的 discovery metadata 变化后，需要 **recreate the app** 让 ChatGPT 重新拉取 metadata。
+- 这是候选解释，不是根因结论。必须先用真实 Auth0 token 证明 Gateway 的 `tools/list` 和
+  `list_devices`。
+
+## 真实 OAuth 探测路径（最小可执行动作）
+
+脚本：[`oauth_probe.py`](oauth_probe.py)。它使用现有 ChatGPT Regular Web App 的 client ID/secret
+（secret 由使用者本地 getpass 输入，不经过本会话），走正式 Authorization Code + PKCE，调用
+`initialize` -> `tools/list` -> `list_devices`，可选 refresh-token 验证；只打印工具数、设备
+`online/ready` 等非 secret 结果。
+
+使用者需要的最小动作：
+
+1. 在 Auth0 应用 Allowed Callback URLs 中加入 `http://127.0.0.1:8765/callback`。
+2. 在能打开浏览器的机器上运行（secret 本地输入）：
+
+```bash
+python3 rdr/validation/oauth_probe.py \
+  --gateway "$PUBLIC_MCP_URL" \
+  --issuer "$AUTH0_ISSUER" \
+  --client-id "$CHATGPT_CLIENT_ID" \
+  --audience "$PUBLIC_MCP_URL" \
+  --redirect-uri http://127.0.0.1:8765/callback \
+  --scope 'openid email offline_access rdr:connect' \
+  --check-refresh
+```
+
+预期证据：`tools_count: 34`、`devices_count: 3`、`refresh_token_received: true`、
+`refresh_ok: true`。若 `tools_count` 非零，Gateway 纯 OAuth 路径被证明；若 401，按
+`gateway.token_rejected` 的固定字段定位 token/Auth0 配置。若 `offline_access` 未出现在授权
+结果，重新检查 Auth0 应用与 scope 请求。
+
+Inspector 替代路径（官方 CLI 支持静态 client）：
+
+```bash
+npx @modelcontextprotocol/inspector --cli "$PUBLIC_MCP_URL" --transport http \
+  --method tools/list \
+  --client-id "$CHATGPT_CLIENT_ID" --client-secret "$CLIENT_SECRET" \
+  --callback-url http://127.0.0.1:6276/oauth/callback
+```
+
+需要先把这个 callback 加入 Auth0；web UI 可显式设置 `openid email offline_access rdr:connect`。
+
+## 真实 token 通过后的 ChatGPT 侧动作
+
+如果 `oauth_probe.py` 证明 34 tools / 3 devices，则 Gateway 纯 OAuth 已证明，0 tools 是客户端
+状态问题。官方 Help Center 说 Refresh 需要有效连接；provider metadata 变化后需要 recreate the
+app 让 ChatGPT 拉取新 metadata。社区报告同一名称重新添加可能保留缓存；使用**新的 connector
+名称、同一 URL**重新添加可强制新的工具快照和授权。之后确认插件详情非零工具，并调用
+`@RDR list_devices`、`start_process`/`read_process_output`。这是用户/controller 动作；
+不绕过浏览器 grant，不擅自改账户。
+
+## mixed 对照端点的决策
+
+现在不实现、不部署。只有拿到以下真实证据之一才做隔离对照：
+
+- 真实 Auth0 token 对生产纯 OAuth 的 `initialize`/`tools/list` 成功（34 tools），但 ChatGPT
+  仍不发送 `initialize`/`tools/list`；或
+- ChatGPT connector 被配置为 mixed（“OAuth or no authentication”），且其未认证 discovery
+  被当前纯 OAuth 401 阻断。
+
+对照端点只公开静态工具描述（`initialize`/`tools/list` 无认证）；所有
+`tools/call` 仍强制原 JWT/owner/scope，不暴露设备/文件/执行数据，不改现网纯 OAuth。需要批准。
+
 ## 2026-12-11 33 项 RDC 契约
 
 逐项矩阵见 [`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)。当前 21 项同名、12 项缺失；

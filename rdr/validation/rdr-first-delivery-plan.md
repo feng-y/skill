@@ -83,6 +83,12 @@ metadata 兼容，不宣称修复成功。真实 ChatGPT 请求出现后才能�
 | T0.5 | 刷新流程：部署/重启 → ChatGPT Plugins → Refresh → 新会话 → 确认工具非零 | pending | metadata refresh 优先于协议修改 |
 | T0.6 | ChatGPT 插件详情确认非零工具并成功调用 | blocked | 需要用户在 ChatGPT 侧操作 |
 | T0.7 | 若仍 0：用 `gateway.token_rejected` 固定 reason/布尔值区分 opaque / audience / issuer / subject/profile/client；不记录库异常原文或 header/claim 值，诊断不影响认证 | done（代码+测试） | 非字符串 claim fail closed，不产生 500 |
+| T0.8 | 真实 OAuth 探测：`oauth_probe.py` + 现有 ChatGPT client，真实 Auth0 token 调生产 `initialize`/`tools/list`/`list_devices`；可选 refresh | ready（需使用者本地执行） | 需要 Auth0 加 `http://127.0.0.1:8765/callback` 并本地输入 secret；不共享 secret/token |
+| T0.9 | offline_access / 重新授权路径：Auth0 discovery 已列 `offline_access`；旧授权无此 scope；官方要求 metadata 变化后 recreate app | pending（需真实 probe 通过后） | 不把 offline_access 当已证根因；先证明 pure OAuth |
+| T0.10 | mixed 对照端点：仅当真实证据表明纯 OAuth 已通但 ChatGPT 不发 discovery，或 connector 明确是 mixed | not started（不盲加代码） | 仅静态工具描述；所有调用仍 JWT/owner/scope；需批准 |
+
+33/33 兼容在当前阶段暂停；矩阵保留在 [`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)，等 P0
+真实客户端验收有结论后再继续。
 
 2026-12-11 部署回执：controller 已安装/切换 rc2；生产 3/3 Relay `online/ready`、public PRM 200、
 未认证 `initialize` 401 且 `gateway.http` 记录 `rpc=["initialize"]`、registry 不变。尚无真实
