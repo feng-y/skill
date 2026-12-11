@@ -56,10 +56,54 @@ signature），保存在任务临时目录，不提交。RDR 基线：本分支 
 - 错误类别继续使用 `[offline]`/`[denied]`/`[stale]`/`[not_found]` 等，RDC 兼容工具额外
   返回 `provider: rdr` 与 `compat: rdc`，避免客户端误判厂商。
 
-## 待补证据
+## 当前实现状态（2026-12-11，rc3 baseline）
 
-- 33 项逐项的 MCP `tools/list` schema 快照（本地 fixture + 生产授权 token）。
-- 21 项同名工具的参数/默认值/返回结构对照测试。
-- 12 项缺失工具的最小实现测试；危险操作只在隔离设备。
-- PDF/Office/URL 的真实文件测试；不得用 shell 拼接伪装。
-- ChatGPT 插件详情的非零工具列表与一次真实调用（P0-0）。
+33/33 工具名已注册（另有 RDR 专有工具）。按契约状态分四类：
+
+**已覆盖（工具名、主要参数、真实本地 runtime 测试）**
+
+- `list_devices`、`who_am_i`、`get_tool_result`、`list_remote_tool_calls`、`list_sessions`、
+  `kill_process`、`list_processes`（`deviceId` 默认 system；`device` 保持 managed；`scope` 显式选择）、
+  `start_process`（`deviceId`/`timeout_ms`/`shell`）、`read_process_output`（`deviceId`/`pid`/
+  `offset`/`length`/`timeout_ms`）、`interact_with_process`（`deviceId`/`pid`/`timeout_ms`）、
+  `force_terminate`（`deviceId`/`pid` 安全映射）、`read_file`（text）、`read_multiple_files`（text）、
+  `write_file`（text）、`create_directory`、`list_directory`、`move_file`、`edit_block`（text，
+  `file_path` 别名）、`get_file_info`、`start_search`（RDC 参数别名）、`get_more_search_results`
+  （`sessionId`；`offset`/`length` 明确拒绝）、`stop_search`（`sessionId`）、`list_searches`、
+  `get_usage_stats`、`get_recent_tool_calls`（`maxResults`/`since`/`toolName`）、
+  `search_remote_support`/`read_remote_support_article`/`report_remote_support_outcome`
+  （RDR 自己的文档，`provider=rdr`）。
+
+**部分兼容（工具存在，能力或单位有限）**
+
+- `read_file`：图片需 `read_image`；`isUrl`/`range`/`sheet`/`options` 返回 `[unsupported]`；
+  PDF/Office/Excel 未实现。
+- `read_multiple_files`：仅 text；图片/PDF/Office 未实现。
+- `write_file`：仅 text；Excel/DOCX 创建未实现。
+- `edit_block`：仅 text；DOCX/PDF/`content`/`range`/`options` 未实现。
+- `start_search`：`contextLines`/`earlyTermination`/`includeHidden` 接受但未实现。
+- `read_process_output`：RDC `offset`/`length` 作为 cursor/max_bytes 别名，单位不等价。
+- `list_processes` system 模式：需要设备安装 `system.process.v1`（psutil）；缺失时
+  `[unsupported]`。
+- `get_config`：返回 RDR adapter 配置；不实现 blockedCommands/defaultShell/allowedDirectories/
+  telemetry。
+- `who_am_i`：RDR 身份与 usage，不含 RDC 套餐/百分比。
+
+**外部依赖 / fail-closed（不伪造）**
+
+- `write_pdf`：`[unsupported]`，本 build 未引入 PDF 依赖。
+- `set_config_value`：`[unsupported]`，RDR 不拥有 DesktopCommander 配置键。
+- `shutdown`：`[unsupported]`，RDR 没有 relay shutdown 控制；不得用 shell 停生产 relay。
+- `review_device_call`：`[unsupported]`，没有正式宿主审批能力；不伪造用户审批或绕过平台阻断。
+
+**未验收**
+
+- 真实 ChatGPT 的 33 项逐项 workflow（当前仅 P0 的 list_devices/doctor/start_process/
+  read_process_output 通过）。
+- host-A/host-B 设备接入。
+- 图片/文件/UI 的真实客户端显示。
+- 真实 hc agent 管理与跨会话恢复。
+- RDR First / RDC fallback 的真实故障演练。
+
+回归：`tests/test_rdc_compat.py` 7 项通过；`tests/test_mcp.py` 与 relay agent scenario 16 passed /
+1 skipped（rc3 baseline）。已有 P0 测试不重复。

@@ -10,6 +10,7 @@ runtime.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import re
@@ -27,6 +28,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import rdr
+from rdr.client import RDRClient
 
 from agent_scenario import run_agent_scenario
 
@@ -271,6 +273,31 @@ class GatewayTest(GatewayFixture):
 
         await ready()
         await run_agent_scenario(lambda: self.session("rdr:device:a"), self.dir / "agent fixture", "a", reconnect)
+
+    async def test_read_image_through_relay(self) -> None:
+        png = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADAQAAAACcj5NrAAAABGdBTUEAALGPC/xhBQAAACBjSFJN"
+            "AAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAAAAmJLR0QAAd2KE6QAAAAHdElN"
+            "RQfqDAsPOwPHHQH7AAAADElEQVQI12P4wACEAAh2AtHUhx4MAAAAJXRFWHRkYXRlOmNyZWF0ZQAy"
+            "MDI2LTEyLTExVDE1OjU5OjAzKzAwOjAwevqUZwAAACV0RVh0ZGF0ZTptb2RpZnkAMjAyNi0xMi0x"
+            "MVQxNTo1OTowMyswMDowMAunLNsAAAAASUVORK5CYII="
+        )
+        local = self.dir / "relay-shot.png"
+        local.write_bytes(png)
+        direct = RDRClient("127.0.0.1", self.runtime_port["a"], RUNTIME_TOKEN["a"])
+        await direct.connect()
+        try:
+            await direct.upload(local, str(local))
+        finally:
+            await direct.close()
+        async with self.session("rdr:device:a") as mcp:
+            await self.until(mcp, lambda devices: devices["a"]["ready"])
+            reply = await mcp.call_tool("read_image", {"device": "a", "path": str(local)})
+            self.assertFalse(reply.isError, reply)
+            image, detail = reply.content
+            self.assertEqual((image.type, image.mimeType), ("image", "image/png"))
+            self.assertEqual(base64.b64decode(image.data), png)
+            self.assertEqual(json.loads(detail.text)["bytes"], len(png))
 
     async def test_two_devices_isolation_readiness_reconnect_and_revocation(self) -> None:
         ready = lambda d: d["a"]["ready"] and d["b"]["ready"]  # noqa: E731

@@ -310,6 +310,7 @@ rdr terminal get HOST:19090 debug
 ```
 
 - `read_file` uses LF-delimited line offsets, supports negative offsets from EOF and preserves CRLF bytes. It returns UTF-8 text, a revision and a byte cursor. Continue with `next_cursor`, the same revision and no line offset. Keep the remaining line count client-side if you page a limited range. A byte budget can split a line but keeps UTF-8 characters whole. `replaced_invalid_utf8` reports replacement of invalid bytes. A NUL byte in the first 8 KiB marks a file as binary. Use `rdr get` to read exact bytes from ordinary files. The total line count is available for small reads and tail requests.
+- `read_image` returns a PNG/JPEG/GIF/WebP file as an MCP `ImageContent` block, using the same authorized transfer as `rdr get`. It checks magic bytes, not the suffix, and refuses files above 8 MiB. `read_file` keeps its text and binary-metadata contract.
 - Read pages determine EOF from actual bytes. For virtual files such as procfs and sysfs, `size` reports OS metadata. These files can regenerate data while keeping the same revision, so separate pages can contain bytes from different snapshots. Virtual files that lack byte seeks can be paged when the content is shorter than the initial 8 KiB probe.
 - `get_file_info` returns metadata for all path types. Native stat inspects at most 1 MiB of regular-file content plus EOF lookahead for the line count. `lines_complete: true` means `lines` contains the complete LF count observed during that call. Binary files, files above the inspection budget, and files the Runtime lacks permission to read return `lines_complete: false` and omit `lines`. The Runtime does not open special files for metadata.
 - Each read response has a byte budget of up to 1 MiB of source bytes. `read_multiple_files` shares the budget across up to 50 paths and returns per-file errors and cursors. Directory pages use traversal order. Use the cursor while the directory tree is unchanged.
@@ -327,6 +328,20 @@ Tool errors start with a category: `[offline]`, `[timeout]`, `[exit]`, `[unsuppo
 The Gateway logs one `gateway.http` event per MCP HTTP request: `request_id`, method, path, status, bounded JSON-RPC method names (`tools/call:<name>`), `rpc_state` (`body`, `unknown`, or `empty`), `tools_count` on `tools/list`, elapsed time, and user agent. It never records headers, bodies, arguments, or results. The method is read from a bounded request prefix before the app runs, so a 401 rejected before the body is read still records the attempted method. `tools_count` comes from the `list_tools` handler and is correlated by `request_id`; it distinguishes an empty tool list from a non-empty list the client did not import.
 
 The Gateway logs `gateway.token_rejected` with fixed, non-secret facts only: exception class name, capped segment count, fixed header categories (`jwt`/`at+jwt`/`other`, allowed algorithm or `other`), claim presence, and issuer/audience/client/subject allowlist booleans. It never logs the token, subject, client ID, header/claim values, or library exception text. Diagnostics are best-effort and never change the authorization decision. `gateway.device_denied` records the server-side reason (`scope`, `owner`, `revoked`, `unknown`, `account_required`, `device_scope`).
+
+`get_account` reports the authenticated gateway account (issuer, verified subject, scopes, client ID) and connection mode. It never returns the bearer token. On a direct stdio adapter it returns `{"mode": "direct"}`; on a Gateway without account mode it reports the OIDC identity.
+
+## RDR first, RDC fallback
+
+Use RDR for remote shell, process, terminal and file work when the device is listed and ready. Use RDC only when RDR has no device or tool for the work, or when RDR reports that it did not execute the operation.
+
+Before retrying or switching providers after a timeout, disconnect or ambiguous reply, query the execution record observed from RDR:
+
+- `get_process` / `get_terminal` with the same `execution_id`/`terminal_id` and `epoch`.
+- `read_process_output` / `read_terminal_output` from the returned cursor; the device runtime retains the record.
+- `get_file_info` and the file revision for a write or edit.
+
+If RDR returns `not_found` or `stale` for an id that was never executed, a read-only retry or an RDC fallback is safe. If the record exists, or the reply is ambiguous, do not replay a command, write, edit or input on RDC; continue with RDR using the same id and epoch. A lost start reply is ambiguous by design and must be resolved by lookup before any retry.
 
 ## Remote gateway (optional)
 

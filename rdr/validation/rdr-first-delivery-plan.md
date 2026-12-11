@@ -177,14 +177,14 @@ name / schema / behavior / evidence / remaining gap。
 
 | 组 | 任务 | 状态 |
 |---|---|---|
-| 缺失 12 项 | `get_tool_result`、`kill_process`、`list_remote_tool_calls`、`list_sessions`、`read_remote_support_article`、`report_remote_support_outcome`、`review_device_call`、`search_remote_support`、`set_config_value`、`shutdown`、`who_am_i`、`write_pdf` | pending |
-| 同名 21 项 | 逐项核对参数名、默认值、设备选择、返回结构、分页、错误与执行生命周期；兼容 `deviceId` 与 `device` | pending |
-| 进程语义 | RDC `list_processes` 是系统进程；RDR 同名工具是受管执行进程。用参数/模式区分，不能破坏现有 RDR 客户端 | pending |
-| 安全映射 | `pid` ↔ `execution_id`/`epoch`；`kill_process` 必须先观察 PID + `started_at` + epoch，再信号；不盲目按 PID 重放 | pending |
-| 文件格式 | `read_file`/`read_multiple_files` 支持 text/image/PDF/Office/URL；`write_file`/`edit_block` 对应格式；`write_pdf` 创建/编辑；复用现有文件传输，不用 shell workaround | pending |
-| 宿主审批 | `review_device_call` 必须依赖正式宿主审批能力；缺失时 fail closed 并标记未覆盖，不伪造审批 | pending |
-| 支持闭环 | `search_remote_support` / `read_remote_support_article` / `report_remote_support_outcome` 提供 RDR 自己的文档、身份、用量与故障闭环，不假装 RDC 厂商服务 | pending |
-| 危险操作 | `shutdown` / `set_config_value` / `kill_process` 只在隔离测试设备验证；保留现网和 RDC | pending |
+| 缺失 12 项 | `get_tool_result`、`kill_process`、`list_remote_tool_calls`、`list_sessions`、`read_remote_support_article`、`report_remote_support_outcome`、`review_device_call`、`search_remote_support`、`set_config_value`、`shutdown`、`who_am_i`、`write_pdf` | done：9 项实现/别名；`review_device_call`/`set_config_value`/`shutdown`/`write_pdf` fail-closed |
+| 同名 21 项 | 逐项核对参数名、默认值、设备选择、返回结构、分页、错误与执行生命周期；兼容 `deviceId` 与 `device` | done（核心参数/设备别名）；格式与部分 RDC 分页参数见矩阵 partial |
+| 进程语义 | RDC `list_processes` 是系统进程；RDR 同名工具是受管执行进程。用参数/模式区分，不能破坏现有 RDR 客户端 | done：`deviceId` 默认 system；`device` 保持 managed；`scope` 显式选择 |
+| 安全映射 | `pid` ↔ `execution_id`/`epoch`；`kill_process` 必须先观察 PID + `started_at` + epoch，再信号；不盲目按 PID 重放 | done：managed 记录按 execution_id/epoch；system 记录按 started_at + epoch |
+| 文件格式 | `read_file`/`read_multiple_files` 支持 text/image/PDF/Office/URL；`write_file`/`edit_block` 对应格式；`write_pdf` 创建/编辑；复用现有文件传输，不用 shell workaround | partial：text + `read_image`；URL/PDF/Office/Excel 与 `write_pdf` fail-closed |
+| 宿主审批 | `review_device_call` 必须依赖正式宿主审批能力；缺失时 fail closed 并标记未覆盖，不伪造审批 | done：`[unsupported]`，不伪造审批 |
+| 支持闭环 | `search_remote_support` / `read_remote_support_article` / `report_remote_support_outcome` 提供 RDR 自己的文档、身份、用量与故障闭环，不假装 RDC 厂商服务 | done：RDR-native 文章 + 本地 outcome 记录 |
+| 危险操作 | `shutdown` / `set_config_value` / `kill_process` 只在隔离测试设备验证；保留现网和 RDC | `kill_process` 本地 managed 测试通过；config/shutdown fail-closed；生产未执行 |
 
 ### P1-其他缺口 disposition
 
