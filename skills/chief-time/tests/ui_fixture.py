@@ -129,6 +129,14 @@ def build(catalog):
         with at("17:06"):
             s.ask("watch-impl", s.todo("watch-impl")["revision"], g, "交付后是否让 watch-impl 正常退出？",
                   "实施和复核完成后会话不再需要。\n\n**Chief 建议**：正常退出，保留工作树与证据。", ["正常退出", "保留会话"])
+        # A superseded Ask stays in Chat as history, never actionable. Created at 16:20, then the
+        # Todo change at 16:21 cancels the open decision and publishes decision.superseded.
+        with at("16:20"):
+            s.create_todo("stale-ask", "旧决策：是否继续旧方案？", "不适用", ["send"], auto=True)
+            s.ask("stale-ask", s.todo("stale-ask")["revision"], g, "旧的授权问题是否继续？",
+                  "旧建议：继续旧方案。", ["继续"])
+        with at("16:21"):
+            s.change_todo("stale-ask", 2, status="cancelled")
     m = handoff.meta(root)
     handoff.atomic_json(root / handoff.META, {**m,
         "summary": "把 Chat 变成用户与 Chief 的管理协作面，减少跨面板重建成本。",

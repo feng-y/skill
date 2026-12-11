@@ -62,6 +62,13 @@ const counts = () => text(page.getByTestId('thread-counts'));
 const stat = (label: string) => page.locator('.ct-stat', { hasText: label });
 const waitStat = (label: string, value: number) => stat(label).locator('b').filter({ hasText: new RegExp(`^${value}$`) }).waitFor();
 const openCards = () => page.locator('[data-ask][data-status="open"]').count();
+async function appliedAnswers(question: string) {
+  const db = join(catalog, 'main', 'chief.db');
+  const { stdout } = await exec(args.python!, ['-c', `import sqlite3,sys
+c=sqlite3.connect(sys.argv[1])
+print(c.execute("select count(*) from outbox o join decisions d on o.id='answer:'||d.id where d.question=?",(sys.argv[2],)).fetchone()[0])`, db, question]);
+  return Number(stdout.trim());
+}
 const railRow = (title: string) => page.locator('.host-thread', { hasText: title });
 async function noOverflow() {
   const [w, inner] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
@@ -217,10 +224,36 @@ try {
   await echo.scrollIntoViewIfNeeded();
   await shot('V05c-first-answer-queued', ['answer is a user message in the main Chat with receipt Chief 待读取',
     'card resolved, not actionable', 'watch-impl still pending (1 Ask left): 2 待处理']);
-  await answer('交付后是否让 watch-impl 正常退出？', '正常退出');
+  // H18: the server applies the answer, then the response is lost. The card must stay open until a
+  // readback, and the reload must show exactly one applied answer, not a duplicate or a lost write.
+  const second = '交付后是否让 watch-impl 正常退出？';
+  assert.equal(await appliedAnswers(second), 0);
+  let forwarded = false;
+  await page.route('**/decisions', async route => {
+    const request = route.request();
+    const response = await fetch(request.url(), {
+      method: request.method(), headers: await request.allHeaders(), body: request.postData() ?? undefined,
+    });
+    forwarded = response.ok;
+    // The server applied the answer; the browser request is dropped before any response reaches it.
+    await route.abort('connectionreset');
+  }, { times: 1 });
+  await page.locator('[data-ask]', { has: page.getByRole('heading', { name: second }) })
+    .getByRole('button', { name: '正常退出' }).click();
+  await page.getByText('答复响应丢失；重新读取后已确认写入，未重复提交。').waitFor();
+  assert.ok(forwarded, 'the decision reached the server before the response was dropped');
+  assert.equal(await openCards(), 1, 'readback shows the applied answer, not a phantom open card');
   await waitStat('待处理 Agent', 1);
+  assert.equal(await appliedAnswers(second), 1, 'one applied answer after the lost response');
+  await shot('V05d-unknown-applied', ['server applied the answer; the lost response is stated and readback resolves the card']);
+  await page.reload();
+  await page.getByTestId('thread-counts').waitFor();
+  await waitStat('待处理 Agent', 1);
+  assert.equal(await openCards(), 1);
+  assert.equal(await appliedAnswers(second), 1, 'reload does not duplicate the applied answer');
+  await shot('V05e-unknown-recovered', ['reload after the lost response: one answer row, counts 2 -> 1']);
   if (!mobile) assert.equal(await text(railRow('Chief 管理能力建设').locator('.host-badge')), '1');
-  await shot('V05d-agent-resolved-2to1', ['all watch-impl Asks answered: 2 -> 1 in header, tree and Agents']);
+  await shot('V05f-agent-resolved-2to1', ['all watch-impl Asks answered: 2 -> 1 in header, tree and Agents']);
   // H17: the overview row uses the open Thread's last snapshot, so an answer shows immediately even when the list poll is down.
   await page.route('**/api/chief/v1/goals', r => r.abort());
   await railOpen(() => page.getByRole('button', { name: '工作台' }).click());
@@ -233,7 +266,7 @@ try {
   await settle();
   await page.locator('[aria-label="我的消息"] .ct-receipt[data-state="replied"]').first().waitFor({ timeout: 10_000 });
   await page.locator('.ct-msg[aria-label="Chief 的消息"]').last().scrollIntoViewIfNeeded();
-  await shot('V05e-processed', ['fixture Chief settled the answers: receipts now Chief 已回复, Chief reply in Chat']);
+  await shot('V05g-processed', ['fixture Chief settled the answers: receipts now Chief 已回复, Chief reply in Chat']);
   const card = page.locator('[data-ask]', { has: page.getByRole('heading', { name: '复核管理界面的实际交互' }) });
   await card.getByRole('button', { name: '其他答复' }).click();
   await card.getByLabel('其他答复').fill('通过，但请把退回路径的截图补进报告。');
@@ -241,12 +274,19 @@ try {
   await waitStat('待处理 Agent', 0);
   assert.equal(await openCards(), 0);
   if (!mobile) assert.equal(await railRow('Chief 管理能力建设').locator('.host-badge').count(), 0);
-  await shot('V05f-all-resolved-1to0', ['custom reply resolves ui-review: 1 -> 0, no badge']);
+  await shot('V05h-all-resolved-1to0', ['custom reply resolves ui-review: 1 -> 0, no badge']);
   await page.reload();
   await page.getByTestId('thread-counts').waitFor();
   assert.equal(await openCards(), 0);
   assert.equal(await page.locator('[data-ask][data-status="resolved"]').count(), 3);
-  await shot('V05g-reload', ['after reload: 3 resolved cards, none actionable, 0 待处理']);
+  await shot('V05i-reload', ['after reload: 3 resolved cards, none actionable, 0 待处理']);
+  // H19: a superseded Ask remains as history with an explicit state and no action.
+  const stale = page.locator('[data-ask]', { has: page.getByRole('heading', { name: '旧的授权问题是否继续？' }) });
+  await stale.scrollIntoViewIfNeeded();
+  assert.equal(await stale.getAttribute('data-status'), 'superseded');
+  assert.match(await text(stale), /已失效[\s\S]*此事项已由后续变更取代，无需处理。/);
+  assert.equal(await stale.getByRole('button').count(), 0, 'a superseded Ask is never actionable');
+  await shot('V05j-superseded-ask', ['superseded Ask shows 已失效 and disappears from counts and actions']);
 
   // H13/H14: the Chat delivery summary reads the real review fields; missing fields stay 未记录.
   const delivery = page.locator('.ct-delivery');
@@ -265,16 +305,17 @@ try {
   assert.equal(deliveryFacts[5], 'none.');
   assert.equal(deliveryFacts[6], 'merge.');
   assert.equal(deliveryFacts[7], '无');
-  await shot('V05h-delivery-digest', ['inline delivery summary uses the review body fields', 'no field is inferred when absent']);
+  await shot('V05k-delivery-digest', ['inline delivery summary uses the review body fields', 'no field is inferred when absent']);
 
   // V06: progress and two different Agent timelines.
   await page.getByRole('button', { name: '进度时间轴', exact: true }).click();
   const steps = await page.locator('.ct-step b').allInnerTexts();
-  assert.equal(steps.length, 5);
-  assert.deepEqual([...steps].sort(), ['Multica 候选发布及回测', 'Watch 方案实施', '功能实现与浏览器回测', '更新 MR 与报告', '管理界面复核'].sort());
+  assert.equal(steps.length, 6);
+  assert.deepEqual([...steps].sort(), ['Multica 候选发布及回测', 'Watch 方案实施', '功能实现与浏览器回测', '更新 MR 与报告', '管理界面复核', '旧决策：是否继续旧方案？'].sort());
   assert.match(await text(page.locator('.ct-goal')), /目标[\s\S]*把 Chat 变成用户与 Chief 的管理协作面/);
   assert.ok((await page.locator('.ct-progress .ct-h2').allInnerTexts()).includes('已完成'));
-  await shot('V06a-progress', ['goal from the Thread summary', 'current/blocked/next/completed sections', 'no percentage']);
+  assert.ok((await page.locator('.ct-progress .ct-h2').allInnerTexts()).includes('已取消'));
+  await shot('V06a-progress', ['goal from the Thread summary', 'current/blocked/next/completed/cancelled sections', 'cancelled Ask is separate', 'no percentage']);
   await page.getByRole('button', { name: '对话', exact: true }).click();
   await agentsOpen();
   const select = page.getByLabel('选择 Agent');
@@ -287,15 +328,21 @@ try {
   assert.match(await text(facts), /独立验证[\s\S]*已通过 · 当前目标/);
   assert.deepEqual(await facts.locator('.ct-agent-state small').allInnerTexts(), ['连接', '中断', '切换', '退出']);
   assert.equal(await facts.locator('.ct-agent-state > span').count(), 4);
-  await page.getByRole('button', { name: '查看原生显示（只读）' }).click();
+  const nativeButton = page.getByRole('button', { name: '查看原生显示（只读）' });
+  await nativeButton.focus();
+  await nativeButton.click();
   const native = page.getByRole('dialog', { name: /ui-review 原生显示/ });
   await native.waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), '关闭原生显示',
+    'opening the viewer moves focus to its close control');
   await native.locator('[role="alert"]').waitFor();
   assert.equal(await native.locator('textarea, input').count(), 0, 'native view has no input surface');
   assert.match(await text(native), /原生终端暂时不可达/);
   await shot('V06c-native-unavailable', ['native view is read-only and reports an unavailable terminal with retry', 'no input or send control']);
   await page.keyboard.press('Escape');
   assert.equal(await native.count(), 0);
+  assert.equal(await nativeButton.evaluate(e => e === document.activeElement), true,
+    'closing the viewer returns focus to its trigger');
   await shot('V06d-agent-facts', ['structured Agent facts split self-report from independent review', 'transition strip 连接/中断/切换/退出']);
   const reviewEvents = await page.locator('.ct-event').count();
   const reviewTitles = await page.locator('.ct-event strong').allInnerTexts();

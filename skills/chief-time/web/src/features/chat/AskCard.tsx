@@ -89,10 +89,15 @@ export function AskCard({ message, decisionId }: { message: MessageDto; decision
           ) : null}
         </>
       ) : answer ? (
-        <p className="ct-answer">
-          我的答复：<b>{answer.body}</b>
-          <span className="ct-receipt" data-state={answer.state ?? undefined}>{RECEIPT[answer.state ?? ''] ?? label(answer.state ?? 'unknown')}</span>
-        </p>
+        <>
+          <p className="ct-answer">
+            我的答复：<b>{answer.body}</b>
+            <span className="ct-receipt" data-state={answer.state ?? undefined}>{RECEIPT[answer.state ?? ''] ?? label(answer.state ?? 'unknown')}</span>
+          </p>
+          {failure && (failure.code === 'unknown' || failure.code === 'unavailable') ? (
+            <p className="ct-error" role="alert">答复响应丢失；重新读取后已确认写入，未重复提交。</p>
+          ) : null}
+        </>
       ) : <p className="ct-meta">此事项已由后续变更取代，无需处理。</p>}
     </section>
   );

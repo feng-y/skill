@@ -204,8 +204,13 @@ function NativeViewer({ agent, onClose }: { agent: AgentDto; onClose: () => void
   const [failure, setFailure] = useState<{ code: ApiErrorCode; message: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const close = useRef<HTMLButtonElement>(null);
+  const restore = useRef<HTMLElement | null>(null);
   useEffect(() => {
+    restore.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     close.current?.focus();
+    return () => restore.current?.focus();
+  }, []);
+  useEffect(() => {
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     addEventListener('keydown', key);
     return () => removeEventListener('keydown', key);
