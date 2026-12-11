@@ -325,6 +325,29 @@ Focused 回归（`tests/test_account.py::TransportHostTest`）：
 `server/discover` 没有实现自定义 handler，不虚构返回语义；等待 ChatGPT 后续真实
 `initialize`/`tools/list` 请求。421 根因已在代码中修复；真实 ChatGPT 端到端仍未验收。
 
+## 2026-12-11 rc3 生产部署与真实 ChatGPT 工具发现
+
+Controller 已部署 rc3（commit `4aadf59` / Host fix `9154abb`，wheel SHA-256
+`ede186dde253c5f9580af5e34e5fbd45d6c47bf8e1bf3e2de59cd0b86f99fc85`）：
+
+| 检查 | 结果 |
+|---|---|
+| Relay | 3/3 `online/ready` |
+| registry | unchanged |
+| public PRM | 200 |
+| 匿名请求 | 401 |
+| 回滚 | rc2 运行环境保留 |
+| ChatGPT Refresh tools 后 `server/discover` | 400；SDK 未实现该扩展，客户端正常 fallback；未新增 handler |
+| `initialize` | 200，两次 |
+| `notifications/initialized` | 202 |
+| `tools/list` | 200，`count=34` |
+| Host 421 | 不再出现 |
+| 真实 Auth0 token | 已通过 SDK 访问生产 Gateway |
+
+P0 的“ChatGPT 发现不到工具”阻塞已解除：真实 ChatGPT 请求到达 Gateway，认证通过，工具列表
+返回 34。仍待 controller 验证 UI 与真实 tool call（`list_devices`、`start_process`、
+`read_process_output`）；在这些完成前不宣称完整终端验收。
+
 ## 2026-12-11 33 项 RDC 契约
 
 逐项矩阵见 [`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)。当前 21 项同名、12 项缺失；
