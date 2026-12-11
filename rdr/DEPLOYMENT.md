@@ -541,9 +541,25 @@ rdr account call list_processes --arguments "{\"device\":\"$DEVICE_ID\"}"
 
 Python Agent 可通过 `rdr.account.Account().mcp()` 获得经过认证的 MCP SDK session。`--profile` 可指定不同的本地账号 profile。CLI 优先使用可用的系统 credential store。该路径需要当前 Python 环境已安装 `keyring`，并可访问 macOS Keychain 或 Linux Secret Service。文件保存路径使用仅当前用户可访问的目录和 `0600` 文件。CLI 在 access token 到期前尝试 refresh。`rdr account logout` 删除本机账号凭据。IdP 管理员可另行撤销 refresh token。
 
+### 接入 ChatGPT 自定义 MCP
+
+ChatGPT 使用 Authorization Code + PKCE，作为第二个 client 访问同一个 Account Gateway。设备 owner 仍按 `iss` + `sub` 绑定，与签发 token 的 client 无关。
+
+1. Auth0 API 的 JSON Web Token (JWT) Profile 必须是 RFC 9068。`Auth0` profile 的 header 为 `typ=JWT`，并用 `azp` 表示 client。Account Gateway 拒绝这种 token。
+2. API identifier 必须与 `--public-url` 完全相同，例如 `https://rdr.example.com/mcp`。Gateway 的 `--audience` 和 CLI 的 `--audience` 都使用这个值。ChatGPT 把 protected-resource metadata 中的 `resource` 原样作为 `resource` 参数发送。租户启用 Resource Parameter Compatibility Profile 后，Auth0 用该参数确定 token audience。已有 API 的 identifier 不能修改；不一致时新建 API，并配置相同的 scope 和 RBAC。owner 绑定不包含 audience，换 API 不影响已绑定设备。
+3. 创建 Regular Web Application。启用 Authorization Code grant；需要 refresh 时再启用 Refresh Token grant。Allowed Callback URLs 原样填写 ChatGPT 连接设置中显示的 redirect URI。为它启用与 CLI 应用相同的 connection，使同一个人获得同一个 `sub`。
+4. Gateway 再追加一个 `--account-client-id "$CHATGPT_CLIENT_ID"`。staging 脚本中写成 `ACCOUNT_CLIENT_ID=("$PUBLIC_CLIENT_ID" "$CHATGPT_CLIENT_ID")`。
+5. 在 ChatGPT 中添加 connector。URL 填 `--public-url`，OAuth 使用用户自定义 client，填入该应用的 client ID 和 secret。未认证请求返回 401，`WWW-Authenticate` 的 `resource_metadata` 指向 `/.well-known/oauth-protected-resource/mcp`。该文档列出 issuer 和 `rdr:connect`。
+
+ChatGPT 只能访问公网 HTTPS 地址，证书必须匹配所访问的主机名。按“切换与回退”配置公网入口，不改动既有 `443` 服务。
+
+[Auth0 access token profiles](https://auth0.com/docs/secure/tokens/access-tokens/access-token-profiles) ·
+[Auth0 resource parameter compatibility profile](https://auth0.com/ai/docs/mcp/guides/resource-param-compatibility-profile) ·
+[ChatGPT MCP authentication](https://developers.openai.com/apps-sdk/build/auth)
+
 ### 登记、撤销和迁移
 
-- `rdr:connect` 允许通过 MCP 使用自己尚未撤销的设备。`rdr:enroll` 允许登记和撤销自己的设备。Gateway 在账号模式下只接受配置的 public client 和 allowlist 中的 subject。
+- `rdr:connect` 允许通过 MCP 使用自己尚未撤销的设备。`rdr:enroll` 允许登记和撤销自己的设备。Gateway 在账号模式下只接受 `--account-client-id` 列出的 client 和 allowlist 中的 subject。
 - 如果登记响应丢失或 Relay token 写入失败，先用 `rdr account revoke "$DEVICE_ID" --yes` 撤销该 ID，再用新 ID 配对。Gateway 为已撤销设备保留 ID。
 - 撤销后 Gateway 关闭 Relay 控制和数据连接，并拒绝重连。设备 Runtime 继续运行，已启动的进程仍由设备 Runtime 管理。移除账号授权需要将该 subject 从 Gateway 启动参数移除并重启账号 Gateway。
 - 对已有设备，管理员先确认 IdP subject，再以运行 Gateway 的系统用户执行 `rdr-gateway device --registry "$REGISTRY" bind-owner "$DEVICE_ID" --issuer "$ISSUER" --subject "$VERIFIED_SUBJECT"`。绑定保留 Relay token，并让现有 Relay 重新连接。

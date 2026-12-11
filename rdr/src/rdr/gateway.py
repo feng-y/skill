@@ -377,7 +377,7 @@ class OIDCVerifier:
 
     def __init__(
         self, issuer: str, audience: str, *, account_subjects: frozenset[str] = frozenset(),
-        account_client_id: str | None = None,
+        account_client_ids: frozenset[str] = frozenset(),
     ) -> None:
         from mcp.server.auth.provider import AccessToken
 
@@ -389,7 +389,7 @@ class OIDCVerifier:
         self.issuer = oidc.endpoint_url(issuer, allow_loopback_http=True)
         self.audience = audience
         self.account_subjects = account_subjects
-        self.account_client_id = account_client_id
+        self.account_client_ids = account_client_ids
         self._jwks: Any = None
         self._discovery_lock = asyncio.Lock()
 
@@ -402,7 +402,7 @@ class OIDCVerifier:
             algorithms=["RS256", "RS384", "RS512", "ES256", "ES384", "PS256"],
             audience=self.audience,
             issuer=self.issuer,
-            leeway=0 if self.account_client_id else 30,
+            leeway=0 if self.account_client_ids else 30,
             # A fresh token's iat is ahead of a Gateway whose clock trails the IdP; RFC 9068 only requires exp.
             options={"require": ["exp", "iss", "aud", "sub"], "verify_iat": False},
         )
@@ -420,7 +420,7 @@ class OIDCVerifier:
         username = claims.get("preferred_username")
         subject = claims["sub"]
         return (
-            client_id == self.account_client_id
+            client_id in self.account_client_ids
             and subject in self.account_subjects
             and subject != client_id
             and not subject.endswith("@clients")
@@ -442,7 +442,7 @@ class OIDCVerifier:
             subject = claims["sub"]
             if not isinstance(subject, str) or not subject.strip():
                 return None
-            if self.account_client_id and not self._account_allowed(claims, header):
+            if self.account_client_ids and not self._account_allowed(claims, header):
                 return None
             scopes = claims.get("scope")
             scopes = scopes.split() if isinstance(scopes, str) else []
@@ -612,19 +612,20 @@ async def serve(args: argparse.Namespace) -> None:
     if args.oidc_issuer and not args.audience:
         raise SystemExit("rdr-gateway: --audience is required with --oidc-issuer")
 
-    account_mode = args.account_client_id is not None
+    account_mode = bool(args.account_client_id)
     if bool(args.account_subject) != account_mode:
         raise SystemExit("rdr-gateway: account mode requires --account-client-id and --account-subject")
     if account_mode and (not args.oidc_issuer or not http_tls or not args.http_tls_key):
         raise SystemExit("rdr-gateway: account mode requires OIDC and HTTPS")
-    if account_mode and (not args.account_client_id.strip() or args.audience == args.account_client_id
+    if account_mode and (any(not client.strip() for client in args.account_client_id)
+                         or args.audience in args.account_client_id
                          or any(not subject.strip() for subject in args.account_subject)):
-        raise SystemExit("rdr-gateway: provide a public client ID, a distinct API audience, and non-empty subjects")
+        raise SystemExit("rdr-gateway: provide non-empty client IDs, a distinct API audience, and non-empty subjects")
     verifier = None
     if args.oidc_issuer:
         try:
             verifier = OIDCVerifier(args.oidc_issuer, args.audience, account_subjects=frozenset(args.account_subject),
-                                   account_client_id=args.account_client_id)
+                                   account_client_ids=frozenset(args.account_client_id))
         except oidc.OIDCError as exc:
             raise SystemExit(f"rdr-gateway: {exc}") from None
 
@@ -741,7 +742,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--public-url", help="external MCP URL, used as the OAuth resource id")
     run.add_argument("--oidc-issuer", help="OIDC issuer URL whose JWKS signs bearer tokens")
     run.add_argument("--audience", help="required JWT audience")
-    run.add_argument("--account-client-id", help="public OAuth client ID for account mode")
+    run.add_argument("--account-client-id", action="append", default=[],
+                     help="allow tokens issued to this OAuth client ID in account mode (repeatable)")
     run.add_argument("--account-subject", action="append", default=[],
                      help="allow an exact subject of --oidc-issuer in account mode (repeatable)")
     run.add_argument("--required-scope", action="append", help="scope every token must carry")
