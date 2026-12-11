@@ -650,9 +650,13 @@ class RDRClient:
         finally:
             self._request_queues.pop(request_id, None)
 
-    async def download(self, remote_path: str, local_path: str | os.PathLike[str]) -> int:
+    async def download(
+        self, remote_path: str, local_path: str | os.PathLike[str], *, max_bytes: int | None = None
+    ) -> int:
         """Download a remote file with integrity-safe automatic resume.
 
+        ``max_bytes`` is a hard cap checked at the file-started metadata and on
+        every chunk. Exceeding it removes the partial file and raises ``limit``.
         Transfers land in a stable ``.<name>.rdr-part`` temp file. Before a
         non-zero offset is trusted, the server hashes the remote prefix and
         the client compares it with the local part. The newly transferred
@@ -689,6 +693,15 @@ class RDRClient:
                         if frame_type == "file.started":
                             file_size = header.get("size")
                             server_offset = header.get("offset")
+                            if max_bytes is not None:
+                                if isinstance(file_size, int) and file_size > max_bytes:
+                                    raise RDRClientError(
+                                        f"download exceeds {max_bytes} bytes", "limit"
+                                    )
+                                if offset > max_bytes:
+                                    raise RDRClientError(
+                                        f"download resume offset exceeds {max_bytes} bytes", "limit"
+                                    )
 
                             # Servers predating range support omit `offset`.
                             # A fresh transfer is compatible; an existing part
@@ -727,6 +740,10 @@ class RDRClient:
                                         "does not match remote prefix"
                                     )
                         elif frame_type == "file.data":
+                            if max_bytes is not None and offset + total + len(payload) > max_bytes:
+                                raise RDRClientError(
+                                    f"download exceeds {max_bytes} bytes", "limit"
+                                )
                             f.write(payload)
                             digest.update(payload)
                             total += len(payload)
@@ -772,6 +789,11 @@ class RDRClient:
                     continue
                 os.replace(temp, local)
                 return total
+            except RDRClientError as exc:
+                if exc.code == "limit":
+                    with contextlib.suppress(OSError):
+                        temp.unlink()
+                raise
             finally:
                 self._request_queues.pop(request_id, None)
         raise RDRClientError(f"download failed after retry: {remote_path}")

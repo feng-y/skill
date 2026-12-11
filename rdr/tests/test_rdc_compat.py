@@ -94,9 +94,12 @@ class RDCCompatTest(unittest.IsolatedAsyncioTestCase):
             self.assertIsInstance(pid, int)
             output = await self.call(
                 mcp, "read_process_output", deviceId="lab", pid=pid,
-                offset=0, length=1024, timeout_ms=500,
+                cursor=0, max_bytes=1024, timeout_ms=500,
             )
             self.assertIn("compat", output["text"])
+            self.assertIn("[unsupported]", await self.call_error(
+                mcp, "read_process_output", deviceId="lab", pid=pid, offset=0, length=10,
+            ))
             system = await self.call(mcp, "list_processes", deviceId="lab")
             self.assertEqual((system["provider"], system["scope"]), ("rdr", "system"))
             self.assertTrue(system["processes"])

@@ -5,12 +5,12 @@
 
 ## 1. 目标与边界
 
-默认研发控制链路改为 RDR；RDC 保留安装和授权，只在 RDR 明确不可用、未提供该能力，
-或已确认没有执行时使用。
+默认研发控制链路改为 RDR，保留 RDC 安装和授权。对有副作用的调用，只在 RDR 缺少该能力，
+或有证据表明该次调用未提交到 Runtime 时使用 RDC fallback。执行状态不确定时，按原设备、
+`execution_id` 与 epoch 查询。单次 `not_found` 不能证明调用未执行。
 
-本次不以“RDC 工具数量 parity”为验收单位，而以真实 RDC 使用分布对应的 workflow 为验收单位。
-2026-12-11 追加要求：完整覆盖 RDC 的 33 项 MCP 工具契约，替换此前仅高频场景的范围限制。
-workflow 仍是真实客户端验收方式，33 项契约是逐项兼容基线。完整矩阵见
+33 项 RDC MCP 工具契约是逐项兼容基线。每项记录已覆盖、待实现或不适用，并附上证据。
+真实客户端 workflow 是验收方式，优先图片、文件、hc 控制、账号身份与调用恢复。完整矩阵见
 [`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)。
 
 | workflow | 内容 | 验收 |
@@ -58,9 +58,8 @@ workflow 仍是真实客户端验收方式，33 项契约是逐项兼容基线�
 - 本仓库基线：`cd rdr && PYTHONPATH=src python3 -m pytest -q` → 127 passed, 23 skipped
   （MCP 可选依赖未安装，相关测试跳过）。
 
-ChatGPT 真实客户端缺口单独追踪：当前 ChatGPT 报 DNS 解析失败且插件工具为 0；生产 journal
-尚无真实 ChatGPT `initialize`/`tools/list`。根因未定，不能归因 token、schema 或 yhn2 的 DNS；
-先拿到 ChatGPT 错误中的实际 hostname。不能用模拟 MCP 调用冒充 ChatGPT 验收。
+接手时 ChatGPT 报 DNS 解析失败且插件工具为 0。当时生产 journal 尚无真实 ChatGPT
+`initialize`/`tools/list`。后续根因与真实客户端验收见 P0-0。
 
 ## 3. 任务与状态
 
@@ -72,8 +71,9 @@ ChatGPT 真实客户端缺口单独追踪：当前 ChatGPT 报 DNS 解析失败�
 公网 401 / PRM 正常，生产代码有 34 个工具（本 P0-0 commit 保持 34，不新增工具），所以下一步先证明并修复
 “ChatGPT 发现不到工具”，不继续补工具。
 
-缺少 `securitySchemes` 或 metadata 改造本身不是已证实的根因；本 PR 只提供请求级诊断与
-metadata 兼容，不宣称修复成功。真实 ChatGPT 请求出现后才能定根因。
+真实请求在 MCP SDK 的 HTTP transport security 层返回 HTTP 421。反向代理传入的合法公网
+Host 未进入 SDK 的默认 allowlist。rc3 从明确配置的 public URL 派生精确 Host 和 Origin，
+并保留原有授权检查。脱密复盘随 [PR #204](https://github.com/feng-y/skill/pull/204) 交付。
 
 | ID | 任务 | 状态 | 证据 / 说明 |
 |---|---|---|---|
@@ -99,8 +99,8 @@ Gateway 对 4 个 `tools/call` 均 200。`server/discover` 400 由客户端正�
 剩余：33/33 RDC 契约矩阵、host-A/host-B 两台设备、图片/文件/UI、真实 hc agent 与跨会话
 恢复、RDR First / RDC fallback。
 
-33/33 兼容在当前阶段暂停；矩阵保留在 [`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)，等 P0
-真实客户端验收有结论后再继续。
+P0 真实验收通过后，既有 Worker 在 [PR #205](https://github.com/feng-y/skill/pull/205) 继续
+图片、文件、hc 控制、账号身份与调用恢复。注册工具名只证明发现契约，逐项行为以矩阵为准。
 
 2026-12-11 部署回执：controller 已安装/切换 rc2；生产 3/3 Relay `online/ready`、public PRM 200、
 未认证 `initialize` 401 且 `gateway.http` 记录 `rpc=["initialize"]`、registry 不变。尚无真实
@@ -125,17 +125,17 @@ ChatGPT `initialize`/`tools/list`；真实 E2E 仍未验收，根因未定。等
 
 | ID | 任务 | 状态 | 依赖 / 说明 |
 |---|---|---|---|
-| T1.1 | 增加非 secret 的 token 拒绝诊断：segment 数、header `typ/alg/kid`、claims 存在性、issuer/audience/client/subject/scope allowlist 布尔结果 | in-progress | 不记录 token、subject、client ID 值 |
-| T1.2 | 核对 Auth0 API token profile、API identifier、ChatGPT Regular Web App client ID；必要时补第二个 `--account-client-id` | blocked | 需要用户在 Auth0 侧确认；生产配置变更需批准 |
-| T1.3 | 用真实 ChatGPT connector 重试：`list_devices`、`doctor`、`read_file`、`write_file`、真实命令；记录调用与耗时 | blocked | 依赖 T1.2 |
-| T1.4 | 真实 `list_devices` / hostname / 文件读写 / process 回测 | blocked | 需要有效 access token 或 ChatGPT 会话 |
+| T1.1 | 增加 token 拒绝诊断 | done | T0.7；仅记录固定原因和布尔值 |
+| T1.2 | 核对现有 OAuth 配置能否完成 P0 | done | rc3 以现有授权完成真实工具发现和调用 |
+| T1.3 | 真实 ChatGPT `list_devices`、`doctor`、异步 `start_process` 与 `read_process_output` | done | 3/3 设备，进程 `exited`、`exit_code=0` |
+| T1.4 | 真实 ChatGPT 文件读写 | pending | #205 提供本地回归；仍需真实客户端证据 |
 
 ### P0-2 MCP 原生图片返回
 
 | ID | 任务 | 状态 | 依赖 / 说明 |
 |---|---|---|---|
-| T2.1 | 新增最小 `read_image` MCP tool，复用现有受授权文件传输；支持 PNG/JPEG（以及现有 SDK 可识别的 GIF/WebP）；大小/魔数边界；返回 `ImageContent` | pending | 不改 `read_file` 文本契约 |
-| T2.2 | 真实 PNG/JPEG 经 stdio MCP 读取测试；断言 ImageContent 的 MIME、base64、大小边界与超限错误 | pending | 需要本地 venv 安装 `mcp>=1.26,<2` |
+| T2.1 | 新增 `read_image` MCP 工具，复用受授权文件传输，返回 `ImageContent` | in-progress | #205 已实现。审查传输上限与类型边界 |
+| T2.2 | 通过 MCP 读取 PNG/JPEG，核对 MIME、base64 和超限失败 | in-progress | #205 有本地测试；仍需核对完整边界 |
 | T2.3 | 真实 CUA 截图读取；客户端显示验收 | blocked | 需要 device-B CUA Driver / ChatGPT 侧配合 |
 
 ### P0-3 host-A、host-B 接入
@@ -159,25 +159,46 @@ ChatGPT `initialize`/`tools/list`；真实 E2E 仍未验收，根因未定。等
 
 | ID | 任务 | 状态 | 依赖 / 说明 |
 |---|---|---|---|
-| T5.1 | 复现现有 execution_id/epoch/cursor 不能覆盖的失败窗口（优先 `interact_with_process` 输入 ACK 丢失） | pending | 先复现，再决定是否最小修复 |
-| T5.2 | 确认 start / read / cursor / epoch 恢复已有测试覆盖，不重复实现进程恢复 | pending | 现有 `rdc-parity-results.md` T1/T2 |
+| T5.1 | 隔离复现 `start_process` 请求写入前、写入后、Runtime 登记后，以及确认启动后读取首段输出时的断连 | done（本地窗口）：`tests/test_start_registration.py` 4 passed | 登记前断连 → `not_found`；完整请求但回复丢失 → 记录可查；同 id+epoch 重试 marker 只写一次 |
+| T5.2 | 确认 start / read / cursor / epoch 的已有覆盖，补齐使用原 `execution_id` 和 epoch 的回归 | done：既有 T1/T2 + 新窗口测试 | 不重放；`start_process` 错误文案补充 epoch 变化与“单次 not_found 不等于未执行” |
+| T5.3 | 定位两次真实中断发生层级 | pending：现有证据不足 | 需 Gateway/Relay 日志对齐请求写入与断连；yhn TCP443 23/24、TCP22 timeout 仅为网络观察，不作为根因 |
+
+现场证据：同一 ChatGPT 会话在两台设备上分别遇到一次 `start_process` 返回
+`[offline]` 与 `connection closed`，并提示启动结果不确定。按原 `execution_id` 与 epoch
+查询均为 `not_found`。设备随后恢复可用，复盘记录 epoch 不变。本地两个窗口已复现：
+登记前断连返回 `not_found`；完整请求但回复丢失时记录可查。真实两次中断可收敛到
+“Runtime 未登记”这一结果，但不能仅凭现有证据归因到 Gateway、Relay 或 Runtime 的具体断点；
+需要两侧日志对齐。
+
+恢复与 fallback 判据：
+
+- `get_process`/`get_terminal` 返回记录 → 继续使用该记录；不重放、不 fallback。
+- `not_found` 且 epoch 不变 → 当前 runtime 未登记。只读/无副作用操作可安全重试；
+  有副作用操作先检查设备可观察状态（marker、文件、进程列表），否则不重放。
+- `epoch_mismatch` 或 epoch 改变 → 旧 runtime 可能已执行；不重放、不跨 provider 重放；
+  先核对设备状态，只有确认未执行才可重新发起。
+- 任何 `[offline] connection closed` 且未拿到启动确认 → 保留执行不确定性；按原
+  `execution_id`/epoch 查询后才决定，绝不盲目走 RDC fallback。
+
+两条网络路径的首轮 ICMP 和 TCP 探测表现不同。第二轮无有效样本。网络观测暂不能解释
+两次调用中断，Gateway 选择留待有足够证据和明确授权后处理。
 
 ### P1-6 账号身份 / 连接诊断
 
 | ID | 任务 | 状态 | 依赖 / 说明 |
 |---|---|---|---|
-| T6.1 | 最小 MCP 工具：返回 issuer、已验证 subject、scopes、client ID（均为非 secret）；区分 client 未发现 / 认证拒绝 / 设备 offline / ready | pending | 复用现有 OIDC owner 与 `/account` 信息 |
+| T6.1 | 最小 MCP 工具返回已验证的账号身份和授权范围 | in-progress | #205 增加 `get_account` / `who_am_i`；待核对 Gateway 授权边界与真实 ChatGPT 返回 |
 | T6.2 | 记录 401（未带 token / token 不可解码）、403（scope/owner）、offline/ready 的观测矩阵 | pending | 不输出 token/secret |
 
 ### P0-0b 33/33 RDC 工具契约兼容
 
-契约基线：`/tmp/rdr-rdc-contract.M6i7t6/rdc-mcp-contract.json`（33 项，现场导出的 RDC
-connector descriptors）。逐项矩阵见 [`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)，列为
+契约基线为 33 项 RDC connector descriptors。逐项矩阵见
+[`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)，列为
 name / schema / behavior / evidence / remaining gap。
 
 | 组 | 任务 | 状态 |
 |---|---|---|
-| 缺失 12 项 | `get_tool_result`、`kill_process`、`list_remote_tool_calls`、`list_sessions`、`read_remote_support_article`、`report_remote_support_outcome`、`review_device_call`、`search_remote_support`、`set_config_value`、`shutdown`、`who_am_i`、`write_pdf` | done：9 项实现/别名；`review_device_call`/`set_config_value`/`shutdown`/`write_pdf` fail-closed |
+| 缺失 12 项 | `get_tool_result`、`kill_process`、`list_remote_tool_calls`、`list_sessions`、`read_remote_support_article`、`report_remote_support_outcome`、`review_device_call`、`search_remote_support`、`set_config_value`、`shutdown`、`who_am_i`、`write_pdf` | 8 项实现或映射，仍须逐项验收。4 项返回 `[unsupported]`，按矩阵记录剩余行为 |
 | 同名 21 项 | 逐项核对参数名、默认值、设备选择、返回结构、分页、错误与执行生命周期；兼容 `deviceId` 与 `device` | done（核心参数/设备别名）；格式与部分 RDC 分页参数见矩阵 partial |
 | 进程语义 | RDC `list_processes` 是系统进程；RDR 同名工具是受管执行进程。用参数/模式区分，不能破坏现有 RDR 客户端 | done：`deviceId` 默认 system；`device` 保持 managed；`scope` 显式选择 |
 | 安全映射 | `pid` ↔ `execution_id`/`epoch`；`kill_process` 必须先观察 PID + `started_at` + epoch，再信号；不盲目按 PID 重放 | done：managed 记录按 execution_id/epoch；system 记录按 started_at + epoch |

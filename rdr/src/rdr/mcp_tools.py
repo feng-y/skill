@@ -106,6 +106,18 @@ TOOL_ANNOTATIONS = {
     "get_more_search_results": _READ_ONLY,
     "stop_search": _CHANGE,
     "list_searches": _READ_ONLY,
+    "who_am_i": _READ_ONLY,
+    "get_tool_result": _READ_ONLY,
+    "list_remote_tool_calls": _READ_ONLY,
+    "list_sessions": _READ_ONLY,
+    "kill_process": _DESTRUCTIVE,
+    "set_config_value": _CHANGE,
+    "shutdown": _DESTRUCTIVE,
+    "write_pdf": _DESTRUCTIVE,
+    "review_device_call": _READ_ONLY,
+    "search_remote_support": _READ_ONLY,
+    "read_remote_support_article": _READ_ONLY,
+    "report_remote_support_outcome": _CHANGE,
 }
 
 # RDR's own support catalog. These are not DesktopCommander vendor articles.
@@ -471,7 +483,7 @@ def build_server(
     @tool()
     async def get_config(deviceId: str | None = None) -> dict[str, Any]:
         """Show the adapter's device list and tool limits (no secrets)."""
-        return {
+        result = {
             "provider": "rdr",
             "scope": "adapter",
             "devices": [name for name in tools.devices.names() if tools.allowed(name)],
@@ -481,6 +493,9 @@ def build_server(
             "max_inline_argument_bytes": _MAX_ENV_ARG,
             "unsupported_rdc_keys": ["blockedCommands", "defaultShell", "allowedDirectories", "telemetryEnabled"],
         }
+        if deviceId is not None:
+            result["compat_ignored"] = ["deviceId"]
+        return result
 
     @tool()
     async def get_account() -> dict[str, Any]:
@@ -554,22 +569,49 @@ def build_server(
                     command, execution_id=execution_id, cwd=cwd, timeout=timeout_seconds,
                     stdin=stdin, epoch=bound,
                 )
-            except RDRClientError as exc:
-                if exc.code == "connection_closed":
+            except (RDRClientError, OSError) as exc:
+                code = exc.code if isinstance(exc, RDRClientError) else "connection_closed"
+                if code == "connection_closed":
                     raise RDRClientError(
-                        f"{exc}; the start may have happened. Query get_process with "
-                        f"execution_id={execution_id} and epoch={bound}; "
-                        "retry only with the same id and epoch while the record is retained",
-                        exc.code,
+                        f"{exc}; the start was not confirmed and may have happened. Query "
+                        f"get_process with execution_id={execution_id} and epoch={bound}. "
+                        "A record means continue it; not_found under the same epoch means this "
+                        "runtime did not register it, but a single not_found is not proof of no "
+                        "side effect; if the epoch changed, the old runtime may have executed it. "
+                        "Never replay a side-effecting command across providers.",
+                        "connection_closed",
                     ) from exc
                 raise
             tools.remember(device, record)
-            meta, data = await client.read_process(
-                execution_id, cursor=0, wait=max(0.0, min(wait_seconds, 30.0)), epoch=record["epoch"]
-            )
-            result: dict[str, Any] = {"process": record, "stdout": _text(meta, data)}
-            err_meta, err = await client.read_process(execution_id, stream="stderr", epoch=record["epoch"])
-            result["stderr"] = _text(err_meta, err)
+            result: dict[str, Any] = {"process": record, "start_confirmed": True}
+            if verbose_timing:
+                result["compat_ignored"] = ["verbose_timing"]
+            output_errors: list[dict[str, Any]] = []
+            data = b""
+            try:
+                meta, data = await client.read_process(
+                    execution_id, cursor=0, wait=max(0.0, min(wait_seconds, 30.0)),
+                    epoch=record["epoch"],
+                )
+                result["stdout"] = _text(meta, data)
+            except (RDRClientError, OSError, asyncio.TimeoutError) as exc:
+                category, message = classify(exc)
+                result["stdout"] = {"text": "", "error": category, "message": message}
+                output_errors.append({"stream": "stdout", "category": category, "message": message})
+                data = b""
+            err = b""
+            try:
+                err_meta, err = await client.read_process(
+                    execution_id, stream="stderr", epoch=record["epoch"]
+                )
+                result["stderr"] = _text(err_meta, err)
+            except (RDRClientError, OSError, asyncio.TimeoutError) as exc:
+                category, message = classify(exc)
+                result["stderr"] = {"text": "", "error": category, "message": message}
+                output_errors.append({"stream": "stderr", "category": category, "message": message})
+                err = b""
+            if output_errors:
+                result["output_errors"] = output_errors
             if data or err:
                 result["_first_output_ms"] = int((time.monotonic() - started) * 1000)
             result["_bytes"] = len(data) + len(err)
@@ -594,11 +636,14 @@ def build_server(
     ) -> dict[str, Any]:
         """Read output from a byte cursor. Continue from the returned `next`.
 
-        RDC compatibility: pass `deviceId` and `pid`; `offset`/`length` are
-        accepted as cursor/max_bytes aliases, and `timeout_ms` as wait_seconds.
+        RDC compatibility: pass `deviceId` and `pid`; `timeout_ms` maps to
+        wait_seconds. RDC `offset`/`length` are result offsets, not byte
+        cursors, so they are rejected rather than misread.
         `truncated` means bytes before `start` were evicted. `eof` with a final
         `state` means the process ended and all output was read.
         """
+        if offset is not None or length is not None:
+            raise ToolError("[unsupported] RDC offset/length are not byte cursors; use cursor/max_bytes")
         device = device_id(device, deviceId)
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
@@ -609,14 +654,12 @@ def build_server(
                     raise RDRClientError("execution_id or pid is required", "invalid")
                 record = await managed_by_pid(client, device, pid)
                 execution_id = record["execution_id"]
-            effective_cursor = cursor if offset is None else offset
-            effective_bytes = max_bytes if length is None else length
             effective_wait = wait_seconds if timeout_ms is None else timeout_ms / 1000
             meta, data = await client.read_process(
                 execution_id,
                 stream=stream,
-                cursor=effective_cursor,
-                max_bytes=effective_bytes,
+                cursor=cursor,
+                max_bytes=max_bytes,
                 wait=max(0.0, min(effective_wait, 30.0)),
                 epoch=tools.epoch_for(device, execution_id, epoch),
             )
@@ -640,9 +683,14 @@ def build_server(
         """Send input to a process started with stdin=true, then read stdout from `cursor`.
 
         RDC compatibility: pass `deviceId` and `pid`; `timeout_ms` maps to
-        wait_seconds; `wait_for_prompt` is a hint only. Read again from `next`.
+        wait_seconds. `wait_for_prompt` is rejected because the wait is a
+        byte-cursor hint, not prompt detection. Read again from `next`.
         """
         device = device_id(device, deviceId)
+        if wait_for_prompt:
+            raise ToolError(
+                "[unsupported] wait_for_prompt is not available; read from the returned cursor"
+            )
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             nonlocal execution_id
@@ -1004,7 +1052,7 @@ def build_server(
             target = info["path"]
             with tempfile.TemporaryDirectory(prefix="rdr-image-") as tmp:
                 local = os.path.join(tmp, "image")
-                await client.download(target, local)
+                await client.download(target, local, max_bytes=MAX_IMAGE_BYTES)
                 data = Path(local).read_bytes()
             if len(data) > MAX_IMAGE_BYTES:
                 raise RDRClientError(
@@ -1195,6 +1243,11 @@ def build_server(
         max_results = maxResults or max_results
         if timeout_ms is not None:
             wait_seconds = timeout_ms / 1000
+        if contextLines != 5 or earlyTermination or includeHidden:
+            raise ToolError(
+                "[unsupported] contextLines/earlyTermination/includeHidden are not implemented; "
+                "use the RDR search defaults"
+            )
         search_id = f"{_SEARCH_PREFIX}{uuid.uuid4().hex[:16]}"
         args = {
             "op": "search",
