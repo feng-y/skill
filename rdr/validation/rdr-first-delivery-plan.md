@@ -1,0 +1,194 @@
+# RDR First / RDC Fallback 交付计划（2026-12-11）
+
+基线：`origin/main` `5e9c1d5`。本文件是可审查的研发方案 / Taskbook；逐项证据记录在
+[`rdr-first-results.md`](rdr-first-results.md)。控件与私有部署细节不进入本文件。
+
+## 1. 目标与边界
+
+默认研发控制链路改为 RDR；RDC 保留安装和授权，只在 RDR 明确不可用、未提供该能力，
+或已确认没有执行时使用。
+
+本次不以“RDC 工具数量 parity”为验收单位，而以真实 RDC 使用分布对应的 workflow 为验收单位。
+2026-12-11 追加要求：完整覆盖 RDC 的 33 项 MCP 工具契约，替换此前仅高频场景的范围限制。
+workflow 仍是真实客户端验收方式，33 项契约是逐项兼容基线。完整矩阵见
+[`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)。
+
+| workflow | 内容 | 验收 |
+|---|---|---|
+| A | ChatGPT / Chief 经 RDR 在真实设备执行 `hc ls/get/read/send/run/wait/label`，覆盖现有 wrapper、login shell、cwd、PATH、UTF-8、退出码、长输出、长任务、跨会话恢复 | 完整跑一次可清理的真实 agent 调度闭环 |
+| B | repo / 线上诊断与交付：git/worktree、编译/测试、日志分页、部署探针、to-pages 报告流程 | 至少一个代表性非破坏场景 |
+| C | Mac CUA Driver 浏览器/桌面交互：RDR 执行命令并回传 PNG/JPEG 真实截图（MCP ImageContent，不是 base64 文本） | 真实截图客户端可见；不重做 GUI 自动化 |
+| D | 五台设备发现、可达性、设备/账号正确路由，覆盖 yhn、yhn2 | `list_devices` / `doctor` / 真实调用 |
+| E | 慢命令、ACK 丢失、断连、runtime epoch 变化、认证失效 | 证明不重复执行有副作用命令；RDR→RDC fallback 判据可观测 |
+
+真实历史调用分布（用户现场读取的本机累计 usage summary；各设备统计窗口不同，不是统一月度口径）：
+
+| 设备 | 合计 | start_process | read_process_output | read_file | write_file |
+|---|---:|---:|---:|---:|---:|
+| lemon_32t | 8005 | 6841 | 1018 | 117 | 27 |
+| Mac | 428 | 278 | 132 | 12 | 6 |
+| lemon_hnsw | 13 | 12 | 1 | 0 | 0 |
+| yhn | 8 | 8 | 0 | 0 | 0 |
+| yhn2 | 51 | 48 | 3 | 0 | 0 |
+| **合计** | **8505** | **7187** | **1154** | **129** | **33** |
+
+命令启动 + 输出读取共 8341 次（98.1%），普通文件读写 162 次（1.9%）。因此本次优先保证
+命令执行与输出读取的体感、稳定性和恢复语义；不为此新增 Office/PDF/独立 URL 工具、
+配置修改或通用 RPC 恢复。
+
+## 2. 接手时的真实状态
+
+已核实（脱敏）：
+
+- 生产 Account Gateway 为独立 systemd unit，`active/running`；MCP 监听 loopback HTTPS，
+  Relay 监听公网 TLS；公网入口按 SNI 转发到 Gateway。未认证 `POST /mcp` 返回 `401`，
+  `WWW-Authenticate` 的 `resource_metadata` 指向 RFC 9728 文档；文档列出 Auth0 issuer 和
+  `rdr:connect`。三台设备（`lemon_32t`、`lemon_hnsw`、`macbook`）在 Gateway journal 中
+  `online`；registry 中 owner 均已绑定。
+- Gateway 部署版本为 `1.1.0rc1`，代码支持重复 `--account-client-id`；生产 unit 当前只配置
+  一个 client ID。
+- Gateway journal 在切换后出现一次 `gateway.token_rejected`，`reason=DecodeError`。
+  `DecodeError` 发生在 JWT 解码/验签阶段，早于 client ID allowlist 与 scope 检查；说明
+  ChatGPT 侧拿到的 bearer 至少有一次不是 Gateway 能按当前 issuer/audience/算法解码的 JWT。
+  现有日志没有 token 形状信息，无法区分“opaque token / audience 不匹配 / 其他 profile”。
+- Auth0 客户端 `jK7q…` 可被 `/authorize` 识别（返回 callback URL mismatch，而不是 unknown
+  client）；`/oauth/device/code` 对该 client 返回 `unauthorized_client`，不能据此判断 app 类型。
+- yhn（Debian 12，Python 3.11）已安装旧版 `rdr`，但没有运行 Runtime，也没有 account CLI；
+  yhn2 是 Gateway 主机，未安装 Runtime。两台都未加入 account registry。
+- 本仓库基线：`cd rdr && PYTHONPATH=src python3 -m pytest -q` → 127 passed, 23 skipped
+  （MCP 可选依赖未安装，相关测试跳过）。
+
+ChatGPT 真实客户端缺口单独追踪：当前阻塞在 token 校验阶段，工具发现（`tools/list`）尚未
+到达；不能用模拟 MCP 调用冒充 ChatGPT 验收。
+
+## 3. 任务与状态
+
+状态：`pending` / `in-progress` / `blocked` / `done`。每一项在 results 文件中有对应证据。
+
+### P0-0 ChatGPT 工具注册为 0（先于 33/33）
+
+2026-12-11 用户确认：ChatGPT RDR 插件详情显示 0 个已发现接口，不是模型不选择工具。
+公网 401 / PRM 正常，生产代码有 34 个工具（本 P0-0 commit 保持 34，不新增工具），所以下一步先证明并修复
+“ChatGPT 发现不到工具”，不继续补工具。
+
+缺少 `securitySchemes` 或 metadata 改造本身不是已证实的根因；本 PR 只提供请求级诊断与
+metadata 兼容，不宣称修复成功。真实 ChatGPT 请求出现后才能定根因。
+
+| ID | 任务 | 状态 | 证据 / 说明 |
+|---|---|---|---|
+| T0.1 | 用受授权 token + 官方 MCP Inspector/SDK 对生产执行 `initialize` + `tools/list` + `list_devices` | blocked | 需要真实 access token 或可复现登录路径；模拟 JWT 不算 |
+| T0.2 | 每个工具声明 `_meta.securitySchemes=[{"type":"oauth2","scopes":["rdr:connect"]}]` 与准确的 `readOnlyHint` / `destructiveHint` / `openWorldHint` | done（代码+测试） | 仅 account mode；stdio adapter 不声明 OAuth；不宣称为根因修复 |
+| T0.3 | 请求级诊断：认证前有界读取 method；`gateway.http` 记录 request_id/status/rpc/rpc_state/tools_count/UA/elapsed；`list_tools` handler 记录实际工具数；不记录 header/body/参数/结果 | done（代码+测试） | 401 提前拒绝也记录 method；空数组 vs 非空但未导入可区分 |
+| T0.4 | 区分纯 OAuth 与混合 OAuth：当前保持纯 OAuth（服务端 JWT）；不为了发现工具开放 `initialize`/`tools/list` 或移除 JWT/owner | done（决策） | 混合模式未实现；纯 OAuth 仍阻塞再评估 |
+| T0.5 | 刷新流程：部署/重启 → ChatGPT Plugins → Refresh → 新会话 → 确认工具非零 | pending | metadata refresh 优先于协议修改 |
+| T0.6 | ChatGPT 插件详情确认非零工具并成功调用 | blocked | 需要用户在 ChatGPT 侧操作 |
+| T0.7 | 若仍 0：用 `gateway.token_rejected` 固定 reason/布尔值区分 opaque / audience / issuer / subject/profile/client；不记录库异常原文或 header/claim 值，诊断不影响认证 | done（代码+测试） | 非字符串 claim fail closed，不产生 500 |
+
+官方契约核对（2026-12-11）：
+
+- `https://developers.openai.com/plugins/deploy/connect-chatgpt`：修改工具、schema、annotations
+  或 auth 后，部署/重启 server → ChatGPT Plugins 打开连接 → **Refresh** → 确认 metadata
+  已变化 → 新会话重测。
+- `https://developers.openai.com/plugins/build/auth`：ChatGPT 使用 OAuth 2.1 authorization
+  code + PKCE（S256）；resource server 必须回显 `resource` 并校验 `aud`/scope。按工具的
+  `_meta.securitySchemes` 用 `noauth` / `oauth2`（带 scopes），并提供运行时
+  `_meta["mcp/www_authenticate"]` challenge。纯 OAuth 模式下 `initialize`/`tools/list` 仍需
+  认证；混合 OAuth（“OAuth or no authentication”）才把这两个请求放开，并按工具声明决定
+  认证。本计划保持纯 OAuth，不为发现工具开放执行/文件/设备数据。
+- `https://developers.openai.com/plugins/reference`：`securitySchemes` 是 `_meta` 兼容镜像；
+  `readOnlyHint` / `destructiveHint` / `openWorldHint` 是工具注解；`mcp/www_authenticate`
+  放在 error tool result 的 `_meta`。
+
+### P0-1 ChatGPT 工具发现 / 授权 / 调用
+
+| ID | 任务 | 状态 | 依赖 / 说明 |
+|---|---|---|---|
+| T1.1 | 增加非 secret 的 token 拒绝诊断：segment 数、header `typ/alg/kid`、claims 存在性、issuer/audience/client/subject/scope allowlist 布尔结果 | in-progress | 不记录 token、subject、client ID 值 |
+| T1.2 | 核对 Auth0 API token profile、API identifier、ChatGPT Regular Web App client ID；必要时补第二个 `--account-client-id` | blocked | 需要用户在 Auth0 侧确认；生产配置变更需批准 |
+| T1.3 | 用真实 ChatGPT connector 重试：`list_devices`、`doctor`、`read_file`、`write_file`、真实命令；记录调用与耗时 | blocked | 依赖 T1.2 |
+| T1.4 | 真实 `list_devices` / hostname / 文件读写 / process 回测 | blocked | 需要有效 access token 或 ChatGPT 会话 |
+
+### P0-2 MCP 原生图片返回
+
+| ID | 任务 | 状态 | 依赖 / 说明 |
+|---|---|---|---|
+| T2.1 | 新增最小 `read_image` MCP tool，复用现有受授权文件传输；支持 PNG/JPEG（以及现有 SDK 可识别的 GIF/WebP）；大小/魔数边界；返回 `ImageContent` | pending | 不改 `read_file` 文本契约 |
+| T2.2 | 真实 PNG/JPEG 经 stdio MCP 读取测试；断言 ImageContent 的 MIME、base64、大小边界与超限错误 | pending | 需要本地 venv 安装 `mcp>=1.26,<2` |
+| T2.3 | 真实 CUA 截图读取；客户端显示验收 | blocked | 需要 Mac CUA Driver / ChatGPT 侧配合 |
+
+### P0-3 yhn、yhn2 接入
+
+| ID | 任务 | 状态 | 依赖 / 说明 |
+|---|---|---|---|
+| T3.1 | 核对 yhn/yhn2 的真实设备、Runtime 版本、relay 部署规范 | in-progress | yhn 旧版、yhn2 无 Runtime |
+| T3.2 | 在 yhn 上用临时/隔离 Runtime 做安装、relay、配对、命令与文件回测；不绑定生产 | pending | 不修改现网 |
+| T3.3 | yhn2 拓扑决策：Gateway 主机不得形成恢复路径上的循环依赖 | pending | 需要用户确认：direct/local 还是接受 relay 自依赖 |
+| T3.4 | 生产 enroll + owner 绑定 + online/ready 验收 | blocked | 需要批准 |
+
+### P1-4 RDR First / RDC Fallback
+
+| ID | 任务 | 状态 | 依赖 / 说明 |
+|---|---|---|---|
+| T4.1 | 写清可路由执行入口、能力边界、fallback 判据 | pending | 只使用现有 execution_id/epoch/cursor |
+| T4.2 | 对照 RDC 真实 workflow，确认 RDR 已覆盖 / 缺口 | pending | 不新增无证据工具 |
+| T4.3 | 验证“已开始/不确定执行先查 execution_id/epoch，绝不盲目跨 provider 重放” | pending | 用现有 `get_process` / `get_terminal` |
+
+### P1-5 通用工具调用恢复
+
+| ID | 任务 | 状态 | 依赖 / 说明 |
+|---|---|---|---|
+| T5.1 | 复现现有 execution_id/epoch/cursor 不能覆盖的失败窗口（优先 `interact_with_process` 输入 ACK 丢失） | pending | 先复现，再决定是否最小修复 |
+| T5.2 | 确认 start / read / cursor / epoch 恢复已有测试覆盖，不重复实现进程恢复 | pending | 现有 `rdc-parity-results.md` T1/T2 |
+
+### P1-6 账号身份 / 连接诊断
+
+| ID | 任务 | 状态 | 依赖 / 说明 |
+|---|---|---|---|
+| T6.1 | 最小 MCP 工具：返回 issuer、已验证 subject、scopes、client ID（均为非 secret）；区分 client 未发现 / 认证拒绝 / 设备 offline / ready | pending | 复用现有 OIDC owner 与 `/account` 信息 |
+| T6.2 | 记录 401（未带 token / token 不可解码）、403（scope/owner）、offline/ready 的观测矩阵 | pending | 不输出 token/secret |
+
+### P0-0b 33/33 RDC 工具契约兼容
+
+契约基线：`/tmp/rdr-rdc-contract.M6i7t6/rdc-mcp-contract.json`（33 项，现场导出的 RDC
+connector descriptors）。逐项矩阵见 [`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)，列为
+name / schema / behavior / evidence / remaining gap。
+
+| 组 | 任务 | 状态 |
+|---|---|---|
+| 缺失 12 项 | `get_tool_result`、`kill_process`、`list_remote_tool_calls`、`list_sessions`、`read_remote_support_article`、`report_remote_support_outcome`、`review_device_call`、`search_remote_support`、`set_config_value`、`shutdown`、`who_am_i`、`write_pdf` | pending |
+| 同名 21 项 | 逐项核对参数名、默认值、设备选择、返回结构、分页、错误与执行生命周期；兼容 `deviceId` 与 `device` | pending |
+| 进程语义 | RDC `list_processes` 是系统进程；RDR 同名工具是受管执行进程。用参数/模式区分，不能破坏现有 RDR 客户端 | pending |
+| 安全映射 | `pid` ↔ `execution_id`/`epoch`；`kill_process` 必须先观察 PID + `started_at` + epoch，再信号；不盲目按 PID 重放 | pending |
+| 文件格式 | `read_file`/`read_multiple_files` 支持 text/image/PDF/Office/URL；`write_file`/`edit_block` 对应格式；`write_pdf` 创建/编辑；复用现有文件传输，不用 shell workaround | pending |
+| 宿主审批 | `review_device_call` 必须依赖正式宿主审批能力；缺失时 fail closed 并标记未覆盖，不伪造审批 | pending |
+| 支持闭环 | `search_remote_support` / `read_remote_support_article` / `report_remote_support_outcome` 提供 RDR 自己的文档、身份、用量与故障闭环，不假装 RDC 厂商服务 | pending |
+| 危险操作 | `shutdown` / `set_config_value` / `kill_process` 只在隔离测试设备验证；保留现网和 RDC | pending |
+
+### P1-其他缺口 disposition
+
+| 缺口 | disposition | 理由 |
+|---|---|---|
+| 原生二进制上传/下载 | 复用现有 `rdr get/put` 与 `client.download/upload`，不新增 MCP 协议 | 文件传输已覆盖；图片走 `read_image` |
+| 配置修改 | 在 33/33 内实现 RDC 兼容的 `get_config` / `set_config_value`；只暴露 RDR 真实支持的键，变化只在隔离设备验证 | 不再以“无 workflow”排除 |
+| 审批体验 | `review_device_call` 依赖正式宿主审批；没有该能力时 fail closed 并标记未覆盖 | 不伪造用户审批，不绕过平台阻断 |
+| Office / PDF / URL | 在 33/33 内实现；复用受授权文件传输，网关侧可选 `[documents]` 依赖；不允许 shell workaround 冒充原生接口 | 用户已把格式处理列为必需 |
+| 通用 RPC / 进程恢复 | 不新建异步存储；RDC `get_tool_result` / `list_remote_tool_calls` 映射到现有 `execution_id` / `epoch` / `get_process` | 避免重复实现进程恢复 |
+| RDC 厂商支持服务 | 提供 RDR 自己的文档、身份、用量与故障闭环，返回 `provider: rdr` | 不假装 RDC 厂商服务 |
+
+## 4. 需要用户 / 审批的步骤
+
+1. Auth0 侧确认：API 的 JWT Profile 是否为 RFC 9068；API identifier 是否与
+   `--public-url` 完全一致；Resource Parameter Compatibility Profile 是否开启；ChatGPT
+   Regular Web App 的 client ID 是否已加入 Gateway allowlist。
+2. 批准把包含 P0-0 诊断 / 工具 metadata 的新 wheel 部署到生产 Gateway（或先部署到隔离端口）。
+3. 批准 yhn / yhn2 的生产 enroll 与 owner 绑定；确认 yhn2 是否允许 relay 自依赖。
+4. 任何生产入口切换、合入或发布都需明确批准。本计划不自行修改现网、不自行切换入口。
+
+## 5. 验收顺序
+
+1. 本地：单元 / 集成测试、stdio MCP 客户端；图片/33 项按后续 PR 验收。
+2. 生产只读：未认证 discovery、journal、registry、设备 online/ready。
+3. 真实客户端：ChatGPT connector（用户操作）→ `list_devices` → `doctor` → 文件读写 →
+   真实命令；记录调用次数、耗时、失败类别。
+4. 真实设备 workflow A/B/C/D/E；不能完成的项记录为 unverified，不用模拟结果替代。
+5. 输出 PR：实现 diff、测试、证据、缺口、下一步；不合入、不发布。

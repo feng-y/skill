@@ -324,6 +324,10 @@ Waiting is a client hint: `wait_seconds` bounds how long a call blocks for new o
 
 Tool errors start with a category: `[offline]`, `[timeout]`, `[exit]`, `[unsupported]`, `[stale]`, `[not_found]`, `[conflict]`, `[invalid]`, `[limit]`, `[busy]`, `[denied]`, `[integrity]`, `[io]`, `[internal]`. `get_usage_stats` and `get_recent_tool_calls` report calls, failures, reconnects, elapsed time, first-output time and byte counts; they never record tokens or file contents.
 
+The Gateway logs one `gateway.http` event per MCP HTTP request: `request_id`, method, path, status, bounded JSON-RPC method names (`tools/call:<name>`), `rpc_state` (`body`, `unknown`, or `empty`), `tools_count` on `tools/list`, elapsed time, and user agent. It never records headers, bodies, arguments, or results. The method is read from a bounded request prefix before the app runs, so a 401 rejected before the body is read still records the attempted method. `tools_count` comes from the `list_tools` handler and is correlated by `request_id`; it distinguishes an empty tool list from a non-empty list the client did not import.
+
+The Gateway logs `gateway.token_rejected` with fixed, non-secret facts only: exception class name, capped segment count, fixed header categories (`jwt`/`at+jwt`/`other`, allowed algorithm or `other`), claim presence, and issuer/audience/client/subject allowlist booleans. It never logs the token, subject, client ID, header/claim values, or library exception text. Diagnostics are best-effort and never change the authorization decision. `gateway.device_denied` records the server-side reason (`scope`, `owner`, `revoked`, `unknown`, `account_required`, `device_scope`).
+
 ## Remote gateway (optional)
 
 For devices behind NAT, or when a cloud agent should not reach device ports directly, run the self-hosted gateway. Direct connections keep working unchanged.

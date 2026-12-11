@@ -557,6 +557,25 @@ ChatGPT 只能访问公网 HTTPS 地址，证书必须匹配所访问的主机�
 [Auth0 resource parameter compatibility profile](https://auth0.com/ai/docs/mcp/guides/resource-param-compatibility-profile) ·
 [ChatGPT MCP authentication](https://developers.openai.com/apps-sdk/build/auth)
 
+### 连接诊断
+
+Gateway journal 的 `gateway.http` 每个 MCP HTTP 请求记录一行：`request_id`、method、path、status、
+受限 JSON-RPC method（`tools/call:<name>`）、`rpc_state`（`body` / `unknown` / `empty`）、
+`tools/list` 的 `tools_count`、耗时和 user agent；不记录 header、body、参数或结果。method 在
+认证中间件之前从有界请求前缀读取，所以提前返回 401 的请求仍会记录实际尝试的 method。
+
+`gateway.token_rejected` 只记录固定、非 secret 的事实：异常类名、封顶的 segment 数、固定
+header 类别（`jwt`/`at+jwt`/`other`、允许的 algorithm 或 `other`）、claim 存在性，以及
+issuer / audience / client / subject allowlist 的布尔结果；不记录 token、subject、client ID、
+header/claim 值或库异常原文。诊断是 best-effort，永不改变认证结论。`gateway.device_denied`
+记录 server 侧原因（`scope`、`owner`、`revoked`、`unknown`、`account_required`、`device_scope`）。
+
+这些日志只用于区分：请求未到达、401、`initialize` 后没有 `tools/list`、`tools/list` 返回空数组、
+非空数组但客户端未导入。它们不证明根因；真实 ChatGPT 请求出现后才能判断。缺少
+`securitySchemes` 或 metadata 改造本身不等于修复成功。未认证 discovery 正常、但 journal 只有
+`DecodeError` 时，优先核对 API identifier 是否与 `--public-url` 完全一致，以及租户是否启用了
+Resource Parameter Compatibility Profile。
+
 ### 登记、撤销和迁移
 
 - `rdr:connect` 允许通过 MCP 使用自己尚未撤销的设备。`rdr:enroll` 允许登记和撤销自己的设备。Gateway 在账号模式下只接受 `--account-client-id` 列出的 client 和 allowlist 中的 subject。
