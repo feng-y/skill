@@ -161,14 +161,15 @@ ChatGPT `initialize`/`tools/list`；真实 E2E 仍未验收，根因未定。等
 |---|---|---|---|
 | T5.1 | 隔离复现 `start_process` 请求写入前、写入后、Runtime 登记后，以及确认启动后读取首段输出时的断连 | done（本地窗口）：`tests/test_start_registration.py` 5 passed | 登记前断连 → 当前查询 `not_found`；完整请求但回复丢失 → 记录可查；同 id+epoch 重试只在记录仍保留时 marker 只写一次 |
 | T5.2 | 确认 start / read / cursor / epoch 的已有覆盖，补齐使用原 `execution_id` 和 epoch 的回归 | done（本地） | `get_tool_result` 接受原 epoch 并拒绝旧 epoch。`start_process` 明确记录裁剪、epoch 变化和 `not_found` 的恢复边界 |
-| T5.3 | 定位两次真实中断发生层级 | pending：现场证据缺少请求关联 | 需要同一调用的 `gateway.http` 请求时间和 ID、Gateway 与 Relay 的设备会话/通道事件以及 Runtime 登记阶段。第二轮网络探测无有效样本 |
+| T5.3 | 定位两次真实中断发生层级 | in-progress：已定位到启动确认前的 Gateway 设备通道 | 需要同一调用的 `gateway.http` 请求时间和 ID、Gateway 与 Relay 的设备会话/通道事件以及 Runtime 登记阶段，才能定位最先断开的链路 |
 
 现场证据：同一 ChatGPT 会话在两台设备上分别遇到一次 `start_process` 返回
 `[offline]` 与 `connection closed`，并提示启动结果不确定。按原 `execution_id` 与 epoch
-查询均为 `not_found`。设备随后恢复可用，复盘记录 epoch 不变。本地两个窗口已复现：
-登记前断连返回 `not_found`；完整请求但回复丢失时记录可查。真实两次中断的后续查询均为
-`not_found`，现有证据不足以区分未登记、注册延迟或记录裁剪，也不能归因到 Gateway、Relay
-或 Runtime 的具体断点；需要两侧日志对齐。
+查询均为 `not_found`。设备随后恢复可用，复盘记录 epoch 不变。部署的 rc3 仅在 MCP handler
+调用设备端 `process.start`、收到启动确认前捕获 `connection_closed` 时添加 `may have happened`。
+因此，错误来自 Gateway 内部等待设备响应的通道。现有证据无法定位最先断开的链路，也无法区分
+未登记、登记延迟或记录裁剪。本地复现覆盖登记前断连后查询为 `not_found`，以及完整请求的
+回复丢失后记录仍可查。
 
 恢复与 fallback 判据：
 

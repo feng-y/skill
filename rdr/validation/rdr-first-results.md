@@ -392,9 +392,10 @@ epoch 不变。不得重放原调用或跨 provider 重放。
 | 登记后丢回复再重试 | 完整请求已登记，重试同一 id/epoch | 返回原记录；marker 只写一次 |
 | 已确认启动、stdout 读断连 | MCP 层返回原 record；不再发 stderr 请求 | id/epoch 保留；`output_errors` 记录 |
 
-层级结论：本地窗口证明“登记前断连 → not_found”与“登记后丢回复 → 可恢复”两种语义。真实
-两次中断的后续查询均为 `not_found`；现有证据不足以区分未登记、注册延迟或记录裁剪，也不能
-归因到 Gateway HTTP、Gateway→Relay control、data channel 或 Relay→Runtime TCP 的具体断点。
+层级结论：rc3 的 MCP handler 仅在设备端 `process.start` 返回确认前捕获 `connection_closed` 时
+添加 `may have happened`。真实调用已到达 Gateway 的 MCP handler。Gateway 等待设备启动确认时
+设备通道已关闭。现有证据无法判断 Gateway↔Relay 控制连接、数据通道或 Relay↔Runtime TCP
+何处先断开，也无法从后续 `not_found` 区分未登记、登记延迟和记录裁剪。
 两条网络路径的首轮 ICMP/TCP 观测不同、第二轮无有效样本；仅为观察，不作为根因，也不据此切
 Gateway。
 
