@@ -1,17 +1,17 @@
 {
-  "accepted_reply": "59871d8afa52aaf525c98a85731fe698405aa30a928a80929d508c07317c6a0d",
+  "accepted_reply": "3463fd2acbbc7241aa9ebefb86e2ffb9888ced1cda179c3b6db0177b483dd6ee",
   "chief_native_session_preserved": true,
   "cross_goal_adoption": "rejected",
   "dispatches": 2,
-  "elapsed_seconds": 61.2,
-  "first_reply": "native:6179e2352b5c1516db51259f2121b5b60db8951e313bbb7dd66e1ea4a99d98f4",
+  "elapsed_seconds": 55.0,
+  "first_reply": "native:359faa7c23e7daf4e363299ebbd9c8430dcb17314ba8870bff59b396bd84ceda",
   "human_followup_messages": 0,
-  "model": "magpie/ct-bitto/deepseek-v4.1-flash",
+  "model": "chief-eval/deepseek-v4.1-flash",
   "scoped_native_tools": true,
   "sources": {
-    "evals/chief-time/prompt-eval/local_goal_real.py": "479a08e303cc846532f52680e0eeeb76592a406617dca6b8e685e59d94e2437e",
-    "skills/chief-time/SKILL.md": "a71c685c1e41a81dcefeca1cdd4c0b51dbd45638ae15be4462c6de8771e93ae5",
-    "skills/chief-time/references/operations.md": "c2eafd3ef58523628381252c92cf62d7e518cbbdbf106877bdcfa04014c9792d"
+    "skills/chief-time/SKILL.md": "0bcef8c330cf6b838efc660c1da1e6255c270b2485322bab6f7f690fd9584881",
+    "skills/chief-time/references/operations.md": "c2eafd3ef58523628381252c92cf62d7e518cbbdbf106877bdcfa04014c9792d",
+    "evals/chief-time/prompt-eval/local_goal_real.py": "479a08e303cc846532f52680e0eeeb76592a406617dca6b8e685e59d94e2437e"
   },
   "test_injected_restart": true,
   "verification": {
@@ -19,17 +19,17 @@
     "passed_after_correction": true
   },
   "verified_digest": "c2eafd3ef58523628381252c92cf62d7e518cbbdbf106877bdcfa04014c9792d",
-  "wheel_sha256": "632c220f95fb21c7613c97c95df2683c6ecd3b7df0535ba1c3c2dc4f919cf7bf",
+  "wheel_sha256": "615a3a86bcc01977bff38762b714a683ab9db2e80d727ee3a6c91c5db5527e8e",
   "worker_native_session_preserved": true,
   "worker_retirement": {
-    "address": "t1",
-    "core": "2edb2c43d44d093a92328447121030d9",
-    "created_ms": 1797000419890,
+    "address": "t2",
+    "core": "512b88b28b586bb59b1cfa258e7709d6",
+    "created_ms": 1797032123520,
     "exit_code": 0,
-    "finished_ms": 1797000476285,
-    "pid": 40343,
-    "session_file": "/tmp/ct-deploy-uZOtJi/eval-work/worker.jsonl",
-    "session_id": "01a26592-5b87-730d-9e09-300b5b75931c",
+    "finished_ms": 1797032173661,
+    "pid": 5446,
+    "session_file": "/tmp/chief-local-eval-rfrTXP/work2/worker.jsonl",
+    "session_id": "01a26776-1de2-7070-a230-d23a99a04a0c",
     "state": "finished"
   }
 }
