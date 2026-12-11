@@ -262,6 +262,37 @@ hostname；如果插件设置里能看到 server URL，请一并给出该 URL。
 - 当前最高优先级：合法真实 OAuth / 工具扫描证据。不改 Auth0，不重复建议 reconnect，未证实
   根因前不宣称修复。
 
+## 2026-12-11 17:39:50Z 决定性证据与 Host/Origin 修复
+
+真实 ChatGPT 请求：
+
+- `openai-mcp/1.0.0 POST /mcp`，`rpc=[server/discover]`，`status=421`。
+- 服务日志：`Invalid Host header: $PUBLIC_HOST`。
+- 失败点：MCP SDK 1.30.0 `TransportSecurityMiddleware._validate_host`。
+
+根因：反向代理后的公网 Host 未进入 SDK 的 Host allowlist。修复：
+
+- `_transport_security(public_url)` 严格解析 `--public-url`：只允许 http/https、具体 hostname，
+  拒绝 userinfo 和 `*`。
+- `allowed_hosts` 保留 loopback 原有 `127.0.0.1:*` / `localhost:*` / `[::1]:*`，只追加配置的
+  public host（无端口与显式端口）。
+- `allowed_origins` 保留 loopback 原有值，只追加配置的 public origin；不凭猜测加入其他域名。
+- `enable_dns_rebinding_protection=True`；不增加 wildcard host/origin，不改 JWT/owner/scope。
+
+Focused 回归（`tests/test_account.py::TransportHostTest`）：
+
+| 场景 | 结果 |
+|---|---|
+| 合法 public Host + 有效 JWT | 200；`tools/list` 返回 34 个工具 |
+| 合法 public Host + 无 token | 401（未认证不执行） |
+| bad Host + 有效 JWT | 421 |
+| bad Origin + 有效 JWT | 403 |
+| 缺 `rdr:connect` scope + 合法 Host | 401/403 |
+| `server/discover` + 有效 JWT | 到达 SDK；SDK 1.30 返回 200 + JSON-RPC `-32602 Invalid request parameters` |
+
+`server/discover` 没有实现自定义 handler，不虚构返回语义；等待 ChatGPT 后续真实
+`initialize`/`tools/list` 请求。421 根因已在代码中修复；真实 ChatGPT 端到端仍未验收。
+
 ## 2026-12-11 33 项 RDC 契约
 
 逐项矩阵见 [`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)。当前 21 项同名、12 项缺失；

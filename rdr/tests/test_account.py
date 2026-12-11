@@ -326,6 +326,85 @@ class AccountLoginTest(AccountGatewayTest):
         self.assertEqual((probe["status"], probe["rpc_state"]), (401, "body"))
 
 
+class TransportHostTest(AccountGatewayTest):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        port = int(urlsplit(self.mcp_url).port)
+        self.stop("gateway")
+        # Keep self.mcp_url on https://127.0.0.1:<port>/mcp; only the Host header is public.
+        self.agent_port, _ = self.start_gateway(
+            self.agent_port, port, "--public-url", "https://public.example/mcp"
+        )
+
+    async def test_public_host_origin_and_scope_are_enforced(self) -> None:
+        import ssl
+
+        import httpx
+
+        token = self.issuer.user_token(ALICE)
+        headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+        init = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                           "clientInfo": {"name": "host-test", "version": "1"}}}
+        async with httpx.AsyncClient(verify=ssl.create_default_context(cafile=str(self.cert)),
+                                     trust_env=False) as http:
+            async def post(body, extra):
+                return await http.post(self.mcp_url, headers={**headers, **extra}, json=body)
+
+            legal = await post(init, {"Host": "public.example", "Authorization": f"Bearer {token}"})
+            self.assertEqual(legal.status_code, 200, legal.text)
+            tools = await post({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+                               {"Host": "public.example", "Authorization": f"Bearer {token}"})
+            self.assertEqual(tools.status_code, 200, tools.text)
+            self.assertEqual(len(self._jsonrpc(tools)["result"]["tools"]), 34)
+
+            evil_host = await post(init, {"Host": "evil.example", "Authorization": f"Bearer {token}"})
+            self.assertEqual(evil_host.status_code, 421)
+            evil_origin = await post(
+                init,
+                {"Host": "public.example", "Origin": "https://evil.example",
+                 "Authorization": f"Bearer {token}"},
+            )
+            self.assertEqual(evil_origin.status_code, 403)
+            public_origin = await post(
+                init,
+                {"Host": "public.example", "Origin": "https://public.example",
+                 "Authorization": f"Bearer {token}"},
+            )
+            self.assertEqual(public_origin.status_code, 200)
+            unauthenticated = await post(init, {"Host": "public.example"})
+            self.assertEqual(unauthenticated.status_code, 401)
+
+            weak = self.issuer.user_token(ALICE, scope="rdr:device:*")
+            denied = await post(init, {"Host": "public.example", "Authorization": f"Bearer {weak}"})
+            self.assertIn(denied.status_code, (401, 403))
+
+            discover = await post({"jsonrpc": "2.0", "id": 3, "method": "server/discover", "params": {}},
+                                  {"Host": "public.example", "Authorization": f"Bearer {token}"})
+            self.assertNotIn(discover.status_code, (421, 403))
+
+    @staticmethod
+    def _jsonrpc(response) -> dict:
+        text = response.text
+        if text.lstrip().startswith("{"):
+            return json.loads(text)
+        for line in text.splitlines():
+            if line.startswith("data: "):
+                return json.loads(line[6:])
+        raise AssertionError(text)
+
+    def test_public_url_parser_is_strict(self) -> None:
+        from rdr.gateway import _transport_security
+
+        for value in (
+            "ftp://public.example/mcp",
+            "https://*/mcp",
+            "https://user:pass@public.example/mcp",
+        ):
+            with self.assertRaises(SystemExit):
+                _transport_security(value)
+
+
 class CredentialStoreTest(unittest.IsolatedAsyncioTestCase):
     async def test_refused_first_write_falls_back_to_private_file(self) -> None:
         import tempfile

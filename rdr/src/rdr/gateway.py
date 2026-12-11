@@ -38,6 +38,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from . import oidc
 from .client import RDRClient, RDRClientError
@@ -776,6 +777,34 @@ class AccessLog:
             _request_id.reset(request_token)
 
 
+def _transport_security(public_url: str) -> Any:
+    """Allow the exact public authority behind a reverse proxy; keep DNS-rebinding checks on."""
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    parsed = urlsplit(public_url)
+    host = parsed.hostname
+    if parsed.scheme not in ("http", "https") or not host or "*" in host:
+        raise SystemExit("rdr-gateway: --public-url must be an http(s) URL with a concrete hostname")
+    if parsed.username or parsed.password:
+        raise SystemExit("rdr-gateway: --public-url must not contain credentials")
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"  # IPv6 literal
+    default_port = 443 if parsed.scheme == "https" else 80
+    allowed_hosts = ["127.0.0.1:*", "localhost:*", "[::1]:*", host, f"{host}:{parsed.port or default_port}"]
+    origin = f"{parsed.scheme}://{host}"
+    if parsed.port:
+        origin += f":{parsed.port}"
+    allowed_origins = [
+        "http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*",
+        origin,
+    ]
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=list(dict.fromkeys(allowed_hosts)),
+        allowed_origins=list(dict.fromkeys(allowed_origins)),
+    )
+
+
 def _bind(host: str, port: int) -> socket.socket:
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     sock = socket.socket(family, socket.SOCK_STREAM)
@@ -847,6 +876,7 @@ async def serve(args: argparse.Namespace) -> None:
         )
     if account_mode:
         settings["stateless_http"] = True
+    settings["transport_security"] = _transport_security(public_url)
     authorize = device_authorizer(devices, oidc_enabled=bool(verifier), account_mode=account_mode)
     tools = RDRTools(devices, authorize=authorize, usage=usage)
     security_schemes = [{"type": "oauth2", "scopes": [oidc.CONNECT_SCOPE]}] if account_mode else None

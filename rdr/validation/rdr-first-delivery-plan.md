@@ -89,11 +89,13 @@ metadata 兼容，不宣称修复成功。真实 ChatGPT 请求出现后才能�
 | T0.10 | mixed 对照端点：仅当真实证据表明纯 OAuth 已通但 ChatGPT 不发 discovery，或 connector 明确是 mixed | not started（不盲加代码） | 仅静态工具描述；所有调用仍 JWT/owner/scope；需批准 |
 | T0.11 | ChatGPT 报 DNS 失败：定位实际 hostname；比对完整 RFC 9728/8414 discovery 路径 | BLOCKED（需用户提供 hostname/完整错误） | 已核实 host-B/Auth0 从公共 DNS、权威 NS、VPS 均可解析；当前不改 DNS/TLS/Auth0 |
 | T0.12 | 插件身份查询复核：名称 `RDR` 与已安装 `plugin_asdk_app_…` 返回同一 Primary link_id/scopes；同后缀 `dev-…` 返回 `not_installed` | pending | 不判定绑定错乱；核对真实工具扫描入口/安装快照 vs 开发态标识 |
+| T0.13 | 公网 Host/Origin transport security：从 `--public-url` 严格派生 allowlist；保留 loopback、DNS rebinding、Origin、JWT/owner/scope | done（代码+测试）；待部署 + 真实 ChatGPT | 合法 Host 200 / 34 tools；bad Host 421；bad Origin 403；无 token 401；缺 scope 401/403 |
+| T0.14 | `server/discover`：修复后到达 SDK；SDK 1.30 返回 200 + `-32602 Invalid request parameters` | observed | 不实现自定义 handler；等待 ChatGPT 后续 `initialize`/`tools/list` |
 
-当前 P0 状态：**BLOCKED**。生产 rc2 至 16:57:02 UTC 仍无真实 ChatGPT `initialize`/`tools/list`；
-插件身份查询按名称和已安装 `plugin_asdk_app_…` 返回同一 Primary link_id/scopes，同后缀
-`dev-…` 返回 `not_installed`，但不据此判定绑定错乱。下一步只索取 ChatGPT 错误中的实际
-hostname/完整文本，并核对真实工具扫描入口/安装快照；不重复建议 reconnect，不改 Auth0。
+当前 P0 状态：421 的根因（公网 Host 不在 SDK allowlist）已修复并有 focused 测试；真实
+ChatGPT 端到端仍 **BLOCKED/未验收**，等待 controller 部署新 wheel 并确认 ChatGPT 后续
+`initialize`/`tools/list`/`list_devices`。生产 rc2 至 16:57:02 UTC 仍无真实工具请求；不改
+Auth0/DNS/TLS，不重复建议 reconnect。
 
 33/33 兼容在当前阶段暂停；矩阵保留在 [`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)，等 P0
 真实客户端验收有结论后再继续。
