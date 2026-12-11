@@ -356,7 +356,7 @@ def parser():
     p=cmd("rook-activity","id");p.add_argument("--after",type=int,default=0)
     p=cmd("rook-confirm-spec","id","version");p.add_argument("--generation",type=int)
     cmd("rook-sync");cmd("rook-intents");cmd("rook-reconcile","action")
-    p=cmd("ask","id","question");p.add_argument("--basis",required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--generation",type=int,required=True)
+    p=cmd("ask","id","question");p.add_argument("--basis",required=True);p.add_argument("--option",action="append",default=[],help="answer button label; the user can always reply otherwise");p.add_argument("--revision",type=int,required=True);p.add_argument("--generation",type=int,required=True)
     p=cmd("answer","id","decision_id","answer");p.add_argument("--revision",type=int,required=True)
     p=cmd("timer","id","todo","seconds","reason");p.add_argument("--generation",type=int)
     p=cmd("claim","wake");p.add_argument("--generation",type=int,required=True)
@@ -542,7 +542,7 @@ def main():
         elif c=="topics":out(s.topics())
         elif c=="add":out(s.create_todo(a.id,a.goal,a.acceptance,a.allow,a.priority,a.auto,a.project,a.spec_ref,a.depends_on,a.topic))
         elif c=="ask":
-            actor(s,h,a.generation);out(s.ask(a.id,a.revision,a.generation,a.question,a.basis))
+            actor(s,h,a.generation);out(s.ask(a.id,a.revision,a.generation,a.question,a.basis,a.option))
         elif c=="answer":out(s.answer(a.id,a.revision,a.decision_id,a.answer))
         elif c=="update":
             if a.generation is not None:

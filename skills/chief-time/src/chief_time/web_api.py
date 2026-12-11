@@ -10,14 +10,14 @@ import re
 import secrets
 import sqlite3
 import sys
-from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import __version__
-from . import group
+from . import group, handoff
+from .bridge import HC
 from .rook import fresh
 from .store import SCHEMA_VERSION, Conflict, Store, decode, now
-from .views import goal_roots, goal_summary, inspect_todo, valid_goal_name
+from .views import goal_roots, inspect_todo, valid_goal_name
 
 PREFIX = "/api/chief/v1/"
 DIST = Path(__file__).resolve().parent / "web_dist"
@@ -26,7 +26,6 @@ MESSAGE_ID = re.compile(r"[0-9a-f]{32}")
 MAX_TEXT = 16000
 MAX_BODY = 4 * MAX_TEXT + 4096
 TERMINAL = ("completed", "cancelled")
-HELP_SOURCES = ("worker post / help", "worker post / decision", "worker post / review")
 SECURITY = {"Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self';"
             " connect-src 'self'; frame-ancestors 'none'; base-uri 'none'", "X-Content-Type-Options": "nosniff"}
 
@@ -67,39 +66,112 @@ def goal_root(catalog, name):
     return root
 
 
-def list_goals(catalog):
+def has_table(s, name):
+    return bool(s.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)))
+
+
+def open_asks(s, todos_by_id):
+    """Every unresolved user-facing decision, including one asked by an older Chief that has no decisions row."""
+    rows = [{**r, "options": decode(r["options"])} for r in s.rows(
+        "SELECT * FROM decisions WHERE state='open' ORDER BY created,id")] if has_table(s, "decisions") else []
+    known = {r["id"] for r in rows}
+    for t in todos_by_id.values():
+        if t["decision"] and t["decision_id"] not in known:
+            rows.append({"id": t["decision_id"], "todo_id": t["id"], "question": t["decision"],
+                         "basis": t["decision_basis"] or "", "options": [], "created": t["updated"]})
+    return rows
+
+
+def projection(s):
+    """The one count model behind the tree, overview, header and Agents panel: pending = distinct Agents with an open Ask."""
+    todos_by_id = {r["id"]: s.todo(r["id"]) for r in s.rows("SELECT id FROM todos")}
+    workers = s.workers(active_only=False)
+    by_todo = {}
+    for w in workers:
+        if w["route_state"] != "detached":
+            by_todo.setdefault(w["todo_id"], []).append(w["worker_id"])
+    asks = []
+    for d in open_asks(s, todos_by_id):
+        owners = by_todo.get(d["todo_id"], [])
+        # shortcut: a Todo with several Workers has no single owner, so its Ask stays Thread-level.
+        asks.append({"id": d["id"], "todoId": d["todo_id"], "question": d["question"], "basis": d["basis"],
+                     "options": d["options"], "created": d["created"], "revision": todos_by_id[d["todo_id"]]["revision"],
+                     "agentId": owners[0] if len(owners) == 1 else None})
+    retiring = {r["todo_id"] for r in s.rows("SELECT todo_id FROM actions WHERE kind='retire' AND state IN ('prepared','unknown')")}
+    agents = []
+    for w in workers:
+        t = todos_by_id[w["todo_id"]]
+        mine = [a["id"] for a in asks if a["agentId"] == w["worker_id"]]
+        last = s.row("SELECT id,kind,state,updated FROM actions WHERE todo_id=? ORDER BY updated DESC,id DESC LIMIT 1", (t["id"],))
+        group_name = ("pending" if mine else "active" if t["status"] not in TERMINAL
+                      else "retiring" if t["id"] in retiring else "ended")
+        agents.append({"id": w["worker_id"], "handle": t["id"], "address": w["address"],
+                       "runtime": (w["binding"] or {}).get("app") or "unknown",
+                       "nativeStatus": (w["observed"] or {}).get("status") or "unobserved",
+                       "group": group_name, "asks": mine, "todoId": t["id"], "goal": t["goal"],
+                       "conclusion": label_status(t), "nextAction": t["next_action"], "evidence": t["evidence"],
+                       "lastReceipt": last, "worktree": w["worktree"], "nativeSession": w["native_session"],
+                       "routeState": w["route_state"], "updated": t["updated"]})
+    for r in s.rows("SELECT * FROM binding_history ORDER BY retired_at DESC LIMIT 50"):
+        b = decode(r["binding"]) or {}
+        agents.append({"id": r["member_id"], "handle": r["todo_id"] or "", "address": b.get("address", ""),
+                       "runtime": b.get("app") or "unknown", "nativeStatus": "ended", "group": "ended", "asks": [],
+                       "todoId": r["todo_id"], "goal": todos_by_id.get(r["todo_id"], {}).get("goal", ""),
+                       "conclusion": r["reason"], "nextAction": "", "evidence": [], "lastReceipt": None,
+                       "worktree": "", "nativeSession": r["native_session"], "routeState": "retired", "updated": r["retired_at"]})
+    active = [a for a in agents if a["group"] in ("pending", "active")]
+    record = s.row("SELECT body,created FROM outbox WHERE kind IN ('wake','decision','decision.answered') ORDER BY created DESC LIMIT 1")
+    return {"agents": agents, "asks": asks,
+            "counts": {"active": len(active), "pending": sum(a["group"] == "pending" for a in agents),
+                       "asks": len(asks), "threadAsks": sum(a["agentId"] is None for a in asks),
+                       "retiring": sum(a["group"] == "retiring" for a in agents)},
+            "conclusion": (record["body"].strip().split("\n")[0][:160] if record else ""),
+            "updated": max([record["created"] if record else 0] + [t["updated"] for t in todos_by_id.values()])}
+
+
+def label_status(t):
+    return {"blocked": "等待用户决定" if t["decision"] else "受阻", "pending": "待开始", "active": "推进中",
+            "reviewing": "待复核", "completed": "已完成", "cancelled": "已取消"}[t["status"]]
+
+
+def thread_summary(root):
+    m = handoff.meta(root)
+    with closing(open_store(root)) as s:
+        s.db.execute("BEGIN")
+        p = s.profile()
+        v = projection(s)
+        project = m.get("project") or next((r["project"] for r in s.rows("SELECT project FROM todos WHERE project<>'' LIMIT 1")), "")
+    ended = p["mode"] == "stopped" and not v["counts"]["active"] and not v["counts"]["asks"]
+    return {"thread": root.name, "project": project or "其他", "title": m.get("title") or root.name,
+            "source": m.get("source"), "chief": {"mode": p["mode"], "health": p["health"], "bound": bool(p["binding"])},
+            "counts": v["counts"], "conclusion": v["conclusion"], "updated": v["updated"], "ended": ended}
+
+
+def list_threads(catalog):
     result = []
     for candidate in goal_roots(catalog):
         try:
-            root = goal_root(catalog, candidate.name)
-            with closing(open_store(root)):
-                result.append(goal_summary(root))
-        except (ApiError, sqlite3.DatabaseError, TypeError):
-            result.append({"goal": candidate.name, "unavailable": True})
+            result.append(thread_summary(goal_root(catalog, candidate.name)))
+        except (ApiError, sqlite3.DatabaseError, TypeError, KeyError):
+            result.append({"thread": candidate.name, "unavailable": True})
     return result
 
 
-def create_goal(catalog, b):
-    root = goal_root(catalog, b["name"])
-    if not b["goal"].strip() or not b["acceptance"].strip():
-        raise ApiError(400, "invalid", "Goal and acceptance are required")
-    if root.exists():
-        raise Conflict("Goal name already exists; open that Goal to check its handoff")
-    catalog.mkdir(parents=True, exist_ok=True, mode=0o700)
-    # Publish the Profile only after the existing Store has committed its first Todo.
-    # A concurrent creation cannot replace a nonempty published Profile.
-    with TemporaryDirectory(prefix=".goal-", dir=catalog) as temporary:
-        staged = Path(temporary) / "profile"
-        with closing(Store(staged)) as s:
-            group.human_only(s)
-            s.create_todo("work", b["goal"], b["acceptance"], [], auto=True)
-        try:
-            staged.rename(root)
-        except OSError:
-            if root.exists():
-                raise Conflict("Goal name already exists; open that Goal to check its handoff") from None
-            raise
-    return goal_summary(root)
+def create_thread(catalog, b):
+    """Project + optional title: a blank conversation, no Todo; the Chief starts now or reports its real blocker."""
+    if not b["project"].strip() or len(b["project"]) > 80 or len(b["title"]) > 200:
+        raise ApiError(400, "invalid", "project is required; title is optional")
+    with handoff.catalog_lock(catalog):
+        root = handoff.create(catalog, "t-" + secrets.token_hex(5), b["project"].strip(), b["title"].strip())
+    with closing(Store(root)) as s:
+        chief = handoff.ensure_chief(s, HC(), attempts=1)
+    return {**thread_summary(root), "start": chief}
+
+
+def start_chief(catalog, name):
+    with closing(Store(goal_root(catalog, name))) as s:
+        group.human_only(s)
+        return handoff.ensure_chief(s, HC(), attempts=1)
 
 
 def exists(s, table, ident):
@@ -168,38 +240,6 @@ def message_dto(r):
             "threadId": r.get("thread_id"), "source": r.get("source")}
 
 
-def attention(s, items):
-    """Derived only from durable facts; ordinary progress is not attention."""
-    out = []
-    def add(source, kind, todo, title, detail, created):
-        out.append({"sourceId": source, "kind": kind, "todoId": todo, "title": title, "detail": detail or "",
-                    "created": created, "revision": revisions.get(todo)})
-    revisions = {t["id"]: t["revision"] for t in items}
-    for t in items:
-        if t["status"] in TERMINAL:
-            continue
-        if t["decision"]:
-            add("decision:" + t["decision"]["id"], "decision", t["id"], t["decision"]["question"], t["decision"]["basis"], t["updated"])
-        if t["status"] == "reviewing":
-            add("review:%s:%s" % (t["id"], t["revision"]), "review", t["id"], t["goal"], t["nextAction"], t["updated"])
-        r = t["rook"]
-        if r and (r["error"] or not r["fresh"]):
-            add("rook:" + t["id"], "rook_stale", t["id"], r["task"], r["error"] or "Rook observation is stale", r["observed"])
-    for p in s.rows("SELECT g.id,g.todo_id,g.body,g.source,g.created FROM group_native g JOIN inbox i ON i.id='post:'||g.id"
-                    " WHERE g.kind='worker_post' AND i.settled=0 AND g.source IN (?,?,?) ORDER BY g.created",
-                    HELP_SOURCES):
-        add("post:" + p["id"], "worker_help", p["todo_id"], p["source"].removeprefix("worker post / "), p["body"], p["created"])
-    for a in s.rows("SELECT id,todo_id,kind,state,receipt,created,updated FROM actions WHERE state IN ('unknown','prepared')"
-                    " ORDER BY updated,id"):
-        receipt = decode(a["receipt"]) or {}
-        add("action:" + a["id"], "action_" + a["state"], a["todo_id"], a["kind"],
-            str(receipt.get("error") or receipt.get("reason") or ""), a["created"] or a["updated"])
-    p = s.profile()
-    if p["health"] != "ready":
-        add("health", "health", None, "Chief health", p["health"], p["observed_at"])
-    return out
-
-
 def query(q, allowed):
     params = parse_qs(q, keep_blank_values=True)
     if set(params) - allowed or any(len(v) != 1 for v in params.values()):
@@ -217,6 +257,7 @@ def get_state(s, q):
     if patrol not in ("true", "false"):
         raise ApiError(400, "invalid", "includePatrol must be true or false")
     p = s.profile()
+    m = handoff.meta(s.root)
     items = todos(s, [r["id"] for r in s.rows("SELECT id FROM todos ORDER BY priority DESC,updated DESC,id")])
     wake = s.open_wake()
     return {"served": served(s),
@@ -226,7 +267,9 @@ def get_state(s, q):
             "messages": [message_dto(r) for r in group.timeline(s, limit, q.get("todo") or None, q.get("thread") or None, patrol == "true")],
             "messageLimit": limit, "patrolCount": group.patrol_count(s),
             "unreadOutbox": s.row("SELECT COUNT(*) AS n FROM outbox WHERE seen=0")["n"],
-            "attention": attention(s, items), "wake": {"id": wake["id"], "state": wake["state"]} if wake else None,
+            "thread": {**{k: m.get(k) for k in ("project", "title", "source")}, "artifacts": m.get("artifacts", []),
+                       **projection(s)},
+            "wake": {"id": wake["id"], "state": wake["state"]} if wake else None,
             "rookConfigured": bool(s.row("SELECT 1 FROM rook_account WHERE slot=1"))}
 
 
@@ -278,9 +321,56 @@ def post_decision(s, b):
     return todos(s, [b["todoId"]])[0]
 
 
+def get_agent(s, member_id):
+    """One Agent's management events: the same durable rows the Chat shows, scoped to its Todo."""
+    v = projection(s)
+    agent = next((a for a in v["agents"] if a["id"] == member_id), None)
+    if not agent:
+        raise ApiError(404, "not_found", "unknown Agent: " + member_id)
+    events = [message_dto(r) for r in group.timeline(s, 200, agent["todoId"], None, False)] if agent["todoId"] else []
+    joined = s.row("SELECT joined_at FROM workers WHERE worker_id=?", (member_id,))
+    if joined and joined["joined_at"]:
+        events.insert(0, {"id": "joined:" + member_id, "kind": "management_record", "speaker": "Chief", "displayName": None,
+                          "target": None, "todoId": agent["todoId"], "body": "Agent 绑定到 " + agent["todoId"],
+                          "created": joined["joined_at"], "state": None, "runtimeState": None, "replyId": None,
+                          "threadId": None, "source": "binding"})
+    return {"agent": agent, "events": events}
+
+
+def get_artifact(s, index):
+    """Show a registered artifact only while its bytes still match the digest the handoff pinned."""
+    items = handoff.meta(s.root).get("artifacts", [])
+    if not index.isdigit() or int(index) >= len(items):
+        raise ApiError(404, "not_found", "unknown artifact")
+    a = items[int(index)]
+    if "url" in a:
+        return {**a, "current": None, "content": None}
+    p = Path(a["path"])
+    current = p.is_file() and handoff.sha(p) == a["sha256"]
+    content = None
+    if current and a["size"] <= 512 * 1024:
+        try:
+            content = p.read_text()
+        except UnicodeDecodeError:
+            pass
+    return {**a, "current": current, "content": content}
+
+
 GET = {"state": get_state, "memory": get_memory}
-GET_ITEM = {"memory": get_memory_item, "todos": get_todo}
+GET_ITEM = {"memory": get_memory_item, "todos": get_todo, "agents": get_agent, "artifacts": get_artifact}
+def post_artifact(s, b):
+    """Attach an existing local file or link as a reference; the file itself stays where it is."""
+    try:
+        a = handoff.artifacts([{k: v for k, v in b.items() if v}])[0]
+    except Conflict as e:
+        raise ApiError(400, "invalid", str(e))
+    m = handoff.meta(s.root)
+    handoff.atomic_json(s.root / handoff.META, {**m, "artifacts": m.get("artifacts", []) + [dict(a, request="web")]})
+    return a
+
+
 POST = {"messages": ({"recipient": str, "body": str, "messageId": str}, post_message),
+        "artifacts": ({"path": str, "url": str, "title": str}, post_artifact),
         "decisions": ({"todoId": str, "decisionId": str, "expectedRevision": int, "answer": str}, post_decision)}
 
 
@@ -327,9 +417,11 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(401, "unauthenticated", "open the launch URL printed by chief-time serve")
         if parts == ["goals"] and not url.query:
             if method == "GET":
-                return self.reply(200, list_goals(self.server.catalog))
-            body = self.body({"name": str, "goal": str, "acceptance": str})
-            return self.reply(201, create_goal(self.server.catalog, body))
+                return self.reply(200, list_threads(self.server.catalog))
+            return self.reply(201, create_thread(self.server.catalog, self.body({"project": str, "title": str})))
+        if method == "POST" and len(parts) == 3 and parts[0] == "goals" and parts[2] == "chief" and not url.query:
+            self.body({})
+            return self.reply(200, start_chief(self.server.catalog, parts[1]))
         if len(parts) < 3 or parts[0] != "goals":
             raise ApiError(404, "not_found", "no such route")
         _, name, resource, *item = parts

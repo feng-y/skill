@@ -238,5 +238,24 @@ class ChiefStateTests(unittest.TestCase):
         self.assertEqual(1,self.s.open_wake()["recoveries"])
         tick(self.s,h);self.assertEqual(1,len(h.sends))
 
+
+
+class MultipleDecisions(unittest.TestCase):
+    def test_second_ask_waits_behind_the_first_and_a_scope_change_supersedes_both(self):
+        with tempfile.TemporaryDirectory() as d:
+            s=Store(Path(d)/"p");g=s.activate({"address":"t1"},auto=True)["generation"]
+            s.create_todo("w","goal","proof",[],auto=True)
+            first=s.ask("w",1,g,"Q1","basis")["decision_id"]
+            t=s.ask("w",2,g,"Q2","basis")
+            self.assertEqual((first,"blocked"),(t["decision_id"],t["status"]))
+            t=s.answer("w",3,first,"yes")
+            self.assertEqual(("Q2","blocked"),(t["decision"],t["status"]))
+            s.ask("w",4,g,"Q3","basis")
+            s.change_todo("w",5,goal="new goal")
+            self.assertEqual([],s.open_decisions("w"))
+            self.assertIsNone(s.todo("w")["decision"])
+            s.close()
+
+
 if __name__=="__main__":
     unittest.main()
