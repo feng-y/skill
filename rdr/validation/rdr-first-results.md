@@ -348,6 +348,25 @@ P0 的“ChatGPT 发现不到工具”阻塞已解除：真实 ChatGPT 请求到
 返回 34。仍待 controller 验证 UI 与真实 tool call（`list_devices`、`start_process`、
 `read_process_output`）；在这些完成前不宣称完整终端验收。
 
+## 2026-12-11 真实 ChatGPT E2E 验收通过（P0 接入）
+
+Controller 交叉核实：
+
+| 检查 | 结果 |
+|---|---|
+| rc3 部署 | 已部署；rc2 回滚保留 |
+| ChatGPT Refresh tools | 实际导入 34 tools（Read 19 / Write 15） |
+| 新 Try in chat 会话，仅用 RDR | `list_devices`：3/3 `online/ready` |
+| `doctor` | 成功（`device-A`） |
+| `start_process` | `wait_seconds=0`；`printf RDR_RC3_E2E_OK; sleep 2; hostname` |
+| `read_process_output` | `cursor=0`，使用匹配的 `execution_id`/`epoch`；得到 marker、真实 hostname |
+| 结果 | `state=exited`、`exit_code=0`、`eof=true` |
+| Gateway rc3 journal | `openai-mcp/1.0.0` 对上述 4 个 `tools/call` 均 200 |
+
+P0 接入通过。以下仍按原计划推进：33/33 RDC 契约矩阵、host-A/host-B 两台设备、图片/文件/UI
+验证、真实 hc agent 管理及跨会话恢复、RDR First / RDC fallback。RDC 保留为 fallback；
+生产改动仍由 controller 审核。已通过的 P0 测试和真实调用不重复开发。
+
 ## 2026-12-11 33 项 RDC 契约
 
 逐项矩阵见 [`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)。当前 21 项同名、12 项缺失；
