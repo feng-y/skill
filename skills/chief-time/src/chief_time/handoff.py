@@ -187,6 +187,16 @@ def ensure_chief(s, h, attempts=4):
             "reason": "native Chief not ready; inspect the hc terminal, then repeat the same handoff"}
 
 
+def show_in_herdr(h, address, space, tab):
+    """Keep the Chief across hc loss and label it so the Herdr App can find and take it over; repeat-safe."""
+    try:
+        h.call("keep", address, "--json")
+        h.call("label", address, "--json", "herdr.space=" + space, "herdr.tab=" + tab)
+        return {"state": "labelled", "space": space, "tab": tab, "keep": True}
+    except HCError as e:
+        return {"state": "failed", "reason": str(e)[:300]}
+
+
 def receipt(s, mid, event=None):
     """Queued -> delivered (wake started or claimed) -> processed (wake settled) -> replied (native Chief reply)."""
     ev = s.row("SELECT wake_id,settled FROM inbox WHERE id=?", (event or "group:" + mid,))
@@ -235,7 +245,7 @@ def summary(root, s, rid=None, mid=None, chief=None):
     return out
 
 
-def handoff(catalog, h, body, chief_argv=None):
+def handoff(catalog, h, body, chief_argv=None, herdr=None):
     catalog = Path(catalog)
     r = validate(body)
     key = "%s:%s" % (r["source"]["system"], r["source"]["conversation"])
@@ -266,6 +276,8 @@ def handoff(catalog, h, body, chief_argv=None):
             elif (t["goal"], t["acceptance"], sorted(decode(t["authority"]))) != (d["goal"], d["acceptance"], d["allow"]):
                 raise Conflict("Todo %s exists with different scope; change it with update" % d["id"])
         chief = ensure_chief(s, h)
+        if herdr and chief.get("address"):
+            chief["herdr"] = show_in_herdr(h, chief["address"], *herdr)
         if s.profile()["binding"]:
             group.say(s, None, "@chief", body_text, mid)
         m = meta(root)

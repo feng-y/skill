@@ -290,7 +290,7 @@ def parser():
     cmd("goals");cmd("pi-extension-path")
     p=cmd("serve");p.add_argument("--port",type=int,default=8765)
     p.add_argument("--host",default="127.0.0.1")
-    p=cmd("handoff","file");p.add_argument("--chief-argv-json")
+    p=cmd("handoff","file");p.add_argument("--chief-argv-json");p.add_argument("--herdr-space");p.add_argument("--herdr-tab")
     p=cmd("thread-status","thread");p.add_argument("--request")
     p=cmd("history");p.add_argument("--todo");p.add_argument("--limit",type=int,default=20)
     p=cmd("discover");p.add_argument("--project")
@@ -402,7 +402,9 @@ def main():
         try:
             if c=="thread-status":out(handoff.status(CATALOG,a.thread,a.request));return 0
             body=json.load(sys.stdin) if a.file=="-" else json.loads(Path(a.file).read_text())
-            out(handoff.handoff(CATALOG,HC(),body,json.loads(a.chief_argv_json) if a.chief_argv_json else None));return 0
+            if bool(a.herdr_space)!=bool(a.herdr_tab):raise Conflict("--herdr-space and --herdr-tab go together")
+            herdr=(a.herdr_space,a.herdr_tab) if a.herdr_space else None
+            out(handoff.handoff(CATALOG,HC(),body,json.loads(a.chief_argv_json) if a.chief_argv_json else None,herdr));return 0
         except (Conflict,ValueError,OSError) as e:
             print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr);return 2
     a.root=a.root or ROOT

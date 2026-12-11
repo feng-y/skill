@@ -14,7 +14,14 @@ from chief_time.store import Conflict, Store
 
 
 class HC:
+    def __init__(self):
+        self.calls = []
+
     def checked(self, binding):
+        return {}
+
+    def call(self, *args):
+        self.calls.append(args)
         return {}
 
 
@@ -117,6 +124,13 @@ class HandoffTest(unittest.TestCase):
         self.assertEqual(("blocked", "not_queued"), (r["chief"]["state"], r["message"]["state"]))
         again = handoff.handoff(self.catalog, HC(), self.body())
         self.assertEqual(("started", "queued"), (again["chief"]["state"], again["message"]["state"]))
+
+    def test_herdr_labels_are_applied_to_the_chief_on_every_request(self):
+        h = HC()
+        r = handoff.handoff(self.catalog, h, self.body(), herdr=("chief-time", "thread-x"))
+        self.assertEqual({"state": "labelled", "space": "chief-time", "tab": "thread-x", "keep": True}, r["chief"]["herdr"])
+        handoff.handoff(self.catalog, h, self.body(), herdr=("chief-time", "thread-x"))
+        self.assertEqual([("keep", "t9", "--json"), ("label", "t9", "--json", "herdr.space=chief-time", "herdr.tab=thread-x")] * 2, h.calls)
 
 
 if __name__ == "__main__":

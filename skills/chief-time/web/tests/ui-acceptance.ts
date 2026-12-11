@@ -26,7 +26,7 @@ const catalog = join(out, 'fixture', 'catalog');
 const fixture = resolve(import.meta.dirname, '../../tests/ui_fixture.py');
 const git = (...a: string[]) => exec('git', a, { cwd: import.meta.dirname }).then(r => r.stdout.trim());
 const commit = await git('rev-parse', '--short', 'HEAD');
-const dirty = (await git('status', '--porcelain', '--', '..', '../../src', '../../tests')).length > 0;
+const dirty = (await git('status', '--porcelain', '--untracked-files=no', '--', '..')).length > 0;
 
 await mkdir(out, { recursive: true });
 await exec(args.python, [fixture, 'build', catalog]);
