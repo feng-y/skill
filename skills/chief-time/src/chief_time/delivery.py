@@ -233,7 +233,11 @@ def open_review(s, transport, todo_id, reviewer):
         f"Independent review {live['id']} for Todo {todo_id}\n"
         f"MR: {mr['web_url']}\nCandidate SHA: {live['head_sha']} -> {live['target_branch']} (base {live['base_sha']})\n"
         f"Goal: {t['goal']}\nAcceptance: {t['acceptance']}\n"
-        "Review exactly this SHA against the acceptance. End your reply with one line:\n"
+        "Review exactly this SHA against the acceptance. In the reply body state these labelled lines "
+        "(write 'none' when a field is empty), then the verdict:\n"
+        "Method: <how it was reviewed>\nResult: <what passed or failed; include real check names>\n"
+        "Omissions: <not covered, or none>\nRisks: <residual risk, or none>\n"
+        "Recommendation: <merge / rework / follow-up>\n"
         f"[chief-review:{live['id']} sha={live['head_sha']} verdict=<pass|fail>]")
     return live
 

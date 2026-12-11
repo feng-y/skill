@@ -13,10 +13,10 @@ import sys
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import __version__
-from . import group, handoff
-from .bridge import HC
+from . import delivery, group, handoff
+from .bridge import HC, HCError, same_identity
 from .rook import fresh
-from .store import SCHEMA_VERSION, Conflict, Store, decode, now
+from .store import SCHEMA_VERSION, Conflict, Store, decode, encode, now
 from .views import goal_roots, inspect_todo, valid_goal_name
 
 PREFIX = "/api/chief/v1/"
@@ -135,19 +135,125 @@ def label_status(t):
             "reviewing": "待复核", "completed": "已完成", "cancelled": "已取消"}[t["status"]]
 
 
+def progress(s):
+    """One projection behind every progress surface. Cancelled work is not done."""
+    todos = [s.todo(r["id"]) for r in s.rows("SELECT id FROM todos ORDER BY priority DESC,updated DESC,id")]
+    total = sum(t["status"] != "cancelled" for t in todos)
+    done = sum(t["status"] == "completed" for t in todos)
+    blocked = sum(t["status"] == "blocked" or bool(t["unmet_dependencies"]) or bool(t["decision"]) for t in todos)
+    current = next((t for t in todos if t["status"] in ("active", "reviewing", "blocked")), None)
+    return {"done": done, "total": total, "blocked": blocked,
+            "currentGoal": current["goal"] if current else "",
+            "currentStatus": current["status"] if current else ""}
+
+
+def thread_goal(m):
+    """The handoff's recorded goal. A title or a status line is not a goal."""
+    return (m.get("summary") or "").strip()[:400]
+
+
+def reviewer_handle(s, reviewer):
+    if not reviewer:
+        return ""
+    w = s.row("SELECT todo_id FROM workers WHERE worker_id=?", (reviewer,))
+    if w:
+        return w["todo_id"]
+    h = s.row("SELECT todo_id FROM binding_history WHERE member_id=? ORDER BY retired_at DESC LIMIT 1", (reviewer,))
+    return h["todo_id"] if h else reviewer
+
+
+REVIEW_FIELD = re.compile(
+    r"^\s*(?:#{1,6}\s*)?(?:[-*]\s*)?(?:\*\*)?(method|result|omissions?|risks?|recommendation)(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.*)$",
+    re.I)
+REVIEW_KEYS = ("method", "result", "omissions", "risks", "recommendation")
+
+
+def review_fields(body):
+    """Read the labelled lines the review request asks for; absent fields stay null, never inferred."""
+    out = {k: None for k in REVIEW_KEYS}
+    if not body:
+        return out
+    key, buf = None, []
+
+    def flush():
+        if key and buf:
+            text = " ".join(part for part in buf if part).strip()
+            if text:
+                out[key] = text[:800]
+
+    for line in body.splitlines():
+        if line.strip().startswith("[chief-review:"):
+            flush()
+            key, buf = None, []
+            continue
+        m = REVIEW_FIELD.match(line)
+        if m:
+            flush()
+            found = m.group(1).lower()
+            key = "omissions" if found.startswith("omission") else "risks" if found.startswith("risk") else found
+            buf = [m.group(2).strip()]
+        elif key and line.strip():
+            buf.append(line.strip())
+        elif key:
+            flush()
+            key, buf = None, []
+    flush()
+    return out
+
+
+def latest_review(s, t):
+    rows = s.rows("SELECT * FROM delivery_reviews WHERE todo_id=? ORDER BY created DESC,id DESC", (t["id"],))
+    if not rows:
+        return None
+    try:
+        target_ref = encode(delivery.target(s, t["id"]))
+        contract_ref = delivery.contract(t)
+    except Conflict:
+        return rows[0]
+    return next((r for r in rows if r["target"] == target_ref and r["contract"] == contract_ref), rows[0])
+
+
+def review_dto(s, t, r):
+    if not r:
+        return None
+    message = s.row("SELECT body FROM group_native WHERE id=?", (r["message_id"],)) if r["message_id"] else None
+    body = (message["body"] if message else "")[:4000]
+    fields = review_fields(body)
+    current = False
+    try:
+        current = r["target"] == encode(delivery.target(s, t["id"])) and r["contract"] == delivery.contract(t)
+    except Conflict:
+        pass
+    return {"id": r["id"], "state": r["state"], "headSha": r["head_sha"], "baseSha": r["base_sha"],
+            "target": decode(r["target"]), "reviewer": r["reviewer"],
+            "reviewerHandle": reviewer_handle(s, r["reviewer"]), "reason": r["reason"],
+            "method": fields["method"], "result": fields["result"], "omissions": fields["omissions"],
+            "risks": fields["risks"], "recommendation": fields["recommendation"],
+            "messageId": r["message_id"], "messageExcerpt": body,
+            "messageTruncated": bool(message and len(message["body"]) > 4000),
+            "current": bool(current), "updated": r["updated"]}
+
+
 def thread_summary(root):
     m = handoff.meta(root)
     with closing(open_store(root)) as s:
         s.db.execute("BEGIN")
         p = s.profile()
         v = projection(s)
+        prog = progress(s)
         project = m.get("project") or next((r["project"] for r in s.rows("SELECT project FROM todos WHERE project<>'' LIMIT 1")), "")
         statuses = [r["status"] for r in s.rows("SELECT status FROM todos")]
     # A blank Thread whose Chief has not started yet is new, not ended.
     ended = p["mode"] == "stopped" and bool(statuses) and all(x in TERMINAL for x in statuses) and not v["counts"]["asks"]
+    asks = v["asks"]
     return {"thread": root.name, "project": project or "其他", "title": m.get("title") or root.name,
-            "source": m.get("source"), "chief": {"mode": p["mode"], "health": p["health"], "bound": bool(p["binding"])},
-            "counts": v["counts"], "conclusion": v["conclusion"], "updated": v["updated"], "ended": ended}
+            "source": m.get("source"), "goal": thread_goal(m),
+            "chief": {"mode": p["mode"], "health": p["health"], "bound": bool(p["binding"])},
+            "counts": v["counts"], "progress": prog,
+            "decision": {"firstId": asks[0]["id"] if asks else "",
+                         "firstQuestion": asks[0]["question"] if asks else "",
+                         "threadAsks": v["counts"]["threadAsks"]},
+            "conclusion": v["conclusion"], "updated": v["updated"], "ended": ended}
 
 
 def list_threads(catalog):
@@ -200,8 +306,7 @@ def todo_dto(s, t, workers, rook_configured):
                      "specConfirmed": r["spec_confirmed"], "observed": r["observed"], "error": r["error"],
                      "link": r["link"], "fresh": fresh(s, r)} if r else None,
             "localOnly": rook_configured and not r, "workers": workers.get(t["id"], []),
-            "latestReview": {"id": review["id"], "state": review["state"], "headSha": review["head_sha"],
-                             "updated": review["updated"]} if review else None,
+            "latestReview": review_dto(s, t, review),
             "updated": t["updated"]}
 
 
@@ -213,8 +318,7 @@ def todos(s, ids):
     result = []
     for i in ids:
         t = s.todo(i)
-        t["latest_review"] = s.row("SELECT id,state,head_sha,updated FROM delivery_reviews WHERE todo_id=?"
-                                   " ORDER BY created DESC LIMIT 1", (i,))
+        t["latest_review"] = latest_review(s, t)
         result.append(todo_dto(s, t, workers, configured))
     return result
 
@@ -279,8 +383,10 @@ def get_state(s, q):
             "members": members(s, lambda m: not m["ended"]), "todos": items,
             "messages": [message_dto(chat_receipt(s, r)) for r in group.timeline(s, limit, q.get("todo") or None, q.get("thread") or None, patrol == "true")],
             "messageLimit": limit, "patrolCount": group.patrol_count(s),
+            "management": management(s),
             "unreadOutbox": s.row("SELECT COUNT(*) AS n FROM outbox WHERE seen=0")["n"],
-            "thread": {**{k: m.get(k) for k in ("project", "title", "source")}, "artifacts": handoff.merge_artifacts(m.get("artifacts", [])),
+            "thread": {**{k: m.get(k) for k in ("project", "title", "source")}, "goal": thread_goal(m),
+                       "progress": progress(s), "artifacts": handoff.merge_artifacts(m.get("artifacts", [])),
                        **projection(s)},
             "wake": {"id": wake["id"], "state": wake["state"]} if wake else None,
             "rookConfigured": bool(s.row("SELECT 1 FROM rook_account WHERE slot=1"))}
@@ -371,6 +477,71 @@ def get_artifact(s, index):
 
 GET = {"state": get_state, "memory": get_memory}
 GET_ITEM = {"memory": get_memory_item, "todos": get_todo, "agents": get_agent, "artifacts": get_artifact}
+
+
+def native_snapshot(s, member_id):
+    """Read one bound Agent's screen. This surface never accepts input or a client address."""
+    w = s.row("SELECT * FROM workers WHERE worker_id=?", (member_id,))
+    if not w:
+        raise ApiError(404, "not_found", "unknown Agent")
+    binding = decode(w["binding"]) if w["binding"] else None
+    if w["route_state"] == "detached" or not binding or not binding.get("address"):
+        raise ApiError(409, "unavailable", "Agent has no bound native terminal")
+    address = binding["address"]
+    h = HC()
+    try:
+        t = h.read(address)
+        if t.get("state") == "finished":
+            raise ApiError(409, "ended", "Agent terminal has ended")
+        ident = h.identify(address, t)
+        if not same_identity(binding, ident):
+            raise ApiError(409, "identity_changed", "terminal identity changed; rebind before observing")
+        snap = h.screen(address)
+    except ApiError:
+        raise
+    except Conflict:
+        raise ApiError(409, "identity_changed", "terminal identity changed; rebind before observing")
+    except HCError as e:
+        if e.kind == "not_found":
+            raise ApiError(404, "not_found", "Agent terminal is not available")
+        raise ApiError(503, "unavailable", "native terminal unavailable")
+    return {"memberId": member_id, "address": address, "observedAt": now(),
+            "nativeStatus": (decode(w["observed"]) or {}).get("status") or "unobserved",
+            "routeState": w["route_state"], **snap}
+
+
+def management(s, limit=120):
+    """Structured management actions. Anything without a known ledger kind stays in raw evidence."""
+    kinds = {"send": "dispatch", "launch": "launch", "merge": "merge", "retire": "retire"}
+    items = []
+    for a in s.rows("SELECT * FROM actions ORDER BY COALESCE(created,updated) DESC,id DESC LIMIT ?", (limit,)):
+        kind = kinds.get(a["kind"])
+        if not kind:
+            continue
+        intent, receipt = decode(a["intent"]) or {}, decode(a["receipt"])
+        items.append({"id": "action:" + a["id"], "kind": kind, "todoId": a["todo_id"],
+                      "workerId": a["worker_id"], "actor": "Human" if a["sender"] == "human" else "Chief",
+                      "target": reviewer_handle(s, a["worker_id"]) if a["worker_id"] else a["todo_id"],
+                      "body": (intent.get("message") or "")[:400], "state": a["state"],
+                      "effect": (receipt.get("state") if isinstance(receipt, dict) else receipt) or "",
+                      "created": a["created"] or a["updated"]})
+    for r in s.rows("SELECT * FROM delivery_reviews ORDER BY updated DESC,id DESC LIMIT ?", (limit,)):
+        items.append({"id": "review:" + r["id"], "kind": "review", "todoId": r["todo_id"],
+                      "workerId": r["reviewer"], "actor": "Reviewer",
+                      "target": reviewer_handle(s, r["reviewer"]),
+                      "body": (r["reason"] or "")[:400], "state": r["state"],
+                      "effect": r["head_sha"][:12], "created": r["updated"]})
+    for o in s.rows("SELECT * FROM outbox WHERE kind LIKE 'decision%' ORDER BY created DESC,id DESC LIMIT ?", (limit,)):
+        items.append({"id": o["id"], "kind": "decision", "todoId": o["todo_id"], "workerId": None,
+                      "actor": "Human" if o["kind"] == "decision.answered" else "Chief",
+                      "target": o["todo_id"], "decisionId": o["id"].split(":", 1)[1] if ":" in o["id"] else None,
+                      "body": o["body"][:400], "state": o["kind"], "effect": "",
+                      "created": o["created"]})
+    for w in s.rows("SELECT worker_id,todo_id,joined_at FROM workers WHERE joined_at IS NOT NULL ORDER BY joined_at DESC LIMIT ?", (limit,)):
+        items.append({"id": "binding:" + str(w["worker_id"]), "kind": "binding", "todoId": w["todo_id"],
+                      "workerId": w["worker_id"], "actor": "Chief", "target": w["todo_id"],
+                      "body": "Agent 绑定", "state": "bound", "effect": "", "created": w["joined_at"]})
+    return sorted(items, key=lambda r: (r["created"] or 0, r["id"]), reverse=True)[:limit]
 def post_artifact(s, b):
     """Attach an existing local file or link as a reference; the file itself stays where it is."""
     try:
@@ -440,6 +611,13 @@ class Handler(BaseHTTPRequestHandler):
         root = goal_root(self.server.catalog, name)
         if not (root / "chief.db").is_file():
             raise ApiError(404, "not_found", "unknown Goal")
+        if method == "GET" and resource == "agents" and len(item) == 2 and item[1] == "native":
+            if url.query:
+                raise ApiError(400, "invalid", "native snapshot takes no query")
+            with closing(open_store(root)) as s:
+                s.db.execute("BEGIN")
+                value = native_snapshot(s, item[0])
+            return self.reply(200, value)
         if method == "GET":
             handler = GET.get(resource) if not item else GET_ITEM.get(resource) if len(item) == 1 and item[0] else None
             if not handler:

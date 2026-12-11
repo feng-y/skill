@@ -15,8 +15,8 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from chief_time import handoff, web_api
-from chief_time.store import Conflict, Store
+from chief_time import delivery, handoff, web_api
+from chief_time.store import Conflict, Store, encode
 
 
 class WebApiTest(unittest.TestCase):
@@ -248,3 +248,110 @@ class WebApiTest(unittest.TestCase):
         self.assertEqual(self.request("goals")[1][0], {"thread": "first", "unavailable": True})
         with closing(sqlite3.connect(root / "chief.db")) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
+
+    def test_one_progress_projection_is_shared_by_state_and_overview(self):
+        self.login()
+        root = self.create()
+        with closing(Store(root)) as s:
+            s.create_todo("done", "finished work", "ok", [], auto=True)
+            s.create_todo("drop", "cancelled work", "ok", [], auto=True)
+            with s.tx():
+                s.db.execute("UPDATE todos SET status='completed' WHERE id='done'")
+                s.db.execute("UPDATE todos SET status='cancelled' WHERE id='drop'")
+        state = self.request("goals/first/state")[1]
+        listed = self.request("goals")[1][0]
+        expected = {"done": 1, "total": 2, "blocked": 0,
+                    "currentGoal": state["thread"]["progress"]["currentGoal"],
+                    "currentStatus": state["thread"]["progress"]["currentStatus"]}
+        self.assertEqual(expected, state["thread"]["progress"])
+        self.assertEqual(state["thread"]["progress"], listed["progress"])
+        self.assertEqual("", listed["goal"])
+        self.assertEqual({"firstId": "", "firstQuestion": "", "threadAsks": 0}, listed["decision"])
+
+    def test_latest_review_exposes_message_reviewer_target_and_current_flag(self):
+        self.login()
+        root = self.create()
+        reviewer_binding = {"address": "t-review", "app": "claude-code", "core": "c-review",
+                            "created_ms": 1, "pid": 2, "foreground_pid": 2, "session": None}
+        with closing(Store(root)) as s:
+            s.create_todo("review", "independent review", "browser proof", [], auto=True)
+            s.bind("review", reviewer_binding)
+            reviewer = s.row("SELECT worker_id FROM workers WHERE address='t-review'")["worker_id"]
+            delivery.register_target(s, "work", "gitlab.example", "group/project", 7, ["verify"])
+            target_ref = encode(delivery.target(s, "work"))
+            contract_ref = delivery.contract(s.todo("work"))
+            with s.tx():
+                s.db.execute("INSERT INTO group_native(id,member,todo_id,role,address,session_id,kind,body,source,relation,created,captured,worker_id)"
+                             " VALUES('m1','review','review','worker','t-review',NULL,'worker_post',?,'test',NULL,1,1,?)",
+                             ("Method: browser.\nResult: pass.\nOmissions: none.\nRisks: none.\nRecommendation: merge.\n"
+                              "[chief-review:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa sha=" + "a" * 40 + " verdict=pass]", reviewer))
+                s.db.execute("INSERT INTO delivery_reviews(id,todo_id,target,head_sha,target_branch,base_sha,contract,reviewer,state,message_id,reason,created,updated)"
+                             " VALUES('r1','work',? ,?,'main',? ,? ,?,'passed','m1',NULL,1,1)",
+                             (target_ref, "a" * 40, "b" * 40, contract_ref, reviewer))
+        status, state, _ = self.request("goals/first/state")
+        self.assertEqual(200, status, state)
+        todo = next(t for t in state["todos"] if t["id"] == "work")
+        review = todo["latestReview"]
+        self.assertEqual(("passed", "review", True), (review["state"], review["reviewerHandle"], review["current"]))
+        self.assertEqual("group/project", review["target"]["project"])
+        self.assertIn("Omissions: none", review["messageExcerpt"])
+        self.assertFalse(review["messageTruncated"])
+        self.assertEqual(("browser.", "pass.", "none.", "none.", "merge."),
+                         (review["method"], review["result"], review["omissions"],
+                          review["risks"], review["recommendation"]))
+
+    def test_review_fields_are_absent_not_inferred(self):
+        self.assertEqual({k: None for k in web_api.REVIEW_KEYS}, web_api.review_fields(""))
+        self.assertEqual({k: None for k in web_api.REVIEW_KEYS}, web_api.review_fields("LGTM\n\n[chief-review:x sha=y verdict=pass]"))
+        self.assertIsNone(web_api.review_fields("Method: read the diff")["risks"])
+
+    def test_management_projection_uses_handles_and_keeps_unknown_kinds_out(self):
+        self.login()
+        root = self.create()
+        binding = {"address": "t-worker", "app": "claude-code", "core": "c-worker",
+                   "created_ms": 1, "pid": 2, "foreground_pid": 2, "session": None}
+        with closing(Store(root)) as s:
+            s.bind("work", binding)
+            worker = s.row("SELECT worker_id FROM workers WHERE address='t-worker'")["worker_id"]
+            s.db.execute("INSERT INTO actions(id,todo_id,worker_id,generation,revision,kind,target,state,sender,intent,receipt,created,updated)"
+                         " VALUES('a1','work',?,1,1,'send',?,'confirmed','chief',?,?,1,1)",
+                         (worker, encode(binding), encode({"message": "跟进"}), encode({"state": "delivered"})))
+            s.db.execute("INSERT INTO actions(id,todo_id,generation,revision,kind,target,state,sender,intent,created,updated)"
+                         " VALUES('a2','work',1,1,'legacy-unknown',?,'prepared','chief',?,2,2)", (encode(binding), encode({"message": "?"})))
+            # The legacy delivery table spelling used by an earlier local build must stay in raw evidence.
+            s.db.execute("INSERT INTO actions(id,todo_id,generation,revision,kind,target,state,sender,intent,created,updated)"
+                         " VALUES('a3','work',1,1,'send-raw',?,'prepared','chief',?,3,3)", (encode(binding), encode({"message": "raw"})))
+            s.db.execute("INSERT INTO delivery_reviews(id,todo_id,target,head_sha,target_branch,base_sha,contract,reviewer,state,message_id,reason,created,updated)"
+                         " VALUES('r1','work',? ,'a','main','b','c',?,'failed',NULL,'check failed',4,4)",
+                         (encode({"host": "gitlab.example", "project": "group/x", "mr": 1, "required_checks": ["verify"]}), worker))
+        status, state, _ = self.request("goals/first/state")
+        self.assertEqual(200, status)
+        dispatch = next(a for a in state["management"] if a["kind"] == "dispatch")
+        self.assertEqual(("work", "delivered"), (dispatch["target"], dispatch["effect"]))
+        review = next(a for a in state["management"] if a["kind"] == "review")
+        self.assertEqual(("work", "failed"), (review["target"], review["state"]))
+        self.assertFalse(any(a["id"] in ("action:a2", "action:a3") for a in state["management"]))
+
+    def test_native_snapshot_is_read_only_scoped_and_identity_checked(self):
+        self.login()
+        root = self.create()
+        binding = {"address": "t-worker", "app": "claude-code", "core": "c-worker",
+                   "created_ms": 1, "pid": 2, "foreground_pid": 2, "session": None}
+        with closing(Store(root)) as s:
+            s.bind("work", binding)
+            worker = s.row("SELECT worker_id FROM workers WHERE address='t-worker'")["worker_id"]
+        class FakeHC:
+            def read(self, address):
+                return {"state": "live"}
+            def identify(self, address, terminal=None):
+                return {**binding}
+            def screen(self, address):
+                return {"text": "$ tests passed", "complete": True, "truncated": False}
+        path = "goals/first/agents/%s/native" % worker
+        with patch.object(web_api, "HC", FakeHC):
+            status, body, _ = self.request(path)
+        self.assertEqual(200, status)
+        self.assertEqual(("$ tests passed", True), (body["text"], body["complete"]))
+        self.assertEqual(worker, body["memberId"])
+        self.assertEqual(404, self.request("goals/first/agents/%s/native" % worker, {})[0])
+        self.assertEqual(400, self.request(path + "?address=other")[0])

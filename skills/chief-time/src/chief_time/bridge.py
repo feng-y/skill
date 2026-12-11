@@ -11,6 +11,8 @@ import shutil
 
 from .store import Conflict, encode
 
+ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))")
+
 
 class HCError(RuntimeError):
     def __init__(self, message, kind=None):
@@ -106,6 +108,15 @@ class HC:
     def read(self,address):
         if address.startswith("detached:"):raise Conflict("Worker must be associated on this installation")
         return self.call("get",address)
+
+    def screen(self,address,lines=60,limit=12000,timeout=8):
+        """Read the visible terminal screen, never its input path."""
+        if address.startswith("detached:"):raise Conflict("Worker must be associated on this installation")
+        r=self.call("read","--json","--lines",str(lines),address,timeout=timeout)
+        if not isinstance(r,dict):raise HCError("hc read returned non-object")
+        text=ANSI.sub("",str(r.get("text") or ""))
+        return {"text":text[:limit],"complete":bool(r.get("complete")) and len(text)<=limit,
+                "truncated":not bool(r.get("complete")) or len(text)>limit}
 
     def identify(self,address,terminal=None):
         t=terminal or self.read(address)

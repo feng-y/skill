@@ -67,7 +67,7 @@ export function ChiefModule({ api, draftStore, title, theme = 'system', route, o
   } else if (!snapshot) {
     body = failure
       ? <StatePanel title="连接中断" action={<RetryButton onClick={refresh} />}>{ERROR_TEXT[failure]}正在退避重试。</StatePanel>
-      : <StatePanel title="正在读取…">正在读取 Thread…</StatePanel>;
+      : <StatePanel title="正在读取…"><span className="ct-skeleton" aria-hidden><i /><i /><i /></span></StatePanel>;
   }
 
   const thread = snapshot?.state.thread;
@@ -150,7 +150,8 @@ export function ChiefModule({ api, draftStore, title, theme = 'system', route, o
 
 // The same persisted Todos as the full timeline, compressed into one horizontal strip. No invented stages.
 function ProgressStrip({ todos, go }: { todos: TodoDto[]; go: (patch: Partial<ThreadRoute>) => void }) {
-  const steps = order(todos);
+  // Cancelled work is history, not a stage: it never inflates the denominator or the done count.
+  const steps = order(todos.filter(t => t.status !== 'cancelled'));
   const done = steps.filter(t => t.status === 'completed').length;
   const current = steps.find(t => t.status === 'active' || t.status === 'reviewing' || t.status === 'blocked');
   return (

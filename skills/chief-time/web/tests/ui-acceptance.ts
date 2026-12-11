@@ -17,9 +17,10 @@ const { values: args } = parseArgs({ options: {
   cli: { type: 'string' }, python: { type: 'string' }, out: { type: 'string' }, viewport: { type: 'string' },
   chrome: { type: 'string', default: '/usr/bin/google-chrome' },
 } });
-assert.ok(args.cli && args.python && args.out && (args.viewport === 'desktop' || args.viewport === 'mobile'), 'pass --cli --python --out --viewport desktop|mobile');
+assert.ok(args.cli && args.python && args.out && (args.viewport === 'desktop' || args.viewport === 'wide' || args.viewport === 'mobile'), 'pass --cli --python --out --viewport desktop|wide|mobile');
 assert.ok(!process.env.HC_TERMINAL_ID, 'run from a user shell outside hc');
-const VIEWPORT = args.viewport === 'desktop' ? { width: 1440, height: 900 } : { width: 390, height: 844 };
+const VIEWPORT = args.viewport === 'desktop' ? { width: 1440, height: 900 }
+  : args.viewport === 'wide' ? { width: 1672, height: 941 } : { width: 390, height: 844 };
 const mobile = args.viewport === 'mobile';
 const out = resolve(args.out, args.viewport);
 const catalog = join(out, 'fixture', 'catalog');
@@ -92,12 +93,14 @@ try {
 
   // V01: overview groups work by display project, never by worktree path, and navigates.
   await page.getByRole('heading', { name: '需要你关注的 Thread' }).waitFor();
-  assert.equal(await page.locator('.ct-overview').getByRole('button', { name: /批准|通过|答复/ }).count(), 0);
+  assert.equal(await page.locator('.ct-overview').getByRole('button', { name: /^(批准实施|要求修改|通过复核|退回修复|正常退出|保留会话|答复)$/ }).count(), 0);
   const folders = await page.locator('.host-project > summary').allInnerTexts();
   assert.deepEqual(folders.map(s => s.replace(/\s+/g, ' ').replace(/^▱\s*/, '').replace(/\d+$/, '').trim()), ['Chief Time', 'Rook', 'DaVinci']);
   assert.equal(await page.locator('.host-rail').getByText(/\/tmp\/|\/code\/b\//).count(), 0);
   const mainRow = page.locator('.ct-workrow', { hasText: 'Chief 管理能力建设' });
   assert.match(await text(mainRow), /2 活跃[\s\S]*2 待处理/);
+  assert.match(await text(mainRow), /进度[\s\S]*1\/5[\s\S]*Watch 方案实施/);
+  assert.match(await text(mainRow), /决策[\s\S]*3 个待决策[\s\S]*是否批准 Watch 方案进入实施/);
   assert.match(await text(page.locator('.ct-summary').first()), /5 个活跃 Agent · 2 个待处理 Agent/);
   await noOverflow();
   await shot('V01-overview', ['overview lists live Threads under Chief Time/Rook/DaVinci', 'no raw worktree paths', 'no decision controls']);
@@ -117,15 +120,30 @@ try {
   assert.equal(await page.getByLabel('发给 Chief 的消息').inputValue(), '先讨论一下 Watch 方案的验收口径。');
   await page.getByRole('button', { name: '重新检查' }).click();
   await page.locator('.ct-notice', { hasText: '阻塞' }).waitFor();
+  assert.match(await text(page.locator('.ct-baseline')), /尚无 Agent[\s\S]*尚未记录计划/);
   await shot('V02b-first-message', ['first message created the Thread and started its Chief',
     'start blocked for real (fixture points CHIEF_HC at a missing hc): blocker shown, text kept in the composer, nothing claimed as sent']);
 
   // V03: the main Thread: four status cards, four tabs, progress strip, timeline Chat, four Agent blocks.
+  await page.route('**/api/chief/v1/goals/main/state?*', async r => {
+    await new Promise(resolve => setTimeout(resolve, 600));
+    await r.continue();
+  }, { times: 1 });
   await page.goto(`${origin}/?thread=main`);
+  await page.locator('.ct-skeleton').waitFor();
+  await page.locator('.ct-skeleton').waitFor({ state: 'detached' });
+  await page.unroute('**/api/chief/v1/goals/main/state?*');
   await page.getByTestId('thread-counts').waitFor();
   assert.match(await counts(), /活跃 Agent[\s\S]*2[\s\S]*待处理 Agent[\s\S]*2/);
   assert.deepEqual(await page.locator('.ct-stat span').allInnerTexts(), ['活跃 Agent', '待处理 Agent', '待退出', '最近更新']);
   assert.equal(await page.locator('.ct-stat').count(), 4);
+  const baseline = page.locator('.ct-baseline');
+  if (!(await baseline.evaluate(e => (e as HTMLDetailsElement).open))) await baseline.locator('summary').click();
+  assert.match(await text(baseline), /分工[\s\S]*watch-impl → Watch 方案实施[\s\S]*ui-review → 管理界面复核/);
+  assert.match(await text(baseline), /计划[\s\S]*功能实现与浏览器回测[\s\S]*Watch 方案实施[\s\S]*1\/5 已完成[\s\S]*4 个阻塞/);
+  assert.match(await text(baseline), /当前与阻塞[\s\S]*Watch 方案实施[\s\S]*3 个待决策/);
+  assert.doesNotMatch(await text(baseline), /授权/, 'authority is per Todo, not a Thread union');
+  if (await baseline.evaluate(e => (e as HTMLDetailsElement).open)) await baseline.locator('summary').click();
   const recent = page.locator('.ct-stat-when');
   assert.match(await text(recent), /刚刚|分钟前|小时前|天前|\d{2}\/\d{2}/);
   assert.match((await recent.getAttribute('title')) ?? '', /\d{2}\/\d{2}/);
@@ -142,10 +160,10 @@ try {
     assert.equal(panels.length, 4);
     assert.match(panels[0]!, /待处理 Agent\s*2/);
     assert.match(panels[1]!, /活跃 Agent\s*2/);
-    assert.match(panels[2]!, /选中 Agent 时间轴/);
+    assert.match(panels[2]!, /选中 Agent/);
     assert.match(panels[3]!, /待退出\s*0/);
     assert.equal(await page.locator('#ct-pending .ct-pending-agent').count(), 2);
-    assert.equal(await page.getByRole('button', { name: '定位到主对话' }).count(), 2);
+    assert.equal(await page.locator('#ct-pending').getByRole('button', { name: '定位到主对话' }).count(), 2);
     assert.equal(await page.locator('#ct-pending .ct-button.ct-primary.ct-locate').count(), 2);
     assert.match(await text(await pendingAgent('watch-impl')), /watch-impl[\s\S]*claude-code[\s\S]*待批准/);
     assert.match(await text(await pendingAgent('ui-review')), /ui-review[\s\S]*claude-code[\s\S]*待复核/);
@@ -171,13 +189,19 @@ try {
   const review = page.locator('[data-ask][data-focused]');
   await review.waitFor();
   assert.match(await text(review), /复核管理界面的实际交互/);
-  assert.ok(await review.evaluate(e => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }));
+  // A long Ask may exceed the log viewport; locating must put its head in view, not force all content to fit.
+  assert.ok(await review.evaluate(e => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight; }));
   await shot('V04-pending-to-card', ['clicking 定位到主对话 on ui-review focuses its single actionable card in the Chat']);
 
   // V05: answers. Failure first: the request is dropped, the card stays actionable and counts do not move.
   const first = '是否批准 Watch 方案进入实施？';
   await page.locator('[data-ask]', { has: page.getByRole('heading', { name: first }) }).locator('..').scrollIntoViewIfNeeded();
-  await shot('V05a-pre-answer', ['watch-impl has 2 open Asks, ui-review 1']);
+  const firstCard = page.locator('[data-ask]', { has: page.getByRole('heading', { name: first }) });
+  assert.match(await text(firstCard), /Chief 说明/);
+  assert.match(await text(firstCard), /授权范围[\s\S]*send[\s\S]*worktree[\s\S]*accept/);
+  assert.match(await text(firstCard), /验收条件[\s\S]*测试、Check、Build、E2E 通过/);
+  assert.equal(await firstCard.locator('.ct-suggest').count(), 0, 'no recommendation inferred from option order');
+  await shot('V05a-pre-answer', ['watch-impl has 2 open Asks, ui-review 1', 'Ask shows its own authority scopes, acceptance, and the Chief basis verbatim']);
   await page.route('**/decisions', r => r.abort('connectionreset'), { times: 1 });
   await page.locator('[data-ask]', { has: page.getByRole('heading', { name: first }) }).getByRole('button', { name: '批准实施' }).click();
   await page.getByText('答复结果待核对').waitFor();
@@ -197,6 +221,15 @@ try {
   await waitStat('待处理 Agent', 1);
   if (!mobile) assert.equal(await text(railRow('Chief 管理能力建设').locator('.host-badge')), '1');
   await shot('V05d-agent-resolved-2to1', ['all watch-impl Asks answered: 2 -> 1 in header, tree and Agents']);
+  // H17: the overview row uses the open Thread's last snapshot, so an answer shows immediately even when the list poll is down.
+  await page.route('**/api/chief/v1/goals', r => r.abort());
+  await railOpen(() => page.getByRole('button', { name: '工作台' }).click());
+  await page.locator('.ct-overview').waitFor();
+  const liveRow = page.locator('.ct-workrow', { hasText: 'Chief 管理能力建设' });
+  assert.match(await text(liveRow), /1 待处理/);
+  await page.goBack();
+  await page.getByTestId('thread-counts').waitFor();
+  await page.unroute('**/api/chief/v1/goals');
   await settle();
   await page.locator('[aria-label="我的消息"] .ct-receipt[data-state="replied"]').first().waitFor({ timeout: 10_000 });
   await page.locator('.ct-msg[aria-label="Chief 的消息"]').last().scrollIntoViewIfNeeded();
@@ -215,19 +248,55 @@ try {
   assert.equal(await page.locator('[data-ask][data-status="resolved"]').count(), 3);
   await shot('V05g-reload', ['after reload: 3 resolved cards, none actionable, 0 待处理']);
 
+  // H13/H14: the Chat delivery summary reads the real review fields; missing fields stay 未记录.
+  const delivery = page.locator('.ct-delivery');
+  await delivery.waitFor();
+  await delivery.scrollIntoViewIfNeeded();
+  assert.match(await text(delivery), /交付决定 · ship-flow/);
+  assert.match(await text(delivery), /已通过 · 当前目标/);
+  const labels = await delivery.locator('dt').allInnerTexts();
+  assert.deepEqual(labels, ['改动', '理由', '测试人 / 方法', '结果', '遗漏', '风险', '建议', '后续']);
+  const deliveryFacts = await delivery.locator('dd').allInnerTexts();
+  assert.match(deliveryFacts[0]!, /功能实现与浏览器回测[\s\S]*group\/chief-time!458[\s\S]*aaaaaaaaaaaa/);
+  assert.equal(deliveryFacts[1], '回测记录齐全');
+  assert.match(deliveryFacts[2]!, /ui-review · browser regression plus unit tests\./);
+  assert.match(deliveryFacts[3]!, /verify and build passed; 12\/12 tests\./);
+  assert.equal(deliveryFacts[4], 'mobile 390 not re-run.');
+  assert.equal(deliveryFacts[5], 'none.');
+  assert.equal(deliveryFacts[6], 'merge.');
+  assert.equal(deliveryFacts[7], '无');
+  await shot('V05h-delivery-digest', ['inline delivery summary uses the review body fields', 'no field is inferred when absent']);
+
   // V06: progress and two different Agent timelines.
   await page.getByRole('button', { name: '进度时间轴', exact: true }).click();
   const steps = await page.locator('.ct-step b').allInnerTexts();
-  assert.equal(steps[0], '功能实现与浏览器回测');
-  assert.deepEqual(steps.slice(1, 3).sort(), ['Watch 方案实施', '管理界面复核'].sort());
-  assert.deepEqual(steps.slice(3), ['更新 MR 与报告', 'Multica 候选发布及回测']);
-  await shot('V06a-progress', ['done -> two parallel running steps -> dependants in order', 'no percentage']);
+  assert.equal(steps.length, 5);
+  assert.deepEqual([...steps].sort(), ['Multica 候选发布及回测', 'Watch 方案实施', '功能实现与浏览器回测', '更新 MR 与报告', '管理界面复核'].sort());
+  assert.match(await text(page.locator('.ct-goal')), /目标[\s\S]*把 Chat 变成用户与 Chief 的管理协作面/);
+  assert.ok((await page.locator('.ct-progress .ct-h2').allInnerTexts()).includes('已完成'));
+  await shot('V06a-progress', ['goal from the Thread summary', 'current/blocked/next/completed sections', 'no percentage']);
   await page.getByRole('button', { name: '对话', exact: true }).click();
   await agentsOpen();
   const select = page.getByLabel('选择 Agent');
   const value = await select.locator('option', { hasText: 'ui-review' }).getAttribute('value');
   await select.selectOption(value!);
   await page.locator('.ct-timeline').waitFor();
+  const facts = page.locator('.ct-agent-facts');
+  assert.match(await text(facts), /运行[\s\S]*claude-code/);
+  assert.match(await text(facts), /Agent 自报[\s\S]*未独立验证/);
+  assert.match(await text(facts), /独立验证[\s\S]*已通过 · 当前目标/);
+  assert.deepEqual(await facts.locator('.ct-agent-state small').allInnerTexts(), ['连接', '中断', '切换', '退出']);
+  assert.equal(await facts.locator('.ct-agent-state > span').count(), 4);
+  await page.getByRole('button', { name: '查看原生显示（只读）' }).click();
+  const native = page.getByRole('dialog', { name: /ui-review 原生显示/ });
+  await native.waitFor();
+  await native.locator('[role="alert"]').waitFor();
+  assert.equal(await native.locator('textarea, input').count(), 0, 'native view has no input surface');
+  assert.match(await text(native), /原生终端暂时不可达/);
+  await shot('V06c-native-unavailable', ['native view is read-only and reports an unavailable terminal with retry', 'no input or send control']);
+  await page.keyboard.press('Escape');
+  assert.equal(await native.count(), 0);
+  await shot('V06d-agent-facts', ['structured Agent facts split self-report from independent review', 'transition strip 连接/中断/切换/退出']);
   const reviewEvents = await page.locator('.ct-event').count();
   const reviewTitles = await page.locator('.ct-event strong').allInnerTexts();
   assert.ok(reviewEvents >= 4);
@@ -245,15 +314,38 @@ try {
     'different event counts per Agent', 'each event expands to its raw evidence']);
   if (mobile && await page.getByRole('button', { name: '关闭 Agents' }).isVisible()) await page.getByRole('button', { name: '关闭 Agents' }).click();
 
-  // V07: management records hold raw evidence, never the main Chat.
+  // V07: management records default to Chief -> Agent actions; raw evidence is a separate view.
   await page.getByRole('button', { name: '管理记录', exact: true }).click();
   assert.ok(await page.locator('.ct-record').count() >= 2);
+  assert.match(await text(page.locator('.ct-management-head')), /Chief → Agent 的派发、跟进、评审、验收与退出/);
+  assert.doesNotMatch(await text(page.locator('.ct-management')), /w-[0-9a-f]{12}/, 'management names handles, not raw worker ids');
   await page.locator('.ct-record > summary').first().click();
   await page.locator('.ct-record .ct-raw').first().waitFor();
-  assert.ok(await page.getByRole('button', { name: /复制原始记录/ }).count() >= 1);
-  await shot('V07-management', ['worker posts and bindings are management records', 'raw body expanded and copyable']);
+  assert.ok(await page.getByRole('button', { name: /复制(管理动作|原始记录)/ }).count() >= 1);
+  await shot('V07-management', ['default view lists structured management actions with receipt/effect', 'action body expanded and copyable']);
+  await page.getByRole('button', { name: '原始证据', exact: true }).click();
+  assert.ok(await page.locator('.ct-record').count() >= 2);
+  await page.locator('.ct-record > summary').first().click();
+  assert.ok(await page.getByRole('button', { name: '复制原始记录' }).count() >= 1);
+  await shot('V07b-raw', ['raw evidence is a separate explicit view', 'exact body stays copyable']);
   await page.getByRole('button', { name: '对话', exact: true }).click();
   assert.equal(await page.locator('.ct-record').count(), 0);
+
+  // V07c: the canonical delivery card and an artifact without a proven acceptance link.
+  await page.getByRole('button', { name: '关键产出', exact: true }).click();
+  const deliveryCard = page.locator('.ct-delivery-card').first();
+  await deliveryCard.waitFor();
+  assert.match(await text(deliveryCard), /交付决定 · ship-flow[\s\S]*已通过 · 当前目标/);
+  assert.match(await text(deliveryCard), /测试人 \/ 方法[\s\S]*ui-review · browser regression plus unit tests\./);
+  assert.equal(await deliveryCard.locator('.ct-delivery-fields dt').count(), 8);
+  assert.match(await text(page.locator('.ct-delivery-card', { hasText: /交付决定 · release/ })), /独立复审未通过/);
+  assert.match(await text(page.locator('.ct-delivery-card', { hasText: /交付决定 · mr-report/ })), /评审已过期/);
+  assert.match(await text(page.locator('.ct-artifacts')), /未关联验收/);
+  await page.getByRole('button', { name: 'Watch 方案与评审报告' }).click();
+  await page.locator('.ct-artifact').waitFor();
+  assert.match(await text(page.locator('.ct-artifact')), /Watch 方案（fixture）/);
+  await shot('V07c-artifacts', ['canonical delivery card has all eight required fields', 'artifact without an exact evidence+passed-review link is 未关联验收']);
+  await page.getByRole('button', { name: '对话', exact: true }).click();
 
   // V08: narrow layout drawers, restore and keyboard.
   if (mobile) {

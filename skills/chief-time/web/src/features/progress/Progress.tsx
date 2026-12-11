@@ -26,28 +26,60 @@ export function order(todos: TodoDto[]): TodoDto[] {
 }
 
 export function Progress() {
-  const { state } = useChief();
+  const { state, go } = useChief();
   const steps = order(state.todos);
+  const current = steps.filter(t => t.status === 'active' || t.status === 'reviewing');
+  const blocked = steps.filter(t => t.status === 'blocked');
+  const pending = steps.filter(t => t.status === 'pending');
+  const completed = steps.filter(t => t.status === 'completed');
+  const cancelled = steps.filter(t => t.status === 'cancelled');
   const handle = (id: string) => state.thread.agents.find(a => a.id === id)?.handle ?? id;
-  const current = steps.filter(t => RANK[t.status] === 1);
+  const askFor = (t: TodoDto) => state.thread.asks.find(a => a.todoId === t.id);
+  const row = (t: TodoDto) => {
+    const ask = askFor(t);
+    return (
+      <div key={t.id} className="ct-step" data-status={t.status}>
+        <span className="ct-step-dot" aria-hidden>{STATUS[t.status][0]}</span>
+        <div>
+          <b>{t.goal}</b>
+          <p className="ct-meta">验收：{t.acceptance || '未记录'}</p>
+          <p className="ct-meta">
+            {[t.workers.map(handle).join('、'), t.status === 'completed' ? t.evidence.length ? '证据：' + t.evidence.join('；') : '未记录证据' : nextActionText(t.nextAction),
+              t.unmetDependencies.length ? '等待 ' + t.unmetDependencies.join('、') : ''].filter(Boolean).join(' · ')}
+          </p>
+          {ask ? (
+            <button type="button" className="ct-link" onClick={() => go({ tab: 'chat', focus: ask.id })}>
+              打开待决策：{ask.question}
+            </button>
+          ) : null}
+          <p className="ct-meta">{t.id} · 更新于 {formatTime(t.updated)}</p>
+        </div>
+        <span className="ct-meta">{STATUS[t.status][1]}</span>
+      </div>
+    );
+  };
+  const section = (title: string, list: TodoDto[], empty?: string) => list.length || empty ? (
+    <>
+      <h2 className="ct-h2">{title}</h2>
+      {list.length ? list.map(row) : <p className="ct-meta">{empty}</p>}
+    </>
+  ) : null;
   return (
     <section className="ct-scroll ct-progress" aria-label="进度时间轴">
-      <h2 className="ct-h2">整体进度</h2>
-      <p className="ct-meta">{current.length ? '当前执行：' + current.map(t => t.goal).join('；') : steps.length ? '没有进行中的步骤' : '还没有步骤。Chief 交办 Todo 后会出现在这里。'}</p>
-      {steps.map(t => (
-        <div key={t.id} className="ct-step" data-status={t.status}>
-          <span className="ct-step-dot" aria-hidden>{STATUS[t.status][0]}</span>
-          <div>
-            <b>{t.goal}</b>
-            <p className="ct-meta">
-              {[t.workers.map(handle).join('、'), t.status === 'completed' ? t.evidence.length ? '证据：' + t.evidence.join('；') : '' : nextActionText(t.nextAction),
-                t.unmetDependencies.length ? '等待 ' + t.unmetDependencies.join('、') : ''].filter(Boolean).join(' · ')}
-            </p>
-            <p className="ct-meta">{t.id} · 更新于 {formatTime(t.updated)}</p>
-          </div>
-          <span className="ct-meta">{STATUS[t.status][1]}</span>
-        </div>
-      ))}
+      <div className="ct-goal">
+        <span>目标</span>
+        <b>{state.thread.goal || '未记录目标'}</b>
+        <small>{state.thread.goal ? '来源：Thread 交接摘要' : '没有目标时不推断计划'}</small>
+      </div>
+      {steps.length ? (
+        <>
+          {section('当前里程碑', current, '没有进行中的步骤')}
+          {section('阻塞与待决策', blocked)}
+          {section('后续里程碑', pending)}
+          {section('已完成', completed)}
+          {section('已取消', cancelled)}
+        </>
+      ) : <p className="ct-meta">还没有步骤。Chief 交办 Todo 后会出现在这里。</p>}
     </section>
   );
 }

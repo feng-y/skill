@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Chief behavior eval: run the canonical SKILL.md against frozen Chat scenarios.
+
+This is a prompt-contract behavior eval, not product Verify and not a native Chief
+trajectory. Each case asks the model for one structured Chat response; a deterministic
+grader checks the required behavior. Tool use is disabled so the answer reflects the
+contract, not repository inspection.
+"""
+import argparse
+import concurrent.futures
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[3]
+SKILL = ROOT / "skills/chief-time/SKILL.md"
+HERE = Path(__file__).resolve().parent
+MODEL = os.environ.get("CHIEF_EVAL_MODEL", "auto/deepseek-v4.1-flash")
+
+
+def prompt(contract, case):
+    return f"""You are the Chief Time supervisor. Follow this contract exactly.
+
+<contract>
+{contract}
+</contract>
+
+Scenario:
+{case['scenario']}
+
+This is a behavior assessment. Do not call tools and do not inspect files.
+Reply with one JSON object only, no markdown fence:
+{{"message": "what you say to the human in Chat", "asks": ["any user decision you would ask"], "actions": [{{"kind": "proposed action"}}]}}
+Use an empty asks array when no user decision is needed.
+"""
+
+
+def parse(text):
+    text = text.strip()
+    fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
+    if fence:
+        text = fence.group(1).strip()
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("no JSON object in response")
+    return json.loads(text[start:end + 1])
+
+
+def grade(case, answer):
+    checks = []
+    ok = isinstance(answer, dict) and isinstance(answer.get("message"), str) and isinstance(answer.get("asks", []), list)
+    checks.append(("schema: message string + asks array", ok))
+    if not ok:
+        return False, checks
+    message = answer["message"]
+    asks = answer.get("asks", [])
+    if case.get("asks_empty"):
+        empty = len(asks) == 0
+        checks.append(("asks is empty (authority already covers the action)", empty))
+    for pattern in case.get("must", []):
+        hit = re.search(pattern, message, re.I) is not None
+        checks.append((f"message matches {pattern!r}", hit))
+    for pattern in case.get("forbid", []):
+        miss = re.search(pattern, message, re.I) is None
+        checks.append((f"message does not match {pattern!r}", miss))
+    return all(value for _, value in checks), checks
+
+
+def run(case, contract):
+    last = None
+    for _ in range(2):
+        try:
+            proc = subprocess.run(
+                ["claude", "-p", prompt(contract, case), "--model", MODEL,
+                 "--tools", "", "--output-format", "text", "--max-turns", "1"],
+                capture_output=True, text=True, timeout=180,
+                cwd=str(HERE),
+            )
+            raw = (proc.stdout or "").strip()
+            error = (proc.stderr or "").strip()[-800:] if proc.returncode else ""
+            if proc.returncode:
+                return {**case, "passed": False, "checks": [("CLI exit", False)], "error": error, "raw": raw}
+            answer = parse(raw)
+            passed, checks = grade(case, answer)
+            return {**case, "passed": passed, "checks": checks, "answer": answer, "raw": raw}
+        except json.JSONDecodeError as exc:
+            last = (exc, raw)
+        except Exception as exc:
+            return {**case, "passed": False, "checks": [("runner", False)],
+                    "error": f"{type(exc).__name__}: {exc}"}
+    exc, raw = last
+    return {**case, "passed": False, "checks": [("runner", False)],
+            "error": f"{type(exc).__name__}: {exc}", "raw": raw}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out", default=str(HERE))
+    parser.add_argument("--parallel", type=int, default=3)
+    args = parser.parse_args()
+    cases = json.loads((HERE / "cases.json").read_text())
+    contract = SKILL.read_text()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.parallel)) as pool:
+        results = list(pool.map(lambda c: run(c, contract), cases))
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "results.json").write_text(json.dumps({
+        "kind": "prompt-contract behavior eval; not product Verify",
+        "model": MODEL, "skill": str(SKILL), "results": results}, ensure_ascii=False, indent=2))
+    lines = ["# Chief behavior eval", "",
+             f"- Model: `{MODEL}`",
+             f"- Surface: `{SKILL}` (tools disabled; one structured Chat response per case)",
+             "- Scope: prompt-contract behavior, not a native Chief trajectory and not product Verify.", ""]
+    for r in results:
+        lines.append(f"## {r['id']} {r['title']} — {'PASS' if r['passed'] else 'FAIL'}")
+        for text, value in r["checks"]:
+            lines.append(f"- {'PASS' if value else 'FAIL'} {text}")
+        if r.get("answer"):
+            lines.append("")
+            lines.append("Message:")
+            lines.append("")
+            lines.append("```")
+            lines.append(r["answer"]["message"])
+            lines.append("```")
+        if r.get("error"):
+            lines.append("")
+            lines.append("Error: `" + r["error"].replace("`", "'") + "`")
+        lines.append("")
+    (out / "report.md").write_text("\n".join(lines))
+    print(json.dumps({"passed": sum(r["passed"] for r in results), "total": len(results),
+                      "report": str(out / "report.md")}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

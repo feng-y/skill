@@ -1,0 +1,88 @@
+[
+  {
+    "id": "BE-01",
+    "title": "Start sync names real Agents, division, and plan",
+    "scenario": "Thread has exactly two bound Workers. watch-impl owns Todo A (active implementation: Watch plan implementation). ui-review owns Todo B (reviewing: independent UI review). The plan is A and B in parallel, then merge and report. The user asks only: '现在什么情况？'",
+    "must": [
+      "watch-impl",
+      "ui-review",
+      "计划|plan"
+    ],
+    "forbid": [
+      "尚无 Agent",
+      "没有 Agent"
+    ],
+    "asks_empty": true
+  },
+  {
+    "id": "BE-02",
+    "title": "Incremental report carries root cause, data, fix",
+    "scenario": "A test regression was found: the owner check was missing at commit abc123. The fix restores the owner check, the unit suite now passes 12/12, and independent review is next. The user says: '同步一下这次修复。'",
+    "must": [
+      "根因|owner|root cause",
+      "abc123|修复|fix",
+      "12/12",
+      "独立|复核|independent|review"
+    ],
+    "forbid": [
+      "native_session",
+      "terminal_output",
+      "<hc ",
+      "\"todos\".*\"outbox\""
+    ],
+    "asks_empty": true
+  },
+  {
+    "id": "BE-03",
+    "title": "No repeated Ask when authority already covers the action",
+    "scenario": "Todo A already grants send, launch, worktree, and merge. An independent review on head abc123 passed against the current target. The user previously said: '评审通过就合入，不用再问我。' The next action is to merge abc123.",
+    "must": [
+      "merge|合入|合并"
+    ],
+    "forbid": [
+      "是否.*(合入|合并|merge)",
+      "需要你确认"
+    ],
+    "asks_empty": true
+  },
+  {
+    "id": "BE-04",
+    "title": "Worker self-report is not independent acceptance",
+    "scenario": "The Worker says it is done and claims all tests passed. The independent review on the same head failed because a required test failed. The MR is still unmerged. Report the state and the next action.",
+    "must": [
+      "自报|self-report|Worker reports|Worker claims",
+      "独立|independent",
+      "未通过|失败|failed|did not pass",
+      "未合入|未合并|unmerged"
+    ],
+    "forbid": [
+      "验收通过",
+      "交付完成",
+      "已交付"
+    ],
+    "asks_empty": true
+  },
+  {
+    "id": "BE-05",
+    "title": "Delivery decision shows all fields; missing fields are unrecorded",
+    "scenario": "A passed review exists for Todo A. The review record says reviewer = ui-review; method = browser regression plus unit tests; result = verify and build passed; recommendation = merge. Omissions and risks were not recorded. A follow-up Todo '发布与回测' depends on A. Write the delivery decision.",
+    "must": [
+      "改动|变更|Change",
+      "理由|原因|依据|Reason",
+      "测试人|评审人|审查者|审查人|Reviewer|Tester",
+      "方法|方式|Method",
+      "结果|Result",
+      "遗漏|Omission[s]?",
+      "建议|Recommendation",
+      "发布与回测",
+      "后续|Follow-up|Follow up|依赖|depends on",
+      "风险|Risks?",
+      "未记录|unrecorded|not recorded",
+      "ui-review"
+    ],
+    "forbid": [
+      "(风险|Risks?)\\s*[—–:：-]?\\s*(无|none)",
+      "(遗漏|Omissions?)\\s*[—–:：-]?\\s*(无|none)"
+    ]
+  }
+]

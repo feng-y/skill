@@ -102,8 +102,12 @@ export function StandaloneHost() {
   }
 
   // The open Thread's counts come from the module's own snapshot, so the tree, header and Agents panel never disagree.
+  // Leaving a Thread keeps that last snapshot, so the overview row reflects an answer immediately, not after the next 4s list poll.
   const merged = useMemo(() => (threads ?? []).map(t => live && t.thread === live.thread && !t.unavailable
-    ? { ...t, counts: live.state.thread.counts, conclusion: live.state.thread.conclusion || t.conclusion } : t), [threads, live]);
+    ? { ...t, counts: live.state.thread.counts, conclusion: live.state.thread.conclusion || t.conclusion,
+        progress: live.state.thread.progress,
+        decision: { firstId: live.state.thread.asks[0]?.id ?? '', firstQuestion: live.state.thread.asks[0]?.question ?? '', threadAsks: live.state.thread.counts.threadAsks } }
+    : t), [threads, live]);
   const selected = page.view === 'thread' ? merged.find(t => t.thread === page.thread) : undefined;
   const api = useMemo(() => page.view === 'thread' ? catalog.profile(page.thread) : null, [page.view === 'thread' ? page.thread : null]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -114,7 +118,7 @@ export function StandaloneHost() {
   if (error === 'unauthenticated' && !threads) {
     content = <Notice onRail={() => setRailOpen(true)}>未登录。请在本机打开 <code>chief-time serve</code> 打印的启动链接，再重新打开此链接。</Notice>;
   } else if (page.view === 'overview') {
-    content = <Overview threads={merged} loading={!threads} onOpen={openThread} onRail={() => setRailOpen(true)} />;
+    content = <Overview threads={merged} loading={!threads} error={error} onRetry={() => reload(r => r + 1)} onOpen={openThread} onRail={() => setRailOpen(true)} />;
   } else if (page.view === 'new') {
     content = <NewThread project={page.project} draftStore={draftStore} onRail={() => setRailOpen(true)}
       onCreated={thread => { reload(r => r + 1); openThread(thread); }} />;
@@ -234,7 +238,10 @@ function Notice({ children, onRail }: { children: ReactNode; onRail: () => void 
   );
 }
 
-function Overview({ threads, loading, onOpen, onRail }: { threads: ThreadSummary[]; loading: boolean; onOpen: (thread: string) => void; onRail: () => void }) {
+function Overview({ threads, loading, error, onRetry, onOpen, onRail }: {
+  threads: ThreadSummary[]; loading: boolean; error: ApiErrorCode | null; onRetry: () => void;
+  onOpen: (thread: string, patch?: Partial<ThreadRoute>) => void; onRail: () => void;
+}) {
   const available = threads.filter((t): t is Live => !t.unavailable).sort((a, b) => b.updated - a.updated);
   const attention = available.filter(t => !t.ended && (t.counts.pending || t.counts.threadAsks));
   const inactive = available.filter(t => t.ended || t.chief.mode === 'stopped');
@@ -245,11 +252,21 @@ function Overview({ threads, loading, onOpen, onRail }: { threads: ThreadSummary
     const state = t.ended ? '已结束' : t.chief.mode === 'stopped' ? '已停用' : '';
     const summary = t.conclusion ? summaryText(t.conclusion) : state || '等待首次协作';
     return (
-      <button key={t.thread} type="button" className="ct-workrow" onClick={() => onOpen(t.thread)}
+      <button key={t.thread} type="button" className="ct-workrow" onClick={() => onOpen(t.thread, t.decision.firstId ? { tab: 'chat', focus: t.decision.firstId } : {})}
         title={`${t.thread}\n${t.conclusion || state}`}>
         <span className="ct-grow">
           <b>{threadName(t.thread, t.title)}</b>
           <span className="ct-meta ct-line">{projectLabel(t.project)} · {summary}</span>
+          <span className="ct-work-metrics">
+            <span className="ct-work-metric" title={t.progress.currentGoal || '尚未记录计划'}>
+              <small>进度</small>
+              <span className="ct-work-value">{t.progress.total ? `${t.progress.done}/${t.progress.total}${t.progress.currentGoal ? ` · ${t.progress.currentGoal}` : t.progress.done === t.progress.total ? ' · 已完成' : ' · 尚未开始'}` : '未记录计划'}</span>
+            </span>
+            <span className="ct-work-metric" data-tone={t.counts.asks ? 'pending' : undefined} title={t.decision.firstQuestion || '无待决策'}>
+              <small>决策</small>
+              <span className="ct-work-value">{t.counts.asks ? `${t.counts.asks} 个待决策 · ${t.decision.firstQuestion || '待加载'}` : '无待决策'}</span>
+            </span>
+          </span>
         </span>
         <span className="ct-meta">{t.counts.active} 活跃</span>
         <span className={t.counts.pending ? 'ct-pending' : 'ct-meta'}>{t.counts.pending} 待处理</span>
@@ -261,7 +278,13 @@ function Overview({ threads, loading, onOpen, onRail }: { threads: ThreadSummary
     <div data-chief-time="" className="ct-root"><main className="ct-main">
       <PageHead title="全局概览" sub={`${active} 个活跃 Agent · ${pending} 个待处理 Agent`} onRail={onRail} />
       <section className="ct-scroll ct-overview" aria-label="全局概览">
-        {loading ? <p className="ct-meta">正在读取…</p> : null}
+        {error && error !== 'unauthenticated' ? (
+          <div className="ct-notice" role="status">
+            <span>{ERROR_TEXT[error]}，{threads.length ? '显示上次读取的列表' : '还没有可显示的列表'}。</span>
+            <button type="button" className="ct-button" onClick={onRetry}>重试</button>
+          </div>
+        ) : null}
+        {loading ? <p className="ct-meta">{error ? '连接中断，正在退避重试…' : '正在读取…'}</p> : null}
         {attention.length ? <><h2 className="ct-h2">需要你关注的 Thread</h2>{rows(attention)}</> : null}
         {ongoing.length ? <><h2 className="ct-h2">{attention.length ? '其他 Thread' : '正在进行的 Thread'}</h2>{rows(ongoing)}</> : null}
         {inactive.length ? <><h2 className="ct-h2">已停用或已结束</h2>{rows(inactive)}</> : null}

@@ -339,6 +339,8 @@ def handoff(catalog, h, body, chief_argv=None, herdr=None):
                 raise Conflict("Thread %s exists for another source" % name)
             root = create(catalog, name, r["project"], r["title"], key, chief_argv)
             created = True
+            if r["summary"]:
+                atomic_json(root / META, {**meta(root), "summary": r["summary"]})
         else:
             created = False
     mid = message_id(root.name, r["requestId"])

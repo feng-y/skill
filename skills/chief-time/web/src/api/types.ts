@@ -73,6 +73,27 @@ export interface DecisionDto {
   basis: string | null;
 }
 
+export interface DeliveryReviewDto {
+  id: string;
+  state: 'open' | 'passed' | 'failed' | 'invalidated' | string;
+  headSha: string | null;
+  baseSha: string | null;
+  target: { host: string; project: string; mr: number; required_checks: string[] } | null;
+  reviewer: string;
+  reviewerHandle: string;
+  reason: string | null;
+  method: string | null; // labelled lines from the reviewer's reply body; null when absent
+  result: string | null;
+  omissions: string | null;
+  risks: string | null;
+  recommendation: string | null;
+  messageId: string | null;
+  messageExcerpt: string;
+  messageTruncated: boolean;
+  current: boolean;
+  updated: Epoch;
+}
+
 export interface TodoDto {
   id: string;
   project: string;
@@ -94,7 +115,7 @@ export interface TodoDto {
   rook: RookLinkDto | null;
   localOnly: boolean; // a Rook account is configured but this Todo has no Rook task: history, not a Rook task
   workers: string[]; // member ids
-  latestReview: { id: string; state: string; headSha: string | null; updated: Epoch } | null;
+  latestReview: DeliveryReviewDto | null;
   updated: Epoch;
 }
 
@@ -152,10 +173,40 @@ export interface ArtifactReadDto {
   content: string | null;
 }
 
+export interface ProgressDto {
+  done: number;
+  total: number; // cancelled work is excluded
+  blocked: number;
+  currentGoal: string;
+  currentStatus: TodoStatus | '';
+}
+
+export interface DecisionPreviewDto {
+  firstId: string; // canonical Ask id for the locator
+  firstQuestion: string;
+  threadAsks: number;
+}
+
+export interface ManagementActionDto {
+  id: string;
+  kind: 'dispatch' | 'launch' | 'merge' | 'retire' | 'review' | 'decision' | 'binding' | string;
+  todoId: string | null;
+  workerId: string | null;
+  decisionId: string | null; // set on decision rows; locates the canonical Ask
+  actor: string;
+  target: string; // the Agent handle / Todo id this action names, never a raw member id
+  body: string;
+  state: string;
+  effect: string;
+  created: Epoch;
+}
+
 export interface ThreadDto {
   project: string | null;
   title: string | null;
   source: string | null;
+  goal: string;
+  progress: ProgressDto;
   artifacts: ArtifactDto[];
   agents: AgentDto[];
   asks: AskDto[];
@@ -169,6 +220,17 @@ export interface AgentDetailDto {
   events: MessageDto[];
 }
 
+export interface NativeSnapshotDto {
+  memberId: string;
+  address: string;
+  observedAt: Epoch;
+  nativeStatus: string;
+  routeState: string;
+  text: string;
+  complete: boolean;
+  truncated: boolean;
+}
+
 export interface StateDto {
   served: Served;
   profile: ProfileDto;
@@ -177,6 +239,7 @@ export interface StateDto {
   messages: MessageDto[];
   messageLimit: number;
   patrolCount: number;
+  management: ManagementActionDto[];
   unreadOutbox: number;
   thread: ThreadDto;
   wake: { id: string; state: string } | null;
@@ -247,6 +310,8 @@ export type ApiErrorCode =
   | 'forbidden' // 403
   | 'not_found' // 404
   | 'conflict' // 409: stale revision, different payload for the same id, frozen profile
+  | 'ended' // 409 from the native reader: the terminal session finished
+  | 'identity_changed' // 409 from the native reader: the terminal now belongs to another session
   | 'unavailable' // 503
   | 'unknown'; // the request may or may not have taken effect; read back before acting again
 
@@ -262,6 +327,7 @@ export interface ChiefApi {
   postMessage(input: PostMessageInput): Promise<PostMessageResult>;
   answerDecision(input: AnswerDecisionInput): Promise<TodoDto>;
   getAgent(id: string, signal?: AbortSignal): Promise<AgentDetailDto>;
+  getNative(id: string, signal?: AbortSignal): Promise<NativeSnapshotDto>;
   getArtifact(index: number, signal?: AbortSignal): Promise<ArtifactReadDto>;
   addArtifact(input: { path: string; url: string; title: string }): Promise<ArtifactDto>;
   startChief(): Promise<ChiefStart>;
@@ -282,8 +348,11 @@ export type ThreadSummary = { thread: string; unavailable: true } | {
   project: string;
   title: string;
   source: string | null;
+  goal: string;
   chief: { mode: ChiefMode; health: string; bound: boolean };
   counts: ThreadCounts;
+  progress: ProgressDto;
+  decision: DecisionPreviewDto;
   conclusion: string;
   updated: Epoch;
   ended: boolean;

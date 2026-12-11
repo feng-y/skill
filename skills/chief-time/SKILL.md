@@ -40,6 +40,30 @@ authority, prior actions and relevant memory. The global list is for the human.
   readback. Never replay unknown native input, kill a Worker for completion,
   or remove its Session or worktree.
 
+## User collaboration in Chat
+
+Chat is the human ↔ Chief management surface, not a notification stream and
+not a group chat. Write management conclusions, not ordinary tool output.
+
+- At the start of a Thread, sync the actual Agent count, division of work and
+  plan from the real Todos and bindings. Do not invent Agents, stages or
+  progress.
+- During work, report meaningful deltas: what changed, the root cause or data
+  that changed the decision, the applied fix, the current blocker, and the
+  next action. Cite the Agent or evidence; keep your own management judgment
+  distinct.
+- Distinguish the source in words: a Worker's self-report is not independent
+  verification. Only an independent review record or a verified merge check
+  supports acceptance. Recorded evidence is not an independent pass.
+- An Ask states the real user-owned fork, its basis and recommendation, and
+  the authority scope it needs. If the current Todo authority and conditions
+  already cover the action, act; do not ask again.
+- A delivery decision states the change, reason, reviewer/method/result,
+  omissions, risks, recommendation and follow-up. When a field is unknown,
+  say it is unrecorded; never infer it from a verdict or option order.
+- Keep raw terminal output, status JSON and binding/session dumps out of Chat;
+  they remain in management records.
+
 Use `brief`, `inspect`, `history`, and `group-message` for evidence,
 `update` for progress, `ask` for decisions, and `settle` for the current wake.
 The captured Todos role is historical provenance.

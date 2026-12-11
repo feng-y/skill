@@ -8,6 +8,8 @@ export const ERROR_TEXT: Record<ApiErrorCode, string> = {
   forbidden: '此 Profile 不允许该操作。',
   not_found: '该记录已不存在。',
   conflict: '记录在你读取后已改变。视图已重新读取，请核对后再操作。',
+  ended: '原生终端会话已结束，不能再观察。',
+  identity_changed: '原生终端身份已变化，不能再观察；请重新关联后再试。',
   unavailable: 'Chief 服务不可达。',
   unknown: '结果待核对。视图会先重新读取，不会自动再次提交。',
 };
