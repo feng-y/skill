@@ -263,7 +263,7 @@ function Overview({ threads, loading, onOpen, onRail }: { threads: ThreadSummary
       <section className="ct-scroll ct-overview" aria-label="全局概览">
         {loading ? <p className="ct-meta">正在读取…</p> : null}
         {attention.length ? <><h2 className="ct-h2">需要你关注的 Thread</h2>{rows(attention)}</> : null}
-        {ongoing.length ? <><h2 className="ct-h2">{attention.length ? '其他正在进行的 Thread' : '正在进行的 Thread'}</h2>{rows(ongoing)}</> : null}
+        {ongoing.length ? <><h2 className="ct-h2">{attention.length ? '其他 Thread' : '正在进行的 Thread'}</h2>{rows(ongoing)}</> : null}
         {inactive.length ? <><h2 className="ct-h2">已停用或已结束</h2>{rows(inactive)}</> : null}
         {!loading && !available.length ? <p className="ct-meta">还没有 Thread。在左侧项目旁点 ＋ 开始。</p> : null}
       </section>
