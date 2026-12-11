@@ -146,7 +146,7 @@ function agentReview(todos: TodoDto[], agent: AgentDto): DeliveryReviewDto | nul
 function AgentFacts({ agent, events, review, onNative }: {
   agent: AgentDto; events: MessageDto[]; review: DeliveryReviewDto | null; onNative: () => void;
 }) {
-  const { go } = useChief();
+  const { state, go } = useChief();
   const verification = reviewState(review);
   const self = [...events].reverse().find(e => e.kind === 'worker_post');
   const interrupted = agent.routeState !== 'bound' ? '已断开'
@@ -163,11 +163,12 @@ function AgentFacts({ agent, events, review, onNative }: {
       <dl>
         <dt>运行</dt><dd>{agent.runtime} · {label(agent.nativeStatus)} · {agent.routeState === 'bound' ? '已连接' : '已断开'}</dd>
         <dt>当前工作</dt><dd>{agent.goal || '未记录'}</dd>
-        <dt>Chief 判断</dt><dd>{agent.conclusion || '未记录'}</dd>
+        <dt>事项状态</dt><dd>{agent.conclusion || '未记录'}</dd>
         <dt>下一步</dt><dd>{nextActionText(agent.nextAction) || '未记录'}</dd>
         <dt>Agent 自报</dt><dd>{self ? `${summaryText(recordText(self))} · ${formatClock(self.created)} · 未独立验证` : '未记录自报'}</dd>
         <dt>记录的证据</dt><dd>{agent.evidence.length ? `${agent.evidence.join('；')} · 未独立验证` : '未记录'}</dd>
         <dt>独立验证</dt><dd><span className="ct-chip" data-tone={verification.tone}>{verification.text}</span>{review?.reviewerHandle ? ` · ${review.reviewerHandle}` : ''}</dd>
+        <dt>Chief 判断</dt><dd>{state.thread.chiefConclusion ? `${state.thread.chiefConclusion} · 本 Thread 最近结算` : '未记录'}</dd>
       </dl>
       <div className="ct-agent-state" aria-label="Agent 状态转换">
         {cells.map(([name, value, tone]) => <span key={name} data-tone={tone}><small>{name}</small>{value}</span>)}

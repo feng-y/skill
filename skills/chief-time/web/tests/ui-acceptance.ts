@@ -293,6 +293,10 @@ try {
   await delivery.waitFor();
   await delivery.scrollIntoViewIfNeeded();
   assert.match(await text(delivery), /交付决定 · ship-flow/);
+  const deliveryWake = page.locator('.ct-msg[aria-label="Chief 的消息"]', { hasText: 'ship-flow 已通过独立复核' });
+  assert.equal(await deliveryWake.locator('.ct-delivery').count(), 1, 'the digest sits at the Chief wake that settled the review');
+  const settledLater = page.locator('.ct-msg[aria-label="Chief 的消息"]', { hasText: '已收到你的答复，按答复继续推进。' });
+  assert.equal(await settledLater.locator('.ct-delivery').count(), 0, 'a later settle message does not inherit the digest');
   assert.match(await text(delivery), /已通过 · 当前目标/);
   const labels = await delivery.locator('dt').allInnerTexts();
   assert.deepEqual(labels, ['改动', '理由', '测试人 / 方法', '结果', '遗漏', '风险', '建议', '后续']);
@@ -304,7 +308,7 @@ try {
   assert.equal(deliveryFacts[4], 'mobile 390 not re-run.');
   assert.equal(deliveryFacts[5], 'none.');
   assert.equal(deliveryFacts[6], 'merge.');
-  assert.equal(deliveryFacts[7], '无');
+  assert.equal(deliveryFacts[7], 'mr-report');
   await shot('V05k-delivery-digest', ['inline delivery summary uses the review body fields', 'no field is inferred when absent']);
 
   // V06: progress and two different Agent timelines.
@@ -326,6 +330,11 @@ try {
   assert.match(await text(facts), /运行[\s\S]*claude-code/);
   assert.match(await text(facts), /Agent 自报[\s\S]*未独立验证/);
   assert.match(await text(facts), /独立验证[\s\S]*已通过 · 当前目标/);
+  assert.equal(await facts.locator('dt', { hasText: '事项状态' }).count(), 1);
+  const chiefJudgment = await facts.locator('dt', { hasText: 'Chief 判断' })
+    .locator('xpath=following-sibling::dd[1]').innerText();
+  assert.match(chiefJudgment, /本 Thread 最近结算/);
+  assert.doesNotMatch(chiefJudgment, /交付后是否让 watch-impl 正常退出/);
   assert.deepEqual(await facts.locator('.ct-agent-state small').allInnerTexts(), ['连接', '中断', '切换', '退出']);
   assert.equal(await facts.locator('.ct-agent-state > span').count(), 4);
   const nativeButton = page.getByRole('button', { name: '查看原生显示（只读）' });
@@ -385,6 +394,7 @@ try {
   assert.match(await text(deliveryCard), /交付决定 · ship-flow[\s\S]*已通过 · 当前目标/);
   assert.match(await text(deliveryCard), /测试人 \/ 方法[\s\S]*ui-review · browser regression plus unit tests\./);
   assert.equal(await deliveryCard.locator('.ct-delivery-fields dt').count(), 8);
+  assert.match(await text(deliveryCard), /后续[\s\S]*mr-report/, 'a completed reviewed Todo keeps its dependent');
   assert.match(await text(page.locator('.ct-delivery-card', { hasText: /交付决定 · release/ })), /独立复审未通过/);
   assert.match(await text(page.locator('.ct-delivery-card', { hasText: /交付决定 · mr-report/ })), /评审已过期/);
   assert.match(await text(page.locator('.ct-artifacts')), /未关联验收/);
@@ -415,6 +425,21 @@ try {
     await noOverflow();
     await shot('V08c-restore-keyboard', ['reload restores the selected Thread', 'composer reachable and visible', 'no horizontal overflow']);
   }
+  // H17b: after leaving a Thread, its last in-Thread snapshot must not mask a later external decision.
+  await railOpen(() => page.getByRole('button', { name: '工作台' }).click());
+  await page.locator('.ct-overview').waitFor();
+  const mainDb = join(catalog, 'main', 'chief.db');
+  await exec(args.python!, ['-c', `import sqlite3,sys,time
+c=sqlite3.connect(sys.argv[1]); n=time.time()
+c.execute("INSERT OR REPLACE INTO decisions(id,todo_id,question,basis,options,created,state,updated) VALUES(?,?,?,?,?,?,'open',?)",
+          ('d'*32,'watch-impl','离开 Thread 后的新问题','过期快照回归','[]',n,n))
+c.commit()`, mainDb]);
+  const freshRow = page.locator('.ct-workrow', { hasText: 'Chief 管理能力建设' });
+  await freshRow.filter({ hasText: /1 待处理/ }).waitFor({ timeout: 10_000 });
+  await shot('V09-overview-fresh-after-leave', ['the overview replaces the last in-Thread snapshot once a list poll succeeds',
+    'a decision created after leaving the Thread becomes visible']);
+  await exec(args.python!, ['-c', `import sqlite3,sys
+c=sqlite3.connect(sys.argv[1]); c.execute("DELETE FROM decisions WHERE id=?",('d'*32,)); c.commit()`, mainDb]);
   assert.deepEqual(errors, []);
 } finally {
   await writeFile(join(out, 'scenes.json'), JSON.stringify({ fixture: 'chief-ui-fixture-v1', viewport: VIEWPORT, commit, dirty, errors, scenes }, null, 2));

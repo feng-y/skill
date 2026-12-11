@@ -75,11 +75,9 @@ function CollabBaseline() {
   );
 }
 
-function DeliveryDigest() {
+function DeliveryDigest({ todoId }: { todoId: string }) {
   const { state, go } = useChief();
-  const entry = state.todos
-    .filter(t => t.latestReview)
-    .sort((a, b) => (b.latestReview!.updated - a.latestReview!.updated))[0];
+  const entry = state.todos.find(t => t.id === todoId && t.latestReview);
   if (!entry) return null;
   const status = reviewState(entry.latestReview);
   return (
@@ -99,7 +97,6 @@ function MessageList({ followNext }: { followNext: { current: boolean } }) {
   const { state, route, go } = useChief();
   const items = rows(state);
   const lastId = items.at(-1)?.m.id;
-  const lastChief = [...items].reverse().find(i => i.kind === 'chief')?.m.id;
 
   // scrollIntoView would also scroll overflow:hidden ancestors and push the header out; scroll only the log.
   function show(el: HTMLElement, card: HTMLElement) {
@@ -151,7 +148,7 @@ function MessageList({ followNext }: { followNext: { current: boolean } }) {
           const d = formatDay(item.m.created);
           const divider = d !== day ? <div className="ct-day" key={'day' + d}>{d}</div> : null;
           day = d;
-          return [divider, <Item key={item.m.id} item={item} showDelivery={item.m.id === lastChief} />];
+          return [divider, <Item key={item.m.id} item={item} deliveries={item.m.deliveryTodoIds} />];
         }) : <p className="ct-blank">从讨论开始。Chief 会读取你关联的方案和上下文，必要时再组织 Agent。</p>}
       </div>
       {unseen ? (
@@ -167,7 +164,7 @@ const RECEIPT: Record<string, string> = {
   queued: 'Chief 待读取', not_queued: '未入队', delivered: 'Chief 已收到', processed: 'Chief 已处理', replied: 'Chief 已回复',
 };
 
-function Item({ item, showDelivery = false }: { item: Row; showDelivery?: boolean }) {
+function Item({ item, deliveries = [] }: { item: Row; deliveries?: string[] }) {
   const { state } = useChief();
   const m = item.m;
   const time = <time className="ct-time" dateTime={new Date(m.created * 1000).toISOString()}>{formatClock(m.created)}</time>;
@@ -195,7 +192,7 @@ function Item({ item, showDelivery = false }: { item: Row; showDelivery?: boolea
         {item.kind === 'user' && item.answerTo !== undefined ? <p className="ct-meta">答复：{item.answerTo}</p> : null}
         <div className={user ? 'ct-user-bubble' : 'ct-chief-text'}><Markdown text={m.body} /></div>
         {user ? null : <p className="ct-source"><span>Chief 判断</span></p>}
-        {showDelivery ? <DeliveryDigest /> : null}
+        {deliveries.map(id => <DeliveryDigest key={id} todoId={id} />)}
       </div>
     </article>
   );

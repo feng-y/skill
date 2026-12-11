@@ -120,13 +120,15 @@ def projection(s):
                        "conclusion": r["reason"], "nextAction": "", "evidence": [], "lastReceipt": None,
                        "worktree": "", "nativeSession": r["native_session"], "routeState": "retired", "updated": r["retired_at"]})
     active = [a for a in agents if a["group"] in ("pending", "active")]
-    # The Chief's latest conclusion: its settled wake summary or its latest Ask; the user's own answers are not one.
+    # The latest user-facing record (wake or Ask) and the latest actual Chief settlement.
     record = s.row("SELECT body,created FROM outbox WHERE kind IN ('wake','decision') ORDER BY created DESC LIMIT 1")
+    settled = s.row("SELECT body FROM outbox WHERE kind='wake' ORDER BY created DESC LIMIT 1")
     return {"agents": agents, "asks": asks,
             "counts": {"active": len(active), "pending": sum(a["group"] == "pending" for a in agents),
                        "asks": len(asks), "threadAsks": sum(a["agentId"] is None for a in asks),
                        "retiring": sum(a["group"] == "retiring" for a in agents)},
             "conclusion": (record["body"].strip().split("\n")[0][:160] if record else ""),
+            "chiefConclusion": (settled["body"].strip().split("\n")[0][:160] if settled else ""),
             "updated": max([record["created"] if record else 0] + [t["updated"] for t in todos_by_id.values()])}
 
 
@@ -253,7 +255,7 @@ def thread_summary(root):
             "decision": {"firstId": asks[0]["id"] if asks else "",
                          "firstQuestion": asks[0]["question"] if asks else "",
                          "threadAsks": v["counts"]["threadAsks"]},
-            "conclusion": v["conclusion"], "updated": v["updated"], "ended": ended}
+            "conclusion": v["conclusion"], "chiefConclusion": v["chiefConclusion"], "updated": v["updated"], "ended": ended}
 
 
 def list_threads(catalog):
@@ -298,6 +300,7 @@ def todo_dto(s, t, workers, rook_configured):
     return {"id": t["id"], "project": t["project"], "goal": t["goal"], "acceptance": t["acceptance"],
             "priority": t["priority"], "status": t["status"], "mode": t["mode"], "revision": t["revision"],
             "specRef": t["spec_ref"], "nextAction": t["next_action"], "topicId": t["topic_id"],
+            "dependsOn": t["depends_on"],
             "unmetDependencies": t["unmet_dependencies"],
             "decision": {"id": t["decision_id"], "question": d, "basis": t["decision_basis"]} if d else None,
             "decisionAnswer": {k: a[k] for k in ("id", "question", "answer")} if a else None,
@@ -350,11 +353,18 @@ def chat_receipt(s, r):
     return {**r, "state": got["state"], "reply_id": got.get("reply") or got.get("record")}
 
 
-def message_dto(r):
+def message_dto(s, r):
+    """A timeline row plus the reviewed Todos whose verdict event this Chief wake settled."""
+    relation = r.get("relation") or ""
+    wake = (r["id"][12:] if r["id"].startswith("outbox:wake:")
+            else relation[11:] if relation.startswith("chief-wake:") else "")
+    reviewed = [x["todo_id"] for x in s.rows(
+        "SELECT DISTINCT todo_id FROM inbox WHERE wake_id=? AND id LIKE 'review:%' ORDER BY todo_id", (wake,))] if wake else []
     return {"id": r["id"], "kind": r["kind"], "speaker": r["speaker"], "displayName": r.get("display_name"),
             "target": r.get("target"), "todoId": r.get("todo"), "body": r["body"], "created": r["created"],
             "state": r.get("state"), "runtimeState": r.get("runtime_state"), "replyId": r.get("reply_id"),
-            "threadId": r.get("thread_id"), "source": r.get("source"), "relation": r.get("relation")}
+            "threadId": r.get("thread_id"), "source": r.get("source"), "relation": r.get("relation"),
+            "deliveryTodoIds": reviewed}
 
 
 def query(q, allowed):
@@ -381,7 +391,7 @@ def get_state(s, q):
             "profile": {"id": p["id"], "mode": p["mode"], "health": p["health"], "generation": p["generation"],
                         "observedAt": p["observed_at"], "frozen": bool(p["transfer_id"])},
             "members": members(s, lambda m: not m["ended"]), "todos": items,
-            "messages": [message_dto(chat_receipt(s, r)) for r in group.timeline(s, limit, q.get("todo") or None, q.get("thread") or None, patrol == "true")],
+            "messages": [message_dto(s, chat_receipt(s, r)) for r in group.timeline(s, limit, q.get("todo") or None, q.get("thread") or None, patrol == "true")],
             "messageLimit": limit, "patrolCount": group.patrol_count(s),
             "management": management(s),
             "unreadOutbox": s.row("SELECT COUNT(*) AS n FROM outbox WHERE seen=0")["n"],
@@ -446,7 +456,7 @@ def get_agent(s, member_id):
     agent = next((a for a in v["agents"] if a["id"] == member_id), None)
     if not agent:
         raise ApiError(404, "not_found", "unknown Agent: " + member_id)
-    events = [message_dto(chat_receipt(s, r)) for r in group.timeline(s, 200, agent["todoId"], None, False)] if agent["todoId"] else []
+    events = [message_dto(s, chat_receipt(s, r)) for r in group.timeline(s, 200, agent["todoId"], None, False)] if agent["todoId"] else []
     joined = s.row("SELECT joined_at FROM workers WHERE worker_id=?", (member_id,))
     if joined and joined["joined_at"]:
         events.insert(0, {"id": "joined:" + member_id, "kind": "management_record", "speaker": "Chief", "displayName": None,

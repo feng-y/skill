@@ -5,7 +5,7 @@ import { looksLikeStatus, managementRows, rows } from '../src/features/chat/prov
 
 const message = (id: string, kind: MessageDto['kind'], body: string, speaker = 'Chief'): MessageDto => ({
   id, kind, body, speaker, displayName: null, target: null, todoId: 'work', created: 1, state: null,
-  runtimeState: null, replyId: null, threadId: null, source: null, relation: null,
+  runtimeState: null, replyId: null, threadId: null, source: null, relation: null, deliveryTodoIds: [],
 });
 const state = (messages: MessageDto[]) => ({ messages } as unknown as StateDto);
 

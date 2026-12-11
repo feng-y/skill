@@ -13,7 +13,7 @@ export function reviewState(review: DeliveryReviewDto | null): { text: string; t
 // Missing data is `未记录`; nothing is inferred from a verdict or from the review prose.
 export function DeliveryFields({ todo, todos }: { todo: TodoDto; todos: TodoDto[] }) {
   const review = todo.latestReview!;
-  const followups = todos.filter(t => t.unmetDependencies.includes(todo.id)).map(t => t.id);
+  const followups = todos.filter(t => t.dependsOn.includes(todo.id)).map(t => t.id);
   return (
     <dl className="ct-delivery-fields">
       <dt>改动</dt><dd>{todo.goal}{review.target ? ` · ${review.target.project}!${review.target.mr}` : ''}{review.headSha ? ` · ${review.headSha.slice(0, 12)}` : ''}</dd>

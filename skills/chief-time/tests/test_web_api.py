@@ -300,6 +300,28 @@ class WebApiTest(unittest.TestCase):
                          (review["method"], review["result"], review["omissions"],
                           review["risks"], review["recommendation"]))
 
+    def test_delivery_link_survives_completion_and_a_chief_ask_is_not_a_conclusion(self):
+        self.login()
+        root = self.create()
+        with closing(Store(root)) as s:
+            g = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
+            s.create_todo("next", "follow-up", "ok", [], auto=True, depends_on=["work"])
+            s.event("review:" + "a" * 32, "work", "review.verdict", {"review": "a" * 32})
+            wake = s.prepare_wake(g)
+            s.delivery(wake, "awaiting", {})
+            s.claim(wake, g)
+            s.settle(wake, g, "work passed independent review.")
+            s.change_todo("work", s.todo("work")["revision"], status="completed", evidence=["review"])
+            s.ask("next", s.todo("next")["revision"], g, "Ship the follow-up?", "Recommend ship")
+        state = self.request("goals/first/state")[1]
+        wake_message = next(m for m in state["messages"] if m["id"] == "outbox:wake:" + wake)
+        self.assertEqual(["work"], wake_message["deliveryTodoIds"])
+        follow = next(t for t in state["todos"] if t["id"] == "next")
+        self.assertEqual(["work"], follow["dependsOn"])
+        self.assertEqual([], follow["unmetDependencies"])
+        self.assertEqual("work passed independent review.", state["thread"]["chiefConclusion"])
+        self.assertEqual("Ship the follow-up?", state["thread"]["conclusion"])
+
     def test_review_fields_are_absent_not_inferred(self):
         self.assertEqual({k: None for k in web_api.REVIEW_KEYS}, web_api.review_fields(""))
         self.assertEqual({k: None for k in web_api.REVIEW_KEYS}, web_api.review_fields("LGTM\n\n[chief-review:x sha=y verdict=pass]"))

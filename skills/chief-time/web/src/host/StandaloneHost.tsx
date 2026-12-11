@@ -1,5 +1,5 @@
 import { ArrowUp, Boxes, ChevronRight, Folder, LayoutDashboard, Menu, Paperclip, Plus, X } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { errorCode } from '../api/error.ts';
 import { goalCatalog } from '../api/http.ts';
 import type { ApiErrorCode, StateDto, ThreadSummary } from '../api/types.ts';
@@ -71,6 +71,10 @@ export function StandaloneHost() {
   const [live, setLive] = useState<{ thread: string; state: StateDto } | null>(null);
   const [railOpen, setRailOpen] = useState(false);
   const [revision, reload] = useState(0);
+  const liveRef = useRef(live);
+  const pageRef = useRef(page);
+  liveRef.current = live;
+  pageRef.current = page;
 
   useEffect(() => {
     let active = true;
@@ -79,7 +83,15 @@ export function StandaloneHost() {
     async function load() {
       try {
         const list = await catalog.list(abort.signal);
-        if (active) { setThreads(list); setError(null); }
+        if (active) {
+          setThreads(list); setError(null);
+          // The open Thread's snapshot keeps the overview immediate after an answer. Once a fresh
+          // list includes that Thread and we have left it, drop the snapshot so external changes win.
+          const snapshot = liveRef.current;
+          const fresh = snapshot && list.find((t): t is Live => !t.unavailable && t.thread === snapshot.thread);
+          if (snapshot && fresh && (pageRef.current.view !== 'thread' || pageRef.current.thread !== snapshot.thread)
+              && fresh.updated >= snapshot.state.thread.updated) setLive(null);
+        }
       } catch (failure) {
         if (active) setError(errorCode(failure));
       }

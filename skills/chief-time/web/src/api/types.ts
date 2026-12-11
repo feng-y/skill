@@ -53,6 +53,7 @@ export interface MessageDto {
   threadId: string | null;
   source: string | null;
   relation: string | null; // e.g. chief-wake:<wake id> on the Chief's native reply to that wake
+  deliveryTodoIds: string[]; // reviewed Todos whose verdict this Chief wake settled
 }
 
 export interface RookLinkDto {
@@ -106,6 +107,7 @@ export interface TodoDto {
   specRef: string;
   nextAction: string;
   topicId: string | null;
+  dependsOn: string[];
   unmetDependencies: string[];
   decision: DecisionDto | null;
   decisionAnswer: { id: string; question: string; answer: string } | null;
@@ -142,7 +144,7 @@ export interface AgentDto {
   asks: string[];
   todoId: string | null;
   goal: string;
-  conclusion: string; // the Chief's management conclusion for the Agent's Todo
+  conclusion: string; // the Todo status label, not a Chief judgment
   nextAction: string;
   evidence: string[];
   lastReceipt: { id: string; kind: string; state: string; updated: Epoch } | null;
@@ -212,6 +214,7 @@ export interface ThreadDto {
   asks: AskDto[];
   counts: ThreadCounts;
   conclusion: string;
+  chiefConclusion: string;
   updated: Epoch;
 }
 
@@ -354,6 +357,7 @@ export type ThreadSummary = { thread: string; unavailable: true } | {
   progress: ProgressDto;
   decision: DecisionPreviewDto;
   conclusion: string;
+  chiefConclusion: string;
   updated: Epoch;
   ended: boolean;
 };
