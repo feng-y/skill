@@ -57,7 +57,7 @@ test('a 500 or a lost response is unknown for a mutation and unavailable for a r
   assert.deepEqual(await rejection(api.answerDecision({ todoId: 'a', decisionId: 'd', expectedRevision: 1, answer: 'x' })), ['unknown', 'no response from the Chief service']);
   assert.deepEqual(await rejection(api.getMemory()), ['unavailable', 'no response from the Chief service']);
   serve(() => new Response('<html>proxy</html>', { status: 200 }));
-  assert.deepEqual(await rejection(goalCatalog('/base').create({ name: 't', goal: 'g', acceptance: 'a' })), ['unknown', 'HTTP 200 without a readable body']);
+  assert.deepEqual(await rejection(goalCatalog('/base').create({ project: 'p', title: '' })), ['unknown', 'HTTP 200 without a readable body']);
   serve(() => new Response('', { status: 502 }));
   assert.deepEqual(await rejection(api.getState({})), ['unavailable', 'HTTP 502 without a readable body']);
 });

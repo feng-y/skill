@@ -1,4 +1,4 @@
-import type { ChiefApi, MemberDto } from '../api/types.ts';
+import type { ChiefApi } from '../api/types.ts';
 
 export interface DraftStore {
   get(key: string): string | null;
@@ -6,19 +6,24 @@ export interface DraftStore {
   remove(key: string): void;
 }
 
-// A host maps this to its own route segment, e.g. /workspace/chief/<view>.
-export type ChiefView =
-  | 'chat' | 'attention' | 'todos' | 'memory'
-  | `todos/${string}` | `memory/${string}`;
-
+export type ThreadTab = 'chat' | 'progress' | 'artifacts';
 export type ChiefTheme = 'light' | 'dark' | 'system';
+
+export interface ThreadRoute {
+  tab: ThreadTab;
+  agent: string | null; // selected Agent in the right panel
+  focus: string | null; // decision id whose inline card should be brought into view
+  agentsOpen: boolean;
+}
 
 export interface ChiefModuleProps {
   api: ChiefApi;
   draftStore: DraftStore;
+  title: string;
   theme?: ChiefTheme;
-  view?: ChiefView; // controlled when set
-  onViewChange?: (view: ChiefView) => void;
-  onOpenNativeSession?: (member: MemberDto) => void; // without it the module only copies the identifier
+  route: ThreadRoute;
+  onRoute: (route: ThreadRoute) => void;
+  onState?: (state: import('../api/types.ts').StateDto) => void; // the host shows the same snapshot's counts
+  onOpenRail?: () => void; // narrow layouts open the project tree as a drawer
   pollIntervalMs?: number;
 }

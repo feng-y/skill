@@ -1,81 +1,74 @@
-import { ArrowDown, RotateCw, Send, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Paperclip, RotateCw } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import type { MessageDto, MessageKind, PostMessageInput } from '../../api/types.ts';
+import { errorCode } from '../../api/error.ts';
+import type { MessageDto, PostMessageInput, StateDto } from '../../api/types.ts';
 import { Markdown } from '../../components/Markdown.tsx';
-import { CopyButton, Empty, ERROR_TEXT, formatTime, label, Tag, type Tone } from '../../components/ui.tsx';
+import { ERROR_TEXT, formatClock, formatDay, label } from '../../components/ui.tsx';
 import { useChief } from '../../module/context.ts';
 import { deliver, draftKey, newMessageId, pendingKey, readPending, type SendOutcome } from '../../module/send.ts';
+import { AskCard } from './AskCard.tsx';
 
-const KIND: Record<MessageKind, { label: string; tone: Tone }> = {
-  human_input: { label: '用户输入', tone: 'input' },
-  native_input: { label: '原生输入', tone: 'input' },
-  dispatch: { label: '定向指令', tone: 'model' },
-  worker_post: { label: 'Worker 主动消息', tone: 'model' },
-  native_reply: { label: '原生回复', tone: 'model' },
-  terminal_output: { label: '原始输出', tone: 'tool' },
-  decision: { label: '决策', tone: 'warn' },
-  management_record: { label: '管理记录', tone: 'neutral' },
-};
-const ALARMING_STATES = new Set(['unknown', 'failed', 'error']);
-// The core labels a Worker post with its kind in `source`.
-const URGENT_SOURCES = new Set(['worker post / help', 'worker post / decision', 'worker post / review']);
-const STATE_TONE: Record<string, Tone> = { unknown: 'danger', failed: 'danger', error: 'danger', replied: 'success', delivered: 'success' };
+// The main Chat shows the user and the Chief. Agent traffic stays one line here; its detail is in the Agent timeline.
+type Row =
+  | { kind: 'user'; m: MessageDto; answerTo?: string }
+  | { kind: 'chief'; m: MessageDto }
+  | { kind: 'ask'; m: MessageDto; decisionId: string }
+  | { kind: 'trace'; m: MessageDto };
+
+export function rows(state: StateDto): Row[] {
+  const replied = new Set(state.messages.flatMap(m => m.kind === 'native_reply' && m.relation?.startsWith('chief-wake:') ? [m.relation.slice(11)] : []));
+  const questions = new Map(state.messages.filter(m => m.id.startsWith('outbox:decision:')).map(m => [m.id.slice(16), m.body.split('\n')[0]!]));
+  const out: Row[] = [];
+  for (const m of state.messages) {
+    if (m.kind === 'native_input' || m.kind === 'terminal_output') continue;
+    if (m.id.startsWith('outbox:decision:')) out.push({ kind: 'ask', m, decisionId: m.id.slice(16) });
+    else if (m.id.startsWith('outbox:answer:')) out.push({ kind: 'user', m, answerTo: questions.get(m.id.slice(14)) ?? '' });
+    else if (m.kind === 'human_input') out.push({ kind: 'user', m });
+    else if (m.kind === 'native_reply' && m.speaker === 'Chief') out.push({ kind: 'chief', m });
+    // A wake record duplicates the Chief's own reply to that wake; keep it only when no reply exists.
+    else if (m.id.startsWith('outbox:wake:')) { if (!replied.has(m.id.slice(12))) out.push({ kind: 'chief', m }); }
+    else out.push({ kind: 'trace', m });
+  }
+  return out;
+}
 
 export function Chat() {
-  const { state, filters, setFilters } = useChief();
+  const { state } = useChief();
   const followNext = useRef(false);
-  const todos = state.todos;
   return (
     <div className="ct-chat">
-      <div className="ct-toolbar" role="group" aria-label="消息筛选">
-        <label className="ct-inline">
-          <span className="ct-label">Todo</span>
-          <select className="ct-select" value={filters.todo ?? ''} onChange={e => setFilters({ ...filters, todo: e.target.value || undefined })}>
-            <option value="">全部消息</option>
-            {todos.map(t => <option key={t.id} value={t.id}>{t.rook?.task ?? t.id}: {t.goal}</option>)}
-          </select>
-        </label>
-        {filters.thread ? (
-          <span className="ct-chip">
-            线程 {filters.thread}
-            <button type="button" className="ct-icon-button" aria-label="返回 Goal 群聊" onClick={() => setFilters({ ...filters, thread: undefined })}><X size={12} aria-hidden /></button>
-          </span>
-        ) : null}
-        <button type="button" className="ct-toggle" aria-pressed={!!filters.includePatrol}
-          onClick={() => setFilters({ ...filters, includePatrol: !filters.includePatrol })}>
-          {filters.includePatrol ? `包含 ${state.patrolCount} 条巡检记录` : `已过滤 ${state.patrolCount} 条无变化巡检`}
-        </button>
-      </div>
-      <MessageList messages={state.messages} followNext={followNext} />
+      <MessageList items={rows(state)} followNext={followNext} />
       <Composer onSent={() => { followNext.current = true; }} />
     </div>
   );
 }
 
-function MessageList({ messages, followNext }: { messages: MessageDto[]; followNext: { current: boolean } }) {
+function MessageList({ items, followNext }: { items: Row[]; followNext: { current: boolean } }) {
   const list = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const [unseen, setUnseen] = useState(false);
-  const lastId = messages.at(-1)?.id;
+  const { route, go } = useChief();
+  const lastId = items.at(-1)?.m.id;
 
   useLayoutEffect(() => {
     const el = list.current;
-    if (!el) return;
+    if (!el || route.focus) return;
     if (atBottom.current || followNext.current) {
       followNext.current = false;
       el.scrollTop = el.scrollHeight;
       setUnseen(false);
     } else setUnseen(true);
-  }, [lastId, followNext]);
+  }, [lastId, followNext, route.focus]);
 
-  // A banner or a narrower layout shrinks the list without a scroll event; stay pinned if we were at the bottom.
   useEffect(() => {
-    const el = list.current;
-    if (!el) return;
-    const observer = new ResizeObserver(() => { if (atBottom.current) el.scrollTop = el.scrollHeight; });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
+    if (!route.focus) return;
+    const card = list.current?.querySelector<HTMLElement>(`[data-ask="${CSS.escape(route.focus)}"]`);
+    if (!card) return;
+    card.scrollIntoView({ block: 'center' });
+    card.focus({ preventScroll: true });
+    const timer = setTimeout(() => go({ focus: null }), 1600);
+    return () => clearTimeout(timer);
+  }, [route.focus]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function onScroll() {
     const el = list.current!;
@@ -83,10 +76,16 @@ function MessageList({ messages, followNext }: { messages: MessageDto[]; followN
     if (atBottom.current) setUnseen(false);
   }
 
+  let day = '';
   return (
     <div className="ct-messages-wrap">
-      <div className="ct-messages" ref={list} onScroll={onScroll} tabIndex={0} role="log" aria-label="群聊消息">
-        {messages.length ? messages.map(m => <Message key={m.id} message={m} />) : <Empty>暂无消息。可以在下方给 Chief 留言。</Empty>}
+      <div className="ct-messages" ref={list} onScroll={onScroll} tabIndex={0} role="log" aria-label="对话">
+        {items.length ? items.map(item => {
+          const d = formatDay(item.m.created);
+          const divider = d !== day ? <div className="ct-day" key={'day' + d}>{d}</div> : null;
+          day = d;
+          return [divider, <Item key={item.m.id} item={item} />];
+        }) : <p className="ct-blank">从讨论开始。Chief 会读取你关联的方案和上下文，必要时再组织 Agent。</p>}
       </div>
       {unseen ? (
         <button type="button" className="ct-pill" onClick={() => { list.current!.scrollTop = list.current!.scrollHeight; }}>
@@ -97,32 +96,44 @@ function MessageList({ messages, followNext }: { messages: MessageDto[]; followN
   );
 }
 
-function Message({ message }: { message: MessageDto }) {
-  const { state, filters, setFilters, go } = useChief();
-  const kind = KIND[message.kind];
-  const speaker = message.kind === 'human_input' ? '你' : message.displayName ?? message.speaker;
-  const emphasis = message.kind === 'decision' || ALARMING_STATES.has(message.state ?? '') || URGENT_SOURCES.has(message.source ?? '');
-  const todo = message.todoId ? state.todos.find(t => t.id === message.todoId) : undefined;
-  const lines = message.body.split('\n').length;
+const RECEIPT: Record<string, string> = {
+  queued: 'Chief 待读取', not_queued: '未入队', delivered: 'Chief 已收到', processed: 'Chief 已处理', replied: 'Chief 已回复',
+};
+
+function Item({ item }: { item: Row }) {
+  const { state } = useChief();
+  const m = item.m;
+  if (item.kind === 'trace') {
+    const who = m.kind === 'dispatch' ? `${m.speaker === 'Human' ? '我' : 'Chief'} → ${m.todoId ?? m.target}` : m.displayName ?? m.speaker;
+    return (
+      <details className="ct-trace" data-kind={m.kind}>
+        <summary>
+          <span className="ct-trace-who">{who}</span>
+          <span className="ct-trace-text">{m.body.split('\n')[0]}</span>
+          {m.state ? <span className="ct-meta">{label(m.state)}</span> : null}
+          <time className="ct-meta">{formatClock(m.created)}</time>
+        </summary>
+        <Markdown text={m.body} />
+        {m.source ? <p className="ct-meta">来源：{m.source}</p> : null}
+      </details>
+    );
+  }
+  if (item.kind === 'ask') return <AskCard message={m} decisionId={item.decisionId} />;
+  const user = item.kind === 'user';
+  const handoff = user && m.body.startsWith('[Handoff ');
   return (
-    <article className="ct-msg" data-own={message.kind === 'human_input' || undefined} data-emphasis={emphasis || undefined} aria-label={`${speaker} 的${kind.label}`}>
-      <header className="ct-msg-head">
-        <Tag tone={kind.tone}>{kind.label}</Tag>
-        <span className="ct-msg-speaker">{speaker}{message.target ? <span className="ct-meta"> → {message.target}</span> : null}</span>
-        <time className="ct-meta">{formatTime(message.created)}</time>
-        {message.state ? <Tag tone={STATE_TONE[message.state] ?? 'neutral'}>{label(message.state)}</Tag> : null}
-        {todo ? <button type="button" className="ct-link-button" onClick={() => go(`todos/${todo.id}`)}>{todo.rook?.task ?? todo.id}</button> : null}
-        {message.threadId && filters.thread !== message.threadId ? (
-          <button type="button" className="ct-link-button" onClick={() => setFilters({ ...filters, thread: message.threadId! })}>查看线程</button>
-        ) : null}
-        <span className="ct-msg-actions"><CopyButton text={message.body} label="复制消息" /></span>
-      </header>
-      {message.kind === 'terminal_output' ? (
-        <details className="ct-raw">
-          <summary>原始终端输出（非正式回复） · {lines} 行</summary>
-          <pre>{message.body}</pre>
-        </details>
-      ) : <Markdown text={message.body} />}
+    <article className="ct-msg" data-own={user || undefined} aria-label={user ? '我的消息' : 'Chief 的消息'}>
+      <div className="ct-avatar" data-role={user ? 'user' : 'chief'} aria-hidden>{user ? '我' : 'C'}</div>
+      <div className="ct-bubble">
+        <header>
+          <span>{user ? '我' : 'Chief'}</span>
+          {handoff ? <span className="ct-chip">交办 · {state.thread.source ?? '外部会话'}</span> : null}
+          <time className="ct-meta">{formatClock(m.created)}</time>
+          {user && m.state ? <span className="ct-receipt" data-state={m.state}>{RECEIPT[m.state] ?? label(m.state)}</span> : null}
+        </header>
+        {item.kind === 'user' && item.answerTo !== undefined ? <p className="ct-meta">答复：{item.answerTo}</p> : null}
+        <Markdown text={m.body} />
+      </div>
     </article>
   );
 }
@@ -133,10 +144,11 @@ function Composer({ onSent }: { onSent: () => void }) {
   const { api, draftStore, state, refresh } = useChief();
   const profileId = state.served.profileId;
   const recipient = '@chief';
-  const [body, setBody] = useState(() => draftStore.get(draftKey(profileId, '@chief')) ?? '');
-  const [pending, setPending] = useState(() => readPending(draftStore, pendingKey(profileId, '@chief')));
-  const [status, setStatus] = useState<SendStatus>(null);
   const pKey = pendingKey(profileId, recipient);
+  const [body, setBody] = useState(() => draftStore.get(draftKey(profileId, recipient)) ?? '');
+  const [pending, setPending] = useState(() => readPending(draftStore, pKey));
+  const [status, setStatus] = useState<SendStatus>(null);
+  const [attach, setAttach] = useState<string | null>(null);
 
   function edit(value: string) {
     setBody(value);
@@ -158,57 +170,105 @@ function Composer({ onSent }: { onSent: () => void }) {
     refresh();
   }
 
-  function send() {
-    if (!body.trim() || pending || status?.kind === 'sending') return;
+  const frozen = state.profile.frozen;
+  const bound = state.members.some(member => member.role === 'chief');
+  const [start, setStart] = useState<{ state: string; reason?: string } | null>(null);
+  const [starting, setStarting] = useState(false);
+
+  // The core accepts input only once a Chief is bound, so an unbound Thread starts it first and keeps the draft otherwise.
+  async function startChief(): Promise<boolean> {
+    setStarting(true);
+    try {
+      const r = await api.startChief();
+      setStart(r);
+      return r.state === 'started' || r.state === 'running';
+    } catch (failure) {
+      setStart({ state: 'failed', reason: ERROR_TEXT[errorCode(failure)] });
+      return false;
+    } finally {
+      setStarting(false);
+      refresh();
+    }
+  }
+
+  async function send() {
+    if (!body.trim() || pending || starting || status?.kind === 'sending') return;
+    if (!bound && !(await startChief())) return;
     void attempt({ recipient, body, messageId: newMessageId() });
   }
 
   function onKeyDown(event: KeyboardEvent) {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
-      send();
+      void send();
     }
   }
 
-  const frozen = state.profile.frozen;
-  const bound = state.members.some(member => member.role === 'chief');
-  const unavailable = frozen || !bound;
   return (
-    <form className="ct-composer" onSubmit={e => { e.preventDefault(); send(); }}>
+    <form className="ct-composer" onSubmit={e => { e.preventDefault(); void send(); }}>
+      {!bound && !frozen ? (
+        <div className="ct-notice" role="status">
+          <span>Chief 未就绪（{label(state.profile.health)}）{start ? `：${label(start.state)}${start.reason ? ' · ' + start.reason : ''}。草稿已保留。` : '。发送时会先启动 Chief。'}</span>
+          <button type="button" className="ct-button" onClick={() => void startChief()} disabled={starting}>
+            <RotateCw size={14} aria-hidden /> {starting ? '启动中…' : '启动 Chief'}
+          </button>
+        </div>
+      ) : null}
       <SendNotice status={status} pending={pending} onRetry={() => pending && attempt(pending)}
         onDiscard={() => { draftStore.remove(pKey); setPending(null); setStatus(null); }} />
-      <div className="ct-composer-row">
-        <span className="ct-label">发送至 @Chief</span>
-        <span className="ct-meta">{frozen ? 'Profile 已冻结' : !bound ? '启动 Chief 后可发送消息' : 'Ctrl/⌘ + Enter 发送'}</span>
-      </div>
-      <div className="ct-composer-row">
-        <textarea className="ct-textarea" value={body} onChange={e => edit(e.target.value)} onKeyDown={onKeyDown} rows={3}
-          placeholder="给 Chief 的补充说明…" aria-label="消息" disabled={unavailable} />
-        <button type="submit" className="ct-button" data-primary disabled={unavailable || !body.trim() || !!pending || status?.kind === 'sending'}>
-          <Send size={14} aria-hidden /> 发送
+      {attach !== null ? <AttachInput value={attach} onChange={setAttach} onDone={() => { setAttach(null); refresh(); }} /> : null}
+      <textarea className="ct-textarea" value={body} onChange={e => edit(e.target.value)} onKeyDown={onKeyDown} rows={2}
+        placeholder={frozen ? 'Profile 已冻结' : '与 Chief 沟通、补充要求或回复处理意见…'} aria-label="发给 Chief 的消息" disabled={frozen} />
+      <div className="ct-row">
+        <button type="button" className="ct-icon-button" aria-label="关联文件或链接" title="关联文件或链接" onClick={() => setAttach('')}>
+          <Paperclip size={16} aria-hidden />
+        </button>
+        <span className="ct-meta ct-grow">Ctrl/⌘ + Enter 发送</span>
+        <button type="submit" className="ct-send" aria-label="发送" disabled={frozen || starting || !body.trim() || !!pending || status?.kind === 'sending'}>
+          <ArrowUp size={16} aria-hidden />
         </button>
       </div>
     </form>
   );
 }
 
+function AttachInput({ value, onChange, onDone }: { value: string; onChange: (v: string) => void; onDone: () => void }) {
+  const { api } = useChief();
+  const [error, setError] = useState('');
+  async function add() {
+    const v = value.trim();
+    try {
+      await api.addArtifact(/^https?:\/\//.test(v) ? { path: '', url: v, title: '' } : { path: v, url: '', title: '' });
+      onDone();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    }
+  }
+  return (
+    <div className="ct-attach">
+      <input autoFocus value={value} onChange={e => onChange(e.target.value)} placeholder="本机文件绝对路径或 http(s) 链接" aria-label="关联文件或链接"
+        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void add(); } if (e.key === 'Escape') onDone(); }} />
+      <button type="button" className="ct-button" onClick={add} disabled={!value.trim()}>关联</button>
+      <button type="button" className="ct-button" onClick={onDone}>取消</button>
+      {error ? <p className="ct-error" role="alert">{error}</p> : null}
+    </div>
+  );
+}
+
 function SendNotice({ status, pending, onRetry, onDiscard }: {
   status: SendStatus; pending: PostMessageInput | null; onRetry: () => void; onDiscard: () => void;
 }) {
-  if (status?.kind === 'sending') return <p className="ct-notice" role="status">提交中… {pending?.messageId.slice(0, 8)}</p>;
-  if (status?.kind === 'sent') {
-    return <p className="ct-notice" role="status">消息 {status.messageId.slice(0, 8)}：<strong>{label(status.state)}</strong>。时间线会更新消息处理状态。</p>;
-  }
-  if (status?.kind === 'conflict') return <p className="ct-error" role="alert"><strong>冲突：</strong>服务拒绝了这条消息（{status.message}）。文本保留在草稿中，核对后可作为新消息发送。</p>;
-  if (status?.kind === 'rejected') return <p className="ct-error" role="alert"><strong>未发送：</strong>{ERROR_TEXT[status.code]}（{status.message}）文本保留在草稿中。</p>;
+  if (status?.kind === 'sending') return <p className="ct-notice" role="status">提交中…</p>;
+  if (status?.kind === 'conflict') return <p className="ct-error" role="alert">服务拒绝了这条消息（{status.message}）。文本保留在草稿中。</p>;
+  if (status?.kind === 'rejected') return <p className="ct-error" role="alert">未发送：{ERROR_TEXT[status.code]}（{status.message}）文本保留在草稿中。</p>;
   if (!pending) return null;
   const reason = status?.kind !== 'unknown' ? '上一次发送没有得到回应。' : status.code === 'unknown' ? '响应丢失。' : ERROR_TEXT[status.code];
   return (
     <div className="ct-error" role="alert">
-      <p><strong>待核对</strong>：消息 {pending.messageId.slice(0, 8)}，{reason}重试使用同一 ID，服务不会重复执行。</p>
-      <div className="ct-actions">
+      <p>消息待核对：{reason}重试使用同一 ID，不会重复执行。</p>
+      <div className="ct-row">
         <button type="button" className="ct-button" onClick={onRetry}><RotateCw size={14} aria-hidden /> 重试同一消息</button>
-        <button type="button" className="ct-button" onClick={onDiscard}>放弃此消息 ID</button>
+        <button type="button" className="ct-button" onClick={onDiscard}>放弃</button>
       </div>
     </div>
   );

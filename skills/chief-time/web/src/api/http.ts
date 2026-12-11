@@ -1,5 +1,5 @@
 import { ChiefApiError } from './error.ts';
-import type { ApiErrorCode, ChiefApi, GoalInput, GoalSummary, StateQuery } from './types.ts';
+import type { ApiErrorCode, ChiefApi, CreatedThread, StateQuery, ThreadSummary } from './types.ts';
 
 const STATUS: Record<number, ApiErrorCode> = {
   400: 'invalid', 401: 'unauthenticated', 403: 'forbidden', 404: 'not_found', 409: 'conflict', 503: 'unavailable',
@@ -40,8 +40,8 @@ export const API_BASE = '/api/chief/v1';
 export function goalCatalog(base = API_BASE) {
   const call = client(base);
   return {
-    list: (signal?: AbortSignal) => call<GoalSummary[]>('goals', undefined, signal),
-    create: (input: GoalInput) => call<GoalSummary>('goals', input),
+    list: (signal?: AbortSignal) => call<ThreadSummary[]>('goals', undefined, signal),
+    create: (input: { project: string; title: string }) => call<CreatedThread>('goals', input),
     profile: (name: string) => createHttpApi(`${base}/goals/${encodeURIComponent(name)}`),
   };
 }
@@ -64,5 +64,9 @@ export function createHttpApi(base: string): ChiefApi {
     getTodo: (id, signal) => call(item('todos', id), undefined, signal),
     postMessage: input => call('messages', input),
     answerDecision: input => call('decisions', input),
+    getAgent: (id, signal) => call(item('agents', id), undefined, signal),
+    getArtifact: (index, signal) => call(item('artifacts', String(index)), undefined, signal),
+    addArtifact: input => call('artifacts', input),
+    startChief: () => call('chief', {}),
   };
 }

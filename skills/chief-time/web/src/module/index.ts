@@ -1,6 +1,6 @@
 import './chief-module.css';
 
 export { ChiefModule } from './ChiefModule.tsx';
-export type { ChiefModuleProps, ChiefTheme, ChiefView, DraftStore } from './types.ts';
+export type { ChiefModuleProps, ChiefTheme, DraftStore, ThreadRoute, ThreadTab } from './types.ts';
 export { ChiefApiError, errorCode } from '../api/error.ts';
 export type * from '../api/types.ts';

@@ -1,0 +1,141 @@
+"""Named UI fixture `chief-ui-fixture-v1`: a synthetic catalog for browser acceptance (V01–V07). Never a production catalog.
+
+  python tests/ui_fixture.py build CATALOG      # fresh catalog; refuses a non-empty directory
+  python tests/ui_fixture.py settle CATALOG THREAD  # the fixture Chief reads pending events and replies once
+
+Agent and Chief addresses are fake (t-fixture-*); nothing here reaches hc or a native runtime.
+"""
+from contextlib import closing, contextmanager
+import json
+from pathlib import Path
+import sys
+import time
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from chief_time import group, handoff
+from chief_time.store import Store
+
+NAME = "chief-ui-fixture-v1"
+_MIDNIGHT = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
+# The scripted afternoon must precede anything a reviewer does live, so before 18:00 it is yesterday's.
+DAY = _MIDNIGHT - 86400 if time.localtime().tm_hour < 18 else _MIDNIGHT
+
+
+@contextmanager
+def at(hhmm):
+    if hhmm is None:  # live: the real clock
+        yield
+        return
+    h, m = map(int, hhmm.split(":"))
+    with patch("time.time", return_value=DAY + h * 3600 + m * 60):
+        yield
+
+
+def say(s, body):
+    return s.group_input(body, None)
+
+
+def reply(s, g, text, hhmm, rid):
+    """The fixture Chief claims the open wake, settles it and answers in the Chat, as the native Chief would."""
+    with at(hhmm):
+        wake = s.prepare_wake(g)
+        if not wake:
+            return None
+        s.delivery(wake, "awaiting", {"started": True})
+        s.claim(wake, g)
+        s.settle(wake, g, text.split("\n")[0])
+        s.db.execute("INSERT INTO group_native(id,member,role,address,kind,body,source,relation,created,captured)"
+                     " VALUES(?,?,?,?,?,?,?,?,?,?)", (rid, "chief", "chief", "t-fixture-chief", "native_reply", text,
+                                                      NAME, "chief-wake:" + wake, time.time(), time.time()))
+    return wake
+
+
+def post(s, todo, address, body, hhmm, pid):
+    """The Worker's own evidence post, through the same verified path a real Worker uses."""
+    with at(hhmm):
+        s.post_worker(next(m for m in group.members(s) if m["todo_id"] == todo), pid, body, "progress", None)
+
+
+def thread(catalog, name, project, title):
+    with at("16:00"):
+        root = handoff.create(catalog, name, project, title, None, ["false"])
+    s = Store(root)
+    with at("16:01"):
+        g = s.activate({"address": "t-fixture-chief-" + name, "app": "codex"}, auto=True)["generation"]
+        s.db.execute("UPDATE inbox SET settled=1 WHERE kind='chief.started'")
+    return root, s, g
+
+
+def build(catalog):
+    catalog = Path(catalog)
+    if catalog.exists() and any(catalog.iterdir()):
+        raise SystemExit("refusing a non-empty catalog: " + str(catalog))
+    catalog.mkdir(parents=True, exist_ok=True)
+    plan = catalog.parent / "fixture-artifacts" / "watch-plan.md"
+    plan.parent.mkdir(exist_ok=True)
+    plan.write_text("# Watch 方案（fixture）\n\n- 目标：减轻 Agent 管理负担\n- 评审：已完成，见评审记录\n- 实施范围：Chief Web Agents 面板与内联待决\n")
+
+    root, s, g = thread(catalog, "main", "Chief Time", "Chief 管理能力建设")
+    with closing(s):
+        with at("16:10"):
+            s.create_todo("ship-flow", "功能实现与浏览器回测", "回测记录齐全", [], auto=True)
+            s.change_todo("ship-flow", 1, generation=g, status="completed", evidence=["功能验证记录 (fixture)"])
+        with at("16:20"):
+            s.create_todo("watch-impl", "Watch 方案实施", "测试、Check、Build、E2E 通过", [], auto=True)
+            s.create_todo("ui-review", "管理界面复核", "浏览器复核证据", [], auto=True)
+            s.create_todo("mr-report", "更新 MR 与报告", "审核通过的代码与验收报告", [], auto=True, depends_on=["watch-impl", "ui-review"])
+            s.create_todo("release", "Multica 候选发布及回测", "候选回测通过", [], auto=True, depends_on=["mr-report"])
+            s.bind("watch-impl", {"address": "t-fixture-a", "app": "claude-code"})
+            s.bind("ui-review", {"address": "t-fixture-b", "app": "claude-code"})
+        post(s, "watch-impl", "t-fixture-a", "方案和评审证据已提交。", "16:41", "fx-post-a")
+        post(s, "ui-review", "t-fixture-b", "管理界面浏览器回测完成，证据已提交。", "16:58", "fx-post-b")
+        s.db.execute("UPDATE inbox SET settled=1 WHERE settled=0")
+        with at("17:03"):
+            say(s, "继续减轻 Agent 管理负担。先完成 Watch 方案评审，独立复核管理界面的实际交互。")
+        reply(s, g, "方案评审已完成。watch-impl 已提交实施候选，ui-review 提交了浏览器复核证据。以下两位 Agent 需要你处理。",
+              "17:04", "fx-reply-1")
+        with at("17:04"):
+            s.ask("watch-impl", s.todo("watch-impl")["revision"], g, "是否批准 Watch 方案进入实施？",
+                  "原授权覆盖方案构建和评审，尚未覆盖实施。当前候选方案已完成评审。\n\n**Chief 建议**：批准实施。按评审后的方案推进，完成测试及交付复核。",
+                  ["批准实施", "要求修改"])
+        with at("17:05"):
+            s.ask("ui-review", s.todo("ui-review")["revision"], g, "复核管理界面的实际交互",
+                  "确认用户批准后是否真实派发，退回是否恢复执行。", ["通过复核", "退回修复"])
+        with at("17:06"):
+            s.ask("watch-impl", s.todo("watch-impl")["revision"], g, "交付后是否让 watch-impl 正常退出？",
+                  "实施和复核完成后会话不再需要。\n\n**Chief 建议**：正常退出，保留工作树与证据。", ["正常退出", "保留会话"])
+    m = handoff.meta(root)
+    handoff.atomic_json(root / handoff.META, {**m, "artifacts": handoff.artifacts([{"path": str(plan), "title": "Watch 方案与评审报告"}])})
+
+    for name, project, title, todo, goal, hhmm in (
+            ("parity", "Rook", "Runtime Skill Parity", "parity-run", "运行回归", "15:20"),
+            ("oncall", "Rook", "Oncall 会话链路", "oncall-deploy", "部署回测", "15:40"),
+            ("tail", "DaVinci", "在线推理长尾优化", "tail-exp", "实验推进", "14:50")):
+        root, s, g = thread(catalog, name, project, title)
+        with closing(s):
+            with at(hhmm):
+                s.create_todo(todo, goal, "回测通过", [], auto=True)
+                s.bind(todo, {"address": "t-fixture-" + name, "app": "codex"})
+                say(s, goal + "，有结果再同步。")
+            reply(s, g, "已交给 " + todo + "，正在" + goal + "。", hhmm[:3] + "05", "fx-reply-" + name)
+
+    root, s, g = thread(catalog, "archived", "Rook", "Spec 导入修复")
+    with closing(s):
+        with at("10:00"):
+            s.create_todo("spec-fix", "Spec 导入修复", "导入回归通过", [], auto=True)
+            s.change_todo("spec-fix", 1, generation=g, status="completed", evidence=["回归记录 (fixture)"])
+            s.set_mode("stopped")
+    print(json.dumps({"fixture": NAME, "catalog": str(catalog), "threads": sorted(p.name for p in catalog.iterdir() if (p / "chief.db").exists())}))
+
+
+def settle(catalog, name):
+    with closing(Store(Path(catalog) / name)) as s:
+        g = s.profile()["generation"]
+        n = s.row("SELECT COUNT(*) n FROM group_native WHERE id LIKE 'fx-settle-%'")["n"]
+        wake = reply(s, g, "已收到你的答复，按答复继续推进。", None, "fx-settle-%d" % n)
+    print(json.dumps({"thread": name, "wake": wake}))
+
+
+if __name__ == "__main__":
+    {"build": build, "settle": settle}[sys.argv[1]](*sys.argv[2:])

@@ -52,6 +52,7 @@ export interface MessageDto {
   replyId: string | null;
   threadId: string | null;
   source: string | null;
+  relation: string | null; // e.g. chief-wake:<wake id> on the Chief's native reply to that wake
 }
 
 export interface RookLinkDto {
@@ -97,23 +98,75 @@ export interface TodoDto {
   updated: Epoch;
 }
 
-export type AttentionKind =
-  | 'decision' // a Todo decision awaiting the user's answer
-  | 'review' // a Todo in reviewing status awaiting acceptance
-  | 'worker_help' // unsettled Worker post of kind help/decision/review
-  | 'action_unknown' // an external effect whose outcome is unknown
-  | 'action_prepared' // admitted but not yet sent; not an anomaly
-  | 'rook_stale' // Rook link error or stale observation
-  | 'health'; // Chief health is not ready
+export interface AskDto {
+  id: string; // decision id; the inline card is the message outbox:decision:<id>
+  todoId: string;
+  question: string;
+  basis: string;
+  options: string[]; // answer labels offered by the Chief; any other reply is always allowed
+  created: Epoch;
+  revision: number; // the Todo revision an answer must carry
+  agentId: string | null; // null: a Thread-level Ask, never counted as an Agent
+}
 
-export interface AttentionItem {
-  sourceId: string; // stable id of the underlying record, e.g. decision:<id>, action:<id>, post:<id>
-  kind: AttentionKind;
+export type AgentGroup = 'pending' | 'active' | 'retiring' | 'ended';
+
+export interface AgentDto {
+  id: string; // stable logical member id
+  handle: string;
+  address: string;
+  runtime: string;
+  nativeStatus: string; // the runtime's own state; never a delivery or acceptance claim
+  group: AgentGroup;
+  asks: string[];
   todoId: string | null;
+  goal: string;
+  conclusion: string; // the Chief's management conclusion for the Agent's Todo
+  nextAction: string;
+  evidence: string[];
+  lastReceipt: { id: string; kind: string; state: string; updated: Epoch } | null;
+  worktree: string;
+  nativeSession: string | null;
+  routeState: string;
+  updated: Epoch;
+}
+
+export interface ThreadCounts {
+  active: number; // Agents with unfinished execution or management responsibility, pending included
+  pending: number; // distinct Agents with at least one open Ask
+  asks: number;
+  threadAsks: number;
+  retiring: number;
+}
+
+export type ArtifactDto =
+  | { title: string; path: string; sha256: string; size: number; request?: string }
+  | { title: string; url: string; version: string; request?: string };
+
+export interface ArtifactReadDto {
   title: string;
-  detail: string;
-  created: Epoch | null;
-  revision: number | null; // the Todo revision the item was observed at
+  path?: string;
+  url?: string;
+  sha256?: string;
+  current: boolean | null; // null for a link: there are no pinned bytes to compare
+  content: string | null;
+}
+
+export interface ThreadDto {
+  project: string | null;
+  title: string | null;
+  source: string | null;
+  artifacts: ArtifactDto[];
+  agents: AgentDto[];
+  asks: AskDto[];
+  counts: ThreadCounts;
+  conclusion: string;
+  updated: Epoch;
+}
+
+export interface AgentDetailDto {
+  agent: AgentDto;
+  events: MessageDto[];
 }
 
 export interface StateDto {
@@ -125,7 +178,7 @@ export interface StateDto {
   messageLimit: number;
   patrolCount: number;
   unreadOutbox: number;
-  attention: AttentionItem[];
+  thread: ThreadDto;
   wake: { id: string; state: string } | null;
   rookConfigured: boolean;
 }
@@ -208,17 +261,29 @@ export interface ChiefApi {
   getTodo(id: string, signal?: AbortSignal): Promise<TodoDetailDto>;
   postMessage(input: PostMessageInput): Promise<PostMessageResult>;
   answerDecision(input: AnswerDecisionInput): Promise<TodoDto>;
+  getAgent(id: string, signal?: AbortSignal): Promise<AgentDetailDto>;
+  getArtifact(index: number, signal?: AbortSignal): Promise<ArtifactReadDto>;
+  addArtifact(input: { path: string; url: string; title: string }): Promise<ArtifactDto>;
+  startChief(): Promise<ChiefStart>;
 }
 
-export interface GoalInput {
-  name: string;
-  goal: string;
-  acceptance: string;
+export interface ChiefStart {
+  state: string; // started | running | waiting_for_native_readiness | blocked | unavailable
+  address?: string | null;
+  reason?: string;
 }
 
-export type GoalSummary = { goal: string; unavailable: true } | {
-  goal: string;
+export type ThreadSummary = { thread: string; unavailable: true } | {
+  thread: string;
   unavailable?: false;
-  chief: { mode: ChiefMode };
-  todos: Array<{ goal: string; status: TodoStatus; decision: string | null }>;
+  project: string;
+  title: string;
+  source: string | null;
+  chief: { mode: ChiefMode; health: string; bound: boolean };
+  counts: ThreadCounts;
+  conclusion: string;
+  updated: Epoch;
+  ended: boolean;
 };
+
+export type CreatedThread = Extract<ThreadSummary, { unavailable?: false }> & { start: ChiefStart };

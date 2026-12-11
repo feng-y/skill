@@ -187,9 +187,9 @@ def ensure_chief(s, h, attempts=4):
             "reason": "native Chief not ready; inspect the hc terminal, then repeat the same handoff"}
 
 
-def receipt(s, mid):
+def receipt(s, mid, event=None):
     """Queued -> delivered (wake started or claimed) -> processed (wake settled) -> replied (native Chief reply)."""
-    ev = s.row("SELECT wake_id,settled FROM inbox WHERE id=?", ("group:" + mid,))
+    ev = s.row("SELECT wake_id,settled FROM inbox WHERE id=?", (event or "group:" + mid,))
     if not ev:
         return {"id": mid, "state": "not_queued"}
     out = {"id": mid, "state": "queued", "wake": ev["wake_id"]}

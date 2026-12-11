@@ -120,7 +120,8 @@ def projection(s):
                        "conclusion": r["reason"], "nextAction": "", "evidence": [], "lastReceipt": None,
                        "worktree": "", "nativeSession": r["native_session"], "routeState": "retired", "updated": r["retired_at"]})
     active = [a for a in agents if a["group"] in ("pending", "active")]
-    record = s.row("SELECT body,created FROM outbox WHERE kind IN ('wake','decision','decision.answered') ORDER BY created DESC LIMIT 1")
+    # The Chief's latest conclusion: its settled wake summary or its latest Ask; the user's own answers are not one.
+    record = s.row("SELECT body,created FROM outbox WHERE kind IN ('wake','decision') ORDER BY created DESC LIMIT 1")
     return {"agents": agents, "asks": asks,
             "counts": {"active": len(active), "pending": sum(a["group"] == "pending" for a in agents),
                        "asks": len(asks), "threadAsks": sum(a["agentId"] is None for a in asks),
@@ -141,7 +142,9 @@ def thread_summary(root):
         p = s.profile()
         v = projection(s)
         project = m.get("project") or next((r["project"] for r in s.rows("SELECT project FROM todos WHERE project<>'' LIMIT 1")), "")
-    ended = p["mode"] == "stopped" and not v["counts"]["active"] and not v["counts"]["asks"]
+        statuses = [r["status"] for r in s.rows("SELECT status FROM todos")]
+    # A blank Thread whose Chief has not started yet is new, not ended.
+    ended = p["mode"] == "stopped" and bool(statuses) and all(x in TERMINAL for x in statuses) and not v["counts"]["asks"]
     return {"thread": root.name, "project": project or "其他", "title": m.get("title") or root.name,
             "source": m.get("source"), "chief": {"mode": p["mode"], "health": p["health"], "bound": bool(p["binding"])},
             "counts": v["counts"], "conclusion": v["conclusion"], "updated": v["updated"], "ended": ended}
@@ -233,11 +236,21 @@ def members(s, keep):
     return [member_dto(m, profile, modes) for m in group.members(s) if keep(m)]
 
 
+def chat_receipt(s, r):
+    """A user message or Ask answer carries the Chief's receipt for its own inbox event."""
+    event = ("group:" + r["id"][6:] if r["id"].startswith("input:")
+             else "answer:" + r["id"][14:] if r["id"].startswith("outbox:answer:") else None)
+    if not event:
+        return r
+    got = handoff.receipt(s, r["id"], event)
+    return {**r, "state": got["state"], "reply_id": got.get("reply") or got.get("record")}
+
+
 def message_dto(r):
     return {"id": r["id"], "kind": r["kind"], "speaker": r["speaker"], "displayName": r.get("display_name"),
             "target": r.get("target"), "todoId": r.get("todo"), "body": r["body"], "created": r["created"],
             "state": r.get("state"), "runtimeState": r.get("runtime_state"), "replyId": r.get("reply_id"),
-            "threadId": r.get("thread_id"), "source": r.get("source")}
+            "threadId": r.get("thread_id"), "source": r.get("source"), "relation": r.get("relation")}
 
 
 def query(q, allowed):
@@ -264,7 +277,7 @@ def get_state(s, q):
             "profile": {"id": p["id"], "mode": p["mode"], "health": p["health"], "generation": p["generation"],
                         "observedAt": p["observed_at"], "frozen": bool(p["transfer_id"])},
             "members": members(s, lambda m: not m["ended"]), "todos": items,
-            "messages": [message_dto(r) for r in group.timeline(s, limit, q.get("todo") or None, q.get("thread") or None, patrol == "true")],
+            "messages": [message_dto(chat_receipt(s, r)) for r in group.timeline(s, limit, q.get("todo") or None, q.get("thread") or None, patrol == "true")],
             "messageLimit": limit, "patrolCount": group.patrol_count(s),
             "unreadOutbox": s.row("SELECT COUNT(*) AS n FROM outbox WHERE seen=0")["n"],
             "thread": {**{k: m.get(k) for k in ("project", "title", "source")}, "artifacts": m.get("artifacts", []),
@@ -327,7 +340,7 @@ def get_agent(s, member_id):
     agent = next((a for a in v["agents"] if a["id"] == member_id), None)
     if not agent:
         raise ApiError(404, "not_found", "unknown Agent: " + member_id)
-    events = [message_dto(r) for r in group.timeline(s, 200, agent["todoId"], None, False)] if agent["todoId"] else []
+    events = [message_dto(chat_receipt(s, r)) for r in group.timeline(s, 200, agent["todoId"], None, False)] if agent["todoId"] else []
     joined = s.row("SELECT joined_at FROM workers WHERE worker_id=?", (member_id,))
     if joined and joined["joined_at"]:
         events.insert(0, {"id": "joined:" + member_id, "kind": "management_record", "speaker": "Chief", "displayName": None,
