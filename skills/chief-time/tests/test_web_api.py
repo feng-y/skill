@@ -1,0 +1,250 @@
+"""Exercise real local HTTP requests against private temporary Goal Profiles."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+import fcntl
+import http.client
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import threading
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from chief_time import handoff, web_api
+from chief_time.store import Conflict, Store
+
+
+class WebApiTest(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.catalog = self.base / "goals"
+        dist = self.base / "dist"
+        (dist / ".vite").mkdir(parents=True)
+        (dist / "index.html").write_text("<title>Chief</title>")
+        (dist / ".vite/manifest.json").write_text('{"index.html":{"file":"index.html"}}')
+        for mock in (patch.object(web_api, "DIST", dist),
+                     patch.object(web_api.Handler, "log_message", lambda *a: None),
+                     patch.dict(os.environ)):
+            mock.start()
+            self.addCleanup(mock.stop)
+        os.environ.pop("HC_TERMINAL_ID", None)
+        self.server = web_api.make_server(self.catalog, port=0)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever)
+        self.thread.start()
+        self.addCleanup(self.stop_server)
+        self.cookie = None
+
+    def stop_server(self):
+        self.server.shutdown()
+        self.thread.join()
+        self.server.server_close()
+
+    def request(self, path, body=None, *, host=None, origin=None, auth=True):
+        host = host or f"127.0.0.1:{self.port}"
+        headers = {"Host": host}
+        if auth and self.cookie:
+            headers["Cookie"] = self.cookie
+        if body is not None:
+            headers.update({"Origin": origin or "http://" + host, "Content-Type": "application/json"})
+        with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)) as c:
+            c.request("GET" if body is None else "POST", "/api/chief/v1/" + path,
+                      None if body is None else json.dumps(body), headers)
+            r = c.getresponse()
+            return r.status, json.loads(r.read()), r.getheader("Set-Cookie")
+
+    def login(self):
+        status, _, cookie = self.request("session", {"capability": self.server.capability})
+        self.assertEqual(status, 200)
+        self.assertIn("HttpOnly; SameSite=Strict; Path=/api/chief/v1/", cookie)
+        self.cookie = cookie.split(";", 1)[0]
+
+    def create(self, name="first", text="first goal"):
+        """A Thread with one delegated Todo, as a handoff with delegate would leave it."""
+        root = handoff.create(self.catalog, name, "Chief Time", name)
+        with closing(Store(root)) as s:
+            s.create_todo("work", text, "test output", [], auto=True)
+        return root
+
+    def test_auth_and_origin_guards_leave_catalog_untouched(self):
+        self.assertEqual(self.request("goals")[0], 401)
+        self.assertEqual(self.request("session", {"capability": "bad"})[0], 401)
+        self.login()
+        self.assertEqual(self.request("goals", host="example.test")[0], 403)
+        self.assertEqual(self.request("goals", {}, origin="http://localhost:9999")[0], 403)
+        # A browser can reach the loopback server through an authorized local forward
+        # that maps a different port, without weakening the exact Origin match.
+        self.assertEqual(self.request("goals", host="127.0.0.1:9999")[0], 200)
+        self.assertFalse(self.catalog.exists())
+        with self.assertRaises(web_api.StartupError):
+            web_api.make_server(self.catalog, host="0.0.0.0")
+        with patch.dict(os.environ, {"HC_TERMINAL_ID": "t-test"}):
+            with self.assertRaises(web_api.StartupError):
+                web_api.make_server(self.catalog)
+
+    def test_blank_thread_has_no_todo_and_reports_the_real_chief_start(self):
+        self.login()
+        def blocked(*a):
+            raise Conflict("Chief must be a local native runtime")
+        for bad in ({"project": " ", "title": ""}, {"project": "x", "title": "t", "goal": "g"}):
+            self.assertEqual(self.request("goals", bad)[0], 400)
+        self.assertFalse(self.catalog.exists())
+        with patch.object(handoff, "start", blocked):
+            status, created, _ = self.request("goals", {"project": "Rook", "title": ""})
+        self.assertEqual((201, "blocked", "Rook"), (status, created["start"]["state"], created["project"]))
+        threads = self.request("goals")[1]
+        self.assertEqual([created["thread"]], [t["thread"] for t in threads])
+        self.assertEqual({"active": 0, "pending": 0, "asks": 0, "threadAsks": 0, "retiring": 0}, threads[0]["counts"])
+        with closing(web_api.open_store(self.catalog / created["thread"])) as s:
+            self.assertEqual((0, None), (s.row("SELECT COUNT(*) n FROM todos")["n"], s.profile()["binding"]))
+        with patch.object(handoff, "start", blocked):
+            self.assertEqual("blocked", self.request("goals/%s/chief" % created["thread"], {})[1]["state"])
+
+    def test_web_started_chief_gets_the_same_herdr_labels_as_a_handoff(self):
+        self.login()
+        calls = []
+
+        class Recorder:
+            def call(self, *args):
+                calls.append(args)
+                return {}
+        with patch.object(handoff, "start", lambda *a: {"state": "waiting_for_native_readiness", "address": "t8"}), \
+                patch.object(web_api, "HC", Recorder):
+            created = self.request("goals", {"project": "Rook", "title": ""})[1]
+        name = "chief-" + created["thread"]
+        self.assertEqual({"state": "labelled", "space": name, "tab": name, "keep": True}, created["start"]["herdr"])
+        self.assertEqual([("read", "t8", "--json"), ("keep", "t8", "--json"),
+                          ("label", "t8", "--json", "herdr.space=" + name, "herdr.tab=" + name)], calls)
+
+    def test_pending_counts_distinct_agents_and_drop_only_when_all_their_asks_resolve(self):
+        self.login()
+        root = self.create("main")
+        with closing(Store(root)) as s:
+            g = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
+            s.create_todo("review", "review", "browser proof", [], auto=True)
+            for todo, address in (("work", "t-a"), ("review", "t-b")):
+                s.bind(todo, {"address": address, "app": "claude-code"})
+            s.ask("work", 1, g, "Approve implementation?", "Recommend approve", ["批准实施", "要求修改"])
+            s.ask("work", 2, g, "Keep the session after delivery?", "Recommend normal exit")
+            s.ask("review", 1, g, "Accept the browser review?", "Recommend accept")
+        def counts():
+            state = self.request("goals/main/state")[1]
+            listed = self.request("goals")[1][0]["counts"]
+            self.assertEqual(listed, state["thread"]["counts"])
+            return state, (listed["active"], listed["pending"], listed["asks"])
+        state, seen = counts()
+        self.assertEqual((2, 2, 3), seen)
+        asks = state["thread"]["asks"]
+        self.assertEqual(["批准实施", "要求修改"], asks[0]["options"])
+        self.assertEqual(1, len({a["agentId"] for a in asks if a["todoId"] == "work"}))
+        def answer(ask):
+            current = {a["id"]: a for a in self.request("goals/main/state")[1]["thread"]["asks"]}[ask["id"]]
+            body = {"todoId": ask["todoId"], "decisionId": ask["id"], "expectedRevision": current["revision"], "answer": "ok"}
+            self.assertEqual(200, self.request("goals/main/decisions", body)[0])
+            self.assertEqual(409, self.request("goals/main/decisions", body)[0])
+        answer(asks[0])
+        self.assertEqual((2, 2, 2), counts()[1])
+        answer(asks[1])
+        self.assertEqual((2, 1, 1), counts()[1])
+        answer(asks[2])
+        state, seen = counts()
+        self.assertEqual((2, 0, 0), seen)
+        answers = [m for m in state["messages"] if m["id"].startswith("outbox:answer:")]
+        self.assertEqual(3, len(answers))
+        agent = state["thread"]["agents"][0]["id"]
+        events = self.request("goals/main/agents/" + agent)[1]["events"]
+        self.assertTrue(any(e["id"].startswith("outbox:answer:") for e in events))
+
+    def test_a_schema_9_profile_upgrades_only_after_its_driver_stops_and_keeps_its_open_ask(self):
+        self.login()
+        root = self.create("old")
+        with closing(Store(root)) as s:
+            g = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
+            asked = s.ask("work", 1, g, "Ship it?", "Recommend ship")
+        # What a schema 9 Driver leaves behind: the Ask only in the todos columns, no decisions table.
+        with closing(sqlite3.connect(root / "chief.db")) as db:
+            db.executescript("DROP TABLE decisions; PRAGMA user_version=9;")
+        self.assertEqual(503, self.request("goals/old/state")[0])
+        self.assertEqual([{"thread": "old", "unavailable": True}], self.request("goals")[1])
+        with open(root / "driver.lock", "a") as running:
+            fcntl.flock(running, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaisesRegex(Conflict, "running Driver"):
+                Store(root)
+            cli = subprocess.run([sys.executable, "-m", "chief_time", "--root", str(root), "status"], capture_output=True,
+                                 text=True, env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
+            self.assertEqual((2, "stop this Profile's running Driver before upgrading its schema"),
+                             (cli.returncode, json.loads(cli.stderr)["error"]))
+        with closing(sqlite3.connect(root / "chief.db")) as db:
+            self.assertEqual(9, db.execute("PRAGMA user_version").fetchone()[0])
+        Store(root).close()
+        state = self.request("goals/old/state")[1]
+        ask = state["thread"]["asks"][0]
+        self.assertEqual((asked["decision_id"], "Ship it?", 1), (ask["id"], ask["question"], state["thread"]["counts"]["asks"]))
+        body = {"todoId": "work", "decisionId": ask["id"], "expectedRevision": ask["revision"], "answer": "ship"}
+        self.assertEqual(200, self.request("goals/old/decisions", body)[0])
+        self.assertEqual(0, self.request("goals/old/state")[1]["thread"]["counts"]["asks"])
+
+    def test_artifact_is_readable_only_while_its_bytes_match(self):
+        self.login()
+        plan = self.base / "plan.md"
+        plan.write_text("# plan")
+        self.create("main")
+        self.assertEqual(400, self.request("goals/main/artifacts", {"path": "relative.md", "url": "", "title": ""})[0])
+        self.assertEqual(200, self.request("goals/main/artifacts", {"path": str(plan), "url": "", "title": "方案"})[0])
+        self.assertEqual(200, self.request("goals/main/artifacts", {"path": str(plan), "url": "", "title": "方案"})[0])
+        self.assertEqual([["web"]], [a["requests"] for a in self.request("goals/main/state")[1]["thread"]["artifacts"]])
+        self.assertEqual((True, "# plan"), tuple(self.request("goals/main/artifacts/0")[1][k] for k in ("current", "content")))
+        plan.write_text("# changed")
+        self.assertEqual((False, None), tuple(self.request("goals/main/artifacts/0")[1][k] for k in ("current", "content")))
+
+    def test_messages_and_revision_guarded_decisions_stay_in_profile(self):
+        self.login()
+        for name in ("first", "other"):
+            self.create(name)
+        root = self.catalog / "first"
+        with closing(Store(root)) as s:
+            generation = s.activate({"address": "t-fixture", "app": "pi"}, auto=True)["generation"]
+            t = s.ask("work", 1, generation, "Which format?", "Recommend JSON")
+        route = "goals/first/messages"
+        message = {"recipient": "@chief", "body": "unique", "messageId": "0" * 32}
+        for _ in range(2):
+            self.assertEqual(self.request(route, message)[0], 200)
+        self.assertEqual(self.request(route, {**message, "body": "different"})[0], 409)
+        self.assertEqual(self.request(route, {**message, "recipient": "t-worker"})[0], 400)
+        rows = self.request("goals/first/state")[1]["messages"]
+        self.assertEqual([r["body"] for r in rows if r["kind"] == "human_input"], ["unique"])
+        self.assertEqual(self.request("goals/other/state")[1]["messages"], [])
+        decision = {"todoId": "work", "decisionId": t["decision_id"], "expectedRevision": t["revision"], "answer": "JSON"}
+        self.assertEqual(self.request("goals/other/decisions", decision)[0], 409)
+        self.assertEqual(self.request("goals/first/decisions", {**decision, "expectedRevision": 1})[0], 409)
+        self.assertEqual(self.request("goals/first/decisions", decision)[0], 200)
+        self.assertEqual(self.request("goals/first/decisions", decision)[0], 409)
+        with closing(web_api.open_store(root)) as s:
+            self.assertEqual(s.todo("work")["decision_answer"]["answer"], "JSON")
+            self.assertEqual(s.row("SELECT count(*) n FROM inbox WHERE kind='decision.answered'")["n"], 1)
+        with closing(web_api.open_store(root, write=True)) as s:
+            s.db.execute("UPDATE chief SET transfer_id='export' WHERE slot=1")
+        self.assertTrue(self.request("goals/first/state")[1]["profile"]["frozen"])
+        self.assertEqual(self.request(route, {**message, "messageId": "1" * 32})[0], 409)
+
+    def test_unknown_incompatible_and_linked_paths_never_create_or_migrate(self):
+        self.login()
+        self.assertEqual(self.request("goals/missing/state")[0], 404)
+        self.assertFalse(self.catalog.exists())
+        root = self.create()
+        (self.catalog / "linked").symlink_to(root, target_is_directory=True)
+        self.assertEqual(self.request("goals/linked/state")[0], 403)
+        self.assertEqual(self.request("goals/%2e%2e/state")[0], 400)
+        with closing(sqlite3.connect(root / "chief.db")) as db:
+            db.execute("PRAGMA user_version=1")
+        self.assertEqual(self.request("goals/first/state")[0], 503)
+        self.assertEqual(self.request("goals")[1][0], {"thread": "first", "unavailable": True})
+        with closing(sqlite3.connect(root / "chief.db")) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)

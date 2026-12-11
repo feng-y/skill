@@ -195,8 +195,10 @@ def start_driver(s,h):
                   "--name","chief-loop-"+p["id"][:16],"--cwd",str(s.root),
                   "--",sys.executable,"-m","chief_time","--root",str(s.root),"driver",timeout=20)
 
-def start(s,h,terminal,profile,cwd,automatic,replace):
+def start(s,h,terminal,profile,cwd,automatic,replace,pi_ref=None):
     """Explicit user start; discover a previously launched controller before launching another."""
+    if pi_ref and not terminal:
+        raise Conflict("--pi-ref requires an explicit Chief --terminal")
     with (s.root/"lifecycle.lock").open("a") as f:
         try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise Conflict("Chief start already running")
@@ -245,6 +247,16 @@ def start(s,h,terminal,profile,cwd,automatic,replace):
         if p["binding"] and p["binding"]["address"]==b["address"]:
             from .bridge import same_identity
             if same_identity(p["binding"],b):b=p["binding"]
+        if pi_ref:
+            from .pi_session import live
+            if b["app"]!="pi":
+                raise Conflict("--pi-ref requires a local Pi Chief")
+            pin,_=live(t,Path(pi_ref).expanduser().resolve())
+            if b.get("pi_ref") and any(b.get(k)!=v for k,v in pin.items()):
+                raise Conflict("Pi Chief reference changed; select a new terminal and explicitly replace the binding")
+            b={**b,**pin}
+        if b.get("pi_ref"):
+            h.checked(b)
         r=s.activate(b,automatic,replace,(t.get("foreground") or {}).get("cwd") or t.get("cwd") or "")
         identity.tag(h,s,m,b,t)
         identity.reconcile(s,h)

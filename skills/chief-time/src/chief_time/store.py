@@ -1,6 +1,7 @@
 """Chief durable state. SQLite owns transitions; hc owns real execution facts."""
 from contextlib import contextmanager
 from pathlib import Path
+import fcntl
 import json
 import os
 import sqlite3
@@ -15,7 +16,7 @@ class Conflict(RuntimeError):
 # rook: create/link/update the Rook Task and its collaboration writes; accept: Rook accept/return.
 AUTHORITY={"send","launch","worktree","merge","rook","accept","retire"}
 # v7 adds Rook links; an RC6 Chief (max 6) refuses to open a v7 profile and so cannot bypass the Rook gate.
-SCHEMA_VERSION=9
+SCHEMA_VERSION=10
 
 
 def now():
@@ -121,6 +122,11 @@ CREATE TABLE IF NOT EXISTS binding_history (
 CREATE INDEX IF NOT EXISTS binding_history_member ON binding_history(member_id);
 CREATE TABLE IF NOT EXISTS launch_profiles (
   name TEXT PRIMARY KEY, argv TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS decisions (
+  id TEXT PRIMARY KEY, todo_id TEXT NOT NULL REFERENCES todos(id), question TEXT NOT NULL,
+  basis TEXT NOT NULL, options TEXT NOT NULL DEFAULT '[]', created REAL NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('open','answered','superseded')), answer TEXT, updated REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS memory (
   id TEXT PRIMARY KEY, kind TEXT NOT NULL, scope TEXT NOT NULL,
@@ -245,6 +251,15 @@ class Store:
                     self.db.execute("UPDATE inbox SET topic_id=(SELECT topic_id FROM todos WHERE todos.id=inbox.todo_id)"
                                     " WHERE topic_id IS NULL")
                 self.db.execute("PRAGMA user_version=9")
+            if version<10:
+                # v10: open decisions live in their own table. A Driver of the previous schema keeps asking and
+                # answering in the todos columns only, so it must be stopped first; afterwards its Store refuses v10.
+                with (self.root/"driver.lock").open("a") as lock:
+                    try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                    except BlockingIOError:raise Conflict("stop this Profile's running Driver before upgrading its schema")
+                for t in self.rows("SELECT * FROM todos WHERE decision IS NOT NULL AND decision!=''"):
+                    self._legacy_decision(t)
+                self.db.execute("PRAGMA user_version=10")
             self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS workers_logical_id ON workers(worker_id)")
             self.db.execute("INSERT OR IGNORE INTO chief(slot,id,mode) VALUES(1,?,'stopped')",
                             (uuid.uuid4().hex,))
@@ -371,16 +386,42 @@ class Store:
         self.db.execute("INSERT OR IGNORE INTO outbox(id,todo_id,kind,body,created) VALUES(?,?,?,?,?)",
                         (key,todo_id,kind,body,now()))
 
-    def ask(self,todo_id,expected,generation,question,basis):
+    def _legacy_decision(self,t):
+        # A decision asked by an older Chief lives only in the todos columns; give it its row once.
+        if t["decision"] and not self.row("SELECT 1 FROM decisions WHERE id=?",(t["decision_id"],)):
+            self.db.execute("INSERT INTO decisions(id,todo_id,question,basis,created,state,updated) VALUES(?,?,?,?,?,'open',?)",
+                            (t["decision_id"],t["id"],t["decision"],t["decision_basis"] or "",t["updated"],t["updated"]))
+
+    def open_decisions(self,todo_id):
+        return [{**r,"options":decode(r["options"])} for r in
+                self.rows("SELECT * FROM decisions WHERE todo_id=? AND state='open' ORDER BY created,id",(todo_id,))]
+
+    def _gate(self,todo_id):
+        """The todos decision columns mirror the oldest open decision; they stay the one gate every reader checks."""
+        first=(self.open_decisions(todo_id) or [None])[0]
+        if first:
+            self.db.execute("UPDATE todos SET decision=?,decision_id=?,decision_basis=?,status='blocked',next_action='await user decision' WHERE id=?",
+                            (first["question"],first["id"],first["basis"],todo_id))
+        else:
+            self.db.execute("UPDATE todos SET decision=NULL,decision_id=NULL,decision_basis=NULL,status='active',next_action='apply user decision' WHERE id=?",(todo_id,))
+
+    def ask(self,todo_id,expected,generation,question,basis,options=()):
         if not question.strip() or not basis.strip():raise Conflict("decision requires question and impact/recommendation")
+        if any(not isinstance(o,str) or not o.strip() or len(o)>40 for o in options) or len(options)>4:
+            raise Conflict("decision options are up to 4 short labels")
         with self.tx():
             self.check_generation(generation)
             t=self.todo(todo_id)
-            if t["revision"]!=expected or not self.ready(t):
+            # A Todo already blocked only by open decisions may take another one; anything else must be ready.
+            blocked_by_decision=t["decision"] and t["mode"]=="auto" and t["status"]=="blocked" and not t["unmet_dependencies"]
+            if t["revision"]!=expected or not (self.ready(t) or blocked_by_decision):
                 raise Conflict("Todo changed or not eligible for a new decision")
+            self._legacy_decision(t)
             did=uuid.uuid4().hex
-            self.db.execute("UPDATE todos SET decision=?,decision_id=?,decision_basis=?,decision_answer=NULL,status='blocked',next_action='await user decision',revision=revision+1,updated=? WHERE id=?",
-                            (question,did,basis,now(),todo_id))
+            self.db.execute("INSERT INTO decisions(id,todo_id,question,basis,options,created,state,updated) VALUES(?,?,?,?,?,?,'open',?)",
+                            (did,todo_id,question,basis,encode(list(options)),now(),now()))
+            self.db.execute("UPDATE todos SET decision_answer=NULL,revision=revision+1,updated=? WHERE id=?",(now(),todo_id))
+            self._gate(todo_id)
             self.db.execute("UPDATE actions SET state='cancelled',updated=? WHERE todo_id=? AND state='prepared'",(now(),todo_id))
             self._publish("decision:"+did,todo_id,"decision",question+"\n"+basis)
         return self.todo(todo_id)
@@ -389,11 +430,14 @@ class Store:
         if not answer.strip():raise Conflict("answer is required")
         with self.tx():
             t=self.todo(todo_id)
-            if t["revision"]!=expected or not t["decision"] or t["decision_id"]!=decision_id or t["status"] in ("completed","cancelled"):
+            self._legacy_decision(t)
+            d=self.row("SELECT question FROM decisions WHERE id=? AND todo_id=? AND state='open'",(decision_id,todo_id))
+            if t["revision"]!=expected or not d or t["status"] in ("completed","cancelled"):
                 raise Conflict("decision is stale or already answered")
-            result={"id":decision_id,"question":t["decision"],"answer":answer,"source":"user"}
-            self.db.execute("UPDATE todos SET decision=NULL,decision_answer=?,status='active',next_action='apply user decision',revision=revision+1,updated=? WHERE id=?",
-                            (encode(result),now(),todo_id))
+            result={"id":decision_id,"question":d["question"],"answer":answer,"source":"user"}
+            self.db.execute("UPDATE decisions SET state='answered',answer=?,updated=? WHERE id=?",(answer,now(),decision_id))
+            self.db.execute("UPDATE todos SET decision_answer=?,revision=revision+1,updated=? WHERE id=?",(encode(result),now(),todo_id))
+            self._gate(todo_id)
             self._event("answer:"+decision_id,todo_id,"decision.answered",result)
             self._publish("answer:"+decision_id,todo_id,"decision.answered",answer)
             self.db.execute("UPDATE outbox SET seen=1 WHERE id=?",("decision:"+decision_id,))
@@ -573,8 +617,11 @@ class Store:
                 raise Conflict("unmet dependency")
             if any(new[k]!=t[k] for k in ("goal","acceptance","spec_ref","depends_on","authority","project")) or new["status"]=="cancelled":
                 if t["decision"]:
-                    self._publish("superseded:"+t["decision_id"],todo_id,"decision.superseded","Decision superseded by a user change: "+t["decision"])
-                    self.db.execute("UPDATE outbox SET seen=1 WHERE id=?",("decision:"+t["decision_id"],))
+                    self._legacy_decision(t)
+                    for d in self.open_decisions(todo_id):
+                        self._publish("superseded:"+d["id"],todo_id,"decision.superseded","Decision superseded by a user change: "+d["question"])
+                        self.db.execute("UPDATE outbox SET seen=1 WHERE id=?",("decision:"+d["id"],))
+                    self.db.execute("UPDATE decisions SET state='superseded',updated=? WHERE todo_id=? AND state='open'",(now(),todo_id))
                     new["decision"]=None
                     new["decision_id"]=None
                     new["decision_basis"]=None

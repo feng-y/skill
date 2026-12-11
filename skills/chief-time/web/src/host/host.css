@@ -1,0 +1,49 @@
+/* StandaloneHost page chrome: the project tree. The host owns the document; the module styles only itself. */
+html, body, #root { height: 100%; margin: 0; }
+body { min-width: 320px; }
+.host {
+  color-scheme: light dark;
+  --h-text: light-dark(#242a38, #e2e6ed); --h-muted: light-dark(#7e8798, #9ea8b8); --h-rail: light-dark(#f5f6f8, #1b2027);
+  --h-border: light-dark(#e2e5ec, #313a46); --h-sel: light-dark(#e7ebf5, #26324a); --h-sel-fg: light-dark(#293d83, #b8c8ec);
+  --h-warn: light-dark(#965c22, #f3b77a); --h-warn-bg: light-dark(#f1dfcc, #3a2c18); --h-ok: light-dark(#439879, #7fd6a6);
+  display: grid; grid-template-columns: 248px minmax(0, 1fr); height: 100dvh; overflow: hidden;
+  font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Noto Sans CJK SC", "PingFang SC", "Microsoft Yahei", sans-serif;
+  color: var(--h-text); background: light-dark(#fff, #15191f);
+}
+.host[data-theme="light"] { color-scheme: light; }
+.host[data-theme="dark"] { color-scheme: dark; }
+.host button { font: inherit; color: inherit; }
+.host-module { min-width: 0; min-height: 0; }
+.host-rail { overflow: auto; padding: 16px 10px; background: var(--h-rail); border-right: 1px solid var(--h-border); }
+.host-brand { display: flex; justify-content: space-between; align-items: center; padding: 4px 10px 20px; font-size: 17px; font-weight: 700; }
+.host-nav { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; padding: 9px 12px; border: 0; border-radius: 8px; background: none; cursor: pointer; text-align: start; }
+.host-nav[aria-current="page"] { background: var(--h-sel); color: var(--h-sel-fg); }
+.host-folder { display: flex; justify-content: space-between; align-items: center; margin: 22px 10px 6px; color: var(--h-muted); font-weight: 650; }
+.host-folder button, .host-icon { display: grid; place-items: center; border: 0; background: none; padding: 2px; border-radius: 5px; color: inherit; cursor: pointer; }
+.host-folder button:hover, .host-nav:hover, .host-thread:hover { background: light-dark(#eceef2, #232932); }
+.host-thread { position: relative; margin: 3px 0; border-radius: 8px; }
+.host-thread[data-selected], .host-thread[data-selected]:hover { background: var(--h-sel); color: var(--h-sel-fg); }
+.host-thread-open { display: block; width: 100%; padding: 10px 44px 10px 12px; border: 0; background: none; text-align: start; cursor: pointer; }
+.host-line { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.host-line b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.host-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--h-muted); }
+.host-dot[data-tone="pending"] { background: #c68035; }
+.host-dot[data-tone="active"] { background: var(--h-ok); }
+.host-small { display: block; color: var(--h-muted); font-size: 12px; }
+.host-thread-open .host-small { padding-left: 17px; margin-top: 3px; }
+.host-orange { color: var(--h-warn); }
+.host-badge { position: absolute; top: 9px; right: 10px; border: 0; border-radius: 7px; padding: 1px 8px; font-size: 13px; color: var(--h-warn) !important; background: var(--h-warn-bg); cursor: pointer; }
+.host-ended { margin: 4px 0 0 12px; color: var(--h-muted); font-size: 13px; }
+.host-ended summary { cursor: pointer; }
+.host-narrow { display: none !important; }
+.host-scrim { display: none; }
+.host :focus-visible { outline: 2px solid light-dark(#315fe5, #6f98f0); outline-offset: 2px; }
+
+@media (max-width: 900px) { .host { grid-template-columns: 200px minmax(0, 1fr); } .host-rail { padding: 12px 6px; } }
+@media (max-width: 600px) {
+  .host { grid-template-columns: minmax(0, 1fr); }
+  .host-rail { position: fixed; z-index: 10; inset: 0 auto 0 0; width: min(300px, 86vw); transform: translateX(-100%); transition: transform .18s; }
+  .host[data-rail] .host-rail { transform: none; box-shadow: 10px 0 24px #28334726; }
+  .host[data-rail] .host-scrim { display: block; position: fixed; inset: 0; z-index: 9; background: #1a20294d; }
+  .host-narrow { display: grid !important; }
+}

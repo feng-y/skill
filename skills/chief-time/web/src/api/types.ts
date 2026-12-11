@@ -1,0 +1,292 @@
+// Wire contract of /api/chief/v1. The Python side (chief_time/web_api.py) emits exactly these
+// camelCase fields from existing core reads; nothing here is a second state model.
+
+export type ChiefMode = 'auto' | 'manual' | 'stopped';
+export type TodoMode = 'auto' | 'manual' | 'paused';
+export type TodoStatus = 'pending' | 'active' | 'reviewing' | 'blocked' | 'completed' | 'cancelled';
+export type Epoch = number; // seconds, as stored by the core
+
+export interface Served {
+  profileId: string;
+  generation: number;
+  servedAt: Epoch;
+  serviceVersion: string;
+}
+
+export interface ProfileDto {
+  id: string;
+  mode: ChiefMode;
+  health: string;
+  generation: number;
+  observedAt: Epoch | null;
+  frozen: boolean; // profile exported; every mutation is rejected by the core
+}
+
+export interface MemberDto {
+  memberId: string;
+  handle: string;
+  address: string;
+  role: 'chief' | 'worker';
+  todoId: string | null;
+  status: string; // native observation, 'controller' or 'unobserved'
+  mode: string;
+  worktree: string;
+  nativeSession: string | null;
+}
+
+export type MessageKind =
+  | 'human_input' | 'dispatch' | 'worker_post' | 'native_reply'
+  | 'native_input' | 'terminal_output' | 'decision' | 'management_record';
+
+export interface MessageDto {
+  id: string; // stable: input:<id> | action:<id> | native:<id> | outbox:<id>
+  kind: MessageKind;
+  speaker: string;
+  displayName: string | null;
+  target: string | null;
+  todoId: string | null;
+  body: string; // full text, never truncated by the server
+  created: Epoch;
+  state: string | null; // queued | processed | prepared | delivered | replied | unknown | ...
+  runtimeState: string | null;
+  replyId: string | null;
+  threadId: string | null;
+  source: string | null;
+  relation: string | null; // e.g. chief-wake:<wake id> on the Chief's native reply to that wake
+}
+
+export interface RookLinkDto {
+  task: string; // RK-<id>
+  revision: number;
+  status: string;
+  specVersion: string | null;
+  specConfirmed: boolean;
+  observed: Epoch;
+  error: string | null;
+  link: string;
+  fresh: boolean;
+}
+
+export interface DecisionDto {
+  id: string;
+  question: string;
+  basis: string | null;
+}
+
+export interface TodoDto {
+  id: string;
+  project: string;
+  goal: string;
+  acceptance: string;
+  priority: number;
+  status: TodoStatus;
+  mode: TodoMode;
+  revision: number;
+  specRef: string;
+  nextAction: string;
+  topicId: string | null;
+  unmetDependencies: string[];
+  decision: DecisionDto | null;
+  decisionAnswer: { id: string; question: string; answer: string } | null;
+  evidence: string[];
+  authority: string[];
+  eligible: boolean;
+  rook: RookLinkDto | null;
+  localOnly: boolean; // a Rook account is configured but this Todo has no Rook task: history, not a Rook task
+  workers: string[]; // member ids
+  latestReview: { id: string; state: string; headSha: string | null; updated: Epoch } | null;
+  updated: Epoch;
+}
+
+export interface AskDto {
+  id: string; // decision id; the inline card is the message outbox:decision:<id>
+  todoId: string;
+  question: string;
+  basis: string;
+  options: string[]; // answer labels offered by the Chief; any other reply is always allowed
+  created: Epoch;
+  revision: number; // the Todo revision an answer must carry
+  agentId: string | null; // null: a Thread-level Ask, never counted as an Agent
+}
+
+export type AgentGroup = 'pending' | 'active' | 'retiring' | 'ended';
+
+export interface AgentDto {
+  id: string; // stable logical member id
+  handle: string;
+  address: string;
+  runtime: string;
+  nativeStatus: string; // the runtime's own state; never a delivery or acceptance claim
+  group: AgentGroup;
+  asks: string[];
+  todoId: string | null;
+  goal: string;
+  conclusion: string; // the Chief's management conclusion for the Agent's Todo
+  nextAction: string;
+  evidence: string[];
+  lastReceipt: { id: string; kind: string; state: string; updated: Epoch } | null;
+  worktree: string;
+  nativeSession: string | null;
+  routeState: string;
+  updated: Epoch;
+}
+
+export interface ThreadCounts {
+  active: number; // Agents with unfinished execution or management responsibility, pending included
+  pending: number; // distinct Agents with at least one open Ask
+  asks: number;
+  threadAsks: number;
+  retiring: number;
+}
+
+export type ArtifactDto =
+  | { title: string; path: string; sha256: string; size: number; requests: string[] } // one entry per path+sha256
+  | { title: string; url: string; version: string; requests: string[] }; // one entry per url+version
+
+export interface ArtifactReadDto {
+  title: string;
+  path?: string;
+  url?: string;
+  sha256?: string;
+  current: boolean | null; // null for a link: there are no pinned bytes to compare
+  content: string | null;
+}
+
+export interface ThreadDto {
+  project: string | null;
+  title: string | null;
+  source: string | null;
+  artifacts: ArtifactDto[];
+  agents: AgentDto[];
+  asks: AskDto[];
+  counts: ThreadCounts;
+  conclusion: string;
+  updated: Epoch;
+}
+
+export interface AgentDetailDto {
+  agent: AgentDto;
+  events: MessageDto[];
+}
+
+export interface StateDto {
+  served: Served;
+  profile: ProfileDto;
+  members: MemberDto[];
+  todos: TodoDto[];
+  messages: MessageDto[];
+  messageLimit: number;
+  patrolCount: number;
+  unreadOutbox: number;
+  thread: ThreadDto;
+  wake: { id: string; state: string } | null;
+  rookConfigured: boolean;
+}
+
+export interface StateQuery {
+  todo?: string;
+  thread?: string;
+  limit?: number; // server clamps to 1..500
+  includePatrol?: boolean;
+}
+
+export interface TopicDto {
+  id: string;
+  goal: string;
+  brief: string;
+  cursor: number;
+  created: Epoch;
+  updated: Epoch;
+  todos: string[];
+  pendingEvents: number;
+}
+
+export interface MemoryDto {
+  id: string;
+  kind: string;
+  scope: string;
+  source: string;
+  updated: Epoch;
+}
+
+export interface MemoryDetailDto extends MemoryDto {
+  body: string;
+}
+
+export interface TodoDetailDto {
+  todo: TodoDto;
+  topic: TopicDto | null;
+  members: MemberDto[];
+  timers: { id: string; due: Epoch }[];
+  memory: MemoryDto[];
+  worktrees: { path: string; branch: string; state: string }[];
+}
+
+export interface PostMessageInput {
+  recipient: '@chief';
+  body: string;
+  messageId: string; // 32 lowercase hex, chosen by the client before the first attempt
+}
+
+export interface PostMessageResult {
+  messageId: string;
+  state: string; // queued | processed | delivered | replied | prepared | unknown
+  target: string;
+}
+
+export interface AnswerDecisionInput {
+  todoId: string;
+  decisionId: string;
+  expectedRevision: number;
+  answer: string;
+}
+
+export type ApiErrorCode =
+  | 'invalid' // 400
+  | 'unauthenticated' // 401
+  | 'forbidden' // 403
+  | 'not_found' // 404
+  | 'conflict' // 409: stale revision, different payload for the same id, frozen profile
+  | 'unavailable' // 503
+  | 'unknown'; // the request may or may not have taken effect; read back before acting again
+
+export interface ApiErrorBody {
+  error: { code: ApiErrorCode; message: string };
+}
+
+export interface ChiefApi {
+  getState(query: StateQuery, signal?: AbortSignal): Promise<StateDto>;
+  getMemory(signal?: AbortSignal): Promise<MemoryDto[]>;
+  getMemoryItem(id: string, signal?: AbortSignal): Promise<MemoryDetailDto>;
+  getTodo(id: string, signal?: AbortSignal): Promise<TodoDetailDto>;
+  postMessage(input: PostMessageInput): Promise<PostMessageResult>;
+  answerDecision(input: AnswerDecisionInput): Promise<TodoDto>;
+  getAgent(id: string, signal?: AbortSignal): Promise<AgentDetailDto>;
+  getArtifact(index: number, signal?: AbortSignal): Promise<ArtifactReadDto>;
+  addArtifact(input: { path: string; url: string; title: string }): Promise<ArtifactDto>;
+  startChief(): Promise<ChiefStart>;
+}
+
+export interface ChiefStart {
+  state: string; // started | running | waiting_for_native_readiness | blocked | unavailable
+  address?: string | null;
+  reason?: string;
+  // A known native screen the Chief terminal stopped on; only the user answers it.
+  prompt?: 'hooks_review' | 'update' | 'directory_trust' | null;
+  herdr?: { state: string; space?: string; tab?: string; keep?: boolean; reason?: string };
+}
+
+export type ThreadSummary = { thread: string; unavailable: true } | {
+  thread: string;
+  unavailable?: false;
+  project: string;
+  title: string;
+  source: string | null;
+  chief: { mode: ChiefMode; health: string; bound: boolean };
+  counts: ThreadCounts;
+  conclusion: string;
+  updated: Epoch;
+  ended: boolean;
+};
+
+export type CreatedThread = Extract<ThreadSummary, { unavailable?: false }> & { start: ChiefStart };

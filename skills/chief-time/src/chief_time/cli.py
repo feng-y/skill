@@ -5,10 +5,8 @@ import fcntl
 import json
 import os
 from pathlib import Path
-from contextlib import closing
 import subprocess
 import shlex
-import re
 import sqlite3
 import sys
 import threading
@@ -16,7 +14,7 @@ import time
 
 from .store import Store, Conflict, now, decode, encode
 from .bridge import HC, HCError, action_key
-from .views import brief, inspect_todo, history
+from .views import brief, goal_roots, goal_summary, inspect_todo, history, valid_goal_name
 from . import group as group_chat
 from . import identity
 
@@ -24,20 +22,10 @@ from . import __version__
 from .resources import skill_path
 STATE = Path(os.environ.get("XDG_STATE_HOME", str(Path.home()/".local/state"))) / "chief"
 ROOT = os.environ.get("CHIEF_HOME", str(STATE/"default"))
+# The Thread catalog alone can move (isolated tests) without moving hc's own XDG state.
+CATALOG = Path(os.environ.get("CHIEF_TIME_CATALOG") or STATE/"goals")
 
 
-def goals():
-    """Read summaries without activating, migrating, or attaching any Profile."""
-    rows = []
-    for db in sorted((STATE/"goals").glob("*/chief.db")):
-        with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as conn:
-            conn.row_factory = sqlite3.Row
-            chief = conn.execute("SELECT mode,health,observed_at FROM chief WHERE slot=1").fetchone()
-            todos = conn.execute("SELECT id,goal,status,next_action,decision FROM todos ORDER BY priority DESC,id")
-            retiring = conn.execute("SELECT todo_id,state FROM actions WHERE kind='retire' ORDER BY created")
-            rows.append({"goal":db.parent.name,"chief":dict(chief),"todos":[dict(r) for r in todos],
-                         "retirements":[dict(r) for r in retiring]})
-    return rows
 SAFE_NO_SEND={"not_ready_before_call","status_mismatch","blocked","not_found","finished"}
 RUNTIMES={"codex","claude-code","pi"}
 
@@ -288,7 +276,7 @@ def parser():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--version",action="version",version=__version__)
     scope=ap.add_mutually_exclusive_group()
-    scope.add_argument("--root",default=ROOT)
+    scope.add_argument("--root")
     scope.add_argument("--goal",dest="goal_profile",help="use a named local Goal's independent Profile")
     sub=ap.add_subparsers(dest="cmd",required=True)
     def cmd(n,*args):
@@ -300,6 +288,10 @@ def parser():
     p=cmd("mode","mode"); p.add_argument("--generation",type=int)
     cmd("status");cmd("page");cmd("brief");cmd("inspect","id")
     cmd("goals");cmd("pi-extension-path")
+    p=cmd("serve");p.add_argument("--port",type=int,default=8765)
+    p.add_argument("--host",default="127.0.0.1")
+    p=cmd("handoff","file");p.add_argument("--chief-argv-json");p.add_argument("--herdr-space");p.add_argument("--herdr-tab")
+    p=cmd("thread-status","thread");p.add_argument("--request")
     p=cmd("history");p.add_argument("--todo");p.add_argument("--limit",type=int,default=20)
     p=cmd("discover");p.add_argument("--project")
     p=cmd("survey");p.add_argument("--project")
@@ -364,7 +356,7 @@ def parser():
     p=cmd("rook-activity","id");p.add_argument("--after",type=int,default=0)
     p=cmd("rook-confirm-spec","id","version");p.add_argument("--generation",type=int)
     cmd("rook-sync");cmd("rook-intents");cmd("rook-reconcile","action")
-    p=cmd("ask","id","question");p.add_argument("--basis",required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--generation",type=int,required=True)
+    p=cmd("ask","id","question");p.add_argument("--basis",required=True);p.add_argument("--option",action="append",default=[],help="answer button label; the user can always reply otherwise");p.add_argument("--revision",type=int,required=True);p.add_argument("--generation",type=int,required=True)
     p=cmd("answer","id","decision_id","answer");p.add_argument("--revision",type=int,required=True)
     p=cmd("timer","id","todo","seconds","reason");p.add_argument("--generation",type=int)
     p=cmd("claim","wake");p.add_argument("--generation",type=int,required=True)
@@ -384,7 +376,7 @@ def parser():
     cmd("profile-export","archive")
     cmd("profile-import","archive")
     cmd("attach","member","address")
-    p=cmd("start");p.add_argument("--terminal");p.add_argument("--profile");p.add_argument("--cwd");p.add_argument("--manual",action="store_true");p.add_argument("--replace",action="store_true")
+    p=cmd("start");p.add_argument("--terminal");p.add_argument("--pi-ref");p.add_argument("--profile");p.add_argument("--cwd");p.add_argument("--manual",action="store_true");p.add_argument("--replace",action="store_true")
     cmd("stop")
     p=cmd("service-spec");p.add_argument("--platform",choices=["linux","macos"],required=True);p.add_argument("--out",required=True)
     cmd("skill-path")
@@ -398,12 +390,30 @@ def main():
     a=parser().parse_args()
     from . import deployment
     c=a.cmd
-    if a.goal_profile:
-        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}",a.goal_profile):
+    if c=="serve":
+        from .web_api import serve
+        if a.root is not None or a.goal_profile is not None:
+            print("serve uses the named Goal catalog (CHIEF_TIME_CATALOG or XDG_STATE_HOME)",file=sys.stderr);return 2
+        return serve(CATALOG,a.host,a.port)
+    if c in ("handoff","thread-status"):
+        from . import handoff
+        if a.root is not None or a.goal_profile is not None:
+            print("handoff uses the named Goal catalog (CHIEF_TIME_CATALOG or XDG_STATE_HOME)",file=sys.stderr);return 2
+        try:
+            if c=="thread-status":out(handoff.status(CATALOG,a.thread,a.request));return 0
+            body=json.load(sys.stdin) if a.file=="-" else json.loads(Path(a.file).read_text())
+            if bool(a.herdr_space)!=bool(a.herdr_tab):raise Conflict("--herdr-space and --herdr-tab go together")
+            herdr=(a.herdr_space,a.herdr_tab) if a.herdr_space else None
+            out(handoff.handoff(CATALOG,HC(),body,json.loads(a.chief_argv_json) if a.chief_argv_json else None,herdr));return 0
+        except (Conflict,ValueError,OSError) as e:
+            print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr);return 2
+    a.root=a.root or ROOT
+    if a.goal_profile is not None:
+        if not valid_goal_name(a.goal_profile):
             print('{"error":"invalid Goal name"}',file=sys.stderr);return 2
-        a.root=str(STATE/"goals"/a.goal_profile)
+        a.root=str(CATALOG/a.goal_profile)
     if c=="goals":
-        out(goals());return 0
+        out([goal_summary(root) for root in goal_roots(CATALOG)]);return 0
     if c=="pi-extension-path":
         print(Path(__file__).resolve().parent/"tools/pi-session-ref.mjs");return 0
     if c=="skill-path":
@@ -424,7 +434,10 @@ def main():
         try:out(deployment.import_profile(a.root,a.archive));return 0
         except (Conflict,ValueError,OSError) as e:
             print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr);return 2
-    s=Store(a.root);h=HC()
+    try:s=Store(a.root)
+    except Conflict as e:
+        print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr);return 2
+    h=HC()
     try:
         if os.environ.get("HC_TERMINAL_ID") and a.goal_profile and c in ("start","add","bind","unbind","answer"):
             # Setup/handoff must come from a user's local CLI or Herdr.
@@ -440,7 +453,7 @@ def main():
         if c=="attach":
             group_chat.human_only(s);out(identity.attach(s,h,a.member,a.address));page(s);return 0
         if c=="start":
-            group_chat.human_only(s);out(deployment.start(s,h,a.terminal,a.profile,a.cwd,not a.manual,a.replace));page(s);return 0
+            group_chat.human_only(s);out(deployment.start(s,h,a.terminal,a.profile,a.cwd,not a.manual,a.replace,a.pi_ref));page(s);return 0
         if c=="stop":
             group_chat.human_only(s);out(s.set_mode("stopped"));page(s);return 0
         if c=="service-spec":
@@ -534,7 +547,7 @@ def main():
         elif c=="topics":out(s.topics())
         elif c=="add":out(s.create_todo(a.id,a.goal,a.acceptance,a.allow,a.priority,a.auto,a.project,a.spec_ref,a.depends_on,a.topic))
         elif c=="ask":
-            actor(s,h,a.generation);out(s.ask(a.id,a.revision,a.generation,a.question,a.basis))
+            actor(s,h,a.generation);out(s.ask(a.id,a.revision,a.generation,a.question,a.basis,a.option))
         elif c=="answer":out(s.answer(a.id,a.revision,a.decision_id,a.answer))
         elif c=="update":
             if a.generation is not None:

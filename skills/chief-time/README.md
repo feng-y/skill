@@ -11,9 +11,9 @@ Python 3.10+、hc、用户已经配置的 Agent Provider 是运行前提。
 
 ```sh
 # 已取得 wheel 时，离线安装，无运行时第三方 Python 依赖
-pipx install ./chief_time-0.1.0rc7-py3-none-any.whl
+pipx install ./chief_time-0.1.0rc8-py3-none-any.whl
 # 或者在已激活的 venv 内：
-python -m pip install ./chief_time-0.1.0rc7-py3-none-any.whl
+python -m pip install ./chief_time-0.1.0rc8-py3-none-any.whl
 chief-time --version
 chief-time doctor
 ```
@@ -94,6 +94,129 @@ chief-time install-herdr --machine <hc-machine-alias> \
 Mod 直接调用 pip 安装的 console entry point，使用其解释器，不调用
 桌面的 python3 去加载远程包。
 
+## 从 ChatGPT 交办到 Thread
+
+ChatGPT 或其他外部会话通过 `chief-time handoff` 交办。同一个
+`source.system` + `source.conversation` 始终映射到同一个 Thread。首次交办创建
+Thread、启动它的 Chief 并投递交办消息。后续交办追加到同一 Thread。
+
+```sh
+chief-time handoff request.json
+chief-time thread-status <thread> --request <requestId>
+```
+
+`request.json` 的字段：
+
+- `requestId`：交办的幂等键。同一 `requestId` 重复交办返回同一条消息。内容不同则报冲突。
+- `source`：`{system, conversation, turn?, url?}`。
+- `project`、`title`、`summary`：必填。
+- `authorization`：用户实际给出的授权。缺省时 Chief 只讨论，不实施。
+- `openQuestions`、`progress`、`remaining`：可选。
+- `artifacts`：`[{path|url, title?}]`。`path` 必须是本机已有文件，交办时记录 sha256。
+  URL 不得带 token、key、secret 或 auth 参数。同一文件版本（canonical path + sha256，
+  URL 为地址 + version）只记录一次，并累计引用它的 `requestId`。文件内容变化后
+  再次引用，记录为新版本。
+- `workers`：`[{address, scope}]`，仅供 Chief 参考，不授权接管。
+- `delegate`：`{id?, goal, acceptance, allow}`，创建一次带授权的 Todo。
+
+输出包含：
+
+- `thread` 和 `link`：Web 入口 + `/?thread=…`，不含启动凭据。Web 入口依次取
+  `CHIEF_TIME_WEB_URL`、`chief-time serve` 写入 catalog 的 `.web.json`。两者都没有时
+  `link` 为 `null`，`web` 为 `not_configured`，`note` 说明如何配置。
+- `web`：链接可达状态，为 `open`、`login_required`、`unavailable`、`unreachable`
+  或 `not_configured`。
+- `chief.state`：为 `started`、`running`、`waiting_for_native_readiness` 或 `blocked`，附原因。
+  等待原生就绪时，`chief.prompt` 标出终端停在的已知对话框：`hooks_review`、`update`
+  或 `directory_trust`。
+- `chief.herdr`：Chief 终端的 keep 和 Herdr 标签结果。
+- `message.state`：为 `not_queued`、`queued`、`delivered`、`processed` 或 `replied`。
+
+Chief 未就绪时消息不入队。Chief Time 不代替用户回答原生对话框，hooks 信任由
+用户在终端里决定。处理掉对话框后，用同一请求重试。
+
+交办和 Web 用同一套 Chief 启动：Chief 终端执行 `hc keep`，并打上
+`herdr.space`/`herdr.tab` 标签，默认都是 `chief-<thread>`。`--herdr-space/--herdr-tab`
+可以改成本机 Herdr 的实际 ID，改后写入该 Thread 的 `thread.json`，Web 启动也沿用。
+每次启动都重新应用，可以给漏标的 Chief 补上。
+
+可选环境变量：
+
+- `CHIEF_TIME_CATALOG`：换用独立 catalog，例如隔离测试。
+- `CHIEF_TIME_CHIEF_ARGV`：Chief 的启动命令，JSON 数组。默认是
+  `["codex", "-c", "check_for_update_on_startup=false"]`，更新提示不阻塞 Chief 启动。
+- `CHIEF_TIME_WEB_URL`：Thread 链接的 Web 入口，覆盖 `.web.json`。
+
+## 本机 Web
+
+`chief-time serve` 在浏览器打开本机 Thread 工作台。一个 Thread 就是 catalog
+里的一个 Goal Profile。左侧按项目列出 Thread，徽标是有待决事项的 Agent 数。
+中间是与 Chief 的对话，Chief 的待决事项以卡片出现在对话中，答复写回同一对话
+并显示 Chief 的回执。右侧 Agents 面板列出待处理和活跃的 Agent 及其时间轴。
+「进度时间轴」按依赖列出 Todo，「关键产出」列出关联的文件和链接。
+
+项目旁的 ＋ 新建空白 Thread，第一条消息创建它并启动 Chief。标题和关联上下文
+可选，没有必填的目标或验收字段。Chief 无法启动时，页面显示实际原因，
+草稿保留在输入框中。Chief 终端停在原生对话框（例如 codex 的 Hooks need review）时，
+提示条给出终端地址和 Herdr 位置。用户在终端处理后点「重新检查」，草稿随即发送。
+
+在用户 shell 中启动。保留现有 Chief 使用的 `XDG_STATE_HOME`。
+
+```sh
+chief-time serve --port 8768
+```
+
+打开打印的启动 URL。页面会用 URL fragment 换取 HttpOnly Cookie，
+并从地址栏清除 fragment。启动 URL 拥有该用户对这个 Goal 目录的
+浏览器访问权限。请当作本地凭据保管。按 Ctrl+C 停止 Web。
+Chief 和 Driver 可以继续接收 CLI、Worker 和定时事件。重启 Web 后
+用新启动 URL 重新打开原 Goal。
+
+已启动的 Chief 可通过现有 `settle` 将回执显示在时间线中。若要同时记录
+Pi 的原生助手回复，给新的专用 Pi Chief 使用现有 Session 扩展与私有
+引用文件。先在该 Session 完成一轮普通交互，让 Pi 建立 Session 文件，
+再绑定 Chief。
+
+```sh
+CHIEF_PI_SESSION_REF=/private/chief.ref \
+  pi --session /private/chief.jsonl --extension "$(chief-time pi-extension-path)"
+# 上面的 Pi 命令在专用 hc 终端中运行。下面在用户 shell 中运行。
+chief-time --goal package-fix start --terminal <chief-hc-address> --pi-ref /private/chief.ref
+```
+
+Web 监听 `127.0.0.1`。返回的 `link` 里的 `127.0.0.1` 是服务所在机器的 loopback，
+不等于 Mac 已能打开。已有授权 SSH 路径可以从 Mac 转发到同一
+lemon_32t 进程所在的主机或容器。先通过已有 SSH 别名核对远端身份和
+Web 页面，再建立转发。Mac 端口与服务端口相同，返回的 Thread 链接就能原样打开。
+
+```sh
+ssh <existing-authorized-alias> 'hostname -s; curl -fsS -o /dev/null http://127.0.0.1:8768/'
+ssh -o ExitOnForwardFailure=yes -N \
+  -L 127.0.0.1:8768:127.0.0.1:8768 <existing-authorized-alias>
+```
+
+Mac 端口被占用时换一个端口，并把启动 URL 和 Thread 链接的端口改成同一个值。
+启动 URL 只经同一受控连接私下读取，例如 `ssh <alias> cat <serve 输出文件>`，
+不粘贴到聊天或报告。在 Mac 浏览器先打开启动 URL 登录一次，再打开 Thread 链接。
+核对 Goal 列表、切换和刷新。会触发执行的操作使用明确为验收移交的
+Goal。RDC/RDR 的命令可达性尚未证明存在浏览器转发路径。
+
+在已有 Chief 运行时，可以另建 venv 安装 Web wheel，仅从该 venv
+运行 `serve`。这样可以继续使用原安装的 Driver 和 CLI。当前 Web
+要求 Profile schema 与安装包一致。对已导出的 Profile，Web 可以
+读取历史，Store 拒绝写入。
+
+构建 Web wheel 需要 Node 22.18+。安装 wheel 后只需要 Python。
+
+```sh
+npm --prefix web ci
+npm --prefix web run build
+python -m pip wheel --no-deps .
+```
+
+重复构建时使用干净的 Python build 目录。真实验收说明见
+[本机 Web 验收](../../evals/chief-time/LOCAL-WEB-ACCEPTANCE.md)。
+
 ## Profile 迁移 / 升级
 
 停止源 Profile 并确认 Driver 退出后：
@@ -119,6 +242,19 @@ chief-time --root /new/private/profile start --profile native
 再安装新版本；SQLite schema 与迁移协议独立于代码路径。升级后重新执行
 `chief-time install-skill` 安装匹配 wheel 的 Skill，更新 Herdr Mod。不要在旧 Driver
 运行期间升级 Python 包。旧 tar 发行保留为历史证据，不作为主安装入口。
+
+schema 9（rc7）升到 10（rc8）时，新包在该 Profile 的 Driver 持有 `driver.lock`
+期间拒绝迁移，旧包拒绝打开 schema 10。新旧版本各装一个 venv，按 Profile 逐个切换：
+
+```sh
+hc kill <chief-loop-…>                       # 只停该 Profile 的 Driver 终端，Chief 终端保留
+/new/venv/bin/chief-time --goal NAME status   # 迁移到 schema 10，历史 Ask 转入 decisions
+/new/venv/bin/chief-time --goal NAME start-driver
+```
+
+Chief 终端、原生会话、已发送动作和未结束的 Worker 不变；新 Driver 从数据库继续，
+不重发已发送的请求。旧包不读 schema 10，所以迁移前先用 SQLite backup 保存
+`chief.db`；回退时停新 Driver，恢复该备份，再用旧包 `start-driver`。
 
 `service-spec --platform linux|macos --out PATH` 生成可选 Driver
 监督配置，使用安装环境的解释器 `python -m chief_time`。

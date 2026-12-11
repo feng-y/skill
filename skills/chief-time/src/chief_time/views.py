@@ -1,5 +1,31 @@
 """Bounded decision context derived from the same durable store."""
+from contextlib import closing
+import re
+import sqlite3
+
 from .store import decode
+
+
+def valid_goal_name(name):
+    return bool(re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", name))
+
+
+def goal_roots(catalog):
+    return [db.parent for db in sorted(catalog.glob("*/chief.db"))
+            if valid_goal_name(db.parent.name)]
+
+
+def goal_summary(root):
+    """Read the same Global Goal summary used by the CLI and the Web."""
+    with closing(sqlite3.connect((root / "chief.db").absolute().as_uri()+"?mode=ro",
+                                 uri=True)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN")
+        chief = conn.execute("SELECT mode,health,observed_at FROM chief WHERE slot=1").fetchone()
+        todos = conn.execute("SELECT id,goal,status,next_action,decision FROM todos ORDER BY priority DESC,id")
+        retiring = conn.execute("SELECT todo_id,state FROM actions WHERE kind='retire' ORDER BY created")
+        return {"goal": root.name, "chief": dict(chief), "todos": [dict(r) for r in todos],
+                "retirements": [dict(r) for r in retiring]}
 
 
 def history(s,todo_id=None,limit=20):
