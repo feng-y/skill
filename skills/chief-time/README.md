@@ -94,14 +94,58 @@ chief-time install-herdr --machine <hc-machine-alias> \
 Mod 直接调用 pip 安装的 console entry point，使用其解释器，不调用
 桌面的 python3 去加载远程包。
 
+## 从 ChatGPT 交办到 Thread
+
+ChatGPT 或其他外部会话通过 `chief-time handoff` 交办。同一个
+`source.system` + `source.conversation` 始终映射到同一个 Thread。首次交办创建
+Thread、启动它的 Chief 并投递交办消息。后续交办追加到同一 Thread。
+
+```sh
+CHIEF_TIME_WEB_URL=http://127.0.0.1:8768 \
+chief-time handoff request.json --herdr-space "$HERDR_SPACE" --herdr-tab "$HERDR_TAB"
+chief-time thread-status <thread> --request <requestId>
+```
+
+`request.json` 的字段：
+
+- `requestId`：交办的幂等键。同一 `requestId` 重复交办返回同一条消息。内容不同则报冲突。
+- `source`：`{system, conversation, turn?, url?}`。
+- `project`、`title`、`summary`：必填。
+- `authorization`：用户实际给出的授权。缺省时 Chief 只讨论，不实施。
+- `openQuestions`、`progress`、`remaining`：可选。
+- `artifacts`：`[{path|url, title?}]`。`path` 必须是本机已有文件，交办时记录 sha256。
+  URL 不得带 token、key、secret 或 auth 参数。
+- `workers`：`[{address, scope}]`，仅供 Chief 参考，不授权接管。
+- `delegate`：`{id?, goal, acceptance, allow}`，创建一次带授权的 Todo。
+
+输出包含：
+
+- `thread` 和 `link`：`CHIEF_TIME_WEB_URL` + `/?thread=…`，不含启动凭据。
+- `web`：链接可达状态，为 `open`、`login_required` 或 `unreachable`。
+- `chief.state`：为 `started`、`running`、`waiting_for_native_readiness` 或 `blocked`，附原因。
+- `message.state`：为 `not_queued`、`queued`、`delivered`、`processed` 或 `replied`。
+
+Chief 未就绪时消息不入队。处理掉原生对话框后，用同一请求重试。
+`--herdr-space/--herdr-tab` 会对 Chief 终端执行 `hc keep` 和 Herdr 标签。
+每次交办都重新应用，可以给漏标的 Chief 补上。
+
+可选环境变量：
+
+- `CHIEF_TIME_CATALOG`：换用独立 catalog，例如隔离测试。
+- `CHIEF_TIME_CHIEF_ARGV`：Chief 的启动命令，JSON 数组。默认是 `["codex"]`。
+  建议加 `-c check_for_update_on_startup=false`，避免更新提示阻塞启动。
+
 ## 本机 Web
 
-`chief-time serve` 在浏览器列出 `chief-time goals` 的本机 Goal。每个 Goal
-读取自己的 Profile。使用「交办 Goal」填写名称、目标和验收条件。
-交办创建一个待推进的 `work` Todo，默认没有 Worker 操作授权。使用已有
-CLI 显式启动该 Goal 的专用 Chief、授予操作权限和绑定已移交的 Worker。
-已有 Goal 可直接选择。群聊消息进入同一个 inbox，决策沿用同一个
-revision 校验。Todos 显示当前进展、下一行动和验收证据。
+`chief-time serve` 在浏览器打开本机 Thread 工作台。一个 Thread 就是 catalog
+里的一个 Goal Profile。左侧按项目列出 Thread，徽标是有待决事项的 Agent 数。
+中间是与 Chief 的对话，Chief 的待决事项以卡片出现在对话中，答复写回同一对话
+并显示 Chief 的回执。右侧 Agents 面板列出待处理和活跃的 Agent 及其时间轴。
+「进度时间轴」按依赖列出 Todo，「关键产出」列出关联的文件和链接。
+
+项目旁的 ＋ 新建空白 Thread，第一条消息创建它并启动 Chief。标题和关联上下文
+可选，没有必填的目标或验收字段。Chief 无法启动时，页面显示实际原因，
+草稿保留在输入框中，可重试「启动 Chief」。
 
 在用户 shell 中启动。保留现有 Chief 使用的 `XDG_STATE_HOME`。
 

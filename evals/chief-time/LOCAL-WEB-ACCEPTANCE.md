@@ -1,9 +1,8 @@
 # Chief 本机 Web 验收
 
-Web 复用了 `d5d8a7f` 的浏览器组件、轮询、消息去重、决策表单、
-loopback HTTP 服务和打包方式。浏览器从 CLI 的 Goal catalog 选择
-Profile。交办沿用 `Store.create_todo`，消息沿用 `group.say`，
-决策沿用 `Store.answer`。用户显式使用 CLI 选定原生 Chief Session。
+Web 是 Thread 工作台。浏览器从 CLI 的 Goal catalog 选择 Thread，即 Goal
+Profile。新建 Thread 用 `handoff.create`，消息用 `group.say`，待决事项
+答复用 `Store.answer`。用户显式使用 CLI 选定原生 Chief Session。
 Web 进程没有 hc 操作入口。浏览器读取和写入同一个 Goal Profile。
 
 ## 复跑
@@ -21,33 +20,32 @@ python -m venv "$TEST_VENV"
 python -m unittest discover -s tests -v
 ```
 
-为真实浏览器测试准备一个空的专用 hc core。使用较短的私有
-`HC_SOCKET` 路径。设置独立的 `XDG_STATE_HOME` 和
-`PI_CODING_AGENT_DIR`。Pi 使用已经授权的 Provider。让 core 从只含必要
-变量的用户 shell 启动，将 Provider 凭据从环境传给 Pi。
-从同一用户 shell 运行测试。用真实的 core ID，测试会拒绝非空 core。
+界面验收在固定的 fixture `chief-ui-fixture-v1` 上运行，覆盖设计锁的
+V01–V07。fixture 由 `tests/ui_fixture.py` 生成，Agent 和 Chief 地址都是假的。
+`CHIEF_HC` 指向不存在的 hc，所以不会启动真实终端。每个视口重新生成一份
+fixture。从用户 shell 运行，不要在 hc 终端内运行。
 
 ```sh
-npm --prefix web run e2e:real -- \
-  --cli "$TEST_VENV/bin/chief-time" \
-  --work "$EVIDENCE_DIR/browser-run" \
-  --core "$TEST_CORE_ID" \
-  --model "$CONFIGURED_PI_MODEL" \
-  --chrome "$CHROME_BINARY"
+for vp in desktop mobile; do
+  npm --prefix web run e2e:ui -- --cli "$TEST_VENV/bin/chief-time" \
+    --python "$TEST_VENV/bin/python" --out "$EVIDENCE_DIR" --viewport $vp
+done
 ```
 
-测试从安装后的 Web 打开 Chromium，在浏览器交办两个 Goal。它只为
-其中一个 Goal 启动隔离的 Pi Chief 和 Driver。浏览器消息经真实 wake 被
-Pi 读取，Pi 的原生最终回复经 Driver 入账。测试检查待决策和进展，
-在浏览器提交决策，再从相同 Profile 的 CLI 读回。测试关闭 Web，
-通过 CLI 提交新消息并等待同一个 Pi Session 完成新一轮，随后重开
-Web 检查历史。测试停止专用 Driver，让 Pi `/quit`，核对退出码。
+每个视口目录保存截图和 `scenes.json`。`scenes.json` 记录 commit、路由
+（不含启动凭据）和每张截图的检查项。
 
-`receipt.json` 保存输入消息、原生回复、wake、决策及恢复后的回复 ID。
-`exit.json` 保存退出回执。浏览器截图、hc 回执、Profile SQLite 和原生
-Session 原件保存在指定证据目录，供本机核查。原始日志和启动能力凭据
-留在本地。此测试使用有限制的 Pi 工具和一个受控的研发决策，验收范围
-是浏览器与 Chief 的真实往返，不测多项目业务交付或远程 Runtime parity。
+V08 使用真实链路。先在隔离 catalog 上用真实 Chief 执行
+`chief-time handoff`。重复同一请求，再追加一条请求。等 `thread-status`
+显示 `replied` 后，用返回的链接核对浏览器：
+
+```sh
+node web/tests/handoff-link.ts --launch-file "$PRIVATE/serve.out" \
+  --result first.out.json --result followup.out.json \
+  --expect <Chief 回复应包含的标识> --out "$EVIDENCE_DIR/v08"
+```
+
+fixture 通过不能代替真实链路。真实 Chief 或登录受阻时，如实记录阻塞。
 
 ## Mac 验收
 
