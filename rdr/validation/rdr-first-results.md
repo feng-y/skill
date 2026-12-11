@@ -89,6 +89,38 @@
 | 工具数 | 34（21 同名 + 13 RDR 专有；本 P0-0 commit 不新增工具；`get_account`/`read_image` 在后续分支） |
 | 工具元数据快照 | 34/34 带 `_meta.securitySchemes=[{"type":"oauth2","scopes":["rdr:connect"]}]` 与 annotations |
 
+### rc3 Host 修复 artifact（待 controller 部署）
+
+| 项目 | 值 |
+|---|---|
+| 部署 commit | `4aadf59d6b3a286533fd1d6e0e9dd2a9e402174a` |
+| wheel | `rdr/dist/rdr_runtime-1.1.0rc3-py3-none-any.whl` |
+| wheel SHA-256 | `ede186dde253c5f9580af5e34e5fbd45d6c47bf8e1bf3e2de59cd0b86f99fc85` |
+| sdist SHA-256 | `6a76a0cf058c5aa1526a610bffcd20dcb659da5531b2d76639000e36e3b74180` |
+| `build.sh` | rc=0；core wheel venv 125 passed / 29 skipped；`wheel[mcp]` 148 passed / 6 skipped；`version: 1.1.0rc3` |
+| wheel 源文件核对 | 25/25 个 `rdr/*.py` 与 commit `4aadf59` 逐字节一致；无缺失/多余；无 tests；METADATA version 1.1.0rc3 |
+
+部署命令（controller 在 Gateway 主机执行；路径按现有部署替换）：
+
+```bash
+install -d -m 0755 /opt/rdr-account-gateway/artifacts/1.1.0rc3
+cp rdr_runtime-1.1.0rc3-py3-none-any.whl /opt/rdr-account-gateway/artifacts/1.1.0rc3/
+python3 -m venv /opt/rdr-account-gateway/venv-1.1.0rc3
+/opt/rdr-account-gateway/venv-1.1.0rc3/bin/pip install \
+  '/opt/rdr-account-gateway/artifacts/1.1.0rc3/rdr_runtime-1.1.0rc3-py3-none-any.whl[mcp]'
+cp /etc/systemd/system/rdr-account-gateway.service /var/backups/rdr-auth0/rdr-account-gateway.before-rc3.service
+sed -i 's#venv-1.1.0rc2#venv-1.1.0rc3#' /etc/systemd/system/rdr-account-gateway.service
+systemctl daemon-reload && systemctl restart rdr-account-gateway.service
+systemctl is-active rdr-account-gateway.service
+journalctl -u rdr-account-gateway.service -n 30 --no-pager
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST "https://$PUBLIC_HOST/mcp" \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'
+```
+
+回滚：把 unit 的 `venv-1.1.0rc3` 改回 `venv-1.1.0rc2`，`systemctl daemon-reload && systemctl restart
+rdr-account-gateway.service`。registry、证书、设备绑定、Auth0/owner 均不改。
+
 部署风险 / 回滚：
 
 - 生产操作由 controller 审核后执行；本分支未部署。
