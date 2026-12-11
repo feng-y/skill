@@ -348,6 +348,15 @@ P0 的“ChatGPT 发现不到工具”阻塞已解除：真实 ChatGPT 请求到
 返回 34。仍待 controller 验证 UI 与真实 tool call（`list_devices`、`start_process`、
 `read_process_output`）；在这些完成前不宣称完整终端验收。
 
+脱密复盘见 [`chatgpt-tool-discovery-postmortem.md`](chatgpt-tool-discovery-postmortem.md)。
+
+隐私 / 远端历史限制：
+
+- PR #204 / #205 的完整 diff、PR 文本和当前分支树已核对：没有内部地址、真实账号、token、
+  原始日志或私有探测路径。
+- 旧分支 `feat/rdr-p0-chatgpt-tools-20261211`（PR #202）保留早先验证文档的远端历史；按指示
+  不做 force-push 或历史重写，旧 commit 仍可按 SHA 访问。当前修复以 #204 的干净分支为准。
+
 ## 2026-12-11 真实 ChatGPT E2E 验收通过（P0 接入）
 
 Controller 交叉核实：
