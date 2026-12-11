@@ -64,6 +64,20 @@ REMOTE_AGENT_KEY=${REMOTE_AGENT_KEY:-$REMOTE_TLS_DIR/agent.key}
 REMOTE_HTTP_CERT=${REMOTE_HTTP_CERT:-$REMOTE_TLS_DIR/http.pem}
 REMOTE_HTTP_KEY=${REMOTE_HTTP_KEY:-$REMOTE_TLS_DIR/http.key}
 PUBLIC_URL=${PUBLIC_URL:-https://127.0.0.1:${MCP_PORT}/mcp}
+CHECK_HOST=${CHECK_HOST:-}
+if [[ -z "$CHECK_HOST" ]]; then
+    CHECK_HOST=$(python3 - "$PUBLIC_URL" <<'PY'
+import sys
+from urllib.parse import urlsplit
+
+url = urlsplit(sys.argv[1])
+if url.scheme != "https" or not url.hostname:
+    raise SystemExit("PUBLIC_URL must be an https URL with a host")
+print(url.hostname)
+PY
+    ) || die "cannot derive CHECK_HOST from PUBLIC_URL"
+fi
+[[ $CHECK_HOST =~ ^[A-Za-z0-9.-]+$ ]] || die "CHECK_HOST contains unsupported characters"
 VENV=${VENV:-$REMOTE_ROOT/venv-$VERSION}
 REGISTRY=${REGISTRY:-$REGISTRY_DIR/devices.json}
 LOG_DIR=${LOG_DIR:-/var/log/$SERVICE}
@@ -430,7 +444,7 @@ REMOTE
 
     note "starting $SERVICE"
     remote_script "$(cat <<'REMOTE'
-service=$arg1; agent_port=$arg2; mcp_port=$arg3; ca=$arg4
+service=$arg1; agent_port=$arg2; mcp_port=$arg3; ca=$arg4; check_host=$arg5
 systemctl daemon-reload
 if systemctl is-active --quiet "$service"; then
     systemctl restart "$service"
@@ -445,21 +459,24 @@ for _ in $(seq 1 20); do
     sleep 1
 done
 systemctl is-active --quiet "$service" || { journalctl -u "$service" -n 30 --no-pager >&2; exit 1; }
-code=$(curl --silent --show-error --cacert "$ca" --output /dev/null --write-out '%{http_code}' \
-    "https://127.0.0.1:$mcp_port/account")
+code=$(curl --silent --show-error --cacert "$ca" \
+    --resolve "$check_host:$mcp_port:127.0.0.1" \
+    --output /dev/null --write-out '%{http_code}' \
+    "https://$check_host:$mcp_port/account")
 [[ "$code" == "401" ]] || { echo "unauthenticated /account returned $code, expected 401" >&2; exit 1; }
-echo | openssl s_client -connect "127.0.0.1:$agent_port" -servername 127.0.0.1 \
-    -CAfile "$ca" -verify_return_error 2>/dev/null | grep -q 'Verify return code: 0'
+echo | openssl s_client -connect "127.0.0.1:$agent_port" -servername "$check_host" \
+    -verify_hostname "$check_host" -CAfile "$ca" -verify_return_error 2>/dev/null |
+    grep -q 'Verify return code: 0'
 echo "start: PASS (unit active, listeners open, unauthenticated requests rejected, TLS verified)"
 REMOTE
-)" "$SERVICE" "$AGENT_PORT" "$MCP_PORT" "$REMOTE_CA"
+)" "$SERVICE" "$AGENT_PORT" "$MCP_PORT" "$REMOTE_CA" "$CHECK_HOST"
     rm -f "$unit"
 }
 
 status() {
     remote_check 0
     remote_script "$(cat <<'REMOTE'
-service=$arg1; agent_port=$arg2; mcp_port=$arg3; ca=$arg4; registry=$arg5
+service=$arg1; agent_port=$arg2; mcp_port=$arg3; ca=$arg4; registry=$arg5; check_host=$arg6
 printf 'unit: active=%s unit-file=%s\n' \
     "$(systemctl show -p ActiveState --value "$service" 2>/dev/null)" \
     "$(systemctl show -p UnitFileState --value "$service" 2>/dev/null)"
@@ -467,15 +484,17 @@ printf 'listeners: '
 ss -ltnH | awk -v a=":$agent_port" -v m=":$mcp_port" '$4 ~ a"$" || $4 ~ m"$" {printf "%s ", $4} END{print ""}'
 if [[ -r "$ca" ]]; then
     printf 'unauthenticated /account: '
-    curl --silent --show-error --cacert "$ca" --output /dev/null --write-out '%{http_code}\n' \
-        "https://127.0.0.1:$mcp_port/account" || true
+    curl --silent --show-error --cacert "$ca" \
+        --resolve "$check_host:$mcp_port:127.0.0.1" \
+        --output /dev/null --write-out '%{http_code}\n' \
+        "https://$check_host:$mcp_port/account" || true
 fi
 if [[ -r "$registry" ]]; then
     printf 'registry devices: '
     python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1])).get("devices", {})))' "$registry"
 fi
 REMOTE
-)" "$SERVICE" "$AGENT_PORT" "$MCP_PORT" "$REMOTE_CA" "$REGISTRY"
+)" "$SERVICE" "$AGENT_PORT" "$MCP_PORT" "$REMOTE_CA" "$REGISTRY" "$CHECK_HOST"
 }
 
 rollback() {
