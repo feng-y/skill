@@ -192,8 +192,7 @@ ChatGPT `initialize`/`tools/list`；真实 E2E 仍未验收，根因未定。等
 
 ### P0-0b 33/33 RDC 工具契约兼容
 
-契约基线为 33 项 RDC connector descriptors。逐项矩阵见
-[`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)，列为
+契约基线为现场导出的 33 项 RDC connector descriptors。逐项矩阵见 [`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)，列为
 name / schema / behavior / evidence / remaining gap。
 
 | 组 | 任务 | 状态 |

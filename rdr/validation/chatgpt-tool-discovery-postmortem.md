@@ -31,6 +31,6 @@ ChatGPT 插件已授权，但显示 0 个工具，无法调用远程设备。RDR
 
 ## 后续独立缺口（不改变上述验收结论）
 
-随后一次只读命令启动返回 [offline] / connection closed，并提示启动结果不确定。使用原 execution_id 与 epoch 查询返回 [not_found]；随后 list_devices 显示设备恢复 online/ready 且 epoch 不变。原因尚未定位；不得据此宣称 Gateway/网络是根因，亦不得盲目重放有副作用命令。将其纳入 RDR/RDC 可靠性及断连恢复回测。
+随后同一 ChatGPT 会话在两台设备上分别有一次 `start_process` 返回 `[offline]` / `connection closed`，并提示启动结果不确定。按原 `execution_id` 与 epoch 查询均返回 `[not_found]`，设备随后恢复可用。现有证据还不能确定哪段连接先断开。可靠性回测需区分请求未送达、启动回执丢失和启动确认后读取输出失败。对执行结果不确定的调用，沿原设备、`execution_id` 与 epoch 查询。单次 `not_found` 不能证明未执行。
 
 详见同目录的 `rdr-first-results.md` 与 `rdr-first-delivery-plan.md`。本复盘不含部署地址、真实主机名、账号标识、token、密钥、具体拓扑或原始日志。
