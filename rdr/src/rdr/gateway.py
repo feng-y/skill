@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextvars
 import hashlib
 import hmac
 import json
@@ -48,6 +49,13 @@ DEVICE_SCOPE = "rdr:device:"
 _HELLO_TIMEOUT = 10.0
 # Connections that have not yet sent a valid hello; more are closed on accept.
 _MAX_UNAUTHENTICATED = 64
+_ALLOWED_ALGORITHMS = frozenset({"RS256", "RS384", "RS512", "ES256", "ES384", "PS256"})
+_RPC_PEEK_BYTES = 64 * 1024
+_RPC_PEEK_TIMEOUT = 1.0  # shortcut: bound the pre-read wait; a slow body is replayed to the app
+_request_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("rdr_request_id", default=None)
+_tools_count: contextvars.ContextVar[dict[str, int] | None] = contextvars.ContextVar(
+    "rdr_tools_count", default=None
+)
 
 
 # -- device registry --------------------------------------------------------
@@ -408,6 +416,68 @@ class OIDCVerifier:
         )
         return verified["payload"], verified["header"]
 
+    @staticmethod
+    def _segments(token: str) -> tuple[int, bool]:
+        count = token.count(".") + 1
+        return (count, False) if count <= 4 else (4, True)
+
+    @staticmethod
+    def _header_kind(value: Any, allowed: frozenset[str], *, lower: bool = False) -> str | None:
+        """A fixed category, never the header value itself."""
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            return "other"
+        normalized = value.lower() if lower else value
+        return normalized if normalized in allowed else "other"
+
+    def _shape(self, token: str) -> dict[str, Any]:
+        """Fixed, non-secret rejection facts; diagnostics never change authorization."""
+        try:
+            return self._shape_fields(token)
+        except Exception:
+            segments, capped = self._segments(token)
+            return {"segments": segments, "segments_capped": capped, "shape_error": True}
+
+    def _shape_fields(self, token: str) -> dict[str, Any]:
+        segments, capped = self._segments(token)
+        shape: dict[str, Any] = {"segments": segments, "segments_capped": capped}
+        if segments != 3:
+            return shape
+        import jwt
+
+        header = jwt.get_unverified_header(token)
+        claims = jwt.decode(
+            token,
+            options={"verify_signature": False, "verify_aud": False,
+                     "verify_exp": False, "verify_iss": False},
+        )
+        audiences = claims.get("aud")
+        if isinstance(audiences, str):
+            audiences = [audiences]
+        subject = claims.get("sub")
+        client_id = claims.get("client_id")
+        azp = claims.get("azp")
+        issuer = claims.get("iss")
+        shape.update(
+            header_typ=self._header_kind(
+                header.get("typ"), frozenset({"jwt", "at+jwt", "application/at+jwt"}), lower=True
+            ),
+            header_alg=self._header_kind(header.get("alg"), _ALLOWED_ALGORITHMS),
+            has_kid=bool(header.get("kid")),
+            has_iss=isinstance(issuer, str),
+            iss_matches=issuer == self.issuer,
+            aud_matches=isinstance(audiences, list) and self.audience in audiences,
+            has_sub=isinstance(subject, str),
+            has_exp="exp" in claims,
+            client_id_allowed=isinstance(client_id, str) and client_id in self.account_client_ids,
+            azp_allowed=isinstance(azp, str) and azp in self.account_client_ids,
+            subject_allowed=isinstance(subject, str) and subject in self.account_subjects,
+            has_gty="gty" in claims,
+            has_username="preferred_username" in claims,
+        )
+        return shape
+
     def _account_allowed(self, claims: dict[str, Any], header: dict[str, Any]) -> bool:
         token_type = header.get("typ")
         if isinstance(token_type, str) and token_type.lower() in ("at+jwt", "application/at+jwt"):
@@ -416,9 +486,12 @@ class OIDCVerifier:
             client_id = claims.get("azp")  # Keycloak access token
         else:
             return False
+        subject = claims.get("sub")
+        # Claims are attacker-controlled; a non-string value must fail closed, not raise.
+        if not isinstance(client_id, str) or not isinstance(subject, str):
+            return False
         grant_type = claims.get("gty")
         username = claims.get("preferred_username")
-        subject = claims["sub"]
         return (
             client_id in self.account_client_ids
             and subject in self.account_subjects
@@ -441,8 +514,10 @@ class OIDCVerifier:
             claims, header = await asyncio.to_thread(self._decode, token)
             subject = claims["sub"]
             if not isinstance(subject, str) or not subject.strip():
+                event("gateway.token_rejected", reason="invalid_subject", **self._shape(token))
                 return None
             if self.account_client_ids and not self._account_allowed(claims, header):
+                event("gateway.token_rejected", reason="account_profile_mismatch", **self._shape(token))
                 return None
             scopes = claims.get("scope")
             scopes = scopes.split() if isinstance(scopes, str) else []
@@ -460,7 +535,7 @@ class OIDCVerifier:
                 issuer=claims["iss"],
             )
         except Exception as exc:
-            event("gateway.token_rejected", reason=type(exc).__name__)
+            event("gateway.token_rejected", reason=type(exc).__name__, **self._shape(token))
             return None
 
 
@@ -476,16 +551,25 @@ def device_authorizer(devices: RelayDevices, *, oidc_enabled: bool, account_mode
         entry = devices.registry.devices.get(device, {})
         if account_mode:
             token = get_access_token()
-            if (not token or oidc.CONNECT_SCOPE not in token.scopes or entry.get("revoked")
-                    or entry.get("owner") != token_owner(token)):
+            if not token or oidc.CONNECT_SCOPE not in token.scopes:
+                event("gateway.device_denied", device=device, reason="scope")
+                raise PermissionError("device is not available to this account")
+            if entry.get("revoked"):
+                event("gateway.device_denied", device=device, reason="revoked")
+                raise PermissionError("device is not available to this account")
+            if entry.get("owner") != token_owner(token):
+                event("gateway.device_denied", device=device,
+                      reason="owner" if entry else "unknown")
                 raise PermissionError("device is not available to this account")
             return
         if "owner" in entry:
+            event("gateway.device_denied", device=device, reason="account_required")
             raise PermissionError("device requires account authorization")
         if oidc_enabled:
             token = get_access_token()
             scopes = token.scopes if token else ()
             if f"{DEVICE_SCOPE}*" not in scopes and f"{DEVICE_SCOPE}{device}" not in scopes:
+                event("gateway.device_denied", device=device, reason="device_scope")
                 raise PermissionError(f"token lacks scope {DEVICE_SCOPE}{device}")
 
     return authorize
@@ -578,6 +662,120 @@ def _endpoint(value: str) -> tuple[str, int]:
     return host.strip("[]") or "0.0.0.0", int(port)
 
 
+def _user_agent(scope: dict[str, Any]) -> str | None:
+    for key, value in scope.get("headers", []):
+        if key.lower() == b"user-agent":
+            return value.decode("latin-1")[:200]
+    return None
+
+
+def _jsonrpc_methods(body: bytes) -> list[str]:
+    """MCP method names only; tool arguments and result bodies are never logged."""
+    try:
+        data = json.loads(body)
+    except (ValueError, RecursionError):
+        return []
+    if isinstance(data, dict):
+        data = [data]
+    if not isinstance(data, list):
+        return []
+    methods: list[str] = []
+    for item in data:
+        if not isinstance(item, dict) or not isinstance(item.get("method"), str):
+            continue
+        method = item["method"]
+        if method == "tools/call" and isinstance(item.get("params"), dict):
+            name = item["params"].get("name")
+            if isinstance(name, str):
+                method = f"{method}:{name}"
+        methods.append(method[:128])
+    return methods
+
+
+class AccessLog:
+    """One event per MCP HTTP request with methods and status, never tokens or arguments."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        request_id = uuid.uuid4().hex[:12]
+        holder: dict[str, int] = {}
+        request_token = _request_id.set(request_id)
+        count_token = _tools_count.set(holder)
+        buffered: list[dict[str, Any]] = []
+        body = bytearray()
+        rpc_state = "skipped"
+        methods: list[str] = []
+        path = scope.get("path") or ""
+        # Only the MCP JSON-RPC POST needs a bounded method peek; GET/SSE and
+        # account routes pass straight through without pre-reading.
+        if scope.get("method") == "POST" and path.rstrip("/") == "/mcp":
+            rpc_state = "empty"
+            try:
+                # Read a bounded prefix before the app runs. The auth middleware can
+                # return 401 without reading the body; the method must still be observable.
+                deadline = time.monotonic() + _RPC_PEEK_TIMEOUT
+                while len(body) < _RPC_PEEK_BYTES:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        rpc_state = "unknown"
+                        break
+                    try:
+                        message = await asyncio.wait_for(receive(), remaining)
+                    except asyncio.TimeoutError:
+                        rpc_state = "unknown"
+                        break
+                    buffered.append(message)
+                    if message.get("type") != "http.request":
+                        rpc_state = "unknown"
+                        break
+                    body.extend(message.get("body") or b"")
+                    if not message.get("more_body", False):
+                        break
+                peek = bytes(body[:_RPC_PEEK_BYTES])
+                methods = _jsonrpc_methods(peek)
+                if rpc_state != "unknown":
+                    rpc_state = "body" if methods else "unknown" if peek else "empty"
+            except Exception:
+                methods = []
+                rpc_state = "unknown"
+
+        index = 0
+
+        async def replay() -> dict[str, Any]:
+            nonlocal index
+            if index < len(buffered):
+                message = buffered[index]
+                index += 1
+                return message
+            return await receive()
+
+        status: int | None = None
+
+        async def send_wrapper(message: dict[str, Any]) -> None:
+            nonlocal status
+            if message.get("type") == "http.response.start":
+                status = message.get("status")
+            await send(message)
+
+        started = time.monotonic()
+        try:
+            await self.app(scope, replay, send_wrapper)
+        finally:
+            tools_count = holder.get("count") if "tools/list" in methods else None
+            event("gateway.http", request_id=request_id, method=scope.get("method"),
+                  path=scope.get("path"), status=status, rpc=methods[:10],
+                  rpc_state=rpc_state, tools_count=tools_count,
+                  elapsed_ms=int((time.monotonic() - started) * 1000),
+                  user_agent=_user_agent(scope))
+            _tools_count.reset(count_token)
+            _request_id.reset(request_token)
+
+
 def _bind(host: str, port: int) -> socket.socket:
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     sock = socket.socket(family, socket.SOCK_STREAM)
@@ -651,9 +849,20 @@ async def serve(args: argparse.Namespace) -> None:
         settings["stateless_http"] = True
     authorize = device_authorizer(devices, oidc_enabled=bool(verifier), account_mode=account_mode)
     tools = RDRTools(devices, authorize=authorize, usage=usage)
-    app = build_server(tools, name="rdr-gateway", **settings).streamable_http_app()
+    security_schemes = [{"type": "oauth2", "scopes": [oidc.CONNECT_SCOPE]}] if account_mode else None
+
+    def list_tools_hook(count: int) -> None:
+        holder = _tools_count.get()
+        if holder is not None:
+            holder["count"] = count
+
+    app = build_server(
+        tools, name="rdr-gateway", security_schemes=security_schemes,
+        list_tools_hook=list_tools_hook, **settings,
+    ).streamable_http_app()
     if account_mode:
         account_routes(app, devices, required_scopes)
+    app = AccessLog(app)
 
     agent_server = await asyncio.start_server(
         devices.handle_agent, sock=agent_sock, ssl=_server_tls(args.tls_cert, args.tls_key),

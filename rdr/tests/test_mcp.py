@@ -69,6 +69,15 @@ class StdioMCPTest(unittest.IsolatedAsyncioTestCase):
     async def test_agent_scenario(self) -> None:
         await run_agent_scenario(self.session, self.root / "agent fixture", "lab")
 
+    async def test_tool_metadata_for_direct_adapter(self) -> None:
+        async with self.session() as mcp:
+            listed = (await mcp.list_tools()).tools
+            by_name = {tool.name: tool for tool in listed}
+            self.assertTrue(all(tool.meta is None for tool in listed))
+            self.assertTrue(by_name["read_file"].annotations.readOnlyHint)
+            self.assertTrue(by_name["write_file"].annotations.destructiveHint)
+            self.assertFalse(by_name["write_file"].annotations.readOnlyHint)
+
     @unittest.skipUnless(os.environ.get("RDR_RUN_HC") == "1" and shutil.which("hc"), "opt-in hc fixture")
     async def test_real_hc_fixture(self) -> None:
         hc = shutil.which("hc")

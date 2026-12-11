@@ -243,6 +243,88 @@ class AccountLoginTest(AccountGatewayTest):
             response = await http.get(self.gateway_url + "/account", headers={"Authorization": f"Bearer {token}"})
             self.assertEqual(response.status_code, 403)
 
+    async def test_rejected_token_diagnostics_are_non_secret(self) -> None:
+        import ssl
+
+        import httpx
+
+        tokens = {
+            "opaque": "not-a-jwt",
+            "native": self.issuer.user_token(ALICE, typ="JWT", client_id=None, azp=WEB_CLIENT_ID),
+            "wrong-audience": self.issuer.user_token(ALICE, audience="other-audience"),
+            "other-client": self.issuer.user_token(ALICE, client_id="other-client"),
+            "list-client": self.issuer.user_token(ALICE, client_id=["not-a-string"]),
+            "list-sub": self.issuer.user_token(ALICE, sub=["not-a-string"]),
+        }
+        async with httpx.AsyncClient(verify=ssl.create_default_context(cafile=str(self.cert))) as http:
+            for token in tokens.values():
+                response = await http.get(self.gateway_url + "/account",
+                                          headers={"Authorization": f"Bearer {token}"})
+                self.assertEqual(response.status_code, 401)
+        log = (self.dir / "gateway.log").read_text(errors="replace")
+        rejected = [line for line in log.splitlines()
+                    if line.startswith("{") and '"event": "gateway.token_rejected"' in line]
+        events = [json.loads(line) for line in rejected]
+        self.assertTrue(any(event.get("segments") == 1 and event["reason"] == "DecodeError"
+                            for event in events), events)
+        self.assertTrue(any(event["reason"] == "account_profile_mismatch"
+                            and event.get("header_typ") == "jwt" for event in events), events)
+        self.assertTrue(any(event["reason"] == "InvalidAudienceError"
+                            and event.get("aud_matches") is False for event in events), events)
+        self.assertTrue(any(event["reason"] == "account_profile_mismatch"
+                            and event.get("client_id_allowed") is False for event in events), events)
+        self.assertTrue(any(event.get("has_sub") is False
+                            and event["reason"] in ("invalid_subject", "InvalidSubjectError")
+                            for event in events), events)
+        self.assertFalse(any("detail" in event for event in events), events)
+        for secret in (ALICE, BOB, CLIENT_ID, WEB_CLIENT_ID, *tokens.values()):
+            self.assertNotIn(secret, "\n".join(rejected))
+
+    async def test_tool_metadata_and_access_log(self) -> None:
+        token = self.issuer.user_token(ALICE)
+        async with self.account_session(token) as mcp:
+            listed = (await mcp.list_tools()).tools
+            by_name = {tool.name: tool for tool in listed}
+            self.assertGreaterEqual(len(listed), 30)
+            self.assertIn("list_devices", by_name)
+            for tool in listed:
+                self.assertEqual(tool.meta["securitySchemes"],
+                                 [{"type": "oauth2", "scopes": [CONNECT_SCOPE]}], tool.name)
+                self.assertIsNotNone(tool.annotations, tool.name)
+            self.assertTrue(by_name["list_devices"].annotations.readOnlyHint)
+            self.assertFalse(by_name["start_process"].annotations.readOnlyHint)
+            self.assertTrue(by_name["start_process"].annotations.destructiveHint)
+            self.assertTrue(by_name["start_process"].annotations.openWorldHint)
+            self.assertFalse(by_name["read_file"].annotations.destructiveHint)
+        log = (self.dir / "gateway.log").read_text(errors="replace")
+        self.assertIn('"event": "gateway.http"', log)
+        events = [json.loads(line) for line in log.splitlines()
+                  if line.startswith("{") and '"event": "gateway.http"' in line]
+        listing = next(event for event in events if event.get("rpc") == ["tools/list"])
+        self.assertEqual((listing["status"], listing["rpc_state"]), (200, "body"))
+        self.assertEqual(listing["tools_count"], len(listed))
+        self.assertIsInstance(listing["request_id"], str)
+        self.assertTrue(any(event.get("rpc") == ["initialize"] for event in events))
+        self.assertNotIn(token, log)
+
+    async def test_unauthenticated_request_still_logs_rpc_method(self) -> None:
+        import ssl
+
+        import httpx
+
+        async with httpx.AsyncClient(verify=ssl.create_default_context(cafile=str(self.cert))) as http:
+            response = await http.post(self.mcp_url, json={
+                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                           "clientInfo": {"name": "pre-auth-probe", "version": "1"}},
+            })
+            self.assertEqual(response.status_code, 401)
+        log = (self.dir / "gateway.log").read_text(errors="replace")
+        events = [json.loads(line) for line in log.splitlines()
+                  if line.startswith("{") and '"event": "gateway.http"' in line]
+        probe = next(event for event in events if event.get("rpc") == ["initialize"])
+        self.assertEqual((probe["status"], probe["rpc_state"]), (401, "body"))
+
 
 class CredentialStoreTest(unittest.IsolatedAsyncioTestCase):
     async def test_refused_first_write_falls_back_to_private_file(self) -> None:

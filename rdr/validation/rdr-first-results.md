@@ -1,0 +1,257 @@
+# RDR First / RDC Fallback — 证据记录
+
+对应计划：[`rdr-first-delivery-plan.md`](rdr-first-delivery-plan.md)。本文件只记录实际运行
+过什么、在哪个 artifact 上运行、看到了什么。私有主机名、账号、client ID、subject、token
+和部署路径不进入本文件；原始输出保存在任务私有目录。
+
+## 2026-12-11 接手基线
+
+| 检查 | 命令 / artifact | 结果 |
+|---|---|---|
+| 工作树 | `origin/main` `5e9c1d5`，独立 worktree | clean |
+| RDR 开发 suite | `cd rdr && PYTHONPATH=src python3 -m pytest -q`（Python 3.10.12） | 127 passed, 23 skipped |
+| 跳过原因 | 未安装可选 `mcp` 依赖 | MCP / gateway 测试按设计跳过 |
+| 公网未认证 MCP | `POST $PUBLIC_URL/mcp` | `401`，`WWW-Authenticate` 带 `resource_metadata` |
+| RFC 9728 文档 | `GET $PUBLIC_URL/.well-known/oauth-protected-resource/mcp` | `resource` 与 `$PUBLIC_URL` 一致；`authorization_servers` 为配置的 Auth0 issuer；`scopes_supported=["rdr:connect"]` |
+| 生产 Gateway unit | systemd `active/running` | MCP loopback HTTPS；Relay 公网 TLS；未认证请求 401 |
+| 生产 registry | 只读统计 | 3 台设备，均有 owner，未撤销 |
+| 设备在线 | Gateway journal | 3 台设备 `gateway.device_online`；无 `device_offline` |
+| Token 拒绝 | Gateway journal | 切换后出现 `gateway.token_rejected`，`reason=DecodeError` |
+| Auth0 client 探测 | `/authorize`（错误 redirect URI） | 返回 callback URL mismatch，说明 client 存在；不是 unknown client |
+| Auth0 device grant 探测 | `/oauth/device/code` | `unauthorized_client`；未知 client 返回同样错误，不能据此判断 app 类型 |
+| host-A | SSH 只读 | Debian 12；旧版 `rdr`；无运行中 Runtime；无 account CLI |
+| host-B | SSH 只读 | Gateway 主机；无 Runtime；account registry 无 host-A/host-B |
+
+### 解释与边界
+
+- `DecodeError` 发生在 JWT 解码/验签阶段。现有日志没有记录 token 形状，因此无法区分
+  opaque token、audience 不匹配、issuer 不匹配或非 JWT bearer。T1.1 增加非 secret 形状
+  诊断后再判断。
+- 未认证 discovery 正常，不代表 ChatGPT 已能加载工具。`tools/list` 需要有效 bearer；
+  在 T1.2/T1.3 完成前，ChatGPT 真实客户端验收保持 `blocked`。
+- 生产只读检查没有修改 unit、registry、证书、设备绑定或入口。
+
+## 已有验收记录对照
+
+| 能力 | 已有证据 | 本次是否重做 |
+|---|---|---|
+| Runtime exec / PTY / 文件 / 搜索 / 断连恢复 | `rdc-parity-results.md` T1、`agent-native-results.md` | 否；只在真实设备 workflow 上复验 |
+| MCP stdio 工具面 | `rdc-parity-results.md` T2、`tests/test_mcp.py` | 否；新增诊断用例 |
+| Gateway / Relay / OIDC / owner 隔离 / 撤销 / 重连 | `rdc-parity-results.md` T3、`account-pairing-results.md`、`account-staging-results.md` | 否；只补真实 ChatGPT 客户端与生产只读核对 |
+| 真实 hc fixture | `tests/test_mcp.py::test_real_hc_fixture`（opt-in） | 否；用于 workflow A 的本地基线 |
+| Agent workflow（搜索/编辑/进程/PTY/重连） | `tests/agent_scenario.py` | 否；映射到 workflow A/B |
+
+## 待填
+
+- T1.1 token 拒绝诊断的测试与生产观测。
+- T2.x 真实 PNG/JPEG 的 ImageContent 证据。
+- T3.x host-A 隔离 Runtime / relay / 配对证据；host-B 拓扑决策。
+- A–E 真实 workflow 的调用次数、耗时、失败类别。
+- T4–T6 的策略、恢复窗口复现与账号诊断证据。
+
+## 2026-12-11 P0-0：工具注册为 0
+
+用户确认 ChatGPT 插件详情为 0 个已发现接口，不是模型不选择工具。按 OpenAI 官方
+`connect-chatgpt` / `build/auth` / `reference` 核对后，先做最小兼容与可观测性，不开放
+任何执行、文件、设备数据，也不移除 JWT/owner 鉴权。
+
+缺少 `securitySchemes` 或 metadata 改造本身不是已证实的根因；本 PR 不宣称修复成功。
+真实 ChatGPT 请求出现后才能定根因。
+
+| 检查 / 变更 | 证据 | 结果 |
+|---|---|---|
+| 每个工具带 `_meta.securitySchemes=[{"type":"oauth2","scopes":["rdr:connect"]}]` | `tests/test_account.py::test_tool_metadata_and_access_log` | pass；stdio adapter 不声明 OAuth；不作为根因修复声明 |
+| 工具注解 `readOnlyHint`/`destructiveHint`/`openWorldHint` | 同上、`tests/test_mcp.py::test_tool_metadata_for_direct_adapter` | pass；读工具只读，命令/PTY 输入 open-world + destructive |
+| `gateway.http`：认证前有界读取 method；request_id/status/rpc/rpc_state/UA/elapsed；无 header/body/params/result | `test_tool_metadata_and_access_log`、`test_unauthenticated_request_still_logs_rpc_method` | pass；无 token 的 `initialize` 请求返回 401 仍记录 `rpc=["initialize"]`、`rpc_state="body"` |
+| `tools/list` 实际数量与请求关联 | `test_tool_metadata_and_access_log` | pass；`gateway.http` 的 `tools_count == len(listed)`，按 `request_id` 关联；空数组 vs 非空可区分 |
+| token 拒绝诊断：固定 reason、封顶 segment、固定 header 类别、claim 存在性、allowlist 布尔；无库异常原文/header/claim 值 | `tests/test_account.py::test_rejected_token_diagnostics_are_non_secret` | pass；opaque、native profile、wrong audience、other client、非字符串 client_id/sub 均 401 |
+| 诊断不影响认证结论 | 同上 | pass；非字符串 claim fail closed，不出现 500；`_shape` 异常被吞掉并标记 `shape_error` |
+| 纯 OAuth 决策 | 本文件与计划 T0.4 | 保持服务端 JWT；未实现混合 OAuth |
+| 全量回归 | core: `PYTHONPATH=src python3 -m pytest -q`；mcp: `PYTHONPATH=src /tmp/rdr-mcp-venv/bin/python -m pytest -q --ignore=tests/test_conpty_contract.py` | core 127 passed / 27 skipped；mcp 145 passed / 7 skipped |
+
+尚未完成（真实客户端）：
+
+- 用受授权 token 对生产执行 `initialize` + `tools/list` + `list_devices`。当前没有可用的
+  真实 access token；模拟 JWT 不作为验收。
+- ChatGPT 插件详情非零工具与成功调用。需要用户按 Refresh 流程操作。
+- 生产 `gateway.http` 观测：待部署后确认 ChatGPT 是否到达 `tools/list` 以及 status。
+
+本轮可部署 artifact（未部署，需批准）：
+
+| 项目 | 值 |
+|---|---|
+| 部署 commit | `$CODE_COMMIT` |
+| wheel | `rdr/dist/rdr_runtime-1.1.0rc2-py3-none-any.whl` |
+| wheel SHA-256 | `02554335460b596a9634963ccde55cba995a47ac36c70a2e24e47a6eda31acfd` |
+| sdist SHA-256 | `79f3c4d2f6673b436700a51b0aaffc1597665659bce86a975043bc8c634e0ad7` |
+| `build.sh` | rc=0；core wheel venv 125 passed / 27 skipped；`wheel[mcp]` 146 passed / 6 skipped；`version: 1.1.0rc2` |
+| wheel 源文件核对 | 25/25 个 `rdr/*.py` 与 commit `$CODE_COMMIT` 逐字节一致；无缺失/多余；无 tests；METADATA version 1.1.0rc2 |
+| 工具数 | 34（21 同名 + 13 RDR 专有；本 P0-0 commit 不新增工具；`get_account`/`read_image` 在后续分支） |
+| 工具元数据快照 | 34/34 带 `_meta.securitySchemes=[{"type":"oauth2","scopes":["rdr:connect"]}]` 与 annotations |
+
+部署风险 / 回滚：
+
+- 生产操作由 controller 审核后执行；本分支未部署。
+- 风险：Gateway 重启期间 MCP 请求短暂不可用；设备 Relay 自动重连，registry 不变；只新增日志与
+  工具 metadata，JWT/owner/scope 鉴权逻辑不变。AccessLog 只对 `POST /mcp` 做最多 64 KiB / 1 s
+  的认证前有界读取，其余请求直接透传；不记录 token、header、参数或结果正文。
+- 回滚：恢复原 unit 的 rc1 `ExecStart` 并重启；registry、证书、设备绑定、client ID/subject
+  allowlist 均未改动，无需数据迁移。
+
+最短刷新步骤（部署/重启后）：
+
+1. ChatGPT → Plugins/Connectors → RDR 连接 → **Refresh**（官方 `connect-chatgpt` 的更新流程）。
+2. 若无 Refresh 或列表仍为 0：删除并重新添加 connector（清除空工具列表缓存；可能需要重新
+   OAuth 同意）。不要先改 Auth0 或协议。
+3. 新建会话（旧会话会缓存工具列表），打开插件详情确认真实工具数非零。
+4. 若仍为 0：查 Gateway journal 的 `gateway.http`：
+   - 没有 `initialize`/`tools/list` 请求 → 客户端未发起，继续检查连接/缓存。
+   - 有请求但 status=401，且伴随 `gateway.token_rejected` → 按 `reason`/`segments`/`aud_matches`/
+     `client_id_allowed` 判断 Auth0 API profile/audience 或 client allowlist。
+   - status=200 但 ChatGPT 仍 0 → 继续核对 `securitySchemes`/annotations/客户端版本。
+
+## 2026-12-11 生产部署回执（controller）
+
+controller 已把 commit `$CODE_COMMIT` 对应、wheel SHA-256
+`02554335460b596a9634963ccde55cba995a47ac36c70a2e24e47a6eda31acfd` 的 rc2 安装并切换到
+生产 Gateway。以下为脱敏证据：
+
+| 检查 | 结果 |
+|---|---|
+| 部署 | rc2 wheel installed/switched；旧运行环境和 unit backup 保留 |
+| Relay | 3/3 `online/ready` |
+| public PRM | 200 |
+| 未认证 `initialize` | 401；`gateway.http` 记录 `rpc=["initialize"]`, `status=401` |
+| registry | 内容不变 |
+| Auth0 / owner | 未改；ChatGPT Primary 连接和 `rdr:connect` 仍存在 |
+| ChatGPT 工具 | 本会话仍无 RDR 工具；升级后日志只有 controller probe 与无关爬虫请求，尚无真实 ChatGPT `initialize`/`tools/list` |
+| 浏览器刷新 | existing-profile grant 缺失，无法由浏览器控制执行；等待用户触发一次实际 Refresh |
+| 真实 E2E | 未验收；根因未定，不宣称修复成功 |
+
+这条回执证明新的认证前 method peek 在生产可用：未认证 `initialize` 在 401 时仍被记录。它不证明
+ChatGPT 会重新发现工具；需要用户实际 Refresh 后看 `tools_list` 的 `tools_count`。
+
+## 2026-12-11 16:45–16:50 UTC 生产 journal 复核
+
+- 只有 controller 的 PRM `GET` 200 和 `initialize` `POST` 401 两条 MCP 相关探针；没有真实
+  ChatGPT `initialize`/`tools/list`。
+- 三台设备仍 `Ready`；ChatGPT 当前会话仍 0 tools。
+- 这不能作为 Auth0 或 schema 根因证据；只说明 ChatGPT 没有把请求发到 Gateway（或请求未离开
+  ChatGPT 客户端）。
+
+## offline_access 证据（候选原因，未证明）
+
+- Auth0 discovery 现在列出 `offline_access`（controller 刚启用 Allow Offline Access）。
+- 生产 PRM 的 `scopes_supported` 仍只有 `rdr:connect`。
+- ChatGPT 已记录的授权是 `openid` / `email` / `rdr:connect`，没有 `offline_access`；这发生在
+  Allow Offline Access 打开之前。
+- 官方 Help Center：没有 `offline_access` 时，ChatGPT 可能在原始授权过期后失去访问；provider
+  的 discovery metadata 变化后，需要 **recreate the app** 让 ChatGPT 重新拉取 metadata。
+- 这是候选解释，不是根因结论。必须先用真实 Auth0 token 证明 Gateway 的 `tools/list` 和
+  `list_devices`。
+
+## 真实 OAuth 探测路径（最小可执行动作）
+
+脚本：[`oauth_probe.py`](oauth_probe.py)。它使用现有 ChatGPT Regular Web App 的 client ID/secret
+（secret 由使用者本地 getpass 输入，不经过本会话），走正式 Authorization Code + PKCE，调用
+`initialize` -> `tools/list` -> `list_devices`，可选 refresh-token 验证；只打印工具数、设备
+`online/ready` 等非 secret 结果。
+
+使用者需要的最小动作：
+
+1. 在 Auth0 应用 Allowed Callback URLs 中加入 `http://127.0.0.1:8765/callback`。
+2. 在能打开浏览器的机器上运行（secret 本地输入）：
+
+```bash
+python3 rdr/validation/oauth_probe.py \
+  --gateway "$PUBLIC_MCP_URL" \
+  --issuer "$AUTH0_ISSUER" \
+  --client-id "$CHATGPT_CLIENT_ID" \
+  --audience "$PUBLIC_MCP_URL" \
+  --redirect-uri http://127.0.0.1:8765/callback \
+  --scope 'openid email offline_access rdr:connect' \
+  --check-refresh
+```
+
+预期证据：`tools_count: 34`、`devices_count: 3`、`refresh_token_received: true`、
+`refresh_ok: true`。若 `tools_count` 非零，Gateway 纯 OAuth 路径被证明；若 401，按
+`gateway.token_rejected` 的固定字段定位 token/Auth0 配置。若 `offline_access` 未出现在授权
+结果，重新检查 Auth0 应用与 scope 请求。
+
+Inspector 替代路径（官方 CLI 支持静态 client）：
+
+```bash
+npx @modelcontextprotocol/inspector --cli "$PUBLIC_MCP_URL" --transport http \
+  --method tools/list \
+  --client-id "$CHATGPT_CLIENT_ID" --client-secret "$CLIENT_SECRET" \
+  --callback-url http://127.0.0.1:6276/oauth/callback
+```
+
+需要先把这个 callback 加入 Auth0；web UI 可显式设置 `openid email offline_access rdr:connect`。
+
+## 真实 token 通过后的 ChatGPT 侧动作
+
+如果 `oauth_probe.py` 证明 34 tools / 3 devices，则 Gateway 纯 OAuth 已证明，0 tools 是客户端
+状态问题。官方 Help Center 说 Refresh 需要有效连接；provider metadata 变化后需要 recreate the
+app 让 ChatGPT 拉取新 metadata。社区报告同一名称重新添加可能保留缓存；使用**新的 connector
+名称、同一 URL**重新添加可强制新的工具快照和授权。之后确认插件详情非零工具，并调用
+`@RDR list_devices`、`start_process`/`read_process_output`。这是用户/controller 动作；
+不绕过浏览器 grant，不擅自改账户。
+
+## mixed 对照端点的决策
+
+现在不实现、不部署。只有拿到以下真实证据之一才做隔离对照：
+
+- 真实 Auth0 token 对生产纯 OAuth 的 `initialize`/`tools/list` 成功（34 tools），但 ChatGPT
+  仍不发送 `initialize`/`tools/list`；或
+- ChatGPT connector 被配置为 mixed（“OAuth or no authentication”），且其未认证 discovery
+  被当前纯 OAuth 401 阻断。
+
+对照端点只公开静态工具描述（`initialize`/`tools/list` 无认证）；所有
+`tools/call` 仍强制原 JWT/owner/scope，不暴露设备/文件/执行数据，不改现网纯 OAuth。需要批准。
+
+## 2026-12-11 ChatGPT DNS 报错证据（BLOCKED）
+
+用户侧 ChatGPT 报 DNS 解析失败，工具仍为 0。Controller 已核实：
+
+| 检查 | 结果 |
+|---|---|
+| `$PUBLIC_HOST` 公共递归 DNS（Cloudflare/Google/Quad9） | NOERROR；A 指向当前 host-B；TTL 约 300s |
+| `$PUBLIC_HOST` AAAA | NOERROR/NODATA |
+| 两台 Cloudflare 权威 NS | 同样返回当前 A |
+| device-B / 独立 VPS 的 HTTPS PRM | 200；TLS 校验成功 |
+| 独立 VPS 到 Auth0 discovery | 200 |
+| 生产 rc2 journal（至 16:52:23 UTC） | 仅 controller 的 PRM/initialize 探针；无真实 ChatGPT `initialize`/`tools/list` |
+
+本机复核（2026-12-11）：
+
+| URL / host | 结果 |
+|---|---|
+| `POST https://$PUBLIC_HOST/mcp`（无 token） | 401；`resource_metadata="https://$PUBLIC_HOST/.well-known/oauth-protected-resource/mcp"` |
+| `/.well-known/oauth-protected-resource/mcp` | 200；`resource=https://$PUBLIC_HOST/mcp`；`authorization_servers=[Auth0 issuer]`；`scopes_supported=["rdr:connect"]` |
+| `/.well-known/oauth-protected-resource`（根） | 404 |
+| Auth0 `/.well-known/openid-configuration` | 200；issuer/authorize/token/jwks 都在 Auth0 host；`offline_access` 在 `scopes_supported` |
+| Auth0 `/.well-known/oauth-authorization-server` | 200 |
+| discovery 文档中的唯一 host | `$PUBLIC_HOST`、`$AUTH0_HOST`；两者 A/AAAA 均可解析（本机 1.1.1.1） |
+
+结论：**当前不能归因于 host-B 的 A/AAAA、公共 DNS 或证书**。仍需 ChatGPT 报错中的**实际
+hostname 和完整错误文本**；可能是 connector 内保存的旧 URL、ChatGPT 云端解析/负缓存，或
+OAuth/discovery 中某个未被本机枚举到的 URL。未拿到该 hostname 前保持 **BLOCKED**，不改 DNS、
+A/AAAA、TLS、Auth0 或生产入口。
+
+需要的唯一用户输入（不要求再次刷新）：ChatGPT 弹窗/日志的完整 DNS 错误文本，以及其中出现的
+hostname；如果插件设置里能看到 server URL，请一并给出该 URL。
+
+候选下一步（按 hostname 分流，不是现在盲改）：
+
+- hostname 是 `$PUBLIC_HOST`：核对 ChatGPT 云端解析/负缓存；确认 connector URL 是
+  `https://$PUBLIC_HOST/mcp`；必要时等 TTL 过期或换新 connector 名称（不改 DNS）。
+- hostname 是 Auth0：核对租户/Cloudflare/企业网络；本机与 VPS 均 200。
+- hostname 是其他旧域名：更新 connector 的 server URL；不改现网。
+- 若证据显示 ChatGPT 先请求根 PRM 且 404：再评估是否增加根 PRM 别名；当前无证据。
+
+## 2026-12-11 33 项 RDC 契约
+
+逐项矩阵见 [`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)。当前 21 项同名、12 项缺失；
+`list_processes` 的 system vs managed 语义冲突、`pid`↔`execution_id`/`epoch` 安全映射、
+PDF/Office/URL、`review_device_call` fail-closed 和 RDR-native support 已列入矩阵。
