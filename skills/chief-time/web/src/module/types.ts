@@ -6,7 +6,7 @@ export interface DraftStore {
   remove(key: string): void;
 }
 
-export type ThreadTab = 'chat' | 'progress' | 'artifacts';
+export type ThreadTab = 'chat' | 'progress' | 'artifacts' | 'management';
 export type ChiefTheme = 'light' | 'dark' | 'system';
 
 export interface ThreadRoute {

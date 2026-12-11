@@ -4,6 +4,7 @@ import { errorCode } from '../api/error.ts';
 import { goalCatalog } from '../api/http.ts';
 import type { ApiErrorCode, StateDto, ThreadSummary } from '../api/types.ts';
 import { ERROR_TEXT, label } from '../components/ui.tsx';
+import { summaryText } from '../components/coreText.ts';
 import { ChiefModule, type ChiefTheme, type DraftStore, type ThreadRoute, type ThreadTab } from '../module/index.ts';
 import { draftKey, newMessageId, startKey } from '../module/send.ts';
 
@@ -27,7 +28,15 @@ type Live = Extract<ThreadSummary, { unavailable?: false }>;
 type Page = { view: 'thread'; thread: string; route: ThreadRoute } | { view: 'overview' } | { view: 'new'; project: string };
 
 const wide = () => !window.matchMedia('(max-width: 900px)').matches;
-const TABS = new Set<ThreadTab>(['chat', 'progress', 'artifacts']);
+const TABS = new Set<ThreadTab>(['chat', 'progress', 'artifacts', 'management']);
+
+// Display-only project grouping: a worktree path is a fact of the Thread, not a project name.
+function projectLabel(project: string): string {
+  if (!project || project === '其他') return '其他';
+  if (/rook/i.test(project)) return 'Rook';
+  if (/skill-chief|chief[-_ ]?time|chief-local-web/i.test(project)) return 'Chief Time';
+  return project;
+}
 
 function readPage(): Page {
   const q = new URLSearchParams(location.search);
@@ -133,7 +142,7 @@ function groups(threads: ThreadSummary[]) {
   // Most recently active project and Thread first.
   const live = threads.filter((t): t is Live => !t.unavailable).sort((a, b) => b.updated - a.updated);
   const projects = new Map<string, Live[]>();
-  for (const t of live) projects.set(t.project, [...(projects.get(t.project) ?? []), t]);
+  for (const t of live) { const label = projectLabel(t.project); projects.set(label, [...(projects.get(label) ?? []), t]); }
   return { projects, unavailable: threads.filter(t => t.unavailable) };
 }
 
@@ -145,7 +154,7 @@ function Rail({ threads, error, page, onOverview, onNew, onOpen, onClose }: {
   const pending = [...projects.values()].flat().reduce((n, t) => n + t.counts.pending, 0);
   return (
     <nav className="host-rail" aria-label="项目与 Thread">
-      <div className="host-brand"><span>▣ Chief</span><button type="button" className="host-icon host-narrow" aria-label="关闭项目列表" onClick={onClose}><X size={16} aria-hidden /></button></div>
+      <div className="host-brand"><span>▣ Chief 管理界面</span><button type="button" className="host-icon host-narrow" aria-label="关闭项目列表" onClick={onClose}><X size={16} aria-hidden /></button></div>
       <button type="button" className="host-nav" aria-current={page.view === 'overview' ? 'page' : undefined} onClick={onOverview}>
         <span>▦ 全局概览</span>{pending ? <span className="host-small host-orange">{pending} 待处理</span> : null}
       </button>
@@ -153,17 +162,16 @@ function Rail({ threads, error, page, onOverview, onNew, onOpen, onClose }: {
       {[...projects].map(([project, list]) => {
         const ended = list.filter(t => t.ended);
         return (
-          <section key={project} aria-label={project}>
-            <div className="host-folder"><span>▱ {project}</span>
-              <button type="button" aria-label={`在 ${project} 新建 Thread`} title="新建 Thread" onClick={() => onNew(project)}><Plus size={15} aria-hidden /></button>
-            </div>
+          <details className="host-project" key={project} open>
+            <summary className="host-folder"><span>▱ {project}</span><span className="host-folder-count">{list.filter(t => !t.ended).length}</span></summary>
+            <button type="button" className="host-plus" aria-label={`在 ${project} 新建 Thread`} title="新建 Thread" onClick={() => onNew(project)}><Plus size={15} aria-hidden /></button>
             {list.filter(t => !t.ended).map(t => <ThreadRow key={t.thread} t={t} page={page} onOpen={onOpen} />)}
             {ended.length ? (
               <details className="host-ended"><summary>已结束 {ended.length}</summary>
                 {ended.map(t => <ThreadRow key={t.thread} t={t} page={page} onOpen={onOpen} />)}
               </details>
             ) : null}
-          </section>
+          </details>
         );
       })}
       {!projects.size ? (
@@ -181,7 +189,7 @@ function ThreadRow({ t, page, onOpen }: { t: Live; page: Page; onOpen: (thread: 
     <div className="host-thread" data-selected={current || undefined}>
       <button type="button" className="host-thread-open" aria-current={current ? 'page' : undefined} onClick={() => onOpen(t.thread)}>
         <span className="host-line"><i className="host-dot" data-tone={tone} aria-hidden /><b>{t.title}</b></span>
-        <span className="host-small">{t.counts.active} 个活跃 Agent · {t.counts.pending} 个待处理{t.chief.bound ? '' : ' · Chief ' + label(t.chief.health)}</span>
+        <span className="host-small">{t.counts.active} 个活跃 Agent · {t.counts.pending} 个待处理 Agent{t.chief.bound ? '' : ' · Chief ' + label(t.chief.health)}</span>
       </button>
       {t.counts.pending ? (
         <button type="button" className="host-badge" aria-label={`${t.counts.pending} 个待处理 Agent，打开列表`} onClick={() => onOpen(t.thread, { agentsOpen: true })}>
@@ -221,7 +229,7 @@ function Overview({ threads, loading, onOpen, onRail }: { threads: ThreadSummary
   const pending = live.reduce((n, t) => n + t.counts.pending, 0);
   const rows = (list: Live[]) => list.map(t => (
     <button key={t.thread} type="button" className="ct-workrow" onClick={() => onOpen(t.thread)}>
-      <span className="ct-grow"><b>{t.title}</b><span className="ct-meta ct-line">{t.project}{t.conclusion ? ' · ' + t.conclusion : ''}</span></span>
+      <span className="ct-grow"><b>{t.title}</b><span className="ct-meta ct-line" title={t.project}>{projectLabel(t.project)}{t.conclusion ? ' · ' + summaryText(t.conclusion) : ''}</span></span>
       <span>{t.counts.active} 活跃</span>
       <span className={t.counts.pending ? 'ct-pending' : 'ct-meta'}>{t.counts.pending} 待处理</span>
       <span aria-hidden>›</span>

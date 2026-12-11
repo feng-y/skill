@@ -35,3 +35,18 @@ export function recordText(m: Pick<MessageDto, 'id' | 'body'>): string {
   }
   return m.body;
 }
+
+// One line for a Thread header or overview row: the Chief's conclusion without native identifiers.
+// The full text stays available as a tooltip / in the raw records.
+export function summaryText(raw: string): string {
+  const first = (raw || '').split(/[\n。]/)[0] ?? '';
+  const clean = first
+    .replace(/\b[Pp][Ii][Dd]\s*[=:]?\s*\d+(\/\d+)?/g, '')
+    .replace(/\bt1[a-z0-9]{2}\b/g, '')
+    .replace(/created_ms=\d+/g, '')
+    .replace(/Session\s+[0-9a-f-]{8,}/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/[；;，,·\s]+$/, '')
+    .trim();
+  return clean.slice(0, 120) || '与 Chief 的协作记录';
+}

@@ -6,7 +6,8 @@ body { min-width: 320px; }
   --h-text: light-dark(#242a38, #e2e6ed); --h-muted: light-dark(#7e8798, #9ea8b8); --h-rail: light-dark(#f5f6f8, #1b2027);
   --h-border: light-dark(#e2e5ec, #313a46); --h-sel: light-dark(#e7ebf5, #26324a); --h-sel-fg: light-dark(#293d83, #b8c8ec);
   --h-warn: light-dark(#965c22, #f3b77a); --h-warn-bg: light-dark(#f1dfcc, #3a2c18); --h-ok: light-dark(#439879, #7fd6a6);
-  display: grid; grid-template-columns: 248px minmax(0, 1fr); height: 100dvh; overflow: hidden;
+  --h-accent: light-dark(#315fe5, #6f98f0);
+  display: grid; grid-template-columns: clamp(230px, 17%, 320px) minmax(0, 1fr); height: 100dvh; overflow: hidden;
   font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Noto Sans CJK SC", "PingFang SC", "Microsoft Yahei", sans-serif;
   color: var(--h-text); background: light-dark(#fff, #15191f);
 }
@@ -18,18 +19,25 @@ body { min-width: 320px; }
 .host-brand { display: flex; justify-content: space-between; align-items: center; padding: 4px 10px 20px; font-size: 17px; font-weight: 700; }
 .host-nav { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; padding: 9px 12px; border: 0; border-radius: 8px; background: none; cursor: pointer; text-align: start; }
 .host-nav[aria-current="page"] { background: var(--h-sel); color: var(--h-sel-fg); }
-.host-folder { display: flex; justify-content: space-between; align-items: center; margin: 22px 10px 6px; color: var(--h-muted); font-weight: 650; }
+.host-project { position: relative; margin-top: 18px; }
+.host-project > summary { list-style: none; }
+.host-project > summary::-webkit-details-marker { display: none; }
+.host-folder { display: flex; justify-content: space-between; align-items: center; margin: 0 10px 6px; color: var(--h-muted); font-weight: 650; cursor: pointer; }
+.host-folder-count { font-weight: 400; opacity: .75; }
+.host-plus { position: absolute; top: -3px; right: 8px; display: grid; place-items: center; border: 0; background: none; padding: 2px; border-radius: 5px; color: var(--h-muted); cursor: pointer; }
+.host-plus:hover { background: light-dark(#eceef2, #232932); color: var(--h-text); }
 .host-folder button, .host-icon { display: grid; place-items: center; border: 0; background: none; padding: 2px; border-radius: 5px; color: inherit; cursor: pointer; }
 .host-folder button:hover, .host-nav:hover, .host-thread:hover { background: light-dark(#eceef2, #232932); }
 .host-thread { position: relative; margin: 3px 0; border-radius: 8px; }
-.host-thread[data-selected], .host-thread[data-selected]:hover { background: var(--h-sel); color: var(--h-sel-fg); }
-.host-thread-open { display: block; width: 100%; padding: 10px 44px 10px 12px; border: 0; background: none; text-align: start; cursor: pointer; }
+.host-thread[data-selected], .host-thread[data-selected]:hover { background: var(--h-sel); color: var(--h-sel-fg); box-shadow: inset 3px 0 0 var(--h-accent); }
+.host-thread-open { display: block; width: 100%; padding: 10px 12px 10px 14px; border: 0; background: none; text-align: start; cursor: pointer; }
+.host-line { padding-right: 26px; }
 .host-line { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .host-line b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .host-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--h-muted); }
 .host-dot[data-tone="pending"] { background: #c68035; }
 .host-dot[data-tone="active"] { background: var(--h-ok); }
-.host-small { display: block; color: var(--h-muted); font-size: 12px; }
+.host-small { display: block; color: var(--h-muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .host-thread-open .host-small { padding-left: 17px; margin-top: 3px; }
 .host-orange { color: var(--h-warn); }
 .host-badge { position: absolute; top: 9px; right: 10px; border: 0; border-radius: 7px; padding: 1px 8px; font-size: 13px; color: var(--h-warn) !important; background: var(--h-warn-bg); cursor: pointer; }

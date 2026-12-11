@@ -1,4 +1,4 @@
-// Browser acceptance for the Thread UI (design lock V01–V07) on the named fixture `chief-ui-fixture-v1`.
+// Browser acceptance for the corrected Thread UI on the named fixture `chief-ui-fixture-v1`.
 // Each run builds a fresh fixture catalog, serves it with the candidate CLI on an ephemeral loopback port,
 // drives real Chrome at one fixed viewport and saves screenshots plus scenes.json. The launch capability
 // stays in memory: routes are recorded without the URL hash.
@@ -58,8 +58,10 @@ async function shot(id: string, checks: string[]) {
 }
 const text = (l: Locator) => l.innerText();
 const counts = () => text(page.getByTestId('thread-counts'));
+const stat = (label: string) => page.locator('.ct-stat', { hasText: label });
+const waitStat = (label: string, value: number) => stat(label).locator('b').filter({ hasText: new RegExp(`^${value}$`) }).waitFor();
 const openCards = () => page.locator('[data-ask][data-status="open"]').count();
-const railRow = (title: string) => page.locator('.host-thread', { has: page.getByText(title, { exact: true }) });
+const railRow = (title: string) => page.locator('.host-thread', { hasText: title });
 async function noOverflow() {
   const [w, inner] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
   assert.ok(w <= inner, `horizontal overflow ${w} > ${inner}`);
@@ -70,6 +72,9 @@ async function railOpen(fn: () => Promise<void>) {
 }
 async function agentsOpen() {
   if (!(await page.locator('#ct-agents').count())) await page.getByRole('button', { name: /^Agents/ }).click();
+}
+async function pendingAgent(handle: string) {
+  return page.locator('#ct-pending .ct-pending-agent', { hasText: handle });
 }
 async function answer(question: string, option: string) {
   const card = page.locator('[data-ask]', { has: page.getByRole('heading', { name: question }) });
@@ -85,18 +90,17 @@ try {
   await page.waitForURL(u => !u.hash);
   await page.goto(`${origin}/`);
 
-  // V01: overview is read-only and navigates.
+  // V01: overview groups work by display project, never by worktree path, and navigates.
   await page.getByRole('heading', { name: '需要你关注的 Thread' }).waitFor();
   assert.equal(await page.locator('.ct-overview').getByRole('button', { name: /批准|通过|答复/ }).count(), 0);
+  const folders = await page.locator('.host-project > summary').allInnerTexts();
+  assert.deepEqual(folders.map(s => s.replace(/\s+/g, ' ').replace(/^▱\s*/, '').replace(/\d+$/, '').trim()), ['Chief Time', 'Rook', 'DaVinci']);
+  assert.equal(await page.locator('.host-rail').getByText(/\/tmp\/|\/code\/b\//).count(), 0);
   const mainRow = page.locator('.ct-workrow', { hasText: 'Chief 管理能力建设' });
   assert.match(await text(mainRow), /2 活跃[\s\S]*2 待处理/);
   assert.match(await text(page.locator('.ct-summary').first()), /5 个活跃 Agent · 2 个待处理 Agent/);
   await noOverflow();
-  await shot('V01-overview', ['overview lists 4 live Threads, main: 2 活跃 / 2 待处理', 'no decision controls', 'ended Thread not listed']);
-  if (!mobile) {
-    await page.locator('.host-ended summary').click();
-    await shot('V01b-tree-ended', ['ended Thread folded under 已结束 in its project']);
-  }
+  await shot('V01-overview', ['overview lists live Threads under Chief Time/Rook/DaVinci', 'no raw worktree paths', 'no decision controls']);
 
   // V02: a new Thread is a blank conversation; the first message creates it; the Chief start blocker is shown, not hidden.
   await railOpen(() => page.getByRole('button', { name: '在 Chief Time 新建 Thread' }).click());
@@ -111,54 +115,61 @@ try {
   await page.locator('.ct-notice', { hasText: 'Chief 未就绪' }).waitFor();
   assert.match(page.url(), /\?thread=t-[0-9a-f]{10}/);
   assert.equal(await page.getByLabel('发给 Chief 的消息').inputValue(), '先讨论一下 Watch 方案的验收口径。');
-  if (!mobile) await page.locator('#ct-agents').getByText(/暂无 Agent/).waitFor();
   await page.getByRole('button', { name: '重新检查' }).click();
   await page.locator('.ct-notice', { hasText: '阻塞' }).waitFor();
   await shot('V02b-first-message', ['first message created the Thread and started its Chief',
-    'start blocked for real (fixture points CHIEF_HC at a missing hc): blocker shown, text kept in the composer, nothing claimed as sent',
-    'composer stays editable; retry via 重新检查 or send']);
-  await page.getByRole('button', { name: '关键产出' }).click();
-  await page.getByRole('button', { name: 'watch-plan.md' }).waitFor();
-  await page.getByRole('button', { name: '对话' }).click();
+    'start blocked for real (fixture points CHIEF_HC at a missing hc): blocker shown, text kept in the composer, nothing claimed as sent']);
 
-  // V03: the main Thread, consistent counts everywhere.
+  // V03: the main Thread: four status cards, four tabs, progress strip, timeline Chat, four Agent blocks.
   await page.goto(`${origin}/?thread=main`);
   await page.getByTestId('thread-counts').waitFor();
-  assert.match(await counts(), /2 个活跃 Agent[\s\S]*2 个待处理 Agent/);
+  assert.match(await counts(), /活跃 Agent[\s\S]*2[\s\S]*待处理 Agent[\s\S]*2/);
+  assert.deepEqual(await page.locator('.ct-stat span').allInnerTexts(), ['活跃 Agent', '待处理 Agent', '待退出', '最近更新']);
+  assert.deepEqual((await page.locator('.ct-tabs button').allInnerTexts()), ['对话', '进度时间轴', '关键产出', '管理记录']);
+  assert.match(await text(page.locator('.ct-progress-strip')), /本 Thread 进度[\s\S]*当前：Watch 方案实施[\s\S]*1\/5 已完成[\s\S]*查看完整时间轴/);
   assert.equal(await openCards(), 3);
   if (!mobile) {
     assert.equal(await text(railRow('Chief 管理能力建设').locator('.host-badge')), '2');
-    assert.match(await text(page.locator('#ct-pending h3')), /待处理 Agent 2/);
+    assert.match(await text(page.locator('#ct-pending > summary')), /待处理 Agent\s*2/);
+    const panels = await page.locator('.ct-panel > summary').allInnerTexts();
+    assert.equal(panels.length, 4);
+    assert.match(panels[0]!, /待处理 Agent\s*2/);
+    assert.match(panels[1]!, /活跃 Agent\s*2/);
+    assert.match(panels[2]!, /选中 Agent 时间轴/);
+    assert.match(panels[3]!, /待退出\s*0/);
+    assert.equal(await page.getByRole('button', { name: '定位到主对话' }).count(), 2);
     for (const option of ['批准实施', '要求修改', '通过复核', '退回修复', '正常退出', '保留会话', '其他答复']) {
       assert.equal(await page.locator('#ct-agents').getByRole('button', { name: option, exact: true }).count(), 0, 'no approval controls in the panel');
     }
   }
   assert.ok(await page.getByLabel('发给 Chief 的消息').isVisible());
+  assert.equal(await page.getByLabel('提到 Chief').count(), 1);
   await noOverflow();
-  await shot('V03-main-thread', ['2 活跃 / 2 待处理 / 3 open Ask cards', 'tree badge 2 = Agents 待处理 2', 'composer pinned']);
+  await shot('V03-main-thread', ['four equal status cards from one snapshot', 'four tabs', 'Thread progress strip from Todos',
+    'timeline Chat with time column', 'right rail has four collapsible blocks', 'composer pinned']);
 
   // V04: pending Agent -> its canonical inline card.
   await agentsOpen();
-  await page.locator('#ct-pending').getByRole('button', { name: /ui-review/ }).click();
+  await (await pendingAgent('ui-review')).getByRole('button', { name: '定位到主对话' }).click();
   const review = page.locator('[data-ask][data-focused]');
   await review.waitFor();
   assert.match(await text(review), /复核管理界面的实际交互/);
   assert.ok(await review.evaluate(e => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }));
-  await shot('V04-pending-to-card', ['clicking pending ui-review focuses its single actionable card in the Chat']);
+  await shot('V04-pending-to-card', ['clicking 定位到主对话 on ui-review focuses its single actionable card in the Chat']);
 
   // V05: answers. Failure first: the request is dropped, the card stays actionable and counts do not move.
   const first = '是否批准 Watch 方案进入实施？';
-  await page.locator('[data-ask]', { has: page.getByRole('heading', { name: first }) }).scrollIntoViewIfNeeded();
+  await page.locator('[data-ask]', { has: page.getByRole('heading', { name: first }) }).locator('..').scrollIntoViewIfNeeded();
   await shot('V05a-pre-answer', ['watch-impl has 2 open Asks, ui-review 1']);
   await page.route('**/decisions', r => r.abort('connectionreset'), { times: 1 });
   await page.locator('[data-ask]', { has: page.getByRole('heading', { name: first }) }).getByRole('button', { name: '批准实施' }).click();
   await page.getByText('答复结果待核对').waitFor();
   assert.equal(await openCards(), 3);
-  assert.match(await counts(), /2 个待处理 Agent/);
+  await waitStat('待处理 Agent', 2);
   await shot('V05b-failure', ['injected network drop: card stays open, result shown as 待核对, counts unchanged']);
   const c1 = await answer(first, '批准实施');
   assert.match(await text(c1), /我的答复：\s*批准实施/);
-  assert.match(await counts(), /2 个待处理 Agent/);
+  await waitStat('待处理 Agent', 2);
   assert.equal(await openCards(), 2);
   const echo = page.locator('[aria-label="我的消息"]', { hasText: '答复：' + first });
   assert.match(await text(echo), /批准实施[\s\S]*|Chief 待读取/);
@@ -166,7 +177,7 @@ try {
   await shot('V05c-first-answer-queued', ['answer is a user message in the main Chat with receipt Chief 待读取',
     'card resolved, not actionable', 'watch-impl still pending (1 Ask left): 2 待处理']);
   await answer('交付后是否让 watch-impl 正常退出？', '正常退出');
-  await page.getByText('1 个待处理 Agent').waitFor();
+  await waitStat('待处理 Agent', 1);
   if (!mobile) assert.equal(await text(railRow('Chief 管理能力建设').locator('.host-badge')), '1');
   await shot('V05d-agent-resolved-2to1', ['all watch-impl Asks answered: 2 -> 1 in header, tree and Agents']);
   await settle();
@@ -177,7 +188,7 @@ try {
   await card.getByRole('button', { name: '其他答复' }).click();
   await card.getByLabel('其他答复').fill('通过，但请把退回路径的截图补进报告。');
   await card.getByRole('button', { name: '答复', exact: true }).click();
-  await page.getByText('0 个待处理 Agent').waitFor();
+  await waitStat('待处理 Agent', 0);
   assert.equal(await openCards(), 0);
   if (!mobile) assert.equal(await railRow('Chief 管理能力建设').locator('.host-badge').count(), 0);
   await shot('V05f-all-resolved-1to0', ['custom reply resolves ui-review: 1 -> 0, no badge']);
@@ -187,35 +198,58 @@ try {
   assert.equal(await page.locator('[data-ask][data-status="resolved"]').count(), 3);
   await shot('V05g-reload', ['after reload: 3 resolved cards, none actionable, 0 待处理']);
 
-  // V06: progress and one Agent's timeline.
-  await page.getByRole('button', { name: '进度时间轴' }).click();
+  // V06: progress and two different Agent timelines.
+  await page.getByRole('button', { name: '进度时间轴', exact: true }).click();
   const steps = await page.locator('.ct-step b').allInnerTexts();
   assert.equal(steps[0], '功能实现与浏览器回测');
   assert.deepEqual(steps.slice(1, 3).sort(), ['Watch 方案实施', '管理界面复核'].sort());
   assert.deepEqual(steps.slice(3), ['更新 MR 与报告', 'Multica 候选发布及回测']);
   await shot('V06a-progress', ['done -> two parallel running steps -> dependants in order', 'no percentage']);
-  await page.getByRole('button', { name: '对话' }).click();
+  await page.getByRole('button', { name: '对话', exact: true }).click();
   await agentsOpen();
-  await page.locator('.ct-agent-row', { hasText: 'watch-impl' }).first().click();
+  const select = page.getByLabel('选择 Agent');
+  const value = await select.locator('option', { hasText: 'ui-review' }).getAttribute('value');
+  await select.selectOption(value!);
   await page.locator('.ct-timeline').waitFor();
-  const detail = await text(page.locator('[aria-label="Agent 详情"]'));
-  assert.match(detail, /原生状态 未观测/);
-  assert.match(detail, /当前管理结论/);
-  assert.ok((await page.locator('.ct-event').count()) >= 4);
-  await page.locator('[aria-label="Agent 时间轴"]').scrollIntoViewIfNeeded();
-  await shot('V06b-agent-timeline', ['native state (未观测) separate from Chief conclusion', 'timeline: binding, post, 2 Asks, 2 answers']);
+  const reviewEvents = await page.locator('.ct-event').count();
+  const reviewTitles = await page.locator('.ct-event strong').allInnerTexts();
+  assert.ok(reviewEvents >= 4);
+  assert.ok(reviewTitles.includes('Agent · 回报'));
+  assert.ok(reviewTitles.includes('Chief · 提出决定'));
+  await page.locator('.ct-event details > summary').first().click();
+  await page.locator('.ct-event .ct-raw').first().waitFor();
+  const value2 = await select.locator('option', { hasText: 'watch-impl' }).getAttribute('value');
+  await select.selectOption(value2!);
+  await page.waitForTimeout(500);
+  const implEvents = await page.locator('.ct-event').count();
+  assert.notEqual(implEvents, reviewEvents);
+  await page.locator('[aria-label="Agents"]').scrollIntoViewIfNeeded();
+  await shot('V06b-agent-timelines', ['Agent dropdown switches between ui-review and watch-impl timelines',
+    'different event counts per Agent', 'each event expands to its raw evidence']);
+  if (mobile && await page.getByRole('button', { name: '关闭 Agents' }).isVisible()) await page.getByRole('button', { name: '关闭 Agents' }).click();
 
-  // V07: narrow layout drawers, restore and keyboard.
+  // V07: management records hold raw evidence, never the main Chat.
+  await page.getByRole('button', { name: '管理记录', exact: true }).click();
+  assert.ok(await page.locator('.ct-record').count() >= 2);
+  await page.locator('.ct-record > summary').first().click();
+  await page.locator('.ct-record .ct-raw').first().waitFor();
+  assert.ok(await page.getByRole('button', { name: /复制原始记录/ }).count() >= 1);
+  await shot('V07-management', ['worker posts and bindings are management records', 'raw body expanded and copyable']);
+  await page.getByRole('button', { name: '对话', exact: true }).click();
+  assert.equal(await page.locator('.ct-record').count(), 0);
+
+  // V08: narrow layout drawers, restore and keyboard.
   if (mobile) {
+    await page.getByRole('button', { name: /^Agents/ }).click();
+    await page.locator('#ct-agents .ct-panel').first().waitFor();
+    assert.equal(await page.locator('#ct-agents .ct-panel').count(), 4);
+    await shot('V08a-agents-drawer', ['Agents opens as a drawer with all four blocks']);
     await page.getByRole('button', { name: '关闭 Agents' }).click();
     await noOverflow();
     await page.getByRole('button', { name: '打开项目列表' }).click();
     await page.locator('.host-rail').getByText('Chief 管理能力建设').waitFor();
-    await shot('V07a-rail-drawer', ['project tree opens as a drawer over the Thread']);
+    await shot('V08b-rail-drawer', ['project tree opens as a drawer over the Thread']);
     await page.getByRole('button', { name: '关闭项目列表' }).click();
-    await page.getByRole('button', { name: /^Agents/ }).click();
-    await shot('V07b-agents-drawer', ['Agents opens as a drawer; close returns to Chat']);
-    await page.getByRole('button', { name: '关闭 Agents' }).click();
     await page.reload();
     await page.getByTestId('thread-counts').waitFor();
     assert.match(page.url(), /thread=main/);
@@ -223,7 +257,7 @@ try {
     await page.keyboard.type('键盘输入可达');
     assert.ok(await page.getByLabel('发给 Chief 的消息').isVisible());
     await noOverflow();
-    await shot('V07c-restore-keyboard', ['reload restores the selected Thread', 'composer reachable and visible', 'no horizontal overflow']);
+    await shot('V08c-restore-keyboard', ['reload restores the selected Thread', 'composer reachable and visible', 'no horizontal overflow']);
   }
   assert.deepEqual(errors, []);
 } finally {
