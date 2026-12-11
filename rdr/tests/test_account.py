@@ -19,6 +19,7 @@ from rdr.oidc import CONNECT_SCOPE, DEVICE_GRANT, ENROLL_SCOPE
 from test_gateway import AUDIENCE, ClientSession, GatewayFixture, Issuer
 
 CLIENT_ID = "rdr-public-device-client"
+WEB_CLIENT_ID = "chatgpt-web-client"  # a second, pre-registered authorization-code client
 ALICE, BOB, UNKNOWN = "person-a", "person-b", "person-c"
 SCOPES = f"{CONNECT_SCOPE} {ENROLL_SCOPE} rdr:device:*"
 
@@ -97,7 +98,7 @@ class AccountGatewayTest(GatewayFixture):
         return super().start_gateway(
             agent_port, http_port,
             "--http-tls-cert", str(self.cert), "--http-tls-key", str(self.key),
-            "--account-client-id", CLIENT_ID, *allowlist, *options,
+            "--account-client-id", CLIENT_ID, "--account-client-id", WEB_CLIENT_ID, *allowlist, *options,
         )
 
     def cli_args(self, *args: str, profile: Path | None = None) -> list[str]:
@@ -199,6 +200,16 @@ class AccountLoginTest(AccountGatewayTest):
 
         issuer = self.issuer
         async with httpx.AsyncClient(verify=ssl.create_default_context(cafile=str(self.cert))) as http:
+            # RFC 9728 discovery as an MCP client (ChatGPT) sees it: 401 challenge, then the PRM document.
+            challenge = await http.post(self.mcp_url, json={})
+            self.assertEqual(challenge.status_code, 401)
+            metadata_url = re.search(r'resource_metadata="([^"]+)"', challenge.headers["www-authenticate"])[1]
+            self.assertEqual(metadata_url, self.gateway_url + "/.well-known/oauth-protected-resource/mcp")
+            metadata = (await http.get(metadata_url)).json()
+            self.assertEqual(metadata["resource"], self.mcp_url)
+            # The SDK turns the bare loopback issuer into ".../"; an Auth0 issuer already ends in "/".
+            self.assertEqual(metadata["authorization_servers"], [issuer.url + "/"])
+            self.assertEqual(metadata["scopes_supported"], [CONNECT_SCOPE])
             skewed = {"iat": int(time.time()) + 2}  # IdP clock ahead of the Gateway
             for subject, expected in ((ALICE, 200), (BOB, 200), (UNKNOWN, 401)):
                 token = issuer.user_token(subject, **skewed)
@@ -206,8 +217,18 @@ class AccountLoginTest(AccountGatewayTest):
                 self.assertEqual(response.status_code, expected)
                 if expected == 200:
                     self.assertEqual(response.json()["subject"], subject)
+            web = issuer.user_token(ALICE, client_id=WEB_CLIENT_ID)
+            response = await http.get(self.gateway_url + "/account", headers={"Authorization": f"Bearer {web}"})
+            self.assertEqual((response.status_code, response.json()["subject"]), (200, ALICE))
             for token in (
                 issuer.user_token(ALICE, typ="JWT"),
+                # Auth0 native profile: typ=JWT and azp instead of client_id.
+                issuer.user_token(ALICE, typ="JWT", client_id=None, azp=WEB_CLIENT_ID),
+                # ID token: audience is the client, not the API.
+                issuer.user_token(ALICE, typ="JWT", client_id=None, azp=WEB_CLIENT_ID, audience=WEB_CLIENT_ID),
+                # M2M token of an allowed client.
+                issuer.user_token(f"{WEB_CLIENT_ID}@clients", client_id=WEB_CLIENT_ID),
+                issuer.user_token(ALICE, iss=issuer.url + "/"),
                 issuer.user_token(ALICE, client_id="other-client"),
                 issuer.user_token(ALICE, gty="client-credentials"),
                 issuer.user_token(ALICE, preferred_username="service-account-client"),
@@ -452,4 +473,9 @@ class AccountPairingTest(AccountPairingFixture):
             self.assertEqual((await self.call(mcp, "doctor", device="a"))["device"], "a")
         async with self.account_session(b) as mcp:
             self.assertNotIn("a", await self.devices(mcp))
+            self.assertIn("[denied]", await self.call_error(mcp, "doctor", device="a"))
+        # Owner binding is (issuer, subject), whichever allowed client obtained the token.
+        async with self.account_session(self.issuer.user_token(ALICE, client_id=WEB_CLIENT_ID)) as mcp:
+            self.assertEqual((await self.call(mcp, "doctor", device="a"))["device"], "a")
+        async with self.account_session(self.issuer.user_token(BOB, client_id=WEB_CLIENT_ID)) as mcp:
             self.assertIn("[denied]", await self.call_error(mcp, "doctor", device="a"))

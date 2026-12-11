@@ -97,9 +97,11 @@ safe_path() {
     esac
 }
 
-for pair in "OIDC_ISSUER:$OIDC_ISSUER" "AUDIENCE:$AUDIENCE" \
-            "ACCOUNT_CLIENT_ID:$ACCOUNT_CLIENT_ID" "PUBLIC_URL:$PUBLIC_URL"; do
+for pair in "OIDC_ISSUER:$OIDC_ISSUER" "AUDIENCE:$AUDIENCE" "PUBLIC_URL:$PUBLIC_URL"; do
     safe_value "${pair%%:*}" "${pair#*:}"
+done
+for client in "${ACCOUNT_CLIENT_ID[@]}"; do
+    safe_value "ACCOUNT_CLIENT_ID entry" "$client"
 done
 for subject in "${ACCOUNT_SUBJECTS[@]}"; do
     safe_value "ACCOUNT_SUBJECTS entry" "$subject"
@@ -317,8 +319,10 @@ write_unit() {
         printf ' --http-tls-cert "%s" --http-tls-key "%s"' "$REMOTE_HTTP_CERT" "$REMOTE_HTTP_KEY"
         printf ' --public-url "%s"' "$PUBLIC_URL"
         printf ' --oidc-issuer "%s" --audience "%s"' "$OIDC_ISSUER" "$AUDIENCE"
-        printf ' --account-client-id "%s"' "$ACCOUNT_CLIENT_ID"
-        local subject
+        local client subject
+        for client in "${ACCOUNT_CLIENT_ID[@]}"; do
+            printf ' --account-client-id "%s"' "$client"
+        done
         for subject in "${ACCOUNT_SUBJECTS[@]}"; do
             printf ' --account-subject "%s"' "$subject"
         done
