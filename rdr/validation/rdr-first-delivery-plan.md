@@ -84,6 +84,10 @@ metadata 兼容，不宣称修复成功。真实 ChatGPT 请求出现后才能�
 | T0.6 | ChatGPT 插件详情确认非零工具并成功调用 | blocked | 需要用户在 ChatGPT 侧操作 |
 | T0.7 | 若仍 0：用 `gateway.token_rejected` 固定 reason/布尔值区分 opaque / audience / issuer / subject/profile/client；不记录库异常原文或 header/claim 值，诊断不影响认证 | done（代码+测试） | 非字符串 claim fail closed，不产生 500 |
 
+2026-12-11 部署回执：controller 已安装/切换 rc2；生产 3/3 Relay `online/ready`、public PRM 200、
+未认证 `initialize` 401 且 `gateway.http` 记录 `rpc=["initialize"]`、registry 不变。尚无真实
+ChatGPT `initialize`/`tools/list`；真实 E2E 仍未验收，根因未定。等待用户触发一次 Refresh。
+
 官方契约核对（2026-12-11）：
 
 - `https://developers.openai.com/plugins/deploy/connect-chatgpt`：修改工具、schema、annotations

@@ -110,6 +110,27 @@
      `client_id_allowed` 判断 Auth0 API profile/audience 或 client allowlist。
    - status=200 但 ChatGPT 仍 0 → 继续核对 `securitySchemes`/annotations/客户端版本。
 
+## 2026-12-11 生产部署回执（controller）
+
+controller 已把 commit `6c17135` 对应、wheel SHA-256
+`02554335460b596a9634963ccde55cba995a47ac36c70a2e24e47a6eda31acfd` 的 rc2 安装并切换到
+生产 Gateway。以下为脱敏证据：
+
+| 检查 | 结果 |
+|---|---|
+| 部署 | rc2 wheel installed/switched；旧运行环境和 unit backup 保留 |
+| Relay | 3/3 `online/ready` |
+| public PRM | 200 |
+| 未认证 `initialize` | 401；`gateway.http` 记录 `rpc=["initialize"]`, `status=401` |
+| registry | 内容不变 |
+| Auth0 / owner | 未改；ChatGPT Primary 连接和 `rdr:connect` 仍存在 |
+| ChatGPT 工具 | 本会话仍无 RDR 工具；升级后日志只有 controller probe 与无关爬虫请求，尚无真实 ChatGPT `initialize`/`tools/list` |
+| 浏览器刷新 | existing-profile grant 缺失，无法由浏览器控制执行；等待用户触发一次实际 Refresh |
+| 真实 E2E | 未验收；根因未定，不宣称修复成功 |
+
+这条回执证明新的认证前 method peek 在生产可用：未认证 `initialize` 在 401 时仍被记录。它不证明
+ChatGPT 会重新发现工具；需要用户实际 Refresh 后看 `tools_list` 的 `tools_count`。
+
 ## 2026-12-11 33 项 RDC 契约
 
 逐项矩阵见 [`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)。当前 21 项同名、12 项缺失；
