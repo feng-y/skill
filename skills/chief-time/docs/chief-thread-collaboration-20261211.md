@@ -37,4 +37,3 @@ A. UI 对照：以真实浏览器截图、可操作页面为证据。全局、�
 B. 真实 ChatGPT/RDC -> CLI/API -> Thread：在隔离测试项目（不改现有生产任务）从独立用户 RDC shell 调用最终入口，交办一个无破坏的小目标（只读/生成临时交付物），附真实本地方案文件；捕获返回 Thread URL/ID、request/message ID、接收和实际送达回执、Chief native session 读到方案与约束并回复、浏览器主 Chat 内容。重复相同请求/重启/追加要求验证同 Thread、只执行一次；错误请求不创建半成品。若测试接管已有 Agent，用独立测试 worker，校验无重复启动和可恢复；不得仅测试 mock HTTP 或静态假回执。
 C. 真实管理闭环：用同一个受控 Thread 让 Chief 下发、Worker 确认、产生需要用户决策的真实 Ask、主 Chat 处理、回执、实际工作恢复/修复并验收；完成后正确关闭测试 Worker（已有授权）和清理临时环境。原生菜单自动处理是另一专项；不阻塞本次已有 Ask/answer 管理能力，写明限制。不能把提交 MR 当产品验收。
 D. 工程：遵守 AGENTS.md 与 chief-time SKILL.md，跑相关单测/API/E2E、typecheck/build；用独立 worktree，禁止 observer agent；主开发 pro_cc，真实问题立即修复，不加新抽象；提供 diff/commit/测试命令、真实截图、可访问预览、Handoff 使用说明、接收/送达证据和未完成项。先本地候选，不直接部署生产、合入或上传未脱密上下文。最终方案与报告按 repo to-pages 流程保存本地可审查产物；若需公开上传，仅经明确授权的脱密报告。
-
