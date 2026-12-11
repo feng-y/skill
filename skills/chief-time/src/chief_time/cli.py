@@ -22,6 +22,8 @@ from . import __version__
 from .resources import skill_path
 STATE = Path(os.environ.get("XDG_STATE_HOME", str(Path.home()/".local/state"))) / "chief"
 ROOT = os.environ.get("CHIEF_HOME", str(STATE/"default"))
+# The Thread catalog alone can move (isolated tests) without moving hc's own XDG state.
+CATALOG = Path(os.environ.get("CHIEF_TIME_CATALOG") or STATE/"goals")
 
 
 SAFE_NO_SEND={"not_ready_before_call","status_mismatch","blocked","not_found","finished"}
@@ -288,6 +290,8 @@ def parser():
     cmd("goals");cmd("pi-extension-path")
     p=cmd("serve");p.add_argument("--port",type=int,default=8765)
     p.add_argument("--host",default="127.0.0.1")
+    p=cmd("handoff","file");p.add_argument("--chief-argv-json")
+    p=cmd("thread-status","thread");p.add_argument("--request")
     p=cmd("history");p.add_argument("--todo");p.add_argument("--limit",type=int,default=20)
     p=cmd("discover");p.add_argument("--project")
     p=cmd("survey");p.add_argument("--project")
@@ -389,15 +393,25 @@ def main():
     if c=="serve":
         from .web_api import serve
         if a.root is not None or a.goal_profile is not None:
-            print("serve uses the named Goal catalog under XDG_STATE_HOME",file=sys.stderr);return 2
-        return serve(STATE/"goals",a.host,a.port)
+            print("serve uses the named Goal catalog (CHIEF_TIME_CATALOG or XDG_STATE_HOME)",file=sys.stderr);return 2
+        return serve(CATALOG,a.host,a.port)
+    if c in ("handoff","thread-status"):
+        from . import handoff
+        if a.root is not None or a.goal_profile is not None:
+            print("handoff uses the named Goal catalog (CHIEF_TIME_CATALOG or XDG_STATE_HOME)",file=sys.stderr);return 2
+        try:
+            if c=="thread-status":out(handoff.status(CATALOG,a.thread,a.request));return 0
+            body=json.load(sys.stdin) if a.file=="-" else json.loads(Path(a.file).read_text())
+            out(handoff.handoff(CATALOG,HC(),body,json.loads(a.chief_argv_json) if a.chief_argv_json else None));return 0
+        except (Conflict,ValueError,OSError) as e:
+            print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr);return 2
     a.root=a.root or ROOT
     if a.goal_profile is not None:
         if not valid_goal_name(a.goal_profile):
             print('{"error":"invalid Goal name"}',file=sys.stderr);return 2
-        a.root=str(STATE/"goals"/a.goal_profile)
+        a.root=str(CATALOG/a.goal_profile)
     if c=="goals":
-        out([goal_summary(root) for root in goal_roots(STATE/"goals")]);return 0
+        out([goal_summary(root) for root in goal_roots(CATALOG)]);return 0
     if c=="pi-extension-path":
         print(Path(__file__).resolve().parent/"tools/pi-session-ref.mjs");return 0
     if c=="skill-path":
