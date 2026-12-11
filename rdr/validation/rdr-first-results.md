@@ -250,6 +250,18 @@ hostname；如果插件设置里能看到 server URL，请一并给出该 URL。
 - hostname 是其他旧域名：更新 connector 的 server URL；不改现网。
 - 若证据显示 ChatGPT 先请求根 PRM 且 404：再评估是否增加根 PRM 别名；当前无证据。
 
+## 2026-12-11 ChatGPT 插件身份查询复核
+
+- 按名称 `RDR` 查询：found；与已安装 `plugin_asdk_app_…` ID 查询返回完全相同的 Primary
+  `link_id`、`openid email rdr:connect`、Allow all actions。
+- 按同后缀的 `dev-…` ID 查询：`not_installed`。
+- 不能据此认定绑定错乱；可能是标识类型/查询解析差异（plugin app ID vs dev app ID）。需要
+  核对真实插件工具扫描入口、安装快照，以及开发态 `dev-…` 标识的区分。
+- 生产 rc2 至 16:57:02 UTC：仍只有探针相关的 `initialize=401` 和 discovery 200 / 根路径 404；
+  没有 `tools/list`。
+- 当前最高优先级：合法真实 OAuth / 工具扫描证据。不改 Auth0，不重复建议 reconnect，未证实
+  根因前不宣称修复。
+
 ## 2026-12-11 33 项 RDC 契约
 
 逐项矩阵见 [`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)。当前 21 项同名、12 项缺失；
