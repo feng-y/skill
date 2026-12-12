@@ -104,6 +104,43 @@
   语义。100/100 只作为本轮样本，不作为 99.9% 统计证明。
 - 部署由独立 fleet worker 负责；本交付只提供代码、故障注入和连接机制证据。
 
+### RDC 行为对照与稳定性优先级（2026-12-12）
+
+真实基线（脱敏）：
+
+- RDC 设备端 `get_usage_stats`：主设备 74 天、8119 次 local tool calls、8114 successful /
+  5 failed（99.938%）。这是 RDC 设备端统计，不含所有云端失败，分母不能与 RDR Gateway
+  直接等同。
+- RDR #208：当前 40 次 `start_process` + 39 次 `read_process_output`，0 failure；五台设备
+  实际 start/read `exit_code=0`（小样本，不是 SLO）。
+- 同设备、同命令 A/B（主控执行）：`printf PARITY_BEGIN; sleep 4; printf PARITY_END`。
+  RDR：`start_confirmed`、cursor 恢复、`exit_code=0`；RDC：PID、`read_process_output`、
+  `exit_code=0`。两条路径均成功；不据此宣称 RDR 在所有行为上等于 RDC。
+- RDC 公开契约：3s 内返回 PID 或 call_id；支持 `get_tool_result`、输出读取、提示符检测与
+  历史。官方 Launcher beta FAQ 说明登录后自动启动/复用设备身份；自动更新可能中断工作；
+  延迟网络启动可能需要手动 Restart；不保证 pre-login 或无中断更新。offline FAQ 说明
+  暂时网络中断数分钟内自动重连；Mac runtime 保持唤醒。参考：
+  <https://desktopcommander.app/help/devices/launcher-faq>、
+  <https://desktopcommander.app/help/troubleshooting/remote-cant-find-computer>。
+
+优先级（行为优先，不追工具数量）：
+
+1. **transient 断连 / 失效缓存 / 超时 / same id+epoch 恢复。** #208 已实现 cached data
+   client 的 idle liveness/redial、start fresh-channel recovery、send/close deadline；
+   隔离 canary 故障注入通过，主设备 A/B start/read 通过。没有可复现的启动/读取缺陷时，
+   不再加 retry、命令或 Runtime 重写；主设备 100 次无副作用短命令与断连注入列为验收。
+2. **真实 HC 并发、长任务可完成性、跨会话继续读取、异常可诊断性。** 五台设备 start/read
+   exit0；两台设备 device-local 100/100。真实 HC 并发/长任务/跨会话仍需验收；当前证据
+   不足以判定缺陷，列为验收与可观测性，不先改 Runtime。
+3. **tool-level 统计分母 / 错误分类 / 三段链路关联。** RDC 的 99.938% 是设备端分母，
+   不能与 RDR Gateway 直接比较；RDR 当前 40/39/0 是小样本。Gateway request ↔ Relay
+   channel ↔ Runtime registration 的关闭端/原因和 tool result 关联仍缺；列为可观测性
+   验收，不在无复现缺陷时新增协议、命令或扩大压测。
+
+非目标（RDC 也未承诺，不纳入当前 P0 架构目标）：Runtime 重启后的自动恢复、无中断自动
+更新、HA、多 gateway。RDR 仍为默认；RDC 仅在必要 fallback，复用历史数据和少量成对样本。
+版本/启动/休眠恢复由 fleet worker t250 负责；本 Taskbook 不重复部署。
+
 ### P2 非阻塞：ChatGPT 插件图标（低于 #208，不阻塞 P0）
 
 状态：pending。仅记录，不中断 P0 稳定性，不为此重启生产、重连或卸载插件。

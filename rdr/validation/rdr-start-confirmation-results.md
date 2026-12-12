@@ -23,8 +23,16 @@
   control link 丢失。这与 #207 的 send/queue deadline + drop/redial 修复方向一致。
 - 隔离 canary（Gateway+Relay+Runtime，非生产入口）：rc3/main af62fde/#207 均 100/100
   start+read、文件、terminal、relay-restart exact-once；这些是 loopback 样本，不是生产
-  延迟或 99.9% 统计。生产已部署 merged main 24f64ec（含 #207），部署/回滚与设备由 fleet
-  worker 负责；本 PR 的 start-confirmation delta 尚未部署。
+  延迟或 99.9% 统计。fleet 已部署 #208 delta（main f0518e1 的 rdr tree 与 10ab85e 一致；
+  wheel SHA256 `a8231e00…`；5/5 设备 online/ready；gateway 重启后 0 offline；回滚备份
+  保留）。本会话未执行部署。
+- #208 delta canary 空闲阶梯（loopback，脱敏）：warm/90/120/300s 均
+  `start_confirmed=true`、`recovered=false`，输出正确、exited 0；空闲后 `connect_ms`
+  41–42ms（只读 liveness probe），`start_ack_ms` 43–45ms，`tool_total_ms` 127–129ms；
+  未触发 recovery 或 blind retry。这是 canary 样本，不是生产延迟。
+- 一台生产设备（脱敏）的 device-local 空闲阶梯（独立 SDK 连接，脱敏）：warm 23.4ms、90s 17.1ms、
+  120s 20.0ms、300s 16.1ms，每步输出正确、state exited、exit_code 0。它只证明 Runtime
+  在空闲后仍可执行；Gateway data-channel liveness 的证据仍是上面的 delta canary。
 - 部署后真实 ChatGPT HTTP 轨迹（fleet 提供，脱敏）：`list_devices` 200、`start_process`
   200（约 2370ms）、`read_process_output` 200，UA `openai-mcp/1.0.0`；Gateway 不记录
   tool result 或 device 参数，且重启后尚未见 `tools/list`，所以 48 工具发现与本次启动的
@@ -90,12 +98,42 @@ Runtime 时，start 没有登记，查询为 not_found，且不会有副作用�
   core-only wheel venv（无 `[mcp]`）可收集并跳过 MCP 测试，完整 `[mcp,system]` 环境
   仍全量运行。
 
-## 5. 验收与遗留
+## 5. RDC 行为对照（脱敏）
+
+- RDC 设备端 `get_usage_stats`：主设备 74 天、8119 次 local tool calls、8114 successful /
+  5 failed（99.938%）。这是 RDC 设备端分母，不含所有云端失败，不能与 RDR Gateway 直接比较。
+- RDR #208：当前 40 次 `start_process` + 39 次 `read_process_output`，0 failure；五台设备
+  实际 start/read `exit_code=0`（小样本，不是 SLO）。
+- 同设备、同命令 A/B（主控执行）：`printf PARITY_BEGIN; sleep 4; printf PARITY_END`。
+  RDR：`start_confirmed`、cursor 恢复、`exit_code=0`；RDC：PID、`read_process_output`、
+  `exit_code=0`。两条路径均成功；不据此宣称 RDR 在所有行为上等于 RDC。
+- RDC 公开契约：3s 内返回 PID 或 call_id；支持 `get_tool_result`、输出读取、提示符检测与
+  历史。官方 Launcher beta FAQ 说明登录后自动启动/复用设备身份；自动更新可能中断工作；
+  延迟网络启动可能需要手动 Restart；不保证 pre-login 或无中断更新。offline FAQ 说明暂时
+  网络中断数分钟内自动重连；Mac runtime 保持唤醒。
+- 优先级与分类：
+  1. transient 断连/失效缓存/超时/same id+epoch 恢复：#208 已实现并有 canary 故障注入与
+     A/B 证据；没有可复现缺陷，不再加 retry/命令/Runtime 重写；主设备 100 次与断连注入
+     仍是验收。
+  2. 真实 HC 并发、长任务可完成性、跨会话继续读取、异常可诊断性：当前五设备 start/read
+     exit0、两台设备 device-local 100/100；真实 HC 并发/长任务/跨会话列为验收与可观测性，
+     不先改 Runtime。
+  3. tool-level 统计分母/错误分类/三段链路关联：RDC 的 99.938% 与 RDR 40/39/0 分母不同；
+     Gateway request ↔ Relay channel ↔ Runtime registration 的关闭端/原因和 tool result
+     仍缺；列为可观测性验收，不在无复现缺陷时新增协议、命令或扩大压测。
+- 非目标（RDC 也未承诺，不纳入当前 P0 架构目标）：Runtime 重启后的自动恢复、无中断自动
+  更新、HA、多 gateway。RDR 仍为默认；RDC 仅在必要 fallback，复用历史数据和少量成对样本。
+  版本/启动/休眠恢复由 fleet worker t250 负责。
+
+## 6. 验收与遗留
 
 - 本地已证实：control presence 与 data channel 健康分离；未送达的 start 为 not_found 且无
   side effect；已送达但回复丢失的 start 可恢复；有界 liveness/recovery 不重放。
+- 已通过：同设备同命令 A/B（start/read/exit0）；#208 delta canary 的空闲 90/120/300s
+  首次 start（start_confirmed、无 recovery/retry）；该生产设备 device-local 空闲阶梯。
 - 真实主设备验收（fleet worker）：连续 100 次无副作用短命令无未知执行结果；断连注入
-  前后同 `execution_id`+epoch 不重复启动、已提交可恢复、未提交有确定语义（查询时刻无记录，
-  不判定未执行，later dispatch 仍可能）；记录实际失败数/样本量。100/100 不作为 99.9% 统计证明。
-- 未验证：真实空闲阶梯的 TCP 抓包/关闭端和固定 90s 假设；生产部署/切换；RDC fallback 的
-  真实演练。部署由独立 fleet worker 负责；本 PR 不切现网。
+  前后同 `execution_id`+epoch 不重复启动、已提交可恢复、未提交有查询时刻确定语义（无记录，
+  不判定未执行）。记录实际失败数/样本量。100/100 不作为 99.9% 统计证明。
+- 未验证：真实空闲阶梯的 TCP 抓包/关闭端和固定 90s 假设；真实 ChatGPT 的 48 工具发现与
+  主设备 tool-level 结果；RDC fallback 的真实演练。部署/切换由 fleet worker 负责；本会话
+  不切现网、不新增 observer。
