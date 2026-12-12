@@ -44,8 +44,10 @@ _MAX_ENV_ARG = 100_000  # Linux caps one env string at 128 KiB.
 _SEARCH_PREFIX = "search-"
 _SEARCH_PAGE_BYTES = 256 * 1024
 _MAX_EPOCHS = 10_000
+_START_RECOVERY_SECONDS = 2.0
+_START_RECOVERY_QUERY_SECONDS = 1.0
 _connect_ms: contextvars.ContextVar[int | None] = contextvars.ContextVar(
-    "rdr_connect_ms", default=None
+     "rdr_connect_ms", default=None
 )
 MAX_IMAGE_BYTES = 8 << 20
 _IMAGE_FORMATS = (
@@ -243,6 +245,78 @@ def classify(exc: BaseException) -> tuple[str, str]:
     return "internal", f"{type(exc).__name__}: {exc}"
 
 
+async def _recover_start(
+    tools: "RDRTools", device: str, execution_id: str, epoch: str
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """Fresh-channel read-only recovery after a start reply was lost.
+
+    Returns the runtime record if the original start was dispatched, or a
+    structured query-time result.  A not_found result only means no record was
+    visible at that moment; it does not prove non-execution.  It never resends
+    process.start.
+    """
+    started = time.monotonic()
+    deadline = started + _START_RECOVERY_SECONDS
+    attempts = 0
+    last = "not_found"
+    while time.monotonic() < deadline:
+        attempts += 1
+        remaining = max(0.05, deadline - time.monotonic())
+        try:
+            probe = await asyncio.wait_for(tools.devices.client(device), remaining)
+        except asyncio.TimeoutError:
+            last = "timeout"
+            await asyncio.sleep(0.05)
+            continue
+        except Exception as exc:
+            last = classify(exc)[0]
+            if last == "denied":
+                break
+            await asyncio.sleep(0.05)
+            continue
+        borrow = getattr(tools.devices, "borrow", None)
+        release = getattr(tools.devices, "release", None)
+        borrowed = False
+        if borrow is not None:
+            borrow(device, probe)
+            borrowed = True
+        try:
+            record = await asyncio.wait_for(
+                probe.get_process(execution_id, epoch=epoch),
+                max(0.05, min(_START_RECOVERY_QUERY_SECONDS, deadline - time.monotonic())),
+            )
+            return record, {
+                "result": "found",
+                "attempts": attempts,
+                "elapsed_ms": int((time.monotonic() - started) * 1000),
+                "epoch": epoch,
+            }
+        except asyncio.TimeoutError:
+            last = "timeout"
+        except RDRClientError as exc:
+            last = classify(exc)[0]
+        except OSError as exc:
+            last = classify(exc)[0]
+        finally:
+            if borrowed and release is not None:
+                with contextlib.suppress(Exception):
+                    release(device, probe)
+        if last == "not_found":
+            await asyncio.sleep(0.05)
+            continue
+        with contextlib.suppress(Exception):
+            tools.devices.drop(device, probe)
+        if last in ("stale", "denied"):
+            break
+        await asyncio.sleep(0.05)
+    return None, {
+        "result": last,
+        "attempts": attempts,
+        "elapsed_ms": int((time.monotonic() - started) * 1000),
+        "epoch": epoch,
+    }
+
+
 def _partial_tail(data: bytes) -> int:
     """Bytes of a UTF-8 character cut off at the end of ``data`` (0 if none)."""
     for i in range(1, min(4, len(data)) + 1):
@@ -292,6 +366,7 @@ class RDRTools:
         started = time.monotonic()
         entry: dict[str, Any] = {"tool": tool, "device": device, "at": time.time()}
         client: RDRClient | None = None
+        borrowed = False
         try:
             if device is not None:
                 self.authorize(device)
@@ -300,6 +375,10 @@ class RDRTools:
                 connect_started = time.monotonic()
                 client = await self.devices.client(device)
                 _connect_ms.set(int((time.monotonic() - connect_started) * 1000))
+                borrow = getattr(self.devices, "borrow", None)
+                if borrow is not None:
+                    borrow(device, client)
+                    borrowed = True
             else:
                 _connect_ms.set(None)
             result = await work(client)
@@ -321,6 +400,11 @@ class RDRTools:
             entry.update(ok=False, error=category)
             raise ToolError(f"[{category}] {message}") from exc
         finally:
+            if borrowed and device is not None and client is not None:
+                release = getattr(self.devices, "release", None)
+                if release is not None:
+                    with contextlib.suppress(Exception):
+                        release(device, client)
             entry["elapsed_ms"] = int((time.monotonic() - started) * 1000)
             self.usage.record(entry)
 
@@ -563,6 +647,12 @@ def build_server(
         The process keeps running after this call and after this session ends.
         If the reply is lost, discover the record before retrying. An identical
         start returns the same retained record when the epoch and id match.
+        If the data channel closes before the start reply, a bounded
+        fresh-channel get_process recovery returns the committed record
+        (`recovered: true`) or a query-time not_found/offline/stale result;
+        not_found only means no record was visible then and does not prove
+        non-execution. It never resends the start. A recovered result has no
+        early stdout/stderr; read them with read_process_output.
         """
         device = device_id(device, deviceId)
         if timeout_ms is not None:
@@ -583,18 +673,54 @@ def build_server(
             except (RDRClientError, OSError) as exc:
                 code = exc.code if isinstance(exc, RDRClientError) else "connection_closed"
                 if code in ("connection_closed", "timeout"):
+                    with contextlib.suppress(Exception):
+                        tools.devices.drop(device, client)
+                    recovered, recovery = await _recover_start(
+                        tools, device, execution_id, bound
+                    )
+                    logger.warning(
+                        "rdr.start.recovery device=%s execution_id=%s outcome=%s attempts=%s elapsed_ms=%s",
+                        device, execution_id, recovery["result"],
+                        recovery["attempts"], recovery["elapsed_ms"],
+                    )
+                    if recovered is not None:
+                        tools.remember(device, recovered)
+                        return {
+                            "process": recovered,
+                            "start_confirmed": True,
+                            "recovered": True,
+                            "recovery": recovery,
+                            "note": "The data channel closed before the start reply; a fresh-channel "
+                                    "get_process found the runtime record. Read output with "
+                                    "read_process_output.",
+                        }
+                    if recovery["result"] == "not_found":
+                        detail = (
+                            "The runtime has no record for this id/epoch at fresh-channel "
+                            "query time; this does not prove the start was not executed "
+                            "(registration delay, record retention, or a late dispatch can "
+                            "still produce a record)."
+                        )
+                    elif recovery["result"] == "stale":
+                        detail = (
+                            "The epoch changed during recovery; the old runtime may have "
+                            "executed it."
+                        )
+                    else:
+                        detail = (
+                            "The recovery query also failed on the data channel; no runtime "
+                            "record was observed."
+                        )
                     raise RDRClientError(
-                        f"{exc}; the start was not confirmed and may have happened. Query "
-                        f"get_process with execution_id={execution_id} and epoch={bound}. "
-                        "A record means continue it; retrying with the same id and epoch is "
-                        "idempotent only while the matching record is retained. After eviction "
-                        "the same id can execute again. If the query does not find the record, "
-                        "that alone does not prove it was not executed: registration delay or "
-                        "record retention can also produce not_found. If the epoch changed, the "
-                        "old runtime may have executed it. Fall back to another provider only "
-                        "with proof that the call was not submitted or not executed; never "
-                        "replay blindly.",
-                        code,
+                        f"{exc}; the start was not confirmed. {detail} Recovery: "
+                        f"{recovery['result']} after {recovery['elapsed_ms']}ms "
+                        f"({recovery['attempts']} attempts). Do not blind retry; a later query "
+                        f"can still find a record if the request was dispatched late. Retrying "
+                        "with the same id and epoch is idempotent only while the matching record "
+                        "is retained. After eviction the same id can execute again. Fall back to "
+                        "another provider only with proof that the call was not submitted or "
+                        "not executed; never replay blindly.",
+                        "stale" if recovery["result"] == "stale" else code,
                     ) from exc
                 raise
             tools.remember(device, record)

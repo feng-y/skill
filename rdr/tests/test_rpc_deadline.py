@@ -179,6 +179,8 @@ class KeepaliveTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotEqual(sock.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE), 0)
             if hasattr(socket, "TCP_KEEPIDLE"):
                 self.assertEqual(sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE), 60)
+            elif hasattr(socket, "TCP_KEEPALIVE"):
+                self.assertEqual(sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPALIVE), 60)
         finally:
             writer.close()
             server.close()

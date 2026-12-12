@@ -103,7 +103,13 @@ def enable_keepalive(writer: asyncio.StreamWriter) -> None:
         return
     try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-        for name, value in (("TCP_KEEPIDLE", 60), ("TCP_KEEPINTVL", 15), ("TCP_KEEPCNT", 4)):
+        # Linux uses TCP_KEEPIDLE; Darwin exposes the same knob as TCP_KEEPALIVE.
+        idle = getattr(socket, "TCP_KEEPIDLE", None)
+        if idle is None:
+            idle = getattr(socket, "TCP_KEEPALIVE", None)
+        if idle is not None:
+            sock.setsockopt(socket.IPPROTO_TCP, idle, 60)
+        for name, value in (("TCP_KEEPINTVL", 15), ("TCP_KEEPCNT", 4)):
             option = getattr(socket, name, None)
             if option is not None:
                 sock.setsockopt(socket.IPPROTO_TCP, option, value)
