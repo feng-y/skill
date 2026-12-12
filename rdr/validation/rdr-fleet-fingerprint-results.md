@@ -52,19 +52,16 @@ print(h.hexdigest())
 指纹脚本读取运行中的 relay/runtime 进程的第一个 argv（venv python），用该解释器计算
 digest；即使设备上有多个 venv，也能识别当前实际运行的制品。脚本只读，不输出 token。
 
-## 3. 两台可管理设备指纹
+## 3. #210 部署期指纹
 
 | 项 | D1 | D2 |
 |---|---|---|
-| 运行 relay/runtime | `/opt/rdr-fleet/venv-main-10ab85e/bin/python` | 同左 |
 | source digest | `152a5e202a38efcb`（#208） | 同左 |
 | supervisor | systemd `rdr-fleet-relay/runtime`，`enabled` | 同左 |
 | Restart | `on-failure`，`RestartSec=3s/2s` | 同左 |
 | 受管进程 / terminal | `running=[]` / `terminals=[]` | 同左 |
-| Runtime 端口 | 19091 | 19091 |
 
-D1/D2 的 unit 路径、device token、access config 与 Gateway 地址在部署时保留；本次只读
-检查未修改任何 unit。
+此表记录 #210 的历史取证。D2 的当前策略见 §5。
 
 ## 4. 启动/重连契约与监督进程
 
@@ -78,8 +75,8 @@ dial。因此 RDC “临时网络中断通常数分钟内自动重连”的契�
 ### 4.2 Relay 退出后的 supervisor
 
 `run_agent` 在 Gateway 返回 `relay.denied`（revoked/denied）时返回 `DENIED_EXIT = 3`。
-当前 unit 为 `Restart=on-failure`，systemd 会把非零退出视为失败并重启，导致被撤销设备
-每 3 秒重连一次。transient unit 实验（隔离，未触碰生产 unit）：
+#210 在 transient systemd unit 上复现了 `Restart=on-failure` 对退出 3 的重启循环。
+以下是已发布的隔离实验结果。
 
 | 策略 | 退出码 | 1.2 s 内启动次数 |
 |---|---:|---:|
@@ -89,7 +86,7 @@ dial。因此 RDC “临时网络中断通常数分钟内自动重连”的契�
 | `Restart=on-failure` + `RestartPreventExitStatus=3` | 3 | 1（不重启） |
 | `Restart=always` + `RestartPreventExitStatus=3` | 3 | 1（不重启；**提议组合**） |
 
-最小改动（待 review，不先部署）：为 `rdr-fleet-relay.service` 增加 drop-in：
+#210 通过隔离实验核对了 Relay 的以下 drop-in。
 
 ```ini
 [Service]
@@ -109,34 +106,49 @@ systemd 结论替代。若 Mac 没有 launchd/supervisor，最小改动是 `RunA
 的 launchd 配置；keep-awake（如 `caffeinate`）涉及电源策略，只在有证据且用户批准后
 作为可选项，不擅自更改系统电源策略，也不对真实工作设备强制断网/重启。
 
-## 5. 已通过 / 需验收 / 确认缺陷 / 最小改动
+## 5. 2026-12-12 稳定性收敛
 
-| 类别 | 内容 |
-|---|---|
-| 已通过 | #208 生产基线；5/5 online/ready；D1/D2 设备本地 100/100、文件、断连恢复、空闲阶梯；canary 故障恢复与 90/120/300 s idle（见上一节） |
-| 需验收 | D3/D4/D5 的 source-digest/supervisor 指纹与独立 tool-level 结果、`tools/list=48`；五台设备 start/read 目前是用户报告，不是本文件的独立复跑；三台旧 runtime 升级；Mac 自动启动/sleep/网络切换；生产 Gateway 级 idle/disconnect（需已认证客户端） |
-| 确认缺陷 | 被撤销设备的 relay 在当前 unit 下重启循环（§4.2）；三台设备存在 RDR runtime 版本漂移（用户报告，指纹待取） |
-| 最小改动 | relay unit drop-in；三台设备安装 #208 wheel；Mac 若缺 supervisor 再补 launchd；不新增 Runtime 重启持久化、HA、第二控制平面 |
+### 用户 ChatGPT 验收
 
-## 6. 三台旧设备的指纹与升级（未执行）
+用户通过真实 ChatGPT 在五台设备完成 `doctor`、`start_process`、`read_process_output`
+和 `get_process`。五台均读到完整双标记，`cursor=26`、EOF、退出码 `0`。本轮沿用 Chief
+记录的验收。该验收覆盖当前交付的正常调用路径，制品指纹仍以运行进程取证为准。
 
-本会话没有 D3/D4/D5 的 SSH 或 Account MCP 通路，无法执行指纹或升级。只读指纹脚本在
-私有工作目录，按 §2 的 source digest 与运行中 argv 识别制品，并读取 systemd/launchd、
-relay 进程、监听端口、受管进程/terminal；不输出 token。
+### 四台 Linux 当前运行制品
 
-有访问后按以下最小步骤执行（先检查任务，不杀进程）：
+用户通过现有 RDR 读取 D1–D4 的运行中 Relay 和实际执行命令的 Runtime，并核对执行进程的
+祖先链。四台的 Relay 和 Runtime 均使用 `10ab85e` 的版本化解释器，源码 SHA-256 均为
+`152a5e202a38efcb10540572784d160c7e3a1fc16d1511568358957d2a803d37`。
+Chief 按 §2 算法从 `10ab85e` 和远端 main `24340e9` 各自重算 25 个 Git 源文件，得到
+同一摘要。四台均匹配 #208 制品。此次读回确认这批 Linux 无版本漂移。
 
-1. 运行只读指纹，确认运行中的 relay/runtime 解释器、source digest、supervisor 和
-   当前受管进程/terminal。
-2. 若有活动任务，与 owner 协调窗口；升级会重启 runtime 并终止受管进程。
-3. 将 #208 wheel（`a8231e00…`）传到设备，创建新版本 venv，更新现有 supervisor 的
-   ExecStart/路径并备份旧 unit；重启 relay/runtime（或按 Mac 指纹安装 launchd）。
-4. 验证 Gateway Ready、本地短 start/read、relay 自动重连；失败按备份回滚。
-5. 不改系统电源策略，不做强制断网/重启；keep-awake 仅在证据与批准后可选。
+2026-12-12 09:36 UTC，Chief 另通过已有 SSH 读取了 D2 两个 active unit 的 `MainPID`，用
+argv 中的解释器路径与 `/proc/<pid>/exe` 核对后计算摘要。两个进程均匹配 #208，取证前后
+`MainPID` 和启动时间一致。此独立读回作为补充证据保留。
 
-## 7. 不做的范围
+### Linux supervisor 读回
 
-- 不新增 Runtime 重启持久化、HA、第二个控制平面或新的连接机制。
-- 不重复实现 t1hf 负责的 HC 长时间/并发稳定性机制。
-- 不把 RDC 设备端 8119 次/5 failed 或 RDR 40/39 小样本当作 99.9% 可靠性结论。
-- 不在没有可复现缺陷时改 Runtime 连接代码。
+| 设备 | Relay | Runtime | 证据 |
+|---|---|---|---|
+| D1 | systemd active，`Restart=always`，`RestartPreventExitStatus=3` | systemd active，`Restart=on-failure` | 用户通过现有 RDR 读取 systemd 属性 |
+| D2 | systemd active，`Restart=always`，`RestartPreventExitStatus=3` | systemd active，`Restart=on-failure` | 用户通过现有 RDR 读取 systemd 属性。此前独立 SSH 读回同一策略，两个 unit 当时均 `NRestarts=0` |
+| D3 | 未复核 | 未复核 | 本轮尚未取得 systemd 属性读回 |
+| D4 | 未复核 | 未复核 | 本轮尚未取得 systemd 属性读回 |
+
+D1/D2 已应用退出 3 的停止重启策略。进程解释器路径、原始回执和设备映射留在私有证据。
+
+### 已发布的隔离回归
+
+- [#208](https://github.com/feng-y/skill/pull/208) 已覆盖 idle data channel probe/redial、
+  start 前后断连、同一 id/epoch 的有界查询与不重放、borrowed client 和单次 close。
+  复用 [start-confirmation 结果](rdr-start-confirmation-results.md) 的 canary 和安装
+  wheel 证据。#208 与 #210 的 Linux/macOS installed-wheel CI 各四项通过。
+- [#210](https://github.com/feng-y/skill/pull/210) 的隔离结果显示旧策略在 1.2 秒内启动
+  5 次。`Restart=always` 与 `RestartPreventExitStatus=3` 同时设置时启动 1 次。
+  D1/D2 的现场策略与隔离实验一致。本轮交付为文档候选。
+
+### 剩余真实验证
+
+D3/D4 的 supervisor 与退出 3 后的策略仍需授权只读通路。生产 Gateway idle/disconnect
+和 `tools/list=48` 仍需真实客户端证据。Mac 专项、账号与性能优化延期。生产 unit、设备
+升级、Gateway 切换和发布另行授权。
