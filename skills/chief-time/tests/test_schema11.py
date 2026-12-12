@@ -2,8 +2,10 @@
 from contextlib import closing
 import hashlib
 import json
+import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -342,6 +344,49 @@ class Schema11Test(unittest.TestCase):
             # An invalidated artifact reports invalid, not passed.
             s.db.execute("UPDATE artifact_versions SET invalidated_at=1001 WHERE id=?", (first["versionId"],))
             self.assertEqual("invalid", s.artifact(first["id"], first["versionId"])["state"])
+
+    def test_cli_artifact_pin_binds_a_review_report_to_the_reviewed_version(self):
+        self.profile(("work", "other"))
+        plan = self.root / "plan.md"
+        plan.write_text("# v1")
+        with closing(Store(self.root)) as s:
+            g = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
+            s.bind("work", {"address": "t-a", "app": "claude-code"})
+            a = s.row("SELECT worker_id FROM workers WHERE address='t-a'")["worker_id"]
+            review_sql = ("INSERT INTO delivery_reviews(id,todo_id,target,head_sha,target_branch,base_sha,contract,"
+                          "reviewer,state,created,updated) VALUES(?,?,'{}',?,'main',?,'v',?,'passed',1000,1000)")
+            s.db.execute(review_sql, ("r-work", "work", "a" * 40, "b" * 40, a))
+            s.db.execute(review_sql, ("r-other", "other", "c" * 40, "d" * 40, a))
+        env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")}
+
+        def pin(*extra, source="review_report"):
+            return subprocess.run(
+                [sys.executable, "-m", "chief_time", "--root", str(self.root), "artifact-pin", "work",
+                 "--path", str(plan), "--title", "report", "--category", "review",
+                 "--source-kind", source, *extra],
+                capture_output=True, text=True, env=env)
+
+        made = pin("--source-id", "r-work")
+        self.assertEqual(0, made.returncode, made.stderr)
+        first = json.loads(made.stdout)
+        self.assertEqual("verified", first["state"])
+        with closing(sqlite3.connect(self.root / "chief.db")) as db:
+            link = db.execute("SELECT link_kind,link_id,version_id FROM artifact_links"
+                              " WHERE artifact_id=? AND version_id=?", (first["id"], first["versionId"])).fetchone()
+        self.assertEqual(("review", "r-work", first["versionId"]), link)
+        # A later version pinned through the ordinary entry keeps a message link and does not inherit.
+        plan.write_text("# v2")
+        second = json.loads(pin(source="user_attach").stdout)
+        self.assertEqual(first["id"], second["id"])
+        self.assertNotEqual(first["versionId"], second["versionId"])
+        self.assertEqual("current", second["state"])
+        with closing(Store(self.root)) as s:
+            self.assertEqual("verified", s.artifact(first["id"], first["versionId"])["state"])
+        # A cross-Todo or missing review is refused by the same entry.
+        for review_id in ("r-other", "missing"):
+            refused = pin("--source-id", review_id)
+            self.assertNotEqual(0, refused.returncode, review_id)
+            self.assertIn("does not belong", refused.stderr)
 
     def test_ask_key_is_idempotent_and_report_ref_must_belong_to_the_todo(self):
         self.profile()

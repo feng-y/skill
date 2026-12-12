@@ -7,7 +7,9 @@ Agent and Chief addresses are fake (t-fixture-*); nothing here reaches hc or a n
 """
 from contextlib import closing, contextmanager
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import time
 from unittest.mock import patch
@@ -210,6 +212,15 @@ def build(catalog):
             s.pin_artifact("watch-impl", path=str(plan), title="Watch 方案与评审报告",
                            created_by="chief", pinned_by="chief", source_kind="review_report",
                            source_id=review_id, link_kind="review", generation=g)
+            # The reviewed version that stays green is registered through the real user CLI.
+            evidence = catalog.parent / "fixture-artifacts" / "review-evidence.md"
+            evidence.write_text("# Watch 复核证据（fixture）\n\n- 同 Todo 的独立评审已通过\n")
+            subprocess.run([sys.executable, "-m", "chief_time", "--root", str(root), "artifact-pin",
+                            "watch-impl", "--path", str(evidence), "--title", "Watch 复核证据",
+                            "--category", "review", "--source-kind", "review_report",
+                            "--source-id", review_id],
+                           check=True, capture_output=True,
+                           env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")})
             plan.write_text(first_bytes)
     m = handoff.meta(root)
     handoff.atomic_json(root / handoff.META, {**m,

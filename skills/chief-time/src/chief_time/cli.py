@@ -600,10 +600,14 @@ def main():
             else:
                 actor(s,h,a.generation)
                 created_by,pinned_by="chief","chief"
+            # A review report names its delivery review: bind that exact version as reviewed.
+            # Every other source kind keeps the ordinary message link.
+            link_kind="review" if a.source_kind=="review_report" and a.source_id else "message"
             out(s.pin_artifact(a.id,path=a.path,url=a.url,version=a.version,
                                title=a.title,category=a.category,created_by=created_by,pinned_by=pinned_by,
                                source_kind=a.source_kind or ("chief_cite" if created_by=="chief" else "user_attach"),
-                               source_id=a.source_id,generation=a.generation,expected_revision=a.revision))
+                               source_id=a.source_id,link_kind=link_kind,
+                               generation=a.generation,expected_revision=a.revision))
         elif c=="artifacts":out(s.artifact_list(a.todo))
         elif c=="artifact-show":
             value=s.artifact(a.ref,a.version)

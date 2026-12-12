@@ -517,7 +517,13 @@ try {
     'the latest version no longer matches its pinned bytes; the Ask and the record still open their own version');
   assert.match(await text(latestReport.locator('.ct-chip').first()), /内容已失效/,
     'a changed file is never shown as passed, even when a review is linked to that version');
-  await shot('V07c-artifacts', ['canonical delivery card has all eight required fields', 'artifact without an exact evidence+passed-review link is 未关联验收', 'a changed latest version is invalid, not accepted']);
+  // The user CLI registered a same-Todo review for a version whose bytes still match: that one is green.
+  const reviewedEvidence = page.locator('.ct-card', { hasText: 'Watch 复核证据' });
+  assert.match(await text(reviewedEvidence), /独立复审通过/);
+  await reviewedEvidence.getByRole('button', { name: 'Watch 复核证据' }).click();
+  await reviewedEvidence.locator('.ct-artifact').waitFor();
+  assert.match(await text(reviewedEvidence.locator('.ct-artifact')), /Watch 复核证据（fixture）/, 'the reviewed version reads its own body');
+  await shot('V07c-artifacts', ['canonical delivery card has all eight required fields', 'artifact without an exact evidence+passed-review link is 未关联验收', 'a changed latest version is invalid, not accepted', 'a CLI-registered same-Todo review marks its version green']);
   // V07f: a Thread-level citation from the Web write entry opens by its own reference, next to SQLite artifacts.
   const threadCard = page.locator('.ct-card', { hasText: 'Thread 级证据引用' });
   assert.equal(await threadCard.count(), 1);
