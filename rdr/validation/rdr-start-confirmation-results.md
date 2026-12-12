@@ -25,6 +25,10 @@
   start+read、文件、terminal、relay-restart exact-once；这些是 loopback 样本，不是生产
   延迟或 99.9% 统计。生产已部署 merged main 24f64ec（含 #207），部署/回滚与设备由 fleet
   worker 负责；本 PR 的 start-confirmation delta 尚未部署。
+- 部署后真实 ChatGPT HTTP 轨迹（fleet 提供，脱敏）：`list_devices` 200、`start_process`
+  200（约 2370ms）、`read_process_output` 200，UA `openai-mcp/1.0.0`；Gateway 不记录
+  tool result 或 device 参数，且重启后尚未见 `tools/list`，所以 48 工具发现与本次启动的
+  设备/结果仍未确认。不能把这几个 HTTP 200 当作启动成功或 48 工具已发现的证据。
 
 ## 2. 本地真实链路复现（Gateway + Relay + Runtime）
 
