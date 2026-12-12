@@ -16,6 +16,7 @@ class TcpProxy:
         self.target = (target_host, target_port)
         self.blackhole = False
         self.stop_reading = False
+        self.closed = False
         self.server: asyncio.AbstractServer | None = None
         self.writers: set[asyncio.StreamWriter] = set()
 
@@ -30,9 +31,10 @@ class TcpProxy:
         async def pump(source: asyncio.StreamReader, sink: asyncio.StreamWriter) -> None:
             try:
                 while True:
-                    if self.blackhole and self.stop_reading:
+                    while self.blackhole and self.stop_reading and not self.closed:
                         await asyncio.sleep(0.01)
-                        continue
+                    if self.closed:
+                        return
                     data = await source.read(65536)
                     if not data:
                         return
@@ -57,12 +59,18 @@ class TcpProxy:
             target_writer.close()
 
     async def close(self) -> None:
+        self.closed = True
+        self.blackhole = False
+        self.stop_reading = False
         if self.server is not None:
             self.server.close()
-            await self.server.wait_closed()
         for writer in list(self.writers):
             writer.close()
         self.writers.clear()
+        if self.server is not None:
+            # Python 3.12 waits for active handlers; wake paused pumps and close
+            # their writers first so this cannot hang in teardown.
+            await self.server.wait_closed()
 
     async def disconnect(self) -> None:
         """FIN every data connection; the relay control link is untouched."""
