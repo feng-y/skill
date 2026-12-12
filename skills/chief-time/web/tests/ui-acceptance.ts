@@ -510,6 +510,9 @@ try {
   assert.match(await text(page.locator('.ct-delivery-card', { hasText: /交付决定 · release/ })), /独立复审未通过/);
   assert.match(await text(page.locator('.ct-delivery-card', { hasText: /交付决定 · mr-report/ })), /评审已过期/);
   assert.match(await text(page.locator('.ct-artifacts')), /未关联验收/);
+  const collapsedPlan = page.locator('.ct-card', { hasText: 'Watch 方案与评审报告' });
+  assert.match(await text(collapsedPlan), /已复审 · 当前文件待核验/, 'a collapsed card does not claim the current file is accepted');
+  assert.doesNotMatch(await text(collapsedPlan), /独立复审通过/);
   await page.getByRole('button', { name: 'Watch 方案与评审报告' }).click();
   const latestReport = page.locator('.ct-card', { hasText: 'Watch 方案与评审报告' });
   await latestReport.locator('.ct-warn-text').waitFor();
@@ -519,9 +522,11 @@ try {
     'a changed file is never shown as passed, even when a review is linked to that version');
   // The user CLI registered a same-Todo review for a version whose bytes still match: that one is green.
   const reviewedEvidence = page.locator('.ct-card', { hasText: 'Watch 复核证据' });
-  assert.match(await text(reviewedEvidence), /独立复审通过/);
+  assert.match(await text(reviewedEvidence), /已复审 · 当前文件待核验/);
   await reviewedEvidence.getByRole('button', { name: 'Watch 复核证据' }).click();
   await reviewedEvidence.locator('.ct-artifact').waitFor();
+  assert.match(await text(reviewedEvidence.locator('.ct-chip').first()), /独立复审通过/,
+    'after reading the unchanged bytes, the same-Todo review is shown as passed');
   assert.match(await text(reviewedEvidence.locator('.ct-artifact')), /Watch 复核证据（fixture）/, 'the reviewed version reads its own body');
   await shot('V07c-artifacts', ['canonical delivery card has all eight required fields', 'artifact without an exact evidence+passed-review link is 未关联验收', 'a changed latest version is invalid, not accepted', 'a CLI-registered same-Todo review marks its version green']);
   // V07f: a Thread-level citation from the Web write entry opens by its own reference, next to SQLite artifacts.

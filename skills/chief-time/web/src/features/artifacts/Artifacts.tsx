@@ -95,7 +95,7 @@ export function Artifacts() {
             <p className="ct-meta">
               {expanded ? (loading ? <span className="ct-chip" data-tone="muted">正在读取版本…</span>
                 : shownRead ? <span className="ct-chip" data-tone={stateTone(shownState)}>{stateText(shownState)}</span> : null)
-                : <span className="ct-chip" data-tone={stateTone(a.state)}>{stateText(a.state)}</span>}
+                : <span className="ct-chip" data-tone={collapsedTone(a)}>{collapsedText(a)}</span>}
               <span className="ct-chip">{CATEGORY[(shownRead?.category ?? a.category) ?? 'other'] ?? (shownRead?.category ?? a.category)}</span>
               {' '}{descriptor(source)}
               {shownRead?.provenance
@@ -124,6 +124,15 @@ function descriptor(x: ArtifactDto | ArtifactReadDto): string {
   if ('url' in x && x.url) return `${x.url}${x.version ? ' · ' + x.version : ''}`;
   if (!('path' in x) || !x.path) return '';
   return `${x.path} · sha256 ${(x.sha256 ?? '').slice(0, 12)}…${x.size != null ? ' · ' + x.size + ' B' : ''}`;
+}
+
+// A stored review is bound to the pinned version; until the card reads the file it cannot vouch
+// for the bytes on disk, so collapsing keeps the review fact and the unverified state.
+function collapsedText(a: ArtifactDto): string {
+  return a.state === 'verified' && 'path' in a ? '已复审 · 当前文件待核验' : stateText(a.state);
+}
+function collapsedTone(a: ArtifactDto): string | undefined {
+  return a.state === 'verified' && 'path' in a ? 'muted' : stateTone(a.state);
 }
 
 // Green only when a passed review is linked to this exact version. A new version does not inherit it.
