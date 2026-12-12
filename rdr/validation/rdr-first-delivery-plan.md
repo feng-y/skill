@@ -141,6 +141,24 @@
 更新、HA、多 gateway。RDR 仍为默认；RDC 仅在必要 fallback，复用历史数据和少量成对样本。
 版本/启动/休眠恢复由 fleet worker t250 负责；本 Taskbook 不重复部署。
 
+### Fleet 版本/启动/恢复对齐（fleet worker，2026-12-12）
+
+RDC 契约对照、A/B 与空闲阶梯见上一节；本节只记录五机制品指纹、监督进程、启动/重连
+契约和版本漂移。详细证据见 [`rdr-fleet-fingerprint-results.md`](rdr-fleet-fingerprint-results.md)。
+
+| ID | 任务 | 状态 | 说明 |
+|---|---|---|---|
+| F1 | 五机 source-digest、监督进程、启动/重连契约指纹 | in-progress | D1/D2 已确认 #208 digest `152a5e20…`、systemd enabled、`Restart=on-failure`；D3/D4/D5 被 SSH/Account 通路阻塞，不能用 `1.1.0rc3` 字符串判断 |
+| F2 | 三台旧 runtime 升级到 #208，可回滚、先查活动任务 | blocked | 需设备访问与 wheel 传输；有任务时协调，不杀进程；升级前备份 unit/launchd |
+| F3 | Relay 退出 supervisor 契约 | evidence done, pending review | transient systemd 实验：`Restart=on-failure` + exit 3 会重启循环；待审最小改动为 `Restart=always` + `RestartPreventExitStatus=3` drop-in |
+| F4 | Mac 自动启动/sleep/网络切换/keep-awake | pending | 需 Mac 指纹；不改系统电源策略，keep-awake 仅在有证据且获批后可选 |
+| F5 | 生产 Gateway 级 idle/disconnect 真实客户端验收 | pending | 需已认证 MCP 客户端；canary 已覆盖同一代码路径 |
+
+确认缺陷：被撤销设备的 relay 会在当前 unit 下重启循环；三台设备存在 RDR runtime 版本
+漂移（用户报告，source-digest 指纹待取）。最小改动：relay unit drop-in、三台设备安装
+#208 wheel、Mac 缺 supervisor 时补 launchd；不新增 Runtime 重启持久化、HA 或第二控制
+平面。所有 unit/部署改动先测试审核，再部署/合入。
+
 ### P2 非阻塞：ChatGPT 插件图标（低于 #208，不阻塞 P0）
 
 状态：pending。仅记录，不中断 P0 稳定性，不为此重启生产、重连或卸载插件。
