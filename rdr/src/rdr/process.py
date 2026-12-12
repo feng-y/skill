@@ -12,6 +12,47 @@ from .protocol import OperationError
 
 
 WINDOWS = os.name == "nt"
+_LOGIN_ENV_MARKER = b"__RDR_LOGIN_ENV__"
+_LOGIN_ENV: dict[str, str] | None = None
+_LOGIN_ENV_FAILED = False
+
+
+async def _probe_login_env() -> dict[str, str] | None:
+    """Capture the login shell's exported environment once (opt-in fast path)."""
+    try:
+        process = await asyncio.create_subprocess_exec(
+            "/bin/bash", "-lc", "printf %s __RDR_LOGIN_ENV__; env -0",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        data, _ = await process.communicate()
+    except OSError:
+        return None
+    if process.returncode != 0:
+        return None
+    index = data.find(_LOGIN_ENV_MARKER)
+    if index < 0:
+        return None
+    environment: dict[str, str] = {}
+    for item in data[index + len(_LOGIN_ENV_MARKER):].split(b"\0"):
+        if not item:
+            continue
+        key, separator, value = item.partition(b"=")
+        if separator:
+            environment[os.fsdecode(key)] = os.fsdecode(value)
+    return environment or None
+
+
+async def _login_shell_env() -> dict[str, str] | None:
+    global _LOGIN_ENV, _LOGIN_ENV_FAILED
+    if _LOGIN_ENV is not None or _LOGIN_ENV_FAILED:
+        return _LOGIN_ENV
+    environment = await _probe_login_env()
+    if environment is None:
+        _LOGIN_ENV_FAILED = True
+    else:
+        _LOGIN_ENV = environment
+    return _LOGIN_ENV
 
 
 async def spawn_shell(command: str, **kwargs: Any) -> asyncio.subprocess.Process:
@@ -20,13 +61,25 @@ async def spawn_shell(command: str, **kwargs: Any) -> asyncio.subprocess.Process
     POSIX: ``/bin/bash -lc`` in a new session. Windows: ``%COMSPEC% /c`` (via
     create_subprocess_shell, which applies cmd.exe quoting) in a new process
     group, killed as a tree by ``taskkill /T``.
+
+    ``RDR_LOGIN_SHELL_CACHE=1`` opts into caching the login shell's exported
+    environment once and running later commands with ``bash -c``. Exported
+    variables are preserved; profile-defined aliases and functions are not.
+    ``env`` supplies per-command overrides on top of that base environment.
     """
+    overrides = kwargs.pop("env", None) or {}
     if WINDOWS:
+        environment = {**os.environ, **overrides} if overrides else None
         return await asyncio.create_subprocess_shell(
-            command, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP, **kwargs
+            command, env=environment, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP, **kwargs
         )
+    if os.environ.get("RDR_LOGIN_SHELL_CACHE") == "1":
+        cached = await _login_shell_env()
+        if cached is not None:
+            return await spawn_argv(["/bin/bash", "-c", command], env={**cached, **overrides}, **kwargs)
+    environment = {**os.environ, **overrides} if overrides else None
     return await asyncio.create_subprocess_exec(
-        "/bin/bash", "-lc", command, start_new_session=True, **kwargs
+        "/bin/bash", "-lc", command, env=environment, start_new_session=True, **kwargs
     )
 
 
@@ -143,13 +196,16 @@ class ProcessHandle:
         return not self.done.is_set()
 
     async def start(self) -> None:
-        child_env = os.environ.copy()
         env = self.params.get("env")
-        if env:
-            child_env.update({str(k): str(v) for k, v in env.items()})
+        overrides = {str(k): str(v) for k, v in env.items()} if env else None
         try:
             argv = self.params.get("argv")
-            spawn, command = (spawn_argv, argv) if argv is not None else (spawn_shell, self.params["command"])
+            if argv is not None:
+                spawn, command = spawn_argv, argv
+                child_env = {**os.environ, **overrides} if overrides else None
+            else:
+                spawn, command = spawn_shell, self.params["command"]
+                child_env = overrides
             self.process = await spawn(
                 command,
                 cwd=self.params.get("cwd"),

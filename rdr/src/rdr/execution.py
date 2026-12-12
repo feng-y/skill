@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import time
 from dataclasses import dataclass
 
@@ -27,9 +26,7 @@ async def run_exec(
     env: dict[str, str] | None,
     timeout: float | None,
 ) -> None:
-    child_env = os.environ.copy()
-    if env:
-        child_env.update({str(k): str(v) for k, v in env.items()})
+    child_env = {str(k): str(v) for k, v in env.items()} if env else None
 
     started = time.monotonic()
     timed_out = False
