@@ -1,72 +1,65 @@
-import { ArrowDown, ArrowUp, Paperclip, RotateCw } from 'lucide-react';
+import { ArrowDown, ArrowUp, AtSign, Paperclip, RotateCw } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { errorCode } from '../../api/error.ts';
-import type { ChiefStart, MessageDto, PostMessageInput, StateDto } from '../../api/types.ts';
+import type { ChiefStart, PostMessageInput } from '../../api/types.ts';
 import { Markdown } from '../../components/Markdown.tsx';
 import { ERROR_TEXT, formatClock, formatDay, label } from '../../components/ui.tsx';
 import { useChief } from '../../module/context.ts';
 import { deliver, draftKey, newMessageId, pendingKey, readPending, startKey, type SendOutcome } from '../../module/send.ts';
 import type { DraftStore } from '../../module/types.ts';
 import { AskCard } from './AskCard.tsx';
-import { recordText, speakerText } from '../../components/coreText.ts';
-
-// The main Chat shows the user and the Chief. Agent traffic stays one line here; its detail is in the Agent timeline.
-type Row =
-  | { kind: 'user'; m: MessageDto; answerTo?: string }
-  | { kind: 'chief'; m: MessageDto }
-  | { kind: 'ask'; m: MessageDto; decisionId: string }
-  | { kind: 'trace'; m: MessageDto };
-
-export function rows(state: StateDto): Row[] {
-  const replied = new Set(state.messages.flatMap(m => m.kind === 'native_reply' && m.relation?.startsWith('chief-wake:') ? [m.relation.slice(11)] : []));
-  const questions = new Map(state.messages.filter(m => m.id.startsWith('outbox:decision:')).map(m => [m.id.slice(16), m.body.split('\n')[0]!]));
-  const out: Row[] = [];
-  for (const m of state.messages) {
-    if (m.kind === 'native_input' || m.kind === 'terminal_output') continue;
-    if (m.id.startsWith('outbox:decision:')) out.push({ kind: 'ask', m, decisionId: m.id.slice(16) });
-    else if (m.id.startsWith('outbox:answer:')) out.push({ kind: 'user', m, answerTo: questions.get(m.id.slice(14)) ?? '' });
-    else if (m.kind === 'human_input') out.push({ kind: 'user', m });
-    else if (m.kind === 'native_reply' && m.speaker === 'Chief') out.push({ kind: 'chief', m });
-    // A wake record duplicates the Chief's own reply to that wake; keep it only when no reply exists.
-    else if (m.id.startsWith('outbox:wake:')) { if (!replied.has(m.id.slice(12))) out.push({ kind: 'chief', m }); }
-    else out.push({ kind: 'trace', m });
-  }
-  return out;
-}
+import { rows, type Row } from './provenance.ts';
 
 export function Chat() {
-  const { state } = useChief();
   const followNext = useRef(false);
   return (
     <div className="ct-chat">
-      <MessageList items={rows(state)} followNext={followNext} />
+      <MessageList followNext={followNext} />
       <Composer onSent={() => { followNext.current = true; }} />
     </div>
   );
 }
 
-function MessageList({ items, followNext }: { items: Row[]; followNext: { current: boolean } }) {
+function MessageList({ followNext }: { followNext: { current: boolean } }) {
   const list = useRef<HTMLDivElement>(null);
+  const first = useRef(true);
   const atBottom = useRef(true);
   const [unseen, setUnseen] = useState(false);
-  const { route, go } = useChief();
+  const { state, route, go } = useChief();
+  const items = rows(state);
   const lastId = items.at(-1)?.m.id;
+
+  // scrollIntoView would also scroll overflow:hidden ancestors and push the header out; scroll only the log.
+  function show(el: HTMLElement, card: HTMLElement) {
+    const box = el.getBoundingClientRect();
+    const rect = card.getBoundingClientRect();
+    // Align the target card's top with the log's top so no previous message is cut in half.
+    el.scrollTop += rect.top - box.top - 10;
+  }
 
   useLayoutEffect(() => {
     const el = list.current;
     if (!el || route.focus) return;
+    if (first.current) {
+      first.current = false;
+      const open = new Set(state.thread.asks.map(a => a.id));
+      const target = [...items].reverse().find((i): i is Extract<Row, { kind: 'ask' }> => i.kind === 'ask' && open.has(i.decisionId));
+      const card = target ? el.querySelector<HTMLElement>(`[data-ask="${CSS.escape(target.decisionId)}"]`) : null;
+      if (card) { show(el, card); return; }
+    }
     if (atBottom.current || followNext.current) {
       followNext.current = false;
       el.scrollTop = el.scrollHeight;
       setUnseen(false);
     } else setUnseen(true);
-  }, [lastId, followNext, route.focus]);
+  }, [lastId, followNext, route.focus]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!route.focus) return;
-    const card = list.current?.querySelector<HTMLElement>(`[data-ask="${CSS.escape(route.focus)}"]`);
-    if (!card) return;
-    card.scrollIntoView({ block: 'center' });
+    const el = list.current;
+    const card = el?.querySelector<HTMLElement>(`[data-ask="${CSS.escape(route.focus)}"]`);
+    if (!el || !card) return;
+    show(el, card);
     card.focus({ preventScroll: true });
     const timer = setTimeout(() => go({ focus: null }), 1600);
     return () => clearTimeout(timer);
@@ -105,36 +98,30 @@ const RECEIPT: Record<string, string> = {
 function Item({ item }: { item: Row }) {
   const { state } = useChief();
   const m = item.m;
-  if (item.kind === 'trace') {
-    const who = m.kind === 'dispatch' ? `${m.speaker === 'Human' ? '我' : 'Chief'} → ${m.todoId ?? m.target}` : speakerText(m.displayName ?? m.speaker);
+  const time = <time className="ct-time" dateTime={new Date(m.created * 1000).toISOString()}>{formatClock(m.created)}</time>;
+  if (item.kind === 'ask') {
     return (
-      <details className="ct-trace" data-kind={m.kind}>
-        <summary>
-          <span className="ct-trace-who">{who}</span>
-          <span className="ct-trace-text">{recordText(m).split('\n')[0]}</span>
-          {m.state ? <span className="ct-meta">{label(m.state)}</span> : null}
-          <time className="ct-meta">{formatClock(m.created)}</time>
-        </summary>
-        <Markdown text={m.body} />
-        {m.source ? <p className="ct-meta">来源：{m.source}</p> : null}
-      </details>
+      <article className="ct-msg ct-ask-row" aria-label="Chief 的待决事项">
+        {time}
+        <span className="ct-rail" aria-hidden><i className="ct-node" data-role="chief" /></span>
+        <div className="ct-msg-body"><AskCard message={m} decisionId={item.decisionId} /></div>
+      </article>
     );
   }
-  if (item.kind === 'ask') return <AskCard message={m} decisionId={item.decisionId} />;
   const user = item.kind === 'user';
   const handoff = user && m.body.startsWith('[Handoff ');
   return (
     <article className="ct-msg" data-own={user || undefined} aria-label={user ? '我的消息' : 'Chief 的消息'}>
-      <div className="ct-avatar" data-role={user ? 'user' : 'chief'} aria-hidden>{user ? '我' : 'C'}</div>
-      <div className="ct-bubble">
-        <header>
-          <span>{user ? '我' : 'Chief'}</span>
+      {time}
+      <span className="ct-rail" aria-hidden><i className="ct-node" data-role={user ? 'user' : 'chief'} /></span>
+      <div className="ct-msg-body">
+        <header className="ct-msg-head">
+          <b>{user ? '你' : 'Chief'}</b>
           {handoff ? <span className="ct-chip">交办 · {state.thread.source ?? '外部会话'}</span> : null}
-          <time className="ct-meta">{formatClock(m.created)}</time>
           {user && m.state ? <span className="ct-receipt" data-state={m.state}>{RECEIPT[m.state] ?? label(m.state)}</span> : null}
         </header>
         {item.kind === 'user' && item.answerTo !== undefined ? <p className="ct-meta">答复：{item.answerTo}</p> : null}
-        <Markdown text={m.body} />
+        <div className={user ? 'ct-user-bubble' : 'ct-chief-text'}><Markdown text={m.body} /></div>
       </div>
     </article>
   );
@@ -171,6 +158,7 @@ function Composer({ onSent }: { onSent: () => void }) {
   const profileId = state.served.profileId;
   const recipient = '@chief';
   const pKey = pendingKey(profileId, recipient);
+  const text = useRef<HTMLTextAreaElement>(null);
   const [body, setBody] = useState(() => draftStore.get(draftKey(profileId, recipient)) ?? '');
   const [pending, setPending] = useState(() => readPending(draftStore, pKey));
   const [status, setStatus] = useState<SendStatus>(null);
@@ -180,6 +168,16 @@ function Composer({ onSent }: { onSent: () => void }) {
     setBody(value);
     if (value) draftStore.set(draftKey(profileId, recipient), value);
     else draftStore.remove(draftKey(profileId, recipient));
+  }
+
+  // The @ button writes the same mention into the draft; it does not change who receives the message.
+  function mention() {
+    const el = text.current;
+    const at = el?.selectionStart ?? body.length;
+    const prefix = at > 0 && !/\s/.test(body[at - 1]!) ? ' ' : '';
+    const value = body.slice(0, at) + prefix + '@Chief ' + body.slice(at);
+    edit(value);
+    requestAnimationFrame(() => { const p = at + prefix.length + 7; el?.focus(); el?.setSelectionRange(p, p); });
   }
 
   async function attempt(input: PostMessageInput) {
@@ -247,13 +245,16 @@ function Composer({ onSent }: { onSent: () => void }) {
       <SendNotice status={status} pending={pending} onRetry={() => pending && attempt(pending)}
         onDiscard={() => { draftStore.remove(pKey); setPending(null); setStatus(null); }} />
       {attach !== null ? <AttachInput value={attach} onChange={setAttach} onDone={() => { setAttach(null); refresh(); }} /> : null}
-      <textarea className="ct-textarea" value={body} onChange={e => edit(e.target.value)} onKeyDown={onKeyDown} rows={2}
+      <textarea ref={text} className="ct-textarea" value={body} onChange={e => edit(e.target.value)} onKeyDown={onKeyDown} rows={1}
         placeholder={frozen ? 'Profile 已冻结' : '与 Chief 沟通、补充要求或回复处理意见…'} aria-label="发给 Chief 的消息" disabled={frozen} />
-      <div className="ct-row">
+      <div className="ct-composer-bar">
         <button type="button" className="ct-icon-button" aria-label="关联文件或链接" title="关联文件或链接" onClick={() => setAttach('')}>
           <Paperclip size={16} aria-hidden />
         </button>
-        <span className="ct-meta ct-grow">Ctrl/⌘ + Enter 发送</span>
+        <button type="button" className="ct-icon-button" aria-label="提到 Chief" title="提到 Chief" onClick={mention} disabled={frozen}>
+          <AtSign size={16} aria-hidden />
+        </button>
+        <span className="ct-grow" />
         <button type="submit" className="ct-send" aria-label="发送" disabled={frozen || starting || !body.trim() || !!pending || status?.kind === 'sending'}>
           <ArrowUp size={16} aria-hidden />
         </button>
