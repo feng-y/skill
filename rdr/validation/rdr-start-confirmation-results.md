@@ -17,7 +17,7 @@
   `_reader_loop` 把 EOF/reset 汇总为 `connection.closed`；`relay.splice` 任一 pump 完成
   即关闭双方；缺少 data channel 活跃度、关闭端与原因证据。
 - 同期 Gateway journal（脱敏）：三次 `tools/call:start_process` 的 HTTP 请求分别耗时约
-  299940/285187/284357ms，均返回 HTTP 200；同一窗口没有 lemon 设备的
+  299940/285187/284357ms，均返回 HTTP 200；同一窗口没有相关主设备的
   `device_offline`/`device_not_ready`，control link session 未变。HTTP 200 隐藏了 tool
   级失败，约 5 分钟等待结束于 client/edge 关闭，符合 data-channel RPC 无界等待，而不是
   control link 丢失。这与 #207 的 send/queue deadline + drop/redial 修复方向一致。
