@@ -231,6 +231,7 @@ class ChiefStateTests(unittest.TestCase):
             def __init__(self):self.sends=[]
             def checked(self,b):return {"status":{"state":"done"},"turn":5}
             def observe(self,b):return {"status":"working","turn":1}
+            def call(self,*args,**kwargs):return {"text":""}
             def send(self,b,message):
                 self.sends.append(message);return {"turn":5,"started":True}
         h=FakeHC()
