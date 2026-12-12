@@ -105,8 +105,12 @@ def management_fact_list(s):
         return []
     out = []
     for r in s.rows("SELECT * FROM management_facts ORDER BY created DESC,id DESC LIMIT 120"):
-        refs = [{"kind": x["ref_kind"], "id": x["ref_id"], "label": x["ref_id"]} for x in s.rows(
-            "SELECT ref_kind,ref_id FROM management_fact_refs WHERE fact_id=? ORDER BY ordinal,ref_kind,ref_id", (r["id"],))]
+        refs = []
+        for x in s.rows("SELECT ref_kind,ref_id FROM management_fact_refs WHERE fact_id=? ORDER BY ordinal,ref_kind,ref_id", (r["id"],)):
+            link = (s.row("SELECT version_id FROM artifact_links WHERE artifact_id=? AND link_kind='management' AND link_id=?",
+                          (x["ref_id"], r["id"])) if x["ref_kind"] == "artifact" else None)
+            refs.append({"kind": x["ref_kind"], "id": x["ref_id"], "label": x["ref_id"],
+                         "versionId": link["version_id"] if link else None})
         out.append({"id": r["id"], "at": r["created"], "agentId": r["agent_id"], "kind": r["kind"],
                     "title": r["title"], "reason": r["reason"], "action": r["action"], "result": r["result"],
                     "nextStep": r["next_step"], "refs": refs})
@@ -142,10 +146,14 @@ def projection(s):
                     or "合入" in (d.get("question") or "") or "合并" in (d.get("question") or "") else "product")
         # A missing agent_id is Thread-level, never re-projected from the
         # current bindings: those may have changed since the Ask was written.
+        report = d.get("report_ref")
+        bound = (s.row("SELECT version_id FROM artifact_links WHERE artifact_id=? AND link_kind='decision' AND link_id=?",
+                       (report, d["id"])) if report else None)
         asks.append({"id": d["id"], "todoId": d["todo_id"], "question": d["question"], "basis": d["basis"],
                      "options": d["options"], "created": d["created"], "revision": todos_by_id[d["todo_id"]]["revision"],
                      "agentId": d.get("agent_id"), "kind": kind, "candidate": d.get("candidate"),
-                     "checklist": d.get("checklist") or [], "reportRef": d.get("report_ref")})
+                     "checklist": d.get("checklist") or [], "reportRef": report,
+                     "reportVersionId": bound["version_id"] if bound else None})
     retiring = {r["todo_id"] for r in s.rows("SELECT todo_id FROM actions WHERE kind='retire' AND state IN ('prepared','unknown')")}
     agents = []
     for w in workers:

@@ -9,11 +9,18 @@ export interface DraftStore {
 export type ThreadTab = 'chat' | 'progress' | 'artifacts' | 'management';
 export type ChiefTheme = 'light' | 'dark' | 'system';
 
+export interface ArtifactTarget {
+  id: string;
+  versionId: string;
+}
 export interface ThreadRoute {
   tab: ThreadTab;
   agent: string | null; // selected Agent in the right panel
   focus: string | null; // decision id whose inline card should be brought into view
   agentsOpen: boolean;
+  artifact?: ArtifactTarget | null; // artifact version to open on the artifacts tab
+  artifactFrom?: 'ask' | 'management' | null; // where that artifact was opened from
+  artifactReturnAsk?: string | null; // Ask to focus when returning from its report
 }
 
 export interface ChiefModuleProps {

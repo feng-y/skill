@@ -253,6 +253,62 @@ class Schema11Test(unittest.TestCase):
                 s.record_management_fact("work", "wake:a", "supervision", "different", "reason", "action", "result",
                                          "worker", a, generation=g)
 
+    def test_management_fact_accepts_a_same_todo_artifact_ref(self):
+        self.profile(("work", "other"))
+        plan = self.root / "plan.md"
+        plan.write_text("# plan")
+        other_plan = self.root / "other.md"
+        other_plan.write_text("# other")
+        with closing(Store(self.root)) as s:
+            g = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
+            s.bind("work", {"address": "t-a", "app": "claude-code"})
+            a = s.row("SELECT worker_id FROM workers WHERE address='t-a'")["worker_id"]
+            mine = s.pin_artifact("work", path=str(plan), title="plan", created_by="user", pinned_by="user")
+            theirs = s.pin_artifact("other", path=str(other_plan), title="other", created_by="user", pinned_by="user")
+            fact = s.record_management_fact(
+                "work", "fact:artifact", "milestone", "报告已登记", "同一 Todo 的产物。", "引用产物。",
+                "已登记。", "worker", a, agent_id=a, refs=[{"kind": "artifact", "id": mine["id"]}],
+                generation=g)
+            self.assertEqual([{"kind": "artifact", "id": mine["id"]}], fact["refs"])
+            link = s.row("SELECT version_id FROM artifact_links WHERE artifact_id=? AND link_kind='management' AND link_id=?",
+                         (mine["id"], fact["id"]))
+            self.assertEqual(mine["versionId"], link["version_id"])
+            with self.assertRaisesRegex(Conflict, "does not belong"):
+                s.record_management_fact(
+                    "work", "fact:cross", "milestone", "跨 Todo", "cross", "cross", "cross",
+                    "worker", a, agent_id=a, refs=[{"kind": "artifact", "id": theirs["id"]}], generation=g)
+            # Retries keep the original row and its version link.
+            again = s.record_management_fact(
+                "work", "fact:artifact", "milestone", "报告已登记", "同一 Todo 的产物。", "引用产物。",
+                "已登记。", "worker", a, agent_id=a, refs=[{"kind": "artifact", "id": mine["id"]}],
+                generation=g)
+            self.assertEqual(fact["id"], again["id"])
+
+    def test_ask_keeps_the_report_version_it_was_asked_against(self):
+        self.profile()
+        plan = self.root / "report.md"
+        plan.write_text("# v1")
+        with closing(Store(self.root)) as s:
+            g = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
+            first = s.pin_artifact("work", path=str(plan), title="report", created_by="user", pinned_by="user")
+            s.ask("work", 1, g, "Approve?", "Impact", ["yes"], report_ref=first["id"])
+            decision = s.row("SELECT id FROM decisions WHERE todo_id='work'")
+            bound = s.row("SELECT version_id FROM artifact_links WHERE artifact_id=? AND link_kind='decision' AND link_id=?",
+                          (first["id"], decision["id"]))
+            self.assertEqual(first["versionId"], bound["version_id"])
+            plan.write_text("# v2")
+            second = s.pin_artifact("work", path=str(plan), title="report", created_by="user", pinned_by="user")
+            self.assertEqual(first["id"], second["id"])
+            self.assertNotEqual(first["versionId"], second["versionId"])
+            # The Ask still points at v1, and both versions stay readable.
+            self.assertEqual(first["versionId"], s.row(
+                "SELECT version_id FROM artifact_links WHERE artifact_id=? AND link_kind='decision' AND link_id=?",
+                (first["id"], decision["id"]))["version_id"])
+            old = s.artifact(first["id"], first["versionId"])
+            new = s.artifact(first["id"], second["versionId"])
+            self.assertNotEqual(old["sha256"], new["sha256"])
+            self.assertEqual(first["versionId"], old["versionId"])
+
     def test_ask_key_is_idempotent_and_report_ref_must_belong_to_the_todo(self):
         self.profile()
         with closing(Store(self.root)) as s:

@@ -134,6 +134,7 @@ export interface AskDto {
   candidate: string | null; // the exact candidate this Ask was written against
   checklist: string[]; // structured gate items; absent on legacy rows
   reportRef: string | null; // artifact id of the report the Ask rests on
+  reportVersionId: string | null; // the version bound when the Ask was written; null if not recorded
 }
 
 export interface WorkItemDto {
@@ -164,7 +165,7 @@ export interface ManagementFactDto {
   action: string;
   result: string;
   nextStep: string;
-  refs: { kind: string; id: string; label: string }[];
+  refs: { kind: string; id: string; label: string; versionId: string | null }[];
 }
 
 export type AgentGroup = 'pending' | 'active' | 'retiring' | 'ended';

@@ -58,10 +58,14 @@ export function AskCard({ message, decisionId }: { message: MessageDto; decision
       ) : null}
       {ask?.reportRef ? (
         <p className="ct-meta">
-          依据报告：
-          <button type="button" className="ct-link" onClick={() => go({ tab: 'artifacts' })}>
-            {state.thread.artifacts.find(a => a.id === ask.reportRef)?.title ?? ask.reportRef}
-          </button>
+          依据报告：{state.thread.artifacts.find(a => a.id === ask.reportRef)?.title ?? ask.reportRef}
+          {ask.reportVersionId ? (
+            <button type="button" className="ct-link"
+              onClick={() => go({ tab: 'artifacts', artifact: { id: ask.reportRef!, versionId: ask.reportVersionId! },
+                artifactFrom: 'ask', artifactReturnAsk: ask.id })}>
+              打开当时版本 ›
+            </button>
+          ) : <span className="ct-warn-text"> · 未记录当时报告版本（缺口），不能定位到版本</span>}
         </p>
       ) : null}
       {todo ? (

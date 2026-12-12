@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ManagementActionDto, ManagementFactDto, MessageDto } from '../../api/types.ts';
 import { CopyButton, formatTime, label } from '../../components/ui.tsx';
 import { useChief } from '../../module/context.ts';
@@ -31,11 +31,26 @@ function actionState(a: ManagementActionDto): string {
   return ACTION_STATE[a.state] ?? label(a.state);
 }
 
+// Filters and the expanded row survive tab switches, leaving the Thread and browser back.
+const viewKey = (profile: string) => `chief-time.management.${profile}`;
+function recall(profile: string): { kind: string; agent: string; open: string | null } | null {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(viewKey(profile)) ?? 'null');
+    return value && typeof value === 'object' ? value : null;
+  } catch { return null; }
+}
+
 export function Management() {
   const { state, go } = useChief();
   const [raw, setRaw] = useState(false);
-  const [factKind, setFactKind] = useState('all');
-  const [agent, setAgent] = useState('all');
+  const remembered = recall(state.served.profileId);
+  const [factKind, setFactKind] = useState(remembered?.kind ?? 'all');
+  const [agent, setAgent] = useState(remembered?.agent ?? 'all');
+  const [openFact, setOpenFact] = useState<string | null>(remembered?.open ?? null);
+  useEffect(() => {
+    try { sessionStorage.setItem(viewKey(state.served.profileId), JSON.stringify({ kind: factKind, agent, open: openFact })); }
+    catch { /* private mode: the view still works, it just forgets */ }
+  }, [state.served.profileId, factKind, agent, openFact]);
   const actions = state.management;
   const records = managementRows(state);
   const facts = state.thread.managementFacts;
@@ -76,7 +91,8 @@ export function Management() {
             <>
               <p className="ct-meta">{shownFacts.length} 条监督记录</p>
               {!shownFacts.length ? <p className="ct-meta">当前组合没有记录。无实质变化的检查不生成记录。</p> : null}
-              {shownFacts.map(f => <FactRow key={f.id} fact={f} handle={handle(f.agentId)} go={go} />)}
+              {shownFacts.map(f => <FactRow key={f.id} fact={f} handle={handle(f.agentId)} go={go}
+                open={openFact === f.id} onToggle={next => setOpenFact(next ? f.id : null)} />)}
             </>
           ) : <p className="ct-meta">还没有监督推进或阶段成果。</p>}
           <p className="ct-meta">{actions.length} 条管理动作</p>
@@ -130,13 +146,16 @@ export function Management() {
 }
 
 // A short user-facing judgment, not an event log: reason, action and result stay together.
-function FactRow({ fact, handle, go }: {
-  fact: ManagementFactDto; handle: string;
-  go: (patch: { tab?: 'chat' | 'progress' | 'artifacts' | 'management'; focus?: string | null }) => void;
+function FactRow({ fact, handle, go, open, onToggle }: {
+  fact: ManagementFactDto; handle: string; open: boolean; onToggle: (open: boolean) => void;
+  go: (patch: Partial<import('../../module/types.ts').ThreadRoute>) => void;
 }) {
+  const { state } = useChief();
   const body = [fact.reason, fact.action, fact.result, fact.nextStep].filter(Boolean).join('\n');
+  const artifactName = (id: string) => state.thread.artifacts.find(a => a.id === id)?.title ?? id.slice(0, 8);
   return (
-    <details className="ct-record ct-fact" data-kind={fact.kind} data-agent={fact.agentId ?? 'thread'}>
+    <details className="ct-record ct-fact" data-kind={fact.kind} data-agent={fact.agentId ?? 'thread'}
+      open={open} onToggle={e => onToggle(e.currentTarget.open)}>
       <summary>
         <span className="ct-tag" data-tone={fact.kind === 'milestone' ? 'ok' : 'neutral'}>{FACT_KIND[fact.kind] ?? fact.kind}</span>
         <span className="ct-record-brief">{fact.title} · {handle}</span>
@@ -157,7 +176,12 @@ function FactRow({ fact, handle, go }: {
             {fact.refs.map(ref => ref.kind === 'decision'
               ? <button key={ref.kind + ref.id} type="button" className="ct-link" onClick={() => go({ tab: 'chat', focus: ref.id })}>决策 {ref.label} ›</button>
               : ref.kind === 'artifact'
-                ? <button key={ref.kind + ref.id} type="button" className="ct-link" onClick={() => go({ tab: 'artifacts' })}>产物 {ref.label} ›</button>
+                ? ref.versionId
+                  ? <button key={ref.kind + ref.id} type="button" className="ct-link"
+                      onClick={() => go({ tab: 'artifacts', artifact: { id: ref.id, versionId: ref.versionId! }, artifactFrom: 'management' })}>
+                      产物 {artifactName(ref.id)} · 打开当时版本 ›
+                    </button>
+                  : <span key={ref.kind + ref.id} className="ct-warn-text">产物 {artifactName(ref.id)} · 未记录版本（缺口）</span>
                 : <span key={ref.kind + ref.id} className="ct-meta">{ref.kind} {ref.label}</span>)}
           </div>
         ) : null}

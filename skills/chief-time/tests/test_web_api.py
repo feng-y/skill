@@ -242,10 +242,18 @@ class WebApiTest(unittest.TestCase):
             s.upsert_phase("work", "delivery", "交付", 0, "active", "验收通过", ["phase evidence"], generation=g)
             s.upsert_work_item("work", a, "one", "A one", 0, "active", "next A", generation=g)
             s.upsert_work_item("work", b, "one", "B one", 0, "active", "next B", generation=g)
+            report = root / "report.md"
+            report.write_text("# report v1")
+            pinned = s.pin_artifact("work", path=str(report), title="复核报告",
+                                    created_by="user", pinned_by="user")
             fact = s.record_management_fact("work", "review:a:passed", "milestone", "A 完成",
                                             "真实复核通过", "记录", "已发送", "worker", a, agent_id=a,
-                                            next_step="B 继续", refs=[{"kind": "worker", "id": a}],
+                                            next_step="B 继续",
+                                            refs=[{"kind": "worker", "id": a},
+                                                  {"kind": "artifact", "id": pinned["id"]}],
                                             generation=g)
+            s.ask("work", s.todo("work")["revision"], g, "Approve report?", "Impact", ["yes"],
+                  report_ref=pinned["id"])
         state = self.request("goals/main/state")[1]
         self.assertEqual([("交付", "active")],
                          [(x["title"], x["status"]) for x in state["thread"]["phases"]])
@@ -256,7 +264,14 @@ class WebApiTest(unittest.TestCase):
         self.assertEqual([("A one", "active")], [(x["title"], x["status"]) for x in agents[a]["checklist"]])
         self.assertEqual("B one", agents[b]["currentWorkItem"]["title"])
         self.assertEqual([fact["id"]], [x["id"] for x in state["thread"]["managementFacts"]])
-        self.assertEqual([{"kind": "worker", "id": a, "label": a}], state["thread"]["managementFacts"][0]["refs"])
+        self.assertEqual([{"kind": "worker", "id": a, "label": a, "versionId": None},
+                          {"kind": "artifact", "id": pinned["id"], "label": pinned["id"],
+                           "versionId": pinned["versionId"]}],
+                         state["thread"]["managementFacts"][0]["refs"])
+        ask = next(x for x in state["thread"]["asks"] if x["question"] == "Approve report?")
+        self.assertEqual((pinned["id"], pinned["versionId"]), (ask["reportRef"], ask["reportVersionId"]))
+        read = self.request("goals/main/artifacts/%s?version=%s" % (pinned["id"], pinned["versionId"]))[1]
+        self.assertEqual("# report v1", read["content"])
         detail = self.request("goals/main/agents/" + a)[1]
         self.assertEqual("A one", detail["agent"]["currentWorkItem"]["title"])
         self.login()

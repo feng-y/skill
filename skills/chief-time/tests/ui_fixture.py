@@ -177,13 +177,21 @@ def build(catalog):
                 "watch-impl", "fx-fact-supervision", "supervision", "watch-impl 提交实施候选",
                 "自报候选已提交，但自报不等于验收。", "安排 ui-review 独立复核。",
                 "复核进行中，尚未验收。", "worker", a, next_step="等待复核结论", agent_id=a,
-                refs=[{"kind": "worker", "id": a}], generation=g)
+                refs=[{"kind": "worker", "id": a}, {"kind": "artifact", "id": plan_id}], generation=g)
         with at("17:07"):
             s.record_management_fact(
                 "ui-review", "fx-fact-milestone", "milestone", "管理界面复核完成",
                 "浏览器复核证据已提交。", "记录阶段成果并保留证据。",
                 "证据已登记，等待候选验收。", "worker", b, next_step="进入交付", agent_id=b,
                 refs=[{"kind": "worker", "id": b}], generation=g)
+        # A second report version after the Ask was written. The pinned v2 is the latest entry in
+        # the list; the v1 bytes are restored so the Ask still opens the version it cited.
+        with at("17:08"):
+            first_bytes = plan.read_text()
+            plan.write_text("# Watch 方案（fixture）第二版\n\n- 补充：复核证据与版本绑定\n")
+            s.pin_artifact("watch-impl", path=str(plan), title="Watch 方案与评审报告",
+                           created_by="user", pinned_by="user", source_kind="user_attach")
+            plan.write_text(first_bytes)
     m = handoff.meta(root)
     handoff.atomic_json(root / handoff.META, {**m,
         "summary": "把 Chat 变成用户与 Chief 的管理协作面，减少跨面板重建成本。",

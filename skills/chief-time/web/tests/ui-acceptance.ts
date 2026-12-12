@@ -240,6 +240,18 @@ try {
   assert.match(await text(firstCard), /依据报告：[\s\S]*Watch 方案与评审报告/);
   assert.equal(await firstCard.locator('.ct-suggest').count(), 0, 'no recommendation inferred from option order');
   await shot('V05a-pre-answer', ['watch-impl has 2 open Asks, ui-review 1', 'Ask shows its own authority scopes, acceptance, and the Chief basis verbatim']);
+
+  // V05m: the Ask opens the exact report version it was written against, and returns to the Ask.
+  await firstCard.getByRole('button', { name: /打开当时版本/ }).click();
+  const askReport = page.locator('.ct-artifact');
+  await askReport.waitFor();
+  assert.match(await text(askReport), /实施范围/);
+  assert.doesNotMatch(await text(askReport), /第二版/, 'the Ask keeps its own version, not the latest');
+  await page.getByRole('button', { name: '返回原 Ask' }).click();
+  const returnedAsk = page.locator('[data-ask][data-focused]');
+  await returnedAsk.waitFor();
+  assert.match(await text(returnedAsk), /是否批准 Watch 方案进入实施？/);
+  await shot('V05m-ask-report-version', ['Ask report opens the version it was asked against', 'returning focuses the original Ask']);
   await page.route('**/decisions', r => r.abort('connectionreset'), { times: 1 });
   await page.locator('[data-ask]', { has: page.getByRole('heading', { name: first }) }).getByRole('button', { name: '批准实施' }).click();
   await page.getByText('答复结果待核对').waitFor();
@@ -427,6 +439,35 @@ try {
   await page.locator('.ct-record .ct-raw').first().waitFor();
   assert.ok(await page.getByRole('button', { name: /复制(管理动作|原始记录|管理记录)/ }).count() >= 1);
   await shot('V07-management', ['default view lists structured management actions with receipt/effect', 'action body expanded and copyable']);
+
+  // V07d: a management-record artifact ref opens that exact version; returning keeps the filter and open row,
+  // including after leaving the Thread and coming back.
+  const agentFilter = page.getByLabel('按 Agent 筛选');
+  const watchValue = await agentFilter.locator('option', { hasText: 'watch-impl' }).getAttribute('value');
+  await agentFilter.selectOption(watchValue!);
+  assert.equal(await page.locator('.ct-fact').count(), 1);
+  await page.locator('.ct-fact > summary').first().click();
+  await page.locator('.ct-fact .ct-raw').first().waitFor();
+  await page.getByRole('button', { name: /打开当时版本/ }).click();
+  const factArtifact = page.locator('.ct-artifact');
+  await factArtifact.waitFor();
+  assert.match(await text(factArtifact), /实施范围/);
+  assert.doesNotMatch(await text(factArtifact), /第二版/, 'the record keeps the version it cited');
+  await page.getByRole('button', { name: '返回管理记录' }).click();
+  await page.locator('.ct-fact .ct-raw').first().waitFor();
+  assert.equal(await page.getByLabel('按 Agent 筛选').inputValue(), watchValue);
+  assert.equal(await page.locator('.ct-fact').count(), 1);
+  assert.equal(await page.locator('.ct-fact[open]').count(), 1);
+  await shot('V07d-management-artifact', ['management artifact ref opens the cited version', 'return keeps the Agent filter and expanded row']);
+  await railOpen(() => page.getByRole('button', { name: '工作台' }).click());
+  await page.locator('.ct-overview').waitFor();
+  await page.locator('.ct-workrow', { hasText: 'Chief 管理能力建设' }).click();
+  await page.getByTestId('thread-counts').waitFor();
+  await page.getByRole('button', { name: '管理记录', exact: true }).click();
+  assert.equal(await page.getByLabel('按 Agent 筛选').inputValue(), watchValue, 'Agent filter survives leaving the Thread');
+  assert.equal(await page.locator('.ct-fact').count(), 1);
+  assert.equal(await page.locator('.ct-fact[open]').count(), 1, 'expanded row survives leaving the Thread');
+  await shot('V07e-management-restored', ['returning after leaving the Thread restores Agent filter and expanded row']);
   await page.getByRole('button', { name: '原始证据', exact: true }).click();
   assert.ok(await page.locator('.ct-record').count() >= 2);
   await page.locator('.ct-record > summary').first().click();
@@ -447,9 +488,11 @@ try {
   assert.match(await text(page.locator('.ct-delivery-card', { hasText: /交付决定 · mr-report/ })), /评审已过期/);
   assert.match(await text(page.locator('.ct-artifacts')), /未关联验收/);
   await page.getByRole('button', { name: 'Watch 方案与评审报告' }).click();
-  await page.locator('.ct-artifact').waitFor();
-  assert.match(await text(page.locator('.ct-artifact')), /Watch 方案（fixture）/);
-  await shot('V07c-artifacts', ['canonical delivery card has all eight required fields', 'artifact without an exact evidence+passed-review link is 未关联验收']);
+  const latestReport = page.locator('.ct-card', { hasText: 'Watch 方案与评审报告' });
+  await latestReport.locator('.ct-warn-text').waitFor();
+  assert.match(await text(latestReport.locator('.ct-warn-text')), /文件已改变或不存在/,
+    'the latest version no longer matches its pinned bytes; the Ask and the record still open their own version');
+  await shot('V07c-artifacts', ['canonical delivery card has all eight required fields', 'artifact without an exact evidence+passed-review link is 未关联验收', 'a changed latest version is invalid, not accepted']);
   await page.getByRole('button', { name: '对话', exact: true }).click();
 
   // V08: narrow layout drawers, restore and keyboard.

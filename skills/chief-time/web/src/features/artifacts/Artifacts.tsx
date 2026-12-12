@@ -13,11 +13,17 @@ const CATEGORY: Record<string, string> = {
 
 // References only: SQLite owns the artifact and its pinned versions; thread.json is only a cache.
 export function Artifacts() {
-  const { api, state, go } = useChief();
-  const [open, setOpen] = useState<{ id: string; versionId: string } | null>(null);
+  const { api, state, go, route } = useChief();
+  const [open, setOpen] = useState<{ id: string; versionId: string } | null>(() => route.artifact ?? null);
   const [read, setRead] = useState<ArtifactReadDto | { error: ApiErrorCode } | null>(null);
   const [task, setTask] = useState('all');
   const [category, setCategory] = useState('all');
+  // The Ask or management record names the exact version; open it rather than the latest.
+  useEffect(() => { if (route.artifact) setOpen(route.artifact); }, [route.artifact?.id, route.artifact?.versionId]);
+  useEffect(() => {
+    if (!open) return;
+    document.getElementById('artifact-' + open.id)?.scrollIntoView({ block: 'nearest' });
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const abort = new AbortController();
@@ -36,6 +42,15 @@ export function Artifacts() {
       {reviewed.length ? reviewed.map(t => <DeliveryCard key={t.id} todo={t} todos={state.todos} onChat={() => go({ tab: 'chat' })} />)
         : <p className="ct-meta">还没有交付决定。独立评审记录会以完整卡片出现在这里。</p>}
       <h2 className="ct-h2">交付产物与验收证据</h2>
+      {route.artifact && route.artifactFrom ? (
+        <div className="ct-row">
+          <button type="button" className="ct-button" onClick={() => route.artifactFrom === 'ask'
+            ? go({ tab: 'chat', focus: route.artifactReturnAsk ?? null, artifact: null, artifactFrom: null, artifactReturnAsk: null })
+            : go({ tab: 'management', artifact: null, artifactFrom: null })}>
+            ← {route.artifactFrom === 'ask' ? '返回原 Ask' : '返回管理记录'}
+          </button>
+        </div>
+      ) : null}
       {!all.length ? <p className="ct-meta">还没有关联的方案或产出。可在对话输入框用 ＋ 关联本机文件或链接。</p> : null}
       {all.length ? (
         <div className="ct-filter ct-artifact-filters" role="group" aria-label="产物筛选">
@@ -53,19 +68,27 @@ export function Artifacts() {
       {items.map(a => {
         const id = a.id ?? '';
         const versionId = a.versionId ?? '';
-        const expanded = !!id && open?.id === id && open.versionId === versionId;
+        // The list entry reports the latest version; an Ask or record can open an earlier one.
+        const expanded = !!id && open?.id === id;
         // A thread-only citation has no SQLite row; the legacy bare index is its read address.
         const target = id ? { id, versionId } : { id: String(all.indexOf(a)), versionId: '' };
         return (
-          <div key={(a.versionId ?? ('path' in a ? a.path : a.url)) + a.title} className="ct-card" data-artifact-state={a.state ?? 'current'}>
+          <div key={(a.versionId ?? ('path' in a ? a.path : a.url)) + a.title} id={'artifact-' + (id || String(all.indexOf(a)))}
+            className="ct-card" data-artifact-state={a.state ?? 'current'}>
             <button type="button" className="ct-link" aria-expanded={expanded}
-              onClick={() => setOpen(expanded ? null : target)}><b>{a.title}</b></button>
+              onClick={() => {
+                setOpen(expanded ? null : target);
+                if (!expanded) go({ artifact: null, artifactFrom: null, artifactReturnAsk: null });
+              }}><b>{a.title}</b></button>
             <p className="ct-meta">
               <span className="ct-chip" data-tone={stateTone(a.state)}>{stateText(a.state)}</span>
               <span className="ct-chip">{CATEGORY[a.category ?? 'other'] ?? a.category}</span>
               {' '}{'url' in a ? `${a.url}${a.version ? ' · ' + a.version : ''}` : `${a.path} · sha256 ${a.sha256.slice(0, 12)}… · ${a.size} B`}
               {a.requests.length ? ' · 来源 ' + a.requests.join('、') : ''}
-              {a.taskId ? ` · ${a.taskId}` : ''}{versionId ? ` · 版本 ${versionId.slice(0, 8)}` : ''}
+              {a.taskId ? ` · ${a.taskId}` : ''}{(() => {
+                const shown = expanded && read && !('error' in read) && read.versionId ? read.versionId : versionId;
+                return shown ? ` · 版本 ${shown.slice(0, 8)}` : '';
+              })()}
             </p>
             {expanded ? !read ? <p className="ct-meta">正在读取…</p>
               : 'error' in read ? <p className="ct-error">{ERROR_TEXT[read.error]}</p>

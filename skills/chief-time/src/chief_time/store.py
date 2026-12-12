@@ -542,6 +542,8 @@ class Store:
                 raise Conflict("Todo changed or not eligible for a new decision")
             if report_ref and not self.row("SELECT 1 FROM artifacts WHERE id=? AND todo_id=?",(report_ref,todo_id)):
                 raise Conflict("report_ref is not an artifact of this Todo")
+            if report_ref and not self.row("SELECT 1 FROM artifact_versions WHERE artifact_id=?",(report_ref,)):
+                raise Conflict("report_ref has no pinned version")
             self._legacy_decision(t)
             did=uuid.uuid4().hex
             key=ask_key or uuid.uuid4().hex
@@ -558,6 +560,9 @@ class Store:
                 if existing["todo_id"]!=todo_id or stored!=content:
                     raise Conflict("ask_key already belongs to a different Ask")
                 return self.todo(todo_id)
+            if report_ref:
+                # The Ask is bound to the version that existed when it was asked.
+                self._link_artifact(report_ref,"decision",did)
             self.db.execute("UPDATE todos SET decision_answer=NULL,revision=revision+1,updated=? WHERE id=?",(now(),todo_id))
             self._gate(todo_id)
             self.db.execute("UPDATE actions SET state='cancelled',updated=? WHERE todo_id=? AND state='prepared'",(now(),todo_id))
@@ -618,7 +623,18 @@ class Store:
         if kind=="worker":
             return bool(self.row("SELECT 1 FROM workers WHERE worker_id=? AND todo_id=?",(source_id,todo_id))
                         or self.row("SELECT 1 FROM binding_history WHERE member_id=? AND todo_id=?",(source_id,todo_id)))
+        if kind=="artifact":
+            return bool(self.row("SELECT 1 FROM artifacts WHERE id=? AND todo_id=?",(source_id,todo_id)))
         return False
+
+    def _link_artifact(self,artifact_id,link_kind,link_id):
+        """Bind the artifact's latest version at write time; the version is the evidence, not the current file."""
+        v=self.row("SELECT id FROM artifact_versions WHERE artifact_id=? ORDER BY created DESC,id DESC LIMIT 1",(artifact_id,))
+        if not v:
+            return None
+        self.db.execute("INSERT INTO artifact_links(artifact_id,version_id,link_kind,link_id,created)"
+                        " VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",(artifact_id,v["id"],link_kind,link_id,now()))
+        return v["id"]
 
     def upsert_phase(self,todo_id,phase_key,title,ordinal,status,acceptance="",evidence=(),
                      generation=None,expected_revision=None):
@@ -752,6 +768,9 @@ class Store:
             for ordinal,(ref_kind,ref_id) in enumerate(clean):
                 self.db.execute("INSERT INTO management_fact_refs(fact_id,ordinal,ref_kind,ref_id) VALUES(?,?,?,?)",
                                 (fid,ordinal,ref_kind,ref_id))
+                if ref_kind=="artifact":
+                    # The fact cites the version that existed when it was written.
+                    self._link_artifact(ref_id,"management",fid)
             return self._management_fact(fid)
 
     def _management_fact(self,fact_id):
