@@ -122,7 +122,7 @@ systemd 结论替代。若 Mac 没有 launchd/supervisor，最小改动是 `RunA
 Chief 按 §2 算法从 `10ab85e` 和远端 main `24340e9` 各自重算 25 个 Git 源文件，得到
 同一摘要。四台均匹配 #208 制品。此次读回确认这批 Linux 无版本漂移。
 
-2026-12-12 09:36 UTC，我另通过授权 SSH 读取了 D2 两个 active unit 的 `MainPID`，用
+2026-12-12 09:36 UTC，Chief 另通过已有 SSH 读取了 D2 两个 active unit 的 `MainPID`，用
 argv 中的解释器路径与 `/proc/<pid>/exe` 核对后计算摘要。两个进程均匹配 #208，取证前后
 `MainPID` 和启动时间一致。此独立读回作为补充证据保留。
 
@@ -132,8 +132,8 @@ argv 中的解释器路径与 `/proc/<pid>/exe` 核对后计算摘要。两个�
 |---|---|---|---|
 | D1 | systemd active，`Restart=always`，`RestartPreventExitStatus=3` | systemd active，`Restart=on-failure` | 用户通过现有 RDR 读取 systemd 属性 |
 | D2 | systemd active，`Restart=always`，`RestartPreventExitStatus=3` | systemd active，`Restart=on-failure` | 用户通过现有 RDR 读取 systemd 属性。此前独立 SSH 读回同一策略，两个 unit 当时均 `NRestarts=0` |
-| D3 | 未复核 | 未复核 | 目前缺可由本任务使用的授权只读通路 |
-| D4 | 未复核 | 未复核 | 目前缺可由本任务使用的授权只读通路 |
+| D3 | 未复核 | 未复核 | 本轮尚未取得 systemd 属性读回 |
+| D4 | 未复核 | 未复核 | 本轮尚未取得 systemd 属性读回 |
 
 D1/D2 已应用退出 3 的停止重启策略。进程解释器路径、原始回执和设备映射留在私有证据。
 
