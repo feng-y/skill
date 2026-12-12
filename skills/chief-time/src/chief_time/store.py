@@ -16,10 +16,11 @@ class Conflict(RuntimeError):
 
 # rook: create/link/update the Rook Task and its collaboration writes; accept: Rook accept/return.
 AUTHORITY={"send","launch","worktree","merge","rook","accept","retire"}
-# v10 has no decision-kind column. A merge Ask carries this invisible Markdown
-# marker in its basis; the wording fallback keeps older unmarked merge Asks
-# invalidatable without treating a product/scope Ask as a merge Ask.
+# v10 has no decision-kind column. Every new Ask carries an invisible Markdown
+# marker in its basis. The wording fallback is only for legacy rows without a
+# marker; a marked product Ask survives even when its question says "merge".
 MERGE_MARKER="<!-- chief:decision=merge -->"
+PRODUCT_MARKER="<!-- chief:decision=product -->"
 MERGE_ASK=re.compile(r"(?i)\bmerge\b|合入|合并")
 # v7 adds Rook links; an RC6 Chief (max 6) refuses to open a v7 profile and so cannot bypass the Rook gate.
 SCHEMA_VERSION=10
@@ -417,7 +418,11 @@ class Store:
             self._legacy_decision(t)
         opened=self.open_decisions(todo_id)
         if kind=="merge":
-            opened=[d for d in opened if MERGE_MARKER in (d["basis"] or "") or MERGE_ASK.search(d["question"] or "")]
+            # Marked product Asks survive; unmarked legacy rows fall back to wording.
+            opened=[d for d in opened
+                    if PRODUCT_MARKER not in (d["basis"] or "")
+                    and (MERGE_MARKER in (d["basis"] or "")
+                         or MERGE_ASK.search(d["question"] or ""))]
         if not opened:
             return False
         for d in opened:
@@ -450,6 +455,8 @@ class Store:
             raise Conflict("unknown decision kind")
         if kind=="merge" and MERGE_MARKER not in basis:
             basis=basis.rstrip()+"\n\n"+MERGE_MARKER
+        elif kind is None and PRODUCT_MARKER not in basis:
+            basis=basis.rstrip()+"\n\n"+PRODUCT_MARKER
         if any(not isinstance(o,str) or not o.strip() or len(o)>40 for o in options) or len(options)>4:
             raise Conflict("decision options are up to 4 short labels")
         with self.tx():

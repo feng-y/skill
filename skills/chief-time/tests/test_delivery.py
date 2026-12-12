@@ -186,7 +186,7 @@ class DeliveryTests(unittest.TestCase):
     def test_candidate_change_supersedes_the_stale_merge_ask(self):
         r = self.passed()
         t = self.s.todo("impl")
-        asked = self.s.ask("impl", t["revision"], self.g, "Merge candidate A?", "checklist: review A passed", ["Merge"])
+        asked = self.s.ask("impl", t["revision"], self.g, "Merge candidate A?", "checklist: review A passed", ["Merge"], kind="merge")
         self.gl.set(B)
         d.refresh(self.s, self.gl, "impl")
         self.assertEqual("invalidated", self.s.row("SELECT state FROM delivery_reviews WHERE id=?", (r["id"],))["state"])
@@ -206,10 +206,10 @@ class DeliveryTests(unittest.TestCase):
         merge = self.s.ask("impl", t["revision"], self.g, "Merge candidate A?",
                            "checklist: review A passed", ["Merge"], kind="merge")
         t = self.s.todo("impl")
-        self.s.ask("impl", t["revision"], self.g, "Should the product scope expand?",
+        self.s.ask("impl", t["revision"], self.g, "Should this merge keep the old export format?",
                    "The user owns this scope decision.", ["Yes", "No"])
         scope_id = self.s.row("SELECT id FROM decisions WHERE question=? AND state='open'",
-                              ("Should the product scope expand?",))["id"]
+                              ("Should this merge keep the old export format?",))["id"]
         self.gl.set(B)
         d.refresh(self.s, self.gl, "impl")
         self.assertEqual("invalidated", self.s.row("SELECT state FROM delivery_reviews WHERE id=?", (r["id"],))["state"])
@@ -220,6 +220,34 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual("blocked", todo["status"])
         self.assertEqual([scope_id], [x["id"] for x in self.s.open_decisions("impl")])
         self.assertEqual(B, d.open_review(self.s, self.gl, "impl", self.reviewer)["head_sha"])
+
+    def test_candidate_change_supersedes_a_legacy_unmarked_merge_ask(self):
+        r = self.passed()
+        t = self.s.todo("impl")
+        asked = self.s.ask("impl", t["revision"], self.g, "Merge candidate A?", "checklist: review A passed", ["Merge"], kind="merge")
+        self.s.db.execute("UPDATE decisions SET basis=? WHERE id=?", ("checklist: review A passed", asked["decision_id"]))
+        self.gl.set(B)
+        d.refresh(self.s, self.gl, "impl")
+        self.assertEqual("invalidated", self.s.row("SELECT state FROM delivery_reviews WHERE id=?", (r["id"],))["state"])
+        self.assertEqual("superseded", self.s.row("SELECT state FROM decisions WHERE id=?", (asked["decision_id"],))["state"])
+        self.assertEqual([], self.s.open_decisions("impl"))
+
+    def test_legacy_fallback_keeps_a_marked_merge_worded_product_ask(self):
+        self.passed()
+        self.s.ask("impl", self.s.todo("impl")["revision"], self.g,
+                   "Should this merge keep the old export format?", "user decides", ["Yes"])
+        product_id = self.s.row("SELECT id FROM decisions WHERE question=?",
+                                ("Should this merge keep the old export format?",))["id"]
+        t = self.s.todo("impl")
+        self.s.ask("impl", t["revision"], self.g, "Merge candidate A?", "ready", ["Merge"], kind="merge")
+        legacy_id = self.s.row("SELECT id FROM decisions WHERE question=?",
+                               ("Merge candidate A?",))["id"]
+        self.s.db.execute("UPDATE decisions SET basis='ready' WHERE id=?", (legacy_id,))
+        self.gl.set(B)
+        d.refresh(self.s, self.gl, "impl")
+        self.assertEqual("open", self.s.row("SELECT state FROM decisions WHERE id=?", (product_id,))["state"])
+        self.assertEqual("superseded", self.s.row("SELECT state FROM decisions WHERE id=?", (legacy_id,))["state"])
+        self.assertEqual(product_id, self.s.todo("impl")["decision_id"])
 
     def test_update_supersedes_only_the_merge_ask_in_one_transaction(self):
         self.passed()
@@ -267,7 +295,7 @@ class DeliveryTests(unittest.TestCase):
 
     def test_failed_required_checks_supersede_the_merge_ask(self):
         self.passed()
-        self.s.ask("impl", self.s.todo("impl")["revision"], self.g, "Merge candidate A?", "All gates checked on A.")
+        self.s.ask("impl", self.s.todo("impl")["revision"], self.g, "Merge candidate A?", "All gates checked on A.", kind="merge")
         self.assertEqual(len(self.s.open_decisions("impl")), 1)
         self.gl.set(A, status="failed")
         with self.assertRaisesRegex(Conflict, "required check"):
@@ -290,7 +318,7 @@ class DeliveryTests(unittest.TestCase):
         # Real !448/!462 shape: the value is already in main; close the Todo, do not re-ask.
         self.s.create_todo("covered", "covered by main", "no remaining diff", ["send"], auto=True)
         self.s.ask("covered", self.s.todo("covered")["revision"], self.g,
-                   "Merge covered MR?", "The old candidate may still need merging.", ["merge"])
+                   "Merge covered MR?", "The old candidate may still need merging.", ["merge"], kind="merge")
         self.s.change_todo("covered", self.s.todo("covered")["revision"], generation=self.g,
                            status="completed", evidence=["already merged in main; no remaining diff"],
                            supersede_decision=True, decision_kind="merge",
@@ -303,7 +331,7 @@ class DeliveryTests(unittest.TestCase):
     def test_merged_remote_mr_supersedes_review_and_old_ask(self):
         self.passed()
         self.s.ask("impl", self.s.todo("impl")["revision"], self.g,
-                   "Merge the reviewed candidate?", "The candidate is ready.")
+                   "Merge the reviewed candidate?", "The candidate is ready.", kind="merge")
         self.gl.mr_state.update(state="merged", merge_commit_sha="d" * 40)
         d.refresh(self.s, self.gl, "impl")
         self.assertEqual([], self.s.open_decisions("impl"))
