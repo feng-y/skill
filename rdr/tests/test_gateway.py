@@ -190,11 +190,11 @@ class GatewayFixture(unittest.IsolatedAsyncioTestCase):
         ready = json.loads(self.first_line(proc))
         return int(ready["agent"].rsplit(":", 1)[1]), ready["mcp"]
 
-    def start_agent(self, name: str, token: str | None = None) -> subprocess.Popen:
+    def start_agent(self, name: str, token: str | None = None, runtime_port: int | None = None) -> subprocess.Popen:
         return self.spawn(
             f"agent-{name}",
             ["-m", "rdr.relay", "--gateway", f"127.0.0.1:{self.agent_port}", "--ca", str(self.cert),
-             "--device", name, "--runtime", f"127.0.0.1:{self.runtime_port[name]}",
+             "--device", name, "--runtime", f"127.0.0.1:{runtime_port or self.runtime_port[name]}",
              # Slower than the gateway's 0.5 s: the agent must adopt the announced heartbeat.
              "--heartbeat", "30", "--max-backoff", "1"],
             self.env(RDR_DEVICE_TOKEN=token or self.device_token[name], RDR_TOKEN=RUNTIME_TOKEN[name]),

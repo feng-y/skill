@@ -43,7 +43,7 @@ from urllib.parse import urlsplit
 from . import oidc
 from .client import RDRClient, RDRClientError
 from .config import write_private
-from .protocol import ProtocolError, read_frame, write_frame
+from .protocol import ProtocolError, enable_keepalive, read_frame, write_frame
 from .relay import DEVICE_ID, event
 
 DEVICE_SCOPE = "rdr:device:"
@@ -277,6 +277,7 @@ class RelayDevices:
 
     async def handle_agent(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer = writer.get_extra_info("peername")
+        enable_keepalive(writer)
         if self._unauthenticated >= _MAX_UNAUTHENTICATED:
             writer.close()
             return

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import socket
 import struct
 from typing import Any
 
@@ -93,3 +94,18 @@ class LockedFrameWriter:
     async def send(self, header: dict[str, Any], payload: bytes = b"") -> None:
         async with self._lock:
             await write_frame(self._writer, header, payload)
+
+
+def enable_keepalive(writer: asyncio.StreamWriter) -> None:
+    """Detect half-open relay/data sockets without an application-level timeout."""
+    sock = writer.get_extra_info("socket")
+    if sock is None:
+        return
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        for name, value in (("TCP_KEEPIDLE", 60), ("TCP_KEEPINTVL", 15), ("TCP_KEEPCNT", 4)):
+            option = getattr(socket, name, None)
+            if option is not None:
+                sock.setsockopt(socket.IPPROTO_TCP, option, value)
+    except OSError:
+        pass

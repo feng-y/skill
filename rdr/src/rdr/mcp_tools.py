@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import contextvars
 import json
 import logging
 import os
@@ -43,6 +44,9 @@ _MAX_ENV_ARG = 100_000  # Linux caps one env string at 128 KiB.
 _SEARCH_PREFIX = "search-"
 _SEARCH_PAGE_BYTES = 256 * 1024
 _MAX_EPOCHS = 10_000
+_connect_ms: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+    "rdr_connect_ms", default=None
+)
 MAX_IMAGE_BYTES = 8 << 20
 _IMAGE_FORMATS = (
     (b"\x89PNG\r\n\x1a\n", "image/png", "png"),
@@ -293,20 +297,27 @@ class RDRTools:
                 self.authorize(device)
                 if device not in self.devices.names():
                     raise RDRClientError(f"unknown device: {device}", "not_found")
+                connect_started = time.monotonic()
                 client = await self.devices.client(device)
+                _connect_ms.set(int((time.monotonic() - connect_started) * 1000))
+            else:
+                _connect_ms.set(None)
             result = await work(client)
             entry.update(ok=True, error=None)
             entry["bytes"] = result.pop("_bytes", 0)
             if "_first_output_ms" in result:
                 entry["first_output_ms"] = result.pop("_first_output_ms")
+            if isinstance(result.get("timings"), dict):
+                entry["timings"] = result["timings"]
             return result
         except BaseException as exc:
             if isinstance(exc, asyncio.CancelledError):
                 entry.update(ok=False, error="cancelled")
                 raise
             category, message = classify(exc)
-            if category == "offline" and client is not None and device is not None:
-                self.devices.drop(device, client)
+            if category in ("offline", "timeout") and client is not None and device is not None:
+                with contextlib.suppress(Exception):
+                    self.devices.drop(device, client)
             entry.update(ok=False, error=category)
             raise ToolError(f"[{category}] {message}") from exc
         finally:
@@ -571,7 +582,7 @@ def build_server(
                 )
             except (RDRClientError, OSError) as exc:
                 code = exc.code if isinstance(exc, RDRClientError) else "connection_closed"
-                if code == "connection_closed":
+                if code in ("connection_closed", "timeout"):
                     raise RDRClientError(
                         f"{exc}; the start was not confirmed and may have happened. Query "
                         f"get_process with execution_id={execution_id} and epoch={bound}. "
@@ -583,50 +594,88 @@ def build_server(
                         "old runtime may have executed it. Fall back to another provider only "
                         "with proof that the call was not submitted or not executed; never "
                         "replay blindly.",
-                        "connection_closed",
+                        code,
                     ) from exc
                 raise
             tools.remember(device, record)
+            connect_ms = _connect_ms.get()
+            ack_ms = int((time.monotonic() - started) * 1000)
             result: dict[str, Any] = {"process": record, "start_confirmed": True}
             if verbose_timing:
                 result["compat_ignored"] = ["verbose_timing"]
             output_errors: list[dict[str, Any]] = []
-            data = b""
-            stdout_down = False
-            try:
-                meta, data = await client.read_process(
+            stdout_data = b""
+            stderr_data = b""
+            stdout_ms: int | None = None
+            stderr_ms: int | None = None
+
+            async def timed(stream: str, request: Awaitable[Any]) -> Any:
+                nonlocal stdout_ms, stderr_ms
+                read_started = time.monotonic()
+                try:
+                    return await request
+                finally:
+                    elapsed = int((time.monotonic() - read_started) * 1000)
+                    if stream == "stdout":
+                        stdout_ms = elapsed
+                    else:
+                        stderr_ms = elapsed
+
+            stdout_result, stderr_result = await asyncio.gather(
+                timed("stdout", client.read_process(
                     execution_id, cursor=0, wait=max(0.0, min(wait_seconds, 30.0)),
                     epoch=record["epoch"],
-                )
-                result["stdout"] = _text(meta, data)
-            except (RDRClientError, OSError, asyncio.TimeoutError) as exc:
-                category, message = classify(exc)
-                result["stdout"] = {"text": "", "error": category, "message": message}
-                output_errors.append({"stream": "stdout", "category": category, "message": message})
-                stdout_down = category in ("offline", "stale")
-                data = b""
-            err = b""
-            if stdout_down:
-                # The reader is gone; a new stderr request would never be answered.
-                category, message = "offline", "skipped after stdout disconnect"
-                result["stderr"] = {"text": "", "error": category, "message": message}
-                output_errors.append({"stream": "stderr", "category": category, "message": message})
-            else:
-                try:
-                    err_meta, err = await client.read_process(
-                        execution_id, stream="stderr", epoch=record["epoch"]
-                    )
-                    result["stderr"] = _text(err_meta, err)
-                except (RDRClientError, OSError, asyncio.TimeoutError) as exc:
-                    category, message = classify(exc)
-                    result["stderr"] = {"text": "", "error": category, "message": message}
-                    output_errors.append({"stream": "stderr", "category": category, "message": message})
-                    err = b""
+                )),
+                timed("stderr", client.read_process(
+                    execution_id, stream="stderr", epoch=record["epoch"],
+                )),
+                return_exceptions=True,
+            )
+            for outcome in (stdout_result, stderr_result):
+                if isinstance(outcome, asyncio.CancelledError):
+                    raise outcome
+                if isinstance(outcome, BaseException) and not isinstance(outcome, Exception):
+                    raise outcome
+            for stream, outcome in (("stdout", stdout_result), ("stderr", stderr_result)):
+                if isinstance(outcome, BaseException):
+                    category, message = classify(outcome)
+                    result[stream] = {"text": "", "error": category, "message": message}
+                    output_errors.append({"stream": stream, "category": category, "message": message})
+                else:
+                    meta, data = outcome
+                    result[stream] = _text(meta, data)
+                    if stream == "stdout":
+                        stdout_data = data
+                    else:
+                        stderr_data = data
             if output_errors:
                 result["output_errors"] = output_errors
-            if data or err:
-                result["_first_output_ms"] = int((time.monotonic() - started) * 1000)
-            result["_bytes"] = len(data) + len(err)
+                if any(error["category"] in ("offline", "timeout") for error in output_errors):
+                    # The start is confirmed, but this data channel is unusable; redial next time.
+                    # A failed close must not change the already-confirmed start result.
+                    with contextlib.suppress(Exception):
+                        tools.devices.drop(device, client)
+            first_ack_ms = None
+            for stream, data in (("stdout", stdout_data), ("stderr", stderr_data)):
+                if data:
+                    duration = stdout_ms if stream == "stdout" else stderr_ms
+                    if duration is not None:
+                        first_ack_ms = duration if first_ack_ms is None else min(first_ack_ms, duration)
+            first_total_ms = None if first_ack_ms is None else (connect_ms or 0) + ack_ms + first_ack_ms
+            tool_ms = int((time.monotonic() - started) * 1000)
+            result["timings"] = {
+                "connect_ms": connect_ms,
+                "start_ack_ms": ack_ms,
+                "stdout_ms": stdout_ms,
+                "stderr_ms": stderr_ms,
+                "first_output_ms": first_ack_ms,
+                "first_output_total_ms": first_total_ms,
+                "tool_ms": tool_ms,
+                "tool_total_ms": (connect_ms or 0) + tool_ms,
+            }
+            if first_total_ms is not None:
+                result["_first_output_ms"] = first_total_ms
+            result["_bytes"] = len(stdout_data) + len(stderr_data)
             return result
 
         return await tools.call("start_process", device, work)

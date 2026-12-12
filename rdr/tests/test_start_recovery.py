@@ -55,6 +55,26 @@ class FakeDevices:
         pass
 
 
+class RaisingDropDevices(FakeDevices):
+    def drop(self, name: str, client: FakeClient) -> None:
+        raise RuntimeError("close failed")
+
+
+class OutputClient(FakeClient):
+    async def read_process(self, execution_id: str, *, stream: str = "stdout", **kwargs):
+        if stream == "stderr":
+            return (
+                {"epoch": self.epoch, "start": 0, "next": 0, "eof": True,
+                 "state": "exited", "exit_code": 0, "signal": None},
+                b"",
+            )
+        return (
+            {"epoch": self.epoch, "start": 0, "next": 1, "eof": True,
+             "state": "exited", "exit_code": 0, "signal": None},
+            b"x",
+        )
+
+
 @unittest.skipIf(FastMCP is None, "optional MCP dependency not installed")
 class StartRecoveryTest(unittest.IsolatedAsyncioTestCase):
     async def test_confirmed_start_survives_stdout_disconnect(self) -> None:
@@ -70,9 +90,38 @@ class StartRecoveryTest(unittest.IsolatedAsyncioTestCase):
             (result["process"]["execution_id"], result["process"]["epoch"]),
             ("confirmed", "epoch-1"),
         )
-        self.assertEqual(fake.stderr_calls, 0, "stderr must not be requested after stdout disconnected")
-        self.assertEqual(result["stderr"]["error"], "offline")
+        self.assertEqual(result["stdout"]["error"], "offline")
+        self.assertTrue(result["stderr"]["eof"])
+        # The two stream reads are issued together; after stdout is known offline
+        # no additional stderr request is made.
+        self.assertEqual(fake.stderr_calls, 1)
+        self.assertGreaterEqual(result["timings"]["tool_ms"], 0)
+
+    async def test_confirmed_start_survives_close_failure(self) -> None:
+        tools = RDRTools(RaisingDropDevices(FakeClient()))
+        mcp = build_server(tools)
+        tool = mcp._tool_manager.get_tool("start_process")
+        result = await tool.fn(
+            command="printf x", device="lab", execution_id="close-fail", wait_seconds=0,
+        )
+        self.assertTrue(result["start_confirmed"])
+        self.assertEqual(result["stdout"]["error"], "offline")
         self.assertIn("output_errors", result)
+
+    async def test_first_output_excludes_start_ack_and_connect(self) -> None:
+        tools = RDRTools(FakeDevices(OutputClient()))
+        mcp = build_server(tools)
+        tool = mcp._tool_manager.get_tool("start_process")
+        result = await tool.fn(
+            command="printf x", device="lab", execution_id="timed", wait_seconds=0,
+        )
+        timings = result["timings"]
+        self.assertIsNotNone(timings["first_output_ms"])
+        self.assertEqual(
+            timings["first_output_total_ms"],
+            (timings["connect_ms"] or 0) + timings["start_ack_ms"] + timings["first_output_ms"],
+        )
+        self.assertLessEqual(timings["first_output_ms"], timings["tool_ms"])
 
 
 if __name__ == "__main__":

@@ -13,6 +13,26 @@ from typing import Any
 
 from .protocol import LockedFrameWriter, read_frame
 
+
+def _rpc_timeout() -> float:
+    try:
+        value = float(os.environ.get("RDR_RPC_TIMEOUT_SECONDS", "60"))
+    except ValueError:
+        return 60.0
+    return value if value > 0 else 60.0
+
+
+_RPC_TIMEOUT = _rpc_timeout()
+_CLOSE_TIMEOUT = 5.0
+
+
+async def _wait_frame(queue: asyncio.Queue, timeout: float | None = None):
+    timeout = _RPC_TIMEOUT if timeout is None else timeout
+    try:
+        return await asyncio.wait_for(queue.get(), timeout)
+    except asyncio.TimeoutError:
+        raise RDRClientError(f"RPC deadline exceeded after {timeout:g}s", "timeout") from None
+
 _CHUNK = 256 * 1024
 OutputCallback = Callable[[bytes], None | Awaitable[None]]
 
@@ -157,7 +177,7 @@ class RDRClient:
         self.reader, self.writer = reader, writer
         self.sender = LockedFrameWriter(self.writer)
         if authenticate:
-            await self.sender.send({"type": "auth", "token": self.token, "protocol": 1})
+            await self._send({"type": "auth", "token": self.token, "protocol": 1})
         header, _ = await read_frame(self.reader)
         if header.get("type") == "auth.error":
             await self.close()
@@ -216,7 +236,23 @@ class RDRClient:
     async def _send(self, header: dict[str, Any], payload: bytes = b"") -> None:
         if self.sender is None:
             raise RDRClientError("client is not connected")
-        await self.sender.send(header, payload)
+        try:
+            await asyncio.wait_for(self.sender.send(header, payload), _RPC_TIMEOUT)
+        except asyncio.TimeoutError:
+            # A partial frame corrupts the stream; abort so this client is never reused.
+            self._abort()
+            raise RDRClientError(
+                f"send deadline exceeded after {_RPC_TIMEOUT:g}s", "timeout"
+            ) from None
+
+    def _abort(self) -> None:
+        writer = self.writer
+        if writer is None:
+            return
+        transport = getattr(writer, "transport", None)
+        if transport is not None:
+            with contextlib.suppress(Exception):
+                transport.abort()
 
     def _request_queue(self, request_id: str) -> asyncio.Queue[tuple[dict[str, Any], bytes]]:
         # A queue created after the reader ended would never receive the
@@ -245,7 +281,12 @@ class RDRClient:
         queue = self._request_queue(request_id)
         try:
             await self._send({**header, "request_id": request_id}, payload)
-            frame, data = await queue.get()
+            try:
+                frame, data = await asyncio.wait_for(queue.get(), _RPC_TIMEOUT)
+            except asyncio.TimeoutError:
+                raise RDRClientError(
+                    f"RPC deadline exceeded after {_RPC_TIMEOUT:g}s", "timeout"
+                ) from None
         except asyncio.CancelledError:
             if capability == "fs.v1" and header["type"] != "fs.search":
                 with contextlib.suppress(Exception):
@@ -450,7 +491,7 @@ class RDRClient:
         queue = self._request_queue(request_id)
         try:
             await self._send({"type": "identity", "request_id": request_id})
-            header, _ = await queue.get()
+            header, _ = await _wait_frame(queue)
             if header.get("type") != "identity.result":
                 raise RDRClientError(header.get("error", "identity request failed"))
             return header["identity"]
@@ -555,7 +596,7 @@ class RDRClient:
                     "target_request_id": target_request_id,
                 }
             )
-            header, _ = await queue.get()
+            header, _ = await _wait_frame(queue)
             return bool(header.get("found"))
         finally:
             self._request_queues.pop(request_id, None)
@@ -592,7 +633,7 @@ class RDRClient:
             if env:
                 header["env"] = env
             await self._send(header)
-            frame, _ = await request_queue.get()
+            frame, _ = await _wait_frame(request_queue)
             if frame.get("type") != "terminal.ready":
                 raise RDRClientError(frame.get("error", "failed to open terminal"))
             return RemoteTerminal(
@@ -635,7 +676,7 @@ class RDRClient:
                     "instance": instance,
                 }
             )
-            frame, _ = await request_queue.get()
+            frame, _ = await _wait_frame(request_queue)
             if frame.get("type") != "terminal.attached":
                 raise RDRClientError(frame.get("error", "failed to attach terminal"), frame.get("code"))
             return RemoteTerminal(
@@ -662,7 +703,7 @@ class RDRClient:
                     "terminal_id": terminal_id,
                 }
             )
-            frame, _ = await queue.get()
+            frame, _ = await _wait_frame(queue)
             if frame.get("type") != "terminal.detached":
                 raise RDRClientError(frame.get("error", "failed to detach terminal"))
         finally:
@@ -706,7 +747,7 @@ class RDRClient:
                 )
                 with open(temp, "ab") as f:
                     while True:
-                        header, payload = await queue.get()
+                        header, payload = await _wait_frame(queue)
                         frame_type = header.get("type")
                         if frame_type == "file.started":
                             file_size = header.get("size")
@@ -830,7 +871,7 @@ class RDRClient:
                     "size": os.path.getsize(local_path),
                 }
             )
-            frame, _ = await queue.get()
+            frame, _ = await _wait_frame(queue)
             if frame.get("type") != "file.put.ready":
                 raise RDRClientError(frame.get("error", "upload rejected"))
 
@@ -853,7 +894,7 @@ class RDRClient:
                     "checksum": digest.hexdigest(),
                 }
             )
-            frame, _ = await queue.get()
+            frame, _ = await _wait_frame(queue)
             if frame.get("type") != "file.put.done":
                 raise RDRClientError(frame.get("error", "upload failed"))
             ack_checksum = frame.get("checksum")
@@ -880,10 +921,17 @@ class RDRClient:
         self._closed = True
         if self._reader_task is not None:
             self._reader_task.cancel()
-            await asyncio.gather(self._reader_task, return_exceptions=True)
-        if self.writer is not None:
-            self.writer.close()
             try:
-                await self.writer.wait_closed()
+                await asyncio.wait_for(
+                    asyncio.gather(self._reader_task, return_exceptions=True), _CLOSE_TIMEOUT
+                )
+            except asyncio.TimeoutError:
+                self._abort()
+        if self.writer is not None:
+            try:
+                self.writer.close()
+                await asyncio.wait_for(self.writer.wait_closed(), _CLOSE_TIMEOUT)
+            except asyncio.TimeoutError:
+                self._abort()
             except Exception:
-                pass
+                self._abort()
