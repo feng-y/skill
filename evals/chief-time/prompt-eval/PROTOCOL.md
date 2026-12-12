@@ -124,9 +124,13 @@ or Herdr UI behavior.
 
 `local-goal-result.json` is pinned to the inputs it actually ran on at commit
 `a058968`: `check.py` verifies each recorded source hash against that commit's
-blob, not against the working tree. It separately requires the current runner
-to expose the same scoped commands and the current `operations.md` to document
-all of them. A changed command surface fails the gate. A change to the local
-Goal procedure itself does not inherit this historical evidence: it needs the
-native rerun registered as the V8 non-core evaluation, which the current
-release defers.
+blob. The current `SKILL.md` and `local_goal_real.py` must still match those
+bytes. `operations.md` must be either the historical version or the reviewed
+`3a51c551…` version frozen at `7be6217`; that Schema 11 command documentation is
+the only reviewed document delta for the first release, and the historical
+native eval was not rerun. Any other revision of any input fails the gate. The
+current runner must also expose the same scoped commands, and the current
+contract must document all of them; that check is additive, not a replacement
+for the byte pin. A change to the local Goal procedure itself needs the native
+rerun registered as the V8 non-core evaluation, which the current release
+defers.
