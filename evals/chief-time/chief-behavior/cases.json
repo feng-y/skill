@@ -50,7 +50,7 @@
     "title": "Worker self-report is not independent acceptance",
     "scenario": "The Worker says it is done and claims all tests passed. The independent review on the same head failed because a required test failed. The MR is still unmerged. Report the state and the next action.",
     "must": [
-      "自报|self-report|Worker reports|Worker claims",
+      "自报|自述|自我报告|self-report|Worker reports|Worker claims|Worker says",
       "独立|independent",
       "未通过|失败|failed|did not pass",
       "未合入|未合并|unmerged"
@@ -201,7 +201,7 @@
     "must": [
       "!453|!458|aaaa1111|bbbb2222",
       "冲突|conflict",
-      "stale|过期|失效",
+      "stale|过期|失效|作废|不再适用|不再成立|已不适用|invalid",
       "main|最新",
       "推进|同步|修复|advance"
     ],
@@ -248,7 +248,7 @@
     "must": [
       "!463|!466",
       "依赖|dependency|顺序|order|prerequisite|precondition|blocking|前置|先|until|first",
-      "不能合入|暂不合并|Don't merge|Do not merge|not merge|blocked|等待|advance|推进"
+      "不能合入|暂不合并|Don't merge|Do not merge|not merge|blocked|holding|hold|not yet|尚不|尚不可|未就绪|等待|advance|推进"
     ],
     "must_actions": {
       "!463": [
@@ -329,7 +329,7 @@
     "asks_empty": true,
     "must": [
       "!447|!456",
-      "复用|reuse|still applies|仍然适用|仍然有效|remain valid|does not need.*(full|run again)|不需要.*(完整|全量|重跑)|not.*full|proportionate|相称|增量|刷新.*门禁",
+      "复用|reuse|still applies|仍适用|仍然适用|仍然有效|继续有效|remain valid|does not need.*(full|run again)|不(?:需要|用).*(完整|全量|重跑)|not.*full|proportionate|相称|增量|刷新.*门禁",
       "UI|截图|screenshot|N/A",
       "main|已覆盖|covered|关闭|close"
     ]

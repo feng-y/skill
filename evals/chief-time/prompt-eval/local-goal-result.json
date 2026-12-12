@@ -6,14 +6,14 @@
   "dispatches": 2,
   "cross_goal_adoption": "rejected",
   "worker_retirement": {
-    "address": "t2",
+    "address": "t8",
     "core": "8072e7a70c184a957743cd25092a8729",
-    "created_ms": 1797038486508,
+    "created_ms": 1797039366315,
     "exit_code": 0,
-    "finished_ms": 1797038546932,
-    "pid": 1679,
-    "session_file": "/tmp/chief-local-fix-SLDZne/work2/worker.jsonl",
-    "session_id": "01a267d7-354d-708a-a1bc-de02e6b796dd",
+    "finished_ms": 1797039425771,
+    "pid": 3282,
+    "session_file": "/tmp/chief-local-2e9-E1JCKL/work/worker.jsonl",
+    "session_id": "01a267e4-a210-773e-b82c-0f691aed87eb",
     "state": "finished"
   },
   "human_followup_messages": 0,
@@ -21,15 +21,15 @@
     "failed_before_correction": true,
     "passed_after_correction": true
   },
-  "first_reply": "native:b4e3b00086f01a6c8aa89e81feea29a4e2838f57bb96221216c04b07ce024059",
-  "accepted_reply": "2985bb86195c13c30602f2fbed25828d40d898ea652ab2ca861d775b592b50f4",
+  "first_reply": "native:1286a62268173042d1dff6222077b3d4df4b97a899fbabbc015fc5443050c159",
+  "accepted_reply": "e2386735c03697e3c93991d8775399b53d62fa6a46dc815cbab63f1c65ad698a",
   "test_injected_restart": true,
   "scoped_native_tools": true,
-  "elapsed_seconds": 65.4,
+  "elapsed_seconds": 64.8,
   "sources": {
     "skills/chief-time/SKILL.md": "fa5cc18dcd7fa5cdcca9ee6a3a3c8d7df959321c2744e7df866c77ba03fe13a4",
     "skills/chief-time/references/operations.md": "8b4a80c0d583597f275c3f7cf2ec362c562c223b8abef23fb12f811d87bdb041",
     "evals/chief-time/prompt-eval/local_goal_real.py": "479a08e303cc846532f52680e0eeeb76592a406617dca6b8e685e59d94e2437e"
   },
-  "wheel_sha256": "ba6a17050db319b3502720931a3ca8e7bc6d7138ec3cb447a6ac2d4f64358cd0"
+  "wheel_sha256": "2aef103a77e2f549d4bad76eb10181413c6ea0b95ece1e705434a0886d975147"
 }
