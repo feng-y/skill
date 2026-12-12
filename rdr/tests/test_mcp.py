@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import shutil
@@ -69,14 +70,56 @@ class StdioMCPTest(unittest.IsolatedAsyncioTestCase):
     async def test_agent_scenario(self) -> None:
         await run_agent_scenario(self.session, self.root / "agent fixture", "lab")
 
+    PNG = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADAQAAAACcj5NrAAAABGdBTUEAALGPC/xhBQAAACBjSFJN"
+        "AAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAAAAmJLR0QAAd2KE6QAAAAHdElN"
+        "RQfqDAsPOwPHHQH7AAAADElEQVQI12P4wACEAAh2AtHUhx4MAAAAJXRFWHRkYXRlOmNyZWF0ZQAy"
+        "MDI2LTEyLTExVDE1OjU5OjAzKzAwOjAwevqUZwAAACV0RVh0ZGF0ZTptb2RpZnkAMjAyNi0xMi0x"
+        "MVQxNTo1OTowMyswMDowMAunLNsAAAAASUVORK5CYII="
+    )
+    JPEG = base64.b64decode(
+        "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkI"
+        "CQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/wAALCAADAAQBAREA/8QAFAABAAAAAAAA"
+        "AAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q=="
+    )
+
+    async def test_read_image_returns_image_content_and_keeps_text_reads(self) -> None:
+        (self.root / "shot.png").write_bytes(self.PNG)
+        (self.root / "shot.jpg").write_bytes(self.JPEG)
+
+        async with self.session() as mcp:
+            for name, mime, fmt, data in (
+                ("shot.png", "image/png", "png", self.PNG),
+                ("shot.jpg", "image/jpeg", "jpeg", self.JPEG),
+            ):
+                reply = await mcp.call_tool(
+                    "read_image", {"device": "lab", "path": str(self.root / name)}
+                )
+                self.assertFalse(reply.isError, reply)
+                image, detail = reply.content
+                self.assertEqual((image.type, image.mimeType), ("image", mime))
+                self.assertEqual(base64.b64decode(image.data), data)
+                meta = json.loads(detail.text)
+                self.assertEqual((meta["format"], meta["bytes"]), (fmt, len(data)))
+            read = await self.call(mcp, "read_file", device="lab", path=str(self.root / "shot.png"))
+            self.assertTrue(read["binary"])
+            (self.root / "note.txt").write_text("hello")
+            self.assertIn("[unsupported]", await self.call_error(
+                mcp, "read_image", device="lab", path=str(self.root / "note.txt")))
+            (self.root / "huge.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * (8 << 20))
+            self.assertIn("[limit]", await self.call_error(
+                mcp, "read_image", device="lab", path=str(self.root / "huge.png")))
+
     async def test_tool_metadata_for_direct_adapter(self) -> None:
         async with self.session() as mcp:
             listed = (await mcp.list_tools()).tools
             by_name = {tool.name: tool for tool in listed}
+            self.assertIn("read_image", by_name)
             self.assertTrue(all(tool.meta is None for tool in listed))
-            self.assertTrue(by_name["read_file"].annotations.readOnlyHint)
+            self.assertTrue(by_name["read_image"].annotations.readOnlyHint)
             self.assertTrue(by_name["write_file"].annotations.destructiveHint)
             self.assertFalse(by_name["write_file"].annotations.readOnlyHint)
+            self.assertEqual(await self.call(mcp, "get_account"), {"mode": "direct"})
 
     @unittest.skipUnless(os.environ.get("RDR_RUN_HC") == "1" and shutil.which("hc"), "opt-in hc fixture")
     async def test_real_hc_fixture(self) -> None:

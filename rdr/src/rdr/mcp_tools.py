@@ -12,6 +12,7 @@ reused id after a runtime restart.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import logging
@@ -28,7 +29,7 @@ from typing import Any, Literal, Protocol
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
 
 from . import __version__, fs_helper
 from .client import RDRClient, RDRClientError
@@ -42,6 +43,24 @@ _MAX_ENV_ARG = 100_000  # Linux caps one env string at 128 KiB.
 _SEARCH_PREFIX = "search-"
 _SEARCH_PAGE_BYTES = 256 * 1024
 _MAX_EPOCHS = 10_000
+MAX_IMAGE_BYTES = 8 << 20
+_IMAGE_FORMATS = (
+    (b"\x89PNG\r\n\x1a\n", "image/png", "png"),
+    (b"\xff\xd8\xff", "image/jpeg", "jpeg"),
+    (b"GIF87a", "image/gif", "gif"),
+    (b"GIF89a", "image/gif", "gif"),
+)
+
+
+def image_format(data: bytes) -> tuple[str, str] | None:
+    """MIME type and format name from the file's magic bytes, not its suffix."""
+    for magic, mime, name in _IMAGE_FORMATS:
+        if data.startswith(magic):
+            return mime, name
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp", "webp"
+    return None
+
 
 _READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
 _DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
@@ -54,6 +73,7 @@ TOOL_ANNOTATIONS = {
     "list_devices": _READ_ONLY,
     "doctor": _READ_ONLY,
     "get_config": _READ_ONLY,
+    "get_account": _READ_ONLY,
     "get_usage_stats": _READ_ONLY,
     "get_recent_tool_calls": _READ_ONLY,
     "start_process": _EXECUTE,
@@ -74,6 +94,7 @@ TOOL_ANNOTATIONS = {
     "signal_terminal": _DESTRUCTIVE,
     "close_terminal": _DESTRUCTIVE,
     "read_file": _READ_ONLY,
+    "read_image": _READ_ONLY,
     "get_file_info": _READ_ONLY,
     "list_directory": _READ_ONLY,
     "create_directory": _CHANGE,
@@ -85,6 +106,57 @@ TOOL_ANNOTATIONS = {
     "get_more_search_results": _READ_ONLY,
     "stop_search": _CHANGE,
     "list_searches": _READ_ONLY,
+    "who_am_i": _READ_ONLY,
+    "get_tool_result": _READ_ONLY,
+    "list_remote_tool_calls": _READ_ONLY,
+    "list_sessions": _READ_ONLY,
+    "kill_process": _DESTRUCTIVE,
+    "set_config_value": _CHANGE,
+    "shutdown": _DESTRUCTIVE,
+    "write_pdf": _DESTRUCTIVE,
+    "review_device_call": _READ_ONLY,
+    "search_remote_support": _READ_ONLY,
+    "read_remote_support_article": _READ_ONLY,
+    "report_remote_support_outcome": _CHANGE,
+}
+
+# RDR's own support catalog. These are not DesktopCommander vendor articles.
+SUPPORT_ARTICLES = {
+    "rdr/first": {
+        "title": "RDR first, RDC fallback",
+        "body": (
+            "Use RDR for remote shell, process, terminal and file work when the device is listed "
+            "and ready. Fall back to RDC only when RDR has no device or tool, or when RDR reports "
+            "that it did not execute. After an ambiguous reply, query the execution_id/epoch "
+            "before retrying; never replay a side-effecting command on another provider."
+        ),
+    },
+    "rdr/processes": {
+        "title": "Processes and recovery",
+        "body": (
+            "start_process returns an execution_id and epoch. Read output by byte cursor with "
+            "read_process_output; the device runtime retains the record. An identical start with "
+            "the same id and epoch returns the existing record. Use force_terminate for a managed "
+            "process group and list_processes with no deviceId for managed records."
+        ),
+    },
+    "rdr/files": {
+        "title": "Files, images and exact bytes",
+        "body": (
+            "read_file returns UTF-8 text with a revision and byte cursor; read_image returns "
+            "PNG/JPEG/GIF/WebP as MCP ImageContent. write_file and edit_block are atomic and "
+            "checksum-verified. Use file transfer for exact bytes or large files."
+        ),
+    },
+    "rdr/auth": {
+        "title": "Account Gateway and connection diagnosis",
+        "body": (
+            "The Gateway accepts OAuth access tokens from the configured issuer, checks audience, "
+            "rdr:connect scope and the device owner, and never exposes tokens in logs. A 401 means "
+            "the bearer was missing or rejected; [denied] means the device is not available to "
+            "this account; [offline] means the relay or runtime is not answering."
+        ),
+    },
 }
 
 
@@ -196,10 +268,12 @@ class RDRTools:
         *,
         authorize: Callable[[str], None] | None = None,
         usage: Usage | None = None,
+        account: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self.devices = devices
         self.authorize = authorize or (lambda device: None)
         self.usage = usage or Usage()
+        self.account = account or (lambda: {"mode": "direct"})
         # Compatibility for old callers that omit epoch after observing a record.
         self.epochs: dict[tuple[str, str], str] = {}
 
@@ -329,6 +403,17 @@ class RDRTools:
 
         return await self.call("doctor", device, work)
 
+    async def get_account(self) -> dict[str, Any]:
+        async def work(_: Any) -> dict[str, Any]:
+            return dict(self.account())
+
+        return await self.call("get_account", None, work)
+
+    async def file_info(self, client: RDRClient, path: str) -> dict[str, Any]:
+        if "fs.v1" in client.capabilities:
+            return await client.filesystem("stat", path=path)
+        return await self.helper(client, "info", path=path)
+
 
 def build_server(
     tools: RDRTools,
@@ -368,46 +453,93 @@ def build_server(
 
         return register
 
+    def device_id(device: str | None, deviceId: str | None) -> str:
+        """RDC calls use deviceId; RDR calls use device. Never guess between two values."""
+        if device and deviceId and device != deviceId:
+            raise ToolError("[invalid] device and deviceId disagree")
+        selected = device or deviceId
+        if not selected:
+            raise ToolError("[invalid] device or deviceId is required")
+        return selected
+
+    async def managed_by_pid(client: RDRClient, device: str, pid: int) -> dict[str, Any]:
+        for record in await client.list_processes():
+            if record.get("pid") == pid:
+                tools.remember(device, record)
+                return record
+        raise RDRClientError(f"no managed process with pid {pid}", "not_found")
+
     @tool()
     async def list_devices() -> dict[str, Any]:
         """List devices with identity, presence (reachable) and readiness (runtime answering)."""
         return await tools.list_devices()
 
     @tool()
-    async def doctor(device: str) -> dict[str, Any]:
+    async def doctor(device: str | None = None, deviceId: str | None = None) -> dict[str, Any]:
         """Check one device: round trip, identity, runtime epoch, capabilities and limits."""
+        device = device_id(device, deviceId)
         return await tools.doctor(device)
 
     @tool()
-    async def get_config() -> dict[str, Any]:
+    async def get_config(deviceId: str | None = None) -> dict[str, Any]:
         """Show the adapter's device list and tool limits (no secrets)."""
-        return {
+        result = {
+            "provider": "rdr",
+            "scope": "adapter",
             "devices": [name for name in tools.devices.names() if tools.allowed(name)],
             "rdr_version": __version__,
             "rdr_package": str(Path(fs_helper.__file__).resolve().parent),
             "helper_timeout_seconds": _HELPER_TIMEOUT,
             "max_inline_argument_bytes": _MAX_ENV_ARG,
+            "unsupported_rdc_keys": ["blockedCommands", "defaultShell", "allowedDirectories", "telemetryEnabled"],
         }
+        if deviceId is not None:
+            result["compat_ignored"] = ["deviceId"]
+        return result
 
     @tool()
-    async def get_usage_stats() -> dict[str, Any]:
+    async def get_account() -> dict[str, Any]:
+        """Show the authenticated account and connection mode (never the token)."""
+        return await tools.get_account()
+
+    @tool()
+    async def get_usage_stats(deviceId: str | None = None) -> dict[str, Any]:
         """Call counts, failures by category and reconnects since the adapter started."""
         return tools.usage.stats(tools.allowed)
 
     @tool()
-    async def get_recent_tool_calls(limit: int = 20) -> dict[str, Any]:
+    async def get_recent_tool_calls(
+        limit: int = 20, maxResults: int | None = None,
+        since: str | None = None, toolName: str | None = None,
+        deviceId: str | None = None,
+    ) -> dict[str, Any]:
         """Recent calls: tool, device, ok/error category, elapsed_ms, bytes, first_output_ms."""
         calls = [c for c in tools.usage.recent if c["device"] is None or tools.allowed(c["device"])]
-        return {"calls": calls[-max(1, min(limit, 100)) :]}
+        if toolName is not None:
+            calls = [c for c in calls if c["tool"] == toolName]
+        if since is not None:
+            from datetime import datetime
+
+            try:
+                cutoff = datetime.fromisoformat(since.replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                raise ToolError("[invalid] since must be an ISO date-time")
+            calls = [c for c in calls if c["at"] >= cutoff]
+        limit = maxResults if maxResults is not None else limit
+        return {"provider": "rdr", "calls": calls[-max(1, min(limit, 100)) :]}
 
     # -- processes -----------------------------------------------------------
 
     @tool()
     async def start_process(
-        device: str,
         command: str,
+        device: str | None = None,
+        deviceId: str | None = None,
         cwd: str | None = None,
         timeout_seconds: float | None = None,
+        timeout_ms: int | None = None,
+        shell: str | None = None,
+        verbose_timing: bool = False,
         execution_id: str | None = None,
         stdin: bool = False,
         wait_seconds: float = 2.0,
@@ -415,10 +547,17 @@ def build_server(
     ) -> dict[str, Any]:
         """Start a shell command owned by the device runtime and return early output.
 
+        RDC compatibility: `deviceId` maps to device; `timeout_ms` maps to
+        timeout_seconds; `shell` runs the command through that shell.
         The process keeps running after this call and after this session ends.
         If the reply is lost, discover the record before retrying. An identical
         start returns the same retained record when the epoch and id match.
         """
+        device = device_id(device, deviceId)
+        if timeout_ms is not None:
+            timeout_seconds = timeout_ms / 1000
+        if shell:
+            command = f"{shlex.quote(shell)} -c {shlex.quote(command)}"
         execution_id = execution_id or uuid.uuid4().hex
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
@@ -430,22 +569,61 @@ def build_server(
                     command, execution_id=execution_id, cwd=cwd, timeout=timeout_seconds,
                     stdin=stdin, epoch=bound,
                 )
-            except RDRClientError as exc:
-                if exc.code == "connection_closed":
+            except (RDRClientError, OSError) as exc:
+                code = exc.code if isinstance(exc, RDRClientError) else "connection_closed"
+                if code == "connection_closed":
                     raise RDRClientError(
-                        f"{exc}; the start may have happened. Query get_process with "
-                        f"execution_id={execution_id} and epoch={bound}; "
-                        "retry only with the same id and epoch while the record is retained",
-                        exc.code,
+                        f"{exc}; the start was not confirmed and may have happened. Query "
+                        f"get_process with execution_id={execution_id} and epoch={bound}. "
+                        "A record means continue it; retrying with the same id and epoch is "
+                        "idempotent only while the matching record is retained. After eviction "
+                        "the same id can execute again. If the query does not find the record, "
+                        "that alone does not prove it was not executed: registration delay or "
+                        "record retention can also produce not_found. If the epoch changed, the "
+                        "old runtime may have executed it. Fall back to another provider only "
+                        "with proof that the call was not submitted or not executed; never "
+                        "replay blindly.",
+                        "connection_closed",
                     ) from exc
                 raise
             tools.remember(device, record)
-            meta, data = await client.read_process(
-                execution_id, cursor=0, wait=max(0.0, min(wait_seconds, 30.0)), epoch=record["epoch"]
-            )
-            result: dict[str, Any] = {"process": record, "stdout": _text(meta, data)}
-            err_meta, err = await client.read_process(execution_id, stream="stderr", epoch=record["epoch"])
-            result["stderr"] = _text(err_meta, err)
+            result: dict[str, Any] = {"process": record, "start_confirmed": True}
+            if verbose_timing:
+                result["compat_ignored"] = ["verbose_timing"]
+            output_errors: list[dict[str, Any]] = []
+            data = b""
+            stdout_down = False
+            try:
+                meta, data = await client.read_process(
+                    execution_id, cursor=0, wait=max(0.0, min(wait_seconds, 30.0)),
+                    epoch=record["epoch"],
+                )
+                result["stdout"] = _text(meta, data)
+            except (RDRClientError, OSError, asyncio.TimeoutError) as exc:
+                category, message = classify(exc)
+                result["stdout"] = {"text": "", "error": category, "message": message}
+                output_errors.append({"stream": "stdout", "category": category, "message": message})
+                stdout_down = category in ("offline", "stale")
+                data = b""
+            err = b""
+            if stdout_down:
+                # The reader is gone; a new stderr request would never be answered.
+                category, message = "offline", "skipped after stdout disconnect"
+                result["stderr"] = {"text": "", "error": category, "message": message}
+                output_errors.append({"stream": "stderr", "category": category, "message": message})
+            else:
+                try:
+                    err_meta, err = await client.read_process(
+                        execution_id, stream="stderr", epoch=record["epoch"]
+                    )
+                    result["stderr"] = _text(err_meta, err)
+                except (RDRClientError, OSError, asyncio.TimeoutError) as exc:
+                    category, message = classify(exc)
+                    result["stderr"] = {"text": "", "error": category, "message": message}
+                    output_errors.append({"stream": "stderr", "category": category, "message": message})
+                    err = b""
+            if output_errors:
+                result["output_errors"] = output_errors
             if data or err:
                 result["_first_output_ms"] = int((time.monotonic() - started) * 1000)
             result["_bytes"] = len(data) + len(err)
@@ -455,28 +633,46 @@ def build_server(
 
     @tool()
     async def read_process_output(
-        device: str,
-        execution_id: str,
+        device: str | None = None,
+        deviceId: str | None = None,
+        execution_id: str | None = None,
+        pid: int | None = None,
         stream: Literal["stdout", "stderr"] = "stdout",
         cursor: int = 0,
+        offset: int | None = None,
         max_bytes: int = 65536,
+        length: int | None = None,
         wait_seconds: float = 0.0,
+        timeout_ms: int | None = None,
         epoch: str | None = None,
     ) -> dict[str, Any]:
         """Read output from a byte cursor. Continue from the returned `next`.
 
+        RDC compatibility: pass `deviceId` and `pid`; `timeout_ms` maps to
+        wait_seconds. RDC `offset`/`length` are result offsets, not byte
+        cursors, so they are rejected rather than misread.
         `truncated` means bytes before `start` were evicted. `eof` with a final
         `state` means the process ended and all output was read.
         """
+        if offset is not None or length is not None:
+            raise ToolError("[unsupported] RDC offset/length are not byte cursors; use cursor/max_bytes")
+        device = device_id(device, deviceId)
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
+            nonlocal execution_id
             assert client is not None
+            if execution_id is None:
+                if pid is None:
+                    raise RDRClientError("execution_id or pid is required", "invalid")
+                record = await managed_by_pid(client, device, pid)
+                execution_id = record["execution_id"]
+            effective_wait = wait_seconds if timeout_ms is None else timeout_ms / 1000
             meta, data = await client.read_process(
                 execution_id,
                 stream=stream,
                 cursor=cursor,
                 max_bytes=max_bytes,
-                wait=max(0.0, min(wait_seconds, 30.0)),
+                wait=max(0.0, min(effective_wait, 30.0)),
                 epoch=tools.epoch_for(device, execution_id, epoch),
             )
             return {**_text(meta, data), "_bytes": len(data)}
@@ -485,32 +681,56 @@ def build_server(
 
     @tool()
     async def interact_with_process(
-        device: str,
-        execution_id: str,
         input: str,
-        cursor: int,
+        device: str | None = None,
+        deviceId: str | None = None,
+        execution_id: str | None = None,
+        pid: int | None = None,
+        cursor: int = 0,
         wait_seconds: float = 2.0,
+        timeout_ms: int | None = None,
+        wait_for_prompt: bool = False,
         epoch: str | None = None,
     ) -> dict[str, Any]:
         """Send input to a process started with stdin=true, then read stdout from `cursor`.
 
-        The wait is a hint, not prompt detection: read again from `next` for more.
+        RDC compatibility: pass `deviceId` and `pid`; `timeout_ms` maps to
+        wait_seconds. `wait_for_prompt` is rejected because the wait is a
+        byte-cursor hint, not prompt detection. Read again from `next`.
         """
+        device = device_id(device, deviceId)
+        if wait_for_prompt:
+            raise ToolError(
+                "[unsupported] wait_for_prompt is not available; read from the returned cursor"
+            )
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
+            nonlocal execution_id
             assert client is not None
+            if execution_id is None:
+                if pid is None:
+                    raise RDRClientError("execution_id or pid is required", "invalid")
+                record = await managed_by_pid(client, device, pid)
+                execution_id = record["execution_id"]
             bound = tools.epoch_for(device, execution_id, epoch, required=True)
+            effective_wait = wait_seconds if timeout_ms is None else timeout_ms / 1000
             await client.write_process(execution_id, input.encode("utf-8"), epoch=bound)
             meta, data = await client.read_process(
-                execution_id, cursor=cursor, wait=max(0.0, min(wait_seconds, 30.0)), epoch=bound
+                execution_id, cursor=cursor, wait=max(0.0, min(effective_wait, 30.0)), epoch=bound
             )
             return {**_text(meta, data), "_bytes": len(data)}
 
         return await tools.call("interact_with_process", device, work)
 
     @tool()
-    async def close_process_stdin(device: str, execution_id: str, epoch: str | None = None) -> dict[str, Any]:
+    async def close_process_stdin(
+        execution_id: str,
+        device: str | None = None,
+        deviceId: str | None = None,
+        epoch: str | None = None,
+    ) -> dict[str, Any]:
         """Send EOF to a process's stdin."""
+        device = device_id(device, deviceId)
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
@@ -522,8 +742,14 @@ def build_server(
         return await tools.call("close_process_stdin", device, work)
 
     @tool()
-    async def get_process(device: str, execution_id: str, epoch: str | None = None) -> dict[str, Any]:
+    async def get_process(
+        execution_id: str,
+        device: str | None = None,
+        deviceId: str | None = None,
+        epoch: str | None = None,
+    ) -> dict[str, Any]:
         """Get one process record: state, exit_code, signal, stream bounds."""
+        device = device_id(device, deviceId)
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
@@ -533,30 +759,94 @@ def build_server(
         return await tools.call("get_process", device, work)
 
     @tool()
-    async def list_processes(device: str) -> dict[str, Any]:
-        """List process records retained by the device runtime (running and finished)."""
+    async def list_processes(
+        device: str | None = None, deviceId: str | None = None,
+        scope: Literal["managed", "system"] | None = None,
+        after_pid: int = 0, limit: int = 100,
+    ) -> dict[str, Any]:
+        """List managed executions, or OS processes with scope=system / RDC-style deviceId."""
+        rdc_system = scope == "system" or (scope is None and deviceId is not None and device is None)
+        device = device_id(device, deviceId)
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
+            if rdc_system:
+                page = await client.list_system_processes(after_pid=after_pid, limit=limit)
+                return {"epoch": client.epoch, "scope": "system", "provider": "rdr", **page}
             records = [tools.remember(device, record) for record in await client.list_processes()]
-            return {"epoch": client.epoch, "processes": records}
+            return {"epoch": client.epoch, "scope": "managed", "provider": "rdr", "processes": records}
 
         return await tools.call("list_processes", device, work)
 
     @tool()
-    async def force_terminate(device: str, execution_id: str, epoch: str | None = None) -> dict[str, Any]:
-        """Terminate the process group (TERM, then KILL) and return the final record."""
+    async def force_terminate(
+        device: str | None = None, deviceId: str | None = None,
+        execution_id: str | None = None, pid: int | None = None,
+        epoch: str | None = None,
+    ) -> dict[str, Any]:
+        """Terminate the process group (TERM, then KILL) and return the final record.
+
+        RDC compatibility: pass `deviceId` and `pid`; pid is resolved to the
+        managed execution_id/epoch, never signalled blindly.
+        """
+        device = device_id(device, deviceId)
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
+            nonlocal execution_id
             assert client is not None
+            if execution_id is None:
+                if pid is None:
+                    raise RDRClientError("execution_id or pid is required", "invalid")
+                record = await managed_by_pid(client, device, pid)
+                execution_id = record["execution_id"]
             record = await client.cancel_process(execution_id, epoch=tools.epoch_for(device, execution_id, epoch, required=True))
             return {"process": record}
 
         return await tools.call("force_terminate", device, work)
 
     @tool()
-    async def list_system_processes(device: str, after_pid: int = 0, limit: int = 100) -> dict[str, Any]:
+    async def kill_process(
+        device: str | None = None, deviceId: str | None = None, pid: int | None = None,
+    ) -> dict[str, Any]:
+        """RDC-compatible process termination: managed by execution_id, else by observed pid."""
+        device = device_id(device, deviceId)
+        if pid is None:
+            raise ToolError("[invalid] pid is required")
+
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            for record in await client.list_processes():
+                if record.get("pid") == pid:
+                    tools.remember(device, record)
+                    cancelled = await client.cancel_process(
+                        record["execution_id"], epoch=record["epoch"]
+                    )
+                    return {"pid": pid, "process": cancelled, "provider": "rdr", "mode": "managed"}
+            after, row = 0, None
+            while True:
+                page = await client.list_system_processes(after_pid=after, limit=500)
+                rows = page.get("processes", [])
+                row = next((item for item in rows if item.get("pid") == pid), None)
+                if row is not None or not rows:
+                    break
+                after = rows[-1]["pid"]
+            if row is None or "started_at" not in row:
+                raise RDRClientError(f"no process with pid {pid}", "not_found")
+            result = await client.terminate_system_process(
+                pid, started_at=row["started_at"], epoch=client.epoch, force=False
+            )
+            return {"pid": pid, "process": result, "provider": "rdr", "mode": "system"}
+
+        return await tools.call("kill_process", device, work)
+
+    @tool()
+    async def list_system_processes(
+        device: str | None = None, deviceId: str | None = None,
+        after_pid: int = 0, limit: int = 100,
+    ) -> dict[str, Any]:
         """List OS processes visible to the runtime. Pass next_cursor as after_pid for more."""
+        device = device_id(device, deviceId)
+
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
             return await client.list_system_processes(after_pid=after_pid, limit=limit)
@@ -565,9 +855,12 @@ def build_server(
 
     @tool()
     async def terminate_system_process(
-        device: str, pid: int, started_at: float, epoch: str, force: bool = False,
+        pid: int, started_at: float, epoch: str,
+        device: str | None = None, deviceId: str | None = None, force: bool = False,
     ) -> dict[str, Any]:
         """Signal one observed OS process. Use force_terminate for a managed process group."""
+        device = device_id(device, deviceId)
+
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
             return await client.terminate_system_process(pid, started_at=started_at, epoch=epoch, force=force)
@@ -577,8 +870,11 @@ def build_server(
     # -- terminals -------------------------------------------------------------
 
     @tool()
-    async def list_terminals(device: str) -> dict[str, Any]:
+    async def list_terminals(
+        device: str | None = None, deviceId: str | None = None,
+    ) -> dict[str, Any]:
         """List PTY terminals owned by the device runtime, running and finished."""
+        device = device_id(device, deviceId)
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
@@ -588,10 +884,13 @@ def build_server(
 
     @tool()
     async def create_terminal(
-        device: str, terminal_id: str | None = None, command: str | None = None, cwd: str | None = None,
+        terminal_id: str | None = None,
+        device: str | None = None, deviceId: str | None = None,
+        command: str | None = None, cwd: str | None = None,
         rows: int = 24, cols: int = 80, epoch: str | None = None,
     ) -> dict[str, Any]:
         """Create a detached PTY. Supply a terminal_id so you can find it if the reply is lost."""
+        device = device_id(device, deviceId)
         terminal_id = terminal_id or uuid.uuid4().hex
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
@@ -613,9 +912,13 @@ def build_server(
 
     @tool()
     async def get_terminal(
-        device: str, terminal_id: str, epoch: str | None = None, instance: str | None = None,
+        terminal_id: str,
+        device: str | None = None, deviceId: str | None = None,
+        epoch: str | None = None, instance: str | None = None,
     ) -> dict[str, Any]:
         """Look up the PTY identity, state, output bounds, exit code and signal."""
+        device = device_id(device, deviceId)
+
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
             return {"terminal": await client.get_terminal(terminal_id, epoch=epoch, instance=instance)}
@@ -624,10 +927,13 @@ def build_server(
 
     @tool()
     async def read_terminal_output(
-        device: str, terminal_id: str, cursor: int = 0, max_bytes: int = 65536, wait_seconds: float = 0.0,
+        terminal_id: str,
+        cursor: int = 0, max_bytes: int = 65536, wait_seconds: float = 0.0,
+        device: str | None = None, deviceId: str | None = None,
         epoch: str | None = None, instance: str | None = None,
     ) -> dict[str, Any]:
         """Read one PTY output page. The cursor can be resumed by any authorized client."""
+        device = device_id(device, deviceId)
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
@@ -649,27 +955,39 @@ def build_server(
         return await tools.call(f"{action}_terminal", device, work)
 
     @tool()
-    async def write_terminal(device: str, terminal_id: str, epoch: str, instance: str, input: str) -> dict[str, Any]:
+    async def write_terminal(
+        terminal_id: str, epoch: str, instance: str, input: str,
+        device: str | None = None, deviceId: str | None = None,
+    ) -> dict[str, Any]:
         """Send UTF-8 input once to a PTY. Inspect output before retrying a lost reply."""
+        device = device_id(device, deviceId)
         return await terminal_control(device, terminal_id, epoch, instance, "write", data=input.encode("utf-8"))
 
     @tool()
     async def resize_terminal(
-        device: str, terminal_id: str, epoch: str, instance: str, rows: int, cols: int,
+        terminal_id: str, epoch: str, instance: str, rows: int, cols: int,
+        device: str | None = None, deviceId: str | None = None,
     ) -> dict[str, Any]:
         """Resize the identified PTY."""
+        device = device_id(device, deviceId)
         return await terminal_control(device, terminal_id, epoch, instance, "resize", rows=rows, cols=cols)
 
     @tool()
     async def signal_terminal(
-        device: str, terminal_id: str, epoch: str, instance: str, signal: str | int,
+        terminal_id: str, epoch: str, instance: str, signal: str | int,
+        device: str | None = None, deviceId: str | None = None,
     ) -> dict[str, Any]:
         """Send a supported signal to the identified PTY."""
+        device = device_id(device, deviceId)
         return await terminal_control(device, terminal_id, epoch, instance, "signal", signal=signal)
 
     @tool()
-    async def close_terminal(device: str, terminal_id: str, epoch: str, instance: str) -> dict[str, Any]:
+    async def close_terminal(
+        terminal_id: str, epoch: str, instance: str,
+        device: str | None = None, deviceId: str | None = None,
+    ) -> dict[str, Any]:
         """Close the identified PTY and return its record. Output remains readable until eviction."""
+        device = device_id(device, deviceId)
         return await terminal_control(device, terminal_id, epoch, instance, "close")
 
     # -- files -------------------------------------------------------------------
@@ -694,58 +1012,154 @@ def build_server(
 
     @tool()
     async def read_file(
-        device: str, path: str, offset: int = 0, length: int | None = None,
+        path: str,
+        device: str | None = None,
+        deviceId: str | None = None,
+        offset: int = 0, length: int | None = None,
         max_bytes: int = MAX_READ_BYTES, cursor: int | None = None, revision: str | None = None,
+        isUrl: bool = False, range: str | None = None, sheet: str | None = None,
+        options: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Read UTF-8 text by line range; offset<0 reads the tail.
 
+        RDC compatibility: isUrl/range/sheet/options are accepted by the schema
+        but return [unsupported] in this build; use text reads or file transfer.
         Resume at next_cursor with the same revision and no offset.
         A revision does not freeze changing virtual files such as procfs.
-        Binary files report metadata only. Use file transfer for exact bytes.
+        Binary files report metadata only; use read_image for PNG/JPEG/GIF/WebP
+        and file transfer for other exact bytes.
         """
+        if isUrl or range is not None or sheet is not None or options:
+            raise ToolError(
+                "[unsupported] URL/Excel/PDF/DOCX reading is not available in this build; "
+                "use text read_file or file transfer"
+            )
+        device = device_id(device, deviceId)
         return await file_op(
             "read_file", device, "read", path=path, offset=offset, length=length,
             max_bytes=max_bytes, cursor=cursor, revision=revision,
         )
 
     @tool()
-    async def get_file_info(device: str, path: str) -> dict[str, Any]:
+    async def read_image(
+        path: str, device: str | None = None, deviceId: str | None = None,
+    ) -> CallToolResult:
+        """Read a PNG, JPEG, GIF, or WebP file as an MCP image.
+
+        Uses the same authorized transfer as `rdr get`. Images over 8 MiB are
+        refused; use `rdr get` for larger files or other binary data.
+        """
+        device = device_id(device, deviceId)
+
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            info = await tools.file_info(client, path)
+            if info.get("type") != "file":
+                raise RDRClientError("read_image requires a regular file", "invalid")
+            size = info.get("size")
+            if type(size) is not int or size <= 0:
+                raise RDRClientError("empty or unreadable image", "invalid")
+            if size > MAX_IMAGE_BYTES:
+                raise RDRClientError(f"image is {size} bytes; the limit is {MAX_IMAGE_BYTES}", "limit")
+            target = info["path"]
+            with tempfile.TemporaryDirectory(prefix="rdr-image-") as tmp:
+                local = os.path.join(tmp, "image")
+                await client.download(target, local, max_bytes=MAX_IMAGE_BYTES)
+                data = Path(local).read_bytes()
+            if len(data) > MAX_IMAGE_BYTES:
+                raise RDRClientError(
+                    f"image grew to {len(data)} bytes; the limit is {MAX_IMAGE_BYTES}", "limit"
+                )
+            detected = image_format(data)
+            if detected is None:
+                raise RDRClientError("not a PNG, JPEG, GIF, or WebP image", "unsupported")
+            mime, name = detected
+            return {
+                "data": data, "mime": mime, "format": name, "path": target,
+                "size": len(data), "_bytes": len(data),
+            }
+
+        result = await tools.call("read_image", device, work)
+        return CallToolResult(content=[
+            ImageContent(
+                type="image",
+                data=base64.b64encode(result["data"]).decode("ascii"),
+                mimeType=result["mime"],
+            ),
+            TextContent(type="text", text=json.dumps({
+                "device": device, "path": result["path"], "bytes": result["size"],
+                "format": result["format"],
+            })),
+        ])
+
+    @tool()
+    async def get_file_info(
+        path: str, device: str | None = None, deviceId: str | None = None,
+    ) -> dict[str, Any]:
         """Path metadata. Native stat sets lines_complete when lines counts every LF byte."""
+        device = device_id(device, deviceId)
         return await file_op("get_file_info", device, "stat", path=path)
 
     @tool()
     async def list_directory(
-        device: str, path: str, depth: int = 2, max_entries: int = 1000, cursor: int | None = None,
+        path: str, device: str | None = None, deviceId: str | None = None,
+        depth: int = 2, max_entries: int = 1000, cursor: int | None = None,
     ) -> dict[str, Any]:
         """List a directory with sizes. Continue at next_cursor while the tree is unchanged."""
+        device = device_id(device, deviceId)
         args = {"cursor": cursor} if cursor is not None else {}
         return await file_op("list_directory", device, "list", path=path, depth=depth, max_entries=max_entries, **args)
 
     @tool()
-    async def create_directory(device: str, path: str) -> dict[str, Any]:
+    async def create_directory(
+        path: str, device: str | None = None, deviceId: str | None = None,
+    ) -> dict[str, Any]:
         """Create a directory and its parents."""
+        device = device_id(device, deviceId)
         return await file_op("create_directory", device, "mkdir", path=path)
 
     @tool()
-    async def move_file(device: str, source: str, destination: str) -> dict[str, Any]:
+    async def move_file(
+        source: str, destination: str,
+        device: str | None = None, deviceId: str | None = None,
+    ) -> dict[str, Any]:
         """Move or rename a path; fails if the destination exists."""
+        device = device_id(device, deviceId)
         return await file_op("move_file", device, "move", source=source, destination=destination)
 
     @tool()
     async def edit_block(
-        device: str, path: str, old_string: str, new_string: str, expected_replacements: int = 1
+        path: str | None = None, old_string: str | None = None, new_string: str | None = None,
+        expected_replacements: int = 1,
+        device: str | None = None, deviceId: str | None = None,
+        file_path: str | None = None, content: Any = None, range: str | None = None,
+        options: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Replace exact text, writing atomically.
 
-        Changes nothing unless old_string occurs exactly expected_replacements times.
+        RDC compatibility: `file_path` aliases path. DOCX/PDF-style `content`,
+        `range` and `options` are rejected as unsupported. Changes nothing
+        unless old_string occurs exactly expected_replacements times.
         """
+        path = path or file_path
+        if not path:
+            raise ToolError("[invalid] path or file_path is required")
+        if content is not None or range is not None or options:
+            raise ToolError("[unsupported] format-specific edit_block modes are not available in this build")
+        if old_string is None or new_string is None:
+            raise ToolError("[invalid] old_string and new_string are required")
+        device = device_id(device, deviceId)
         return await file_op(
             "edit_block", device, "edit", path=path, old=old_string, new=new_string, expected=expected_replacements
         )
 
     @tool()
-    async def read_multiple_files(device: str, paths: list[str], max_bytes: int = MAX_READ_BYTES) -> dict[str, Any]:
+    async def read_multiple_files(
+        paths: list[str], device: str | None = None, deviceId: str | None = None,
+        max_bytes: int = MAX_READ_BYTES,
+    ) -> dict[str, Any]:
         """Read up to 50 text files in one call with a shared byte budget and per-file errors/cursors."""
+        device = device_id(device, deviceId)
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
@@ -768,9 +1182,11 @@ def build_server(
 
     @tool()
     async def write_file(
-        device: str, path: str, content: str, mode: Literal["rewrite", "append"] = "rewrite"
+        path: str, content: str, mode: Literal["rewrite", "append"] = "rewrite",
+        device: str | None = None, deviceId: str | None = None,
     ) -> dict[str, Any]:
         """Write UTF-8 text. `rewrite` replaces the file atomically with checksum verification."""
+        device = device_id(device, deviceId)
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
@@ -804,20 +1220,46 @@ def build_server(
 
     @tool()
     async def start_search(
-        device: str,
         path: str,
         pattern: str,
+        device: str | None = None,
+        deviceId: str | None = None,
         search_type: Literal["files", "content"] = "files",
         literal: bool = True,
         ignore_case: bool = True,
         file_pattern: str | None = None,
         max_results: int = 1000,
         wait_seconds: float = 2.0,
+        searchType: Literal["files", "content"] | None = None,
+        literalSearch: bool | None = None,
+        ignoreCase: bool | None = None,
+        filePattern: str | None = None,
+        maxResults: int | None = None,
+        contextLines: int = 5,
+        earlyTermination: bool = False,
+        includeHidden: bool = False,
+        timeout_ms: int | None = None,
     ) -> dict[str, Any]:
         """Start a file-name or content search; returns early results and a search_id.
 
+        RDC compatibility: searchType/literalSearch/ignoreCase/filePattern/maxResults
+        map to the RDR names; contextLines/earlyTermination/includeHidden are
+        accepted but not implemented; timeout_ms maps to wait_seconds.
         Results stream from a process on the device; page with get_more_search_results.
         """
+        device = device_id(device, deviceId)
+        search_type = searchType or search_type
+        literal = literal if literalSearch is None else literalSearch
+        ignore_case = ignore_case if ignoreCase is None else ignoreCase
+        file_pattern = filePattern or file_pattern
+        max_results = maxResults or max_results
+        if timeout_ms is not None:
+            wait_seconds = timeout_ms / 1000
+        if contextLines != 5 or earlyTermination or includeHidden:
+            raise ToolError(
+                "[unsupported] contextLines/earlyTermination/includeHidden are not implemented; "
+                "use the RDR search defaults"
+            )
         search_id = f"{_SEARCH_PREFIX}{uuid.uuid4().hex[:16]}"
         args = {
             "op": "search",
@@ -894,9 +1336,28 @@ def build_server(
 
     @tool()
     async def get_more_search_results(
-        device: str, search_id: str, cursor: int, wait_seconds: float = 1.0, epoch: str | None = None
+        search_id: str | None = None,
+        cursor: int = 0,
+        device: str | None = None,
+        deviceId: str | None = None,
+        sessionId: str | None = None,
+        length: int | None = None,
+        offset: int | None = None,
+        wait_seconds: float = 1.0,
+        epoch: str | None = None,
     ) -> dict[str, Any]:
-        """Next page of a search from `cursor` (the previous next_cursor)."""
+        """Next page of a search from `cursor` (the previous next_cursor).
+
+        RDC compatibility: sessionId aliases search_id. RDC `offset`/`length`
+        are result offsets, not RDR byte cursors; they are rejected rather
+        than misread.
+        """
+        search_id = search_id or sessionId
+        if not search_id:
+            raise ToolError("[invalid] search_id or sessionId is required")
+        if offset is not None or length is not None:
+            raise ToolError("[unsupported] RDC result offsets are not byte cursors; use cursor/next_cursor")
+        device = device_id(device, deviceId)
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
@@ -907,8 +1368,18 @@ def build_server(
         return await tools.call("get_more_search_results", device, work)
 
     @tool()
-    async def stop_search(device: str, search_id: str, epoch: str | None = None) -> dict[str, Any]:
-        """Stop a running search."""
+    async def stop_search(
+        search_id: str | None = None,
+        device: str | None = None,
+        deviceId: str | None = None,
+        sessionId: str | None = None,
+        epoch: str | None = None,
+    ) -> dict[str, Any]:
+        """Stop a running search. RDC sessionId aliases search_id."""
+        search_id = search_id or sessionId
+        if not search_id:
+            raise ToolError("[invalid] search_id or sessionId is required")
+        device = device_id(device, deviceId)
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
@@ -919,8 +1390,11 @@ def build_server(
         return await tools.call("stop_search", device, work)
 
     @tool()
-    async def list_searches(device: str) -> dict[str, Any]:
+    async def list_searches(
+        device: str | None = None, deviceId: str | None = None,
+    ) -> dict[str, Any]:
         """List searches the device runtime still retains."""
+        device = device_id(device, deviceId)
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
@@ -934,6 +1408,144 @@ def build_server(
             }
 
         return await tools.call("list_searches", device, work)
+
+    # -- RDC compatibility surface -------------------------------------------
+
+    @tool()
+    async def who_am_i(deviceId: str | None = None) -> dict[str, Any]:
+        """RDR identity and usage; never a vendor plan or token."""
+        return {"provider": "rdr", "account": await tools.get_account(),
+                "usage": tools.usage.stats(tools.allowed)}
+
+    @tool()
+    async def get_tool_result(
+        call_id: str, device: str | None = None, deviceId: str | None = None,
+        epoch: str | None = None,
+    ) -> dict[str, Any]:
+        """Look up an RDR execution_id. Pass the original epoch when recovering a call."""
+        device = device_id(device, deviceId)
+
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            record = tools.remember(device, await client.get_process(call_id, epoch=epoch))
+            return {"provider": "rdr", "call_id": call_id, "process": record,
+                    "state": record["state"]}
+
+        return await tools.call("get_tool_result", device, work)
+
+    @tool()
+    async def list_remote_tool_calls(
+        device: str | None = None, deviceId: str | None = None, limit: int = 20,
+    ) -> dict[str, Any]:
+        """RDC-compatible list of retained RDR executions (no vendor background store)."""
+        device = device_id(device, deviceId)
+
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            records = [tools.remember(device, record) for record in await client.list_processes()]
+            return {"provider": "rdr", "calls": records[-max(1, min(limit, 50)):]}
+
+        return await tools.call("list_remote_tool_calls", device, work)
+
+    @tool()
+    async def list_sessions(
+        device: str | None = None, deviceId: str | None = None,
+    ) -> dict[str, Any]:
+        """RDC-compatible PTY sessions; aliases list_terminals."""
+        device = device_id(device, deviceId)
+
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return {"provider": "rdr", "sessions": await client.list_terminals()}
+
+        return await tools.call("list_sessions", device, work)
+
+    @tool()
+    async def set_config_value(
+        key: str, value: Any = None, device: str | None = None, deviceId: str | None = None,
+    ) -> dict[str, Any]:
+        """RDR does not own DesktopCommander configuration keys; fail closed."""
+        raise ToolError(
+            "[unsupported] RDR does not own blockedCommands/defaultShell/allowedDirectories/"
+            "telemetry configuration; use the device runtime or OS configuration"
+        )
+
+    @tool()
+    async def shutdown(device: str | None = None, deviceId: str | None = None) -> dict[str, Any]:
+        """RDR has no relay shutdown control; fail closed instead of stopping a production relay."""
+        raise ToolError(
+            "[unsupported] RDR has no native relay shutdown; stop the relay/systemd unit on the device"
+        )
+
+    @tool()
+    async def write_pdf(
+        path: str, content: Any, outputPath: str | None = None,
+        options: dict[str, Any] | None = None,
+        device: str | None = None, deviceId: str | None = None,
+    ) -> dict[str, Any]:
+        """PDF creation/editing is not available in this build; fail closed honestly."""
+        raise ToolError(
+            "[unsupported] PDF creation/editing is not available in this build; use write_file or file transfer"
+        )
+
+    @tool()
+    async def review_device_call(
+        tool_name: str, arguments: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Host approval is not available in RDR; never fabricate consent."""
+        raise ToolError(
+            "[unsupported] review_device_call needs a formal host approval capability; "
+            "RDR does not fabricate user approval or bypass platform blocks"
+        )
+
+    @tool()
+    async def search_remote_support(
+        query: str, kind: Literal["question", "problem"] = "question",
+        support_case_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Search RDR's own support articles; provider is rdr, not a vendor service."""
+        needle = query.lower()
+        matches = [
+            {"article_id": key, "title": article["title"]}
+            for key, article in SUPPORT_ARTICLES.items()
+            if needle in (key + " " + article["title"] + " " + article["body"]).lower()
+        ]
+        return {"provider": "rdr", "kind": kind, "query": query,
+                "articles": matches, "support_case_id": support_case_id}
+
+    @tool()
+    async def read_remote_support_article(
+        article_id: str, support_case_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Read an RDR support article; provider is rdr."""
+        article = SUPPORT_ARTICLES.get(article_id)
+        if article is None:
+            raise ToolError(f"[not_found] unknown RDR support article: {article_id}")
+        return {"provider": "rdr", "article_id": article_id,
+                "support_case_id": support_case_id, **article}
+
+    @tool()
+    async def report_remote_support_outcome(
+        outcome: Literal["resolved", "partially_resolved", "still_blocked"],
+        attempted_article_ids: list[str] | None = None,
+        resolved_by_other_means: str | None = None,
+        notes: str | None = None,
+        support_case_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Record an outcome locally for RDR's own fault loop; never send it to a vendor."""
+        record = {
+            "at": time.time(), "outcome": outcome,
+            "attempted_article_ids": attempted_article_ids or [],
+            "resolved_by_other_means": resolved_by_other_means,
+            "notes": notes, "support_case_id": support_case_id,
+        }
+        state = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local" / "state")))
+        path = state / "rdr" / "support-outcomes.jsonl"
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as stream:
+            stream.write(json.dumps(record, sort_keys=True) + "\n")
+        return {"provider": "rdr", "recorded": True, "outcome": outcome, "path": str(path)}
 
     return mcp
 

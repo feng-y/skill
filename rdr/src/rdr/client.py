@@ -131,10 +131,16 @@ class RDRClient:
         self._request_queues: dict[str, asyncio.Queue[tuple[dict[str, Any], bytes]]] = {}
         self._terminal_queues: dict[str, asyncio.Queue[tuple[dict[str, Any], bytes]]] = {}
         self._closed = False
+        self._reader_ended = False
 
     @property
     def connected(self) -> bool:
-        return not self._closed and self._reader_task is not None and not self._reader_task.done()
+        return (
+            not self._closed
+            and not self._reader_ended
+            and self._reader_task is not None
+            and not self._reader_task.done()
+        )
 
     async def connect(self) -> dict[str, Any]:
         reader, writer = await asyncio.open_connection(self.host, self.port)
@@ -163,6 +169,8 @@ class RDRClient:
         self.capabilities = frozenset(header.get("capabilities") or ())
         self.epoch = header.get("epoch")
         self.limits = header.get("limits") or {}
+        self._closed = False
+        self._reader_ended = False
         self._reader_task = asyncio.create_task(self._reader_loop())
         return self.identity or {}
 
@@ -195,6 +203,7 @@ class RDRClient:
             pass
         finally:
             # Also on local close(): pending exec/request callers must not wait forever.
+            self._reader_ended = True
             error = (
                 {"type": "connection.closed", "error": "RDR connection closed"},
                 b"",
@@ -210,8 +219,17 @@ class RDRClient:
         await self.sender.send(header, payload)
 
     def _request_queue(self, request_id: str) -> asyncio.Queue[tuple[dict[str, Any], bytes]]:
+        # A queue created after the reader ended would never receive the
+        # connection.closed broadcast and would hang forever.
+        if self._closed or self._reader_ended or (
+            self._reader_task is not None and self._reader_task.done()
+        ):
+            raise RDRClientError("RDR connection closed", "connection_closed")
         queue: asyncio.Queue[tuple[dict[str, Any], bytes]] = asyncio.Queue()
         self._request_queues[request_id] = queue
+        if self._reader_ended:
+            self._request_queues.pop(request_id, None)
+            raise RDRClientError("RDR connection closed", "connection_closed")
         return queue
 
     async def _call(
@@ -650,9 +668,13 @@ class RDRClient:
         finally:
             self._request_queues.pop(request_id, None)
 
-    async def download(self, remote_path: str, local_path: str | os.PathLike[str]) -> int:
+    async def download(
+        self, remote_path: str, local_path: str | os.PathLike[str], *, max_bytes: int | None = None
+    ) -> int:
         """Download a remote file with integrity-safe automatic resume.
 
+        ``max_bytes`` is a hard cap checked at the file-started metadata and on
+        every chunk. Exceeding it removes the partial file and raises ``limit``.
         Transfers land in a stable ``.<name>.rdr-part`` temp file. Before a
         non-zero offset is trusted, the server hashes the remote prefix and
         the client compares it with the local part. The newly transferred
@@ -689,6 +711,15 @@ class RDRClient:
                         if frame_type == "file.started":
                             file_size = header.get("size")
                             server_offset = header.get("offset")
+                            if max_bytes is not None:
+                                if isinstance(file_size, int) and file_size > max_bytes:
+                                    raise RDRClientError(
+                                        f"download exceeds {max_bytes} bytes", "limit"
+                                    )
+                                if offset > max_bytes:
+                                    raise RDRClientError(
+                                        f"download resume offset exceeds {max_bytes} bytes", "limit"
+                                    )
 
                             # Servers predating range support omit `offset`.
                             # A fresh transfer is compatible; an existing part
@@ -727,6 +758,10 @@ class RDRClient:
                                         "does not match remote prefix"
                                     )
                         elif frame_type == "file.data":
+                            if max_bytes is not None and offset + total + len(payload) > max_bytes:
+                                raise RDRClientError(
+                                    f"download exceeds {max_bytes} bytes", "limit"
+                                )
                             f.write(payload)
                             digest.update(payload)
                             total += len(payload)
@@ -772,6 +807,11 @@ class RDRClient:
                     continue
                 os.replace(temp, local)
                 return total
+            except RDRClientError as exc:
+                if exc.code == "limit":
+                    with contextlib.suppress(OSError):
+                        temp.unlink()
+                raise
             finally:
                 self._request_queues.pop(request_id, None)
         raise RDRClientError(f"download failed after retry: {remote_path}")

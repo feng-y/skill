@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rdr.client import RDRClient
+from rdr.client import RDRClient, RDRClientError
 from rdr.transfer import send_file
 
 
@@ -78,6 +78,23 @@ class ScriptedDownloadClient(RDRClient):
         )
 
 
+class GrowingDownloadClient(ScriptedDownloadClient):
+    """Declares a small size, then sends more bytes than the limit allows."""
+
+    async def _send(self, header: dict, payload: bytes = b"") -> None:
+        if header.get("type") != "file.get":
+            raise AssertionError(header)
+        request_id = str(header["request_id"])
+        queue = self._request_queues[request_id]
+        await queue.put(
+            ({"type": "file.started", "request_id": request_id, "size": 1, "offset": 0}, b"")
+        )
+        await queue.put(({"type": "file.data", "request_id": request_id}, self.payload))
+        await queue.put(
+            ({"type": "file.done", "request_id": request_id, "size": len(self.payload)}, b"")
+        )
+
+
 class ResumeIntegrityTest(unittest.IsolatedAsyncioTestCase):
     async def test_server_reports_checksum_for_existing_prefix(self) -> None:
         payload = b"abcdefghij" * 1000
@@ -134,6 +151,31 @@ class ResumeIntegrityTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(client.offsets, [1111, 0])
             self.assertEqual(transferred, len(payload))
             self.assertEqual(local.read_bytes(), payload)
+
+
+    async def test_download_rejects_declared_size_over_limit(self) -> None:
+        payload = b"x" * 4096
+        client = ScriptedDownloadClient(payload)
+        with tempfile.TemporaryDirectory() as td:
+            local = Path(td) / "copy.bin"
+            part = local.with_name(f".{local.name}.rdr-part")
+            with self.assertRaises(RDRClientError) as raised:
+                await client.download("/remote.bin", local, max_bytes=1024)
+            self.assertEqual(raised.exception.code, "limit")
+            self.assertFalse(local.exists())
+            self.assertFalse(part.exists())
+
+    async def test_download_rejects_growth_beyond_limit(self) -> None:
+        payload = b"x" * 4096
+        client = GrowingDownloadClient(payload)
+        with tempfile.TemporaryDirectory() as td:
+            local = Path(td) / "copy.bin"
+            part = local.with_name(f".{local.name}.rdr-part")
+            with self.assertRaises(RDRClientError) as raised:
+                await client.download("/remote.bin", local, max_bytes=1024)
+            self.assertEqual(raised.exception.code, "limit")
+            self.assertFalse(local.exists())
+            self.assertFalse(part.exists())
 
 
 if __name__ == "__main__":

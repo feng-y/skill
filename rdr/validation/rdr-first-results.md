@@ -376,8 +376,40 @@ P0 接入通过。以下仍按原计划推进：33/33 RDC 契约矩阵、host-A/
 验证、真实 hc agent 管理及跨会话恢复、RDR First / RDC fallback。RDC 保留为 fallback；
 生产改动仍由 controller 审核。已通过的 P0 测试和真实调用不重复开发。
 
+## 2026-12-11 start_process 断连窗口复现
+
+真实观察：同一 ChatGPT 会话、不同设备，各一次 `start_process` 返回 `[offline] connection
+closed` 且提示结果不确定；原 `execution_id`/epoch 查询均为 `not_found`；设备恢复，复盘记录
+epoch 不变。不得重放原调用或跨 provider 重放。
+
+本地隔离复现（`tests/test_start_registration.py` 5 passed；`tests/test_start_recovery.py` 1 passed）：
+
+| 窗口 | 复现 | 结果 |
+|---|---|---|
+| Runtime 登记前断连 | 只写 `process.start` header、声明 payload 但从不发送，随后断开 | `get_process` 原 id/epoch → `not_found`；请求未登记 |
+| 完整请求、回复丢失 | 发送完整 `process.start` 后立即断开、不读回复 | 新连接 `get_process` 原 id/epoch → 记录可查；启动已登记 |
+| 登记前断连后同 id+epoch 重试 | 部分请求断开，再以同一 id/epoch 发起 | 记录仍保留时重试成功；marker 只写一次 |
+| 登记后丢回复再重试 | 完整请求已登记，重试同一 id/epoch | 返回原记录；marker 只写一次 |
+| 已确认启动、stdout 读断连 | MCP 层返回原 record；不再发 stderr 请求 | id/epoch 保留；`output_errors` 记录 |
+
+层级结论：rc3 的 MCP handler 仅在设备端 `process.start` 返回确认前捕获 `connection_closed` 时
+添加 `may have happened`。真实调用已到达 Gateway 的 MCP handler。Gateway 等待设备启动确认时
+设备通道已关闭。现有证据无法判断 Gateway↔Relay 控制连接、数据通道或 Relay↔Runtime TCP
+何处先断开，也无法从后续 `not_found` 区分未登记、登记延迟和记录裁剪。
+两条网络路径的首轮 ICMP/TCP 观测不同、第二轮无有效样本；仅为观察，不作为根因，也不据此切
+Gateway。
+
+恢复/fallback 判据见 `rdr-first-delivery-plan.md` P1-5：有记录则继续；当前查询未找到记录时
+不能自动以同 id 重试（记录裁剪后同 id 可重新执行），只读可重试、有副作用需确证未执行；
+epoch 变化时旧 runtime 可能已执行，不重放；跨 provider fallback 只在有确证未提交/未执行时
+安全。`start_process` 的错误文案已补充记录保留、epoch 变化和跨 provider 条件。
+
 ## 2026-12-11 33 项 RDC 契约
 
-逐项矩阵见 [`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)。当前 21 项同名、12 项缺失；
-`list_processes` 的 system vs managed 语义冲突、`pid`↔`execution_id`/`epoch` 安全映射、
-PDF/Office/URL、`review_device_call` fail-closed 和 RDR-native support 已列入矩阵。
+逐项矩阵见 [`rdc-33-tool-matrix.md`](rdc-33-tool-matrix.md)。接手时有 21 项同名和 12 项缺失。
+PR #205 注册 33 个工具名，矩阵逐项记录候选实现、证据和剩余差异。
+
+审查回归：新增的 `get_tool_result` 测试在修复前复现了错误 epoch 查询仍成功。修复后，省略
+epoch 保持原有查询行为，匹配 epoch 返回原记录，旧 epoch 返回 `[stale]`。隔离源码快照的
+23 项定向测试通过，覆盖该回归、四个断连窗口、下载大小上限、文本文件读写、MCP PNG/JPEG、
+Relay PNG 和双账号 `who_am_i`／设备 owner 隔离。

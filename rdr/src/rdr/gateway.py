@@ -878,7 +878,24 @@ async def serve(args: argparse.Namespace) -> None:
         settings["stateless_http"] = True
     settings["transport_security"] = _transport_security(public_url)
     authorize = device_authorizer(devices, oidc_enabled=bool(verifier), account_mode=account_mode)
-    tools = RDRTools(devices, authorize=authorize, usage=usage)
+    mode = "account" if account_mode else "oidc" if verifier else "none"
+
+    def account_info() -> dict[str, Any]:
+        from mcp.server.auth.middleware.auth_context import get_access_token
+
+        token = get_access_token()
+        if token is None:
+            return {"mode": mode, "authenticated": False}
+        return {
+            "mode": mode,
+            "authenticated": True,
+            "issuer": token.issuer,
+            "subject": token.subject,
+            "scopes": sorted(set(token.scopes)),
+            "client_id": token.client_id,
+        }
+
+    tools = RDRTools(devices, authorize=authorize, usage=usage, account=account_info)
     security_schemes = [{"type": "oauth2", "scopes": [oidc.CONNECT_SCOPE]}] if account_mode else None
 
     def list_tools_hook(count: int) -> None:

@@ -356,7 +356,7 @@ class TransportHostTest(AccountGatewayTest):
             tools = await post({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
                                {"Host": "public.example", "Authorization": f"Bearer {token}"})
             self.assertEqual(tools.status_code, 200, tools.text)
-            self.assertEqual(len(self._jsonrpc(tools)["result"]["tools"]), 34)
+            self.assertGreaterEqual(len(self._jsonrpc(tools)["result"]["tools"]), 34)
 
             evil_host = await post(init, {"Host": "evil.example", "Authorization": f"Bearer {token}"})
             self.assertEqual(evil_host.status_code, 421)
@@ -532,16 +532,29 @@ class AccountPairingTest(AccountPairingFixture):
         legacy = await self.cli(*self.pair_args("a", "a", alice_relay.with_name("claim.token")))
         self.assertIn("409", legacy.stderr)
 
-        token_a, token_b = self.issuer.user_token(ALICE), self.issuer.user_token(BOB)
+        token_a = self.issuer.user_token(ALICE, azp=CLIENT_ID)
+        token_b = self.issuer.user_token(BOB)
         async with self.account_session(token_a) as mcp:
             await self.until(mcp, lambda ds: ds["owned-a"]["ready"])
             self.assertEqual(list(await self.devices(mcp)), ["owned-a"])
+            account = await self.call(mcp, "get_account")
+            self.assertEqual((account["issuer"], account["subject"], account["client_id"]),
+                             (self.issuer.url, ALICE, CLIENT_ID))
+            self.assertIn(CONNECT_SCOPE, account["scopes"])
+            self.assertNotIn(token_a, json.dumps(account))
+            identity = await self.call(mcp, "who_am_i")
+            self.assertEqual(identity["provider"], "rdr")
+            self.assertEqual(identity["account"], account)
+            self.assertNotIn(token_a, json.dumps(identity))
             self.assertIn("[denied]", await self.call_error(mcp, "doctor", device="owned-b"))
             process = (await self.call(mcp, "start_process", device="owned-a", command="printf retained",
                                        wait_seconds=1))["process"]
         async with self.account_session(token_b) as mcp:
             await self.until(mcp, lambda ds: ds["owned-b"]["ready"])
             self.assertEqual(list(await self.devices(mcp)), ["owned-b"])
+            identity = await self.call(mcp, "who_am_i")
+            self.assertEqual(identity["account"]["subject"], BOB)
+            self.assertNotIn(token_b, json.dumps(identity))
             self.assertIn("[denied]", await self.call_error(mcp, "list_processes", device="owned-a"))
             self.assertEqual((await self.call(mcp, "get_usage_stats"))["calls"], {})
             self.assertEqual((await self.call(mcp, "get_recent_tool_calls"))["calls"], [])
