@@ -124,36 +124,56 @@ def state_artifacts(s, m):
         return legacy
     entries = s.artifact_list()
     present = {("path", a["path"]) if "path" in a else ("url", a["url"]) for a in entries}
-    for a in legacy:
+    for index, a in enumerate(legacy):
         identity = ("path", a.get("path")) if "path" in a else ("url", a.get("url"))
         if identity not in present:
-            entries.append(a)
+            # A thread-only citation has no SQLite id. Its read address is its
+            # position in the merged thread.json cache, not the display list.
+            entries.append({**a, "threadRef": "thread:" + str(index)})
     return entries
+
+
+def ask_dto(s, d, todos_by_id):
+    """One Ask shape for open and historical rows; the client reads status from the answer message."""
+    kind = d.get("kind")
+    if not kind:
+        # Pre-v11 rows have no kind column; the marker is the same fallback
+        # the migration used.
+        basis = d.get("basis") or ""
+        kind = ("merge" if "chief:decision=merge" in basis or "merge" in (d.get("question") or "").lower()
+                or "合入" in (d.get("question") or "") or "合并" in (d.get("question") or "") else "product")
+    # A missing agent_id is Thread-level, never re-projected from the
+    # current bindings: those may have changed since the Ask was written.
+    report = d.get("report_ref")
+    bound = (s.row("SELECT version_id FROM artifact_links WHERE artifact_id=? AND link_kind='decision' AND link_id=?",
+                   (report, d["id"])) if report else None)
+    todo = todos_by_id.get(d["todo_id"])
+    return {"id": d["id"], "todoId": d["todo_id"], "question": d["question"], "basis": d["basis"],
+            "options": d["options"], "created": d["created"], "revision": todo["revision"] if todo else 0,
+            "state": d.get("state") or "open",
+            "agentId": d.get("agent_id"), "kind": kind, "candidate": d.get("candidate"),
+            "checklist": d.get("checklist") or [], "reportRef": report,
+            "reportVersionId": bound["version_id"] if bound else None}
+
+
+def history_asks(s, todos_by_id):
+    """Answered and superseded decisions keep their basis and report version readable in Chat."""
+    if not has_table(s, "decisions"):
+        return []
+    out = []
+    for r in s.rows("SELECT * FROM decisions WHERE state<>'open' ORDER BY created,id"):
+        d = dict(r)
+        d["options"] = decode(r["options"])
+        d["checklist"] = decode(r["checklist"]) or [] if "checklist" in r.keys() else []
+        out.append(ask_dto(s, d, todos_by_id))
+    return out
 
 
 def projection(s):
     """The one count model behind the tree, overview, header and Agents panel: pending = distinct Agents with an open Ask."""
     todos_by_id = {r["id"]: s.todo(r["id"]) for r in s.rows("SELECT id FROM todos")}
     workers = s.workers(active_only=False)
-    asks = []
-    for d in open_asks(s, todos_by_id):
-        kind = d.get("kind")
-        if not kind:
-            # Pre-v11 rows have no kind column; the marker is the same fallback
-            # the migration used.
-            basis = d.get("basis") or ""
-            kind = ("merge" if "chief:decision=merge" in basis or "merge" in (d.get("question") or "").lower()
-                    or "合入" in (d.get("question") or "") or "合并" in (d.get("question") or "") else "product")
-        # A missing agent_id is Thread-level, never re-projected from the
-        # current bindings: those may have changed since the Ask was written.
-        report = d.get("report_ref")
-        bound = (s.row("SELECT version_id FROM artifact_links WHERE artifact_id=? AND link_kind='decision' AND link_id=?",
-                       (report, d["id"])) if report else None)
-        asks.append({"id": d["id"], "todoId": d["todo_id"], "question": d["question"], "basis": d["basis"],
-                     "options": d["options"], "created": d["created"], "revision": todos_by_id[d["todo_id"]]["revision"],
-                     "agentId": d.get("agent_id"), "kind": kind, "candidate": d.get("candidate"),
-                     "checklist": d.get("checklist") or [], "reportRef": report,
-                     "reportVersionId": bound["version_id"] if bound else None})
+    asks = [ask_dto(s, d, todos_by_id) for d in open_asks(s, todos_by_id)]
     retiring = {r["todo_id"] for r in s.rows("SELECT todo_id FROM actions WHERE kind='retire' AND state IN ('prepared','unknown')")}
     agents = []
     for w in workers:
@@ -187,7 +207,7 @@ def projection(s):
     # The latest user-facing record (wake or Ask) and the latest actual Chief settlement.
     record = s.row("SELECT body,created FROM outbox WHERE kind IN ('wake','decision') ORDER BY created DESC LIMIT 1")
     settled = s.row("SELECT body FROM outbox WHERE kind='wake' ORDER BY created DESC LIMIT 1")
-    return {"agents": agents, "asks": asks,
+    return {"agents": agents, "asks": asks, "historyAsks": history_asks(s, todos_by_id),
             "counts": {"active": len(active), "pending": sum(a["group"] == "pending" for a in agents),
                        "asks": len(asks), "threadAsks": sum(a["agentId"] is None for a in asks),
                        "retiring": sum(a["group"] == "retiring" for a in agents)},
@@ -533,30 +553,37 @@ def get_agent(s, member_id):
     return {"agent": agent, "events": events}
 
 
+def thread_artifact(s, index):
+    """A thread-only citation is read from the merged thread.json cache by position."""
+    items = handoff.merge_artifacts(handoff.meta(s.root).get("artifacts", []))
+    if index < 0 or index >= len(items):
+        raise ApiError(404, "not_found", "unknown artifact")
+    a = items[index]
+    if "url" in a:
+        return {**a, "current": None, "content": None}
+    p = Path(a["path"])
+    current = p.is_file() and handoff.sha(p) == a["sha256"]
+    content = None
+    if current and a["size"] <= 512 * 1024:
+        try:
+            content = p.read_text()
+        except UnicodeDecodeError:
+            pass
+    return {**a, "current": current, "content": content}
+
+
 def get_artifact(s, ref, q=""):
-    """Resolve a stable id or legacy index alias; never guess from a stable id."""
+    """Resolve a stable id, a thread-only ref, or a legacy index alias; never guess from a stable id."""
     params = query(q, {"version"})
+    if ref.startswith("thread:") and ref[7:].isdigit():
+        return thread_artifact(s, int(ref[7:]))
     dto = s.artifact(ref, params.get("version"))
     if not dto:
-        # Old tabs used a bare array index. Keep that spelling, but a new
-        # index:<n> or stable id that does not resolve is a real 404.
+        # Old tabs used a bare array index into thread.json. Keep that spelling,
+        # but a stable id or index:<n> that does not resolve is a real 404.
         if not ref.isdigit():
             raise ApiError(404, "not_found", "unknown artifact")
-        items = handoff.merge_artifacts(handoff.meta(s.root).get("artifacts", []))
-        if int(ref) >= len(items):
-            raise ApiError(404, "not_found", "unknown artifact")
-        a = items[int(ref)]
-        if "url" in a:
-            return {**a, "current": None, "content": None}
-        p = Path(a["path"])
-        current = p.is_file() and handoff.sha(p) == a["sha256"]
-        content = None
-        if current and a["size"] <= 512 * 1024:
-            try:
-                content = p.read_text()
-            except UnicodeDecodeError:
-                pass
-        return {**a, "current": current, "content": content}
+        return thread_artifact(s, int(ref))
     if "url" in dto:
         return {**dto, "current": None, "content": None}
     p = Path(dto["path"])

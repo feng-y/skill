@@ -68,39 +68,55 @@ export function Artifacts() {
       {items.map(a => {
         const id = a.id ?? '';
         const versionId = a.versionId ?? '';
+        // A thread-only citation has no SQLite id; its named thread.json ref is the read address.
+        const targetId = id || a.threadRef || String(all.indexOf(a));
         // The list entry reports the latest version; an Ask or record can open an earlier one.
-        const expanded = !!id && open?.id === id;
-        // A thread-only citation has no SQLite row; the legacy bare index is its read address.
-        const target = id ? { id, versionId } : { id: String(all.indexOf(a)), versionId: '' };
+        const expanded = !!open && open.id === targetId;
+        const shownRead = expanded && read && !('error' in read) ? read : null;
+        const loading = expanded && !read;
+        // While a version is loading, or its bytes changed, show no acceptance claim from another version.
+        const shownState = shownRead ? (shownRead.current === false ? 'invalid' : shownRead.state ?? 'current') : undefined;
+        const source = shownRead ?? a;
         return (
-          <div key={(a.versionId ?? ('path' in a ? a.path : a.url)) + a.title} id={'artifact-' + (id || String(all.indexOf(a)))}
-            className="ct-card" data-artifact-state={a.state ?? 'current'}>
+          <div key={(a.versionId ?? ('path' in a ? a.path : a.url)) + a.title} id={'artifact-' + targetId}
+            className="ct-card" data-artifact-state={shownState ?? a.state ?? 'current'}>
             <button type="button" className="ct-link" aria-expanded={expanded}
               onClick={() => {
-                setOpen(expanded ? null : target);
+                setOpen(expanded ? null : { id: targetId, versionId });
                 if (!expanded) go({ artifact: null, artifactFrom: null, artifactReturnAsk: null });
               }}><b>{a.title}</b></button>
             <p className="ct-meta">
-              <span className="ct-chip" data-tone={stateTone(a.state)}>{stateText(a.state)}</span>
-              <span className="ct-chip">{CATEGORY[a.category ?? 'other'] ?? a.category}</span>
-              {' '}{'url' in a ? `${a.url}${a.version ? ' · ' + a.version : ''}` : `${a.path} · sha256 ${a.sha256.slice(0, 12)}… · ${a.size} B`}
-              {a.requests.length ? ' · 来源 ' + a.requests.join('、') : ''}
-              {a.taskId ? ` · ${a.taskId}` : ''}{(() => {
-                const shown = expanded && read && !('error' in read) && read.versionId ? read.versionId : versionId;
-                return shown ? ` · 版本 ${shown.slice(0, 8)}` : '';
+              {expanded ? (loading ? <span className="ct-chip" data-tone="muted">正在读取版本…</span>
+                : shownRead ? <span className="ct-chip" data-tone={stateTone(shownState)}>{stateText(shownState)}</span> : null)
+                : <span className="ct-chip" data-tone={stateTone(a.state)}>{stateText(a.state)}</span>}
+              <span className="ct-chip">{CATEGORY[(shownRead?.category ?? a.category) ?? 'other'] ?? (shownRead?.category ?? a.category)}</span>
+              {' '}{descriptor(source)}
+              {shownRead?.provenance
+                ? ` · 来源 ${shownRead.provenance.sourceKind}${shownRead.provenance.sourceId ? ' · ' + shownRead.provenance.sourceId : ''}`
+                : a.requests.length ? ' · 来源 ' + a.requests.join('、') : ''}
+              {(shownRead?.taskId ?? a.taskId) ? ` · ${shownRead?.taskId ?? a.taskId}` : ''}{(() => {
+                const shownVersion = expanded ? shownRead?.versionId : versionId;
+                return shownVersion ? ` · 版本 ${shownVersion.slice(0, 8)}` : '';
               })()}
             </p>
             {expanded ? !read ? <p className="ct-meta">正在读取…</p>
               : 'error' in read ? <p className="ct-error">{ERROR_TEXT[read.error]}</p>
               : read.current === false ? <p className="ct-warn-text">文件已改变或不存在，与关联时的内容不一致；此前记录的验收不能再用于这份内容。</p>
               : read.content !== null ? <div className="ct-artifact"><Markdown text={read.content} /></div>
-              : 'url' in a ? <a href={a.url} target="_blank" rel="noreferrer">打开链接</a>
+              : read.url ? <a href={read.url} target="_blank" rel="noreferrer">打开链接</a>
               : <p className="ct-meta">文件过大或不是文本，未在页面中显示。</p> : null}
           </div>
         );
       })}
     </section>
   );
+}
+
+// One line describes the version actually being read, not the list's latest entry.
+function descriptor(x: ArtifactDto | ArtifactReadDto): string {
+  if ('url' in x && x.url) return `${x.url}${x.version ? ' · ' + x.version : ''}`;
+  if (!('path' in x) || !x.path) return '';
+  return `${x.path} · sha256 ${(x.sha256 ?? '').slice(0, 12)}…${x.size != null ? ' · ' + x.size + ' B' : ''}`;
 }
 
 // Green only when a passed review is linked to this exact version. A new version does not inherit it.

@@ -13,7 +13,7 @@ import time
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from chief_time import delivery, group, handoff
+from chief_time import delivery, group, handoff, web_api
 from chief_time.store import Store, encode
 
 NAME = "chief-ui-fixture-v1"
@@ -192,10 +192,22 @@ def build(catalog):
             s.pin_artifact("watch-impl", path=str(plan), title="Watch 方案与评审报告",
                            created_by="user", pinned_by="user", source_kind="user_attach")
             plan.write_text(first_bytes)
+        # Only the second version has a passed independent review; v1 stays 已登记 · 待独立验收.
+        with at("17:09"):
+            v2 = s.row("SELECT id FROM artifact_versions WHERE artifact_id=? ORDER BY created DESC,id DESC LIMIT 1",
+                       (plan_id,))["id"]
+            s.db.execute("INSERT INTO artifact_links(artifact_id,version_id,link_kind,link_id,created)"
+                         " VALUES(?,?,'review',?,?)", (plan_id, v2, rid, time.time()))
     m = handoff.meta(root)
     handoff.atomic_json(root / handoff.META, {**m,
         "summary": "把 Chat 变成用户与 Chief 的管理协作面，减少跨面板重建成本。",
         "artifacts": handoff.artifacts([{"path": str(plan), "title": "Watch 方案与评审报告"}])})
+    # A Thread-level citation through the normal Web write entry: several Todos make the owner
+    # ambiguous, so it stays in thread.json beside the SQLite artifacts.
+    extra = catalog.parent / "fixture-artifacts" / "thread-evidence.md"
+    extra.write_text("# Thread 级证据（fixture）\n\n- 同时存在 SQLite Artifact 时的引用\n")
+    with closing(Store(root)) as s, at("17:10"):
+        web_api.post_artifact(s, {"path": str(extra), "title": "Thread 级证据引用"})
 
     for name, project, title, todo, goal, hhmm in (
             ("parity", "Rook", "Runtime Skill Parity", "parity-run", "运行回归", "15:20"),

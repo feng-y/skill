@@ -12,7 +12,9 @@ const RECEIPT: Record<string, string> = {
 // The one actionable surface for an Ask. After an answer the card stays as history: resolved or superseded, never clickable.
 export function AskCard({ message, decisionId }: { message: MessageDto; decisionId: string }) {
   const { api, state, route, go, refresh } = useChief();
-  const ask = state.thread.asks.find(a => a.id === decisionId);
+  // An answered Ask leaves thread.asks; its history row keeps the basis and report version readable.
+  const ask = state.thread.asks.find(a => a.id === decisionId)
+    ?? state.thread.historyAsks.find(a => a.id === decisionId);
   const answer = state.messages.find(m => m.id === 'outbox:answer:' + decisionId);
   const agent = state.thread.agents.find(a => a.id === ask?.agentId);
   const todo = state.todos.find(t => t.id === (ask?.todoId ?? message.todoId));
@@ -36,7 +38,7 @@ export function AskCard({ message, decisionId }: { message: MessageDto; decision
     }
   }
 
-  const status = answer ? 'resolved' : ask ? 'open' : 'superseded';
+  const status = ask?.state === 'answered' || answer ? 'resolved' : ask?.state === 'open' ? 'open' : 'superseded';
   return (
     <section className="ct-card ct-ask" id={'ask-' + decisionId} data-ask={decisionId} data-status={status}
       data-focused={route.focus === decisionId || undefined} tabIndex={-1}>

@@ -5,7 +5,9 @@
 //
 //   node tests/ui-acceptance.ts --cli <venv>/bin/chief-time --python <venv>/bin/python --out DIR --viewport desktop|mobile
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -242,11 +244,20 @@ try {
   await shot('V05a-pre-answer', ['watch-impl has 2 open Asks, ui-review 1', 'Ask shows its own authority scopes, acceptance, and the Chief basis verbatim']);
 
   // V05m: the Ask opens the exact report version it was written against, and returns to the Ask.
-  await firstCard.getByRole('button', { name: /打开当时版本/ }).click();
-  const askReport = page.locator('.ct-artifact');
+  const v1Sha = createHash('sha256').update(readFileSync(join(catalog, '..', 'fixture-artifacts', 'watch-plan.md'))).digest('hex');
+  const reportButton = firstCard.getByRole('button', { name: /打开当时版本/ });
+  await page.route('**/artifacts/*?version=*', async r => { await new Promise(f => setTimeout(f, 500)); await r.continue(); }, { times: 1 });
+  await reportButton.click();
+  const askCard = page.locator('.ct-card', { hasText: 'Watch 方案与评审报告' });
+  await askCard.locator('.ct-chip', { hasText: '正在读取版本' }).waitFor();
+  assert.doesNotMatch(await text(askCard), /独立复审通过/, 'while a version loads, no other version state is claimed');
+  const askReport = askCard.locator('.ct-artifact');
   await askReport.waitFor();
   assert.match(await text(askReport), /实施范围/);
-  assert.doesNotMatch(await text(askReport), /第二版/, 'the Ask keeps its own version, not the latest');
+  assert.doesNotMatch(await text(askCard), /第二版/, 'the Ask keeps its own version, not the latest');
+  assert.match(await text(askCard), /待独立验收/, 'v1 has only the Ask link, not the review linked to v2');
+  assert.match(await text(askCard), new RegExp(`sha256 ${v1Sha.slice(0, 12)}`), 'the shown hash is the version read');
+  assert.doesNotMatch(await text(askCard), /独立复审通过/);
   await page.getByRole('button', { name: '返回原 Ask' }).click();
   const returnedAsk = page.locator('[data-ask][data-focused]');
   await returnedAsk.waitFor();
@@ -260,6 +271,17 @@ try {
   await shot('V05b-failure', ['injected network drop: card stays open, result shown as 待核对, counts unchanged']);
   const c1 = await answer(first, '批准实施');
   assert.match(await text(c1), /我的答复：\s*批准实施/);
+  assert.equal(await c1.getByRole('button', { name: '批准实施' }).count(), 0, 'an answered Ask has no answer controls');
+  const keepReport = c1.getByRole('button', { name: /打开当时版本/ });
+  assert.equal(await keepReport.count(), 1, 'an answered Ask keeps its report version entry');
+  await keepReport.click();
+  const historyReport = page.locator('.ct-artifact');
+  await historyReport.waitFor();
+  assert.match(await text(historyReport), /实施范围/);
+  await page.getByRole('button', { name: '返回原 Ask' }).click();
+  const returnedHistory = page.locator('[data-ask][data-focused]');
+  await returnedHistory.waitFor();
+  assert.match(await text(returnedHistory), /我的答复：\s*批准实施/);
   await waitStat('待处理 Agent', 2);
   assert.equal(await openCards(), 2);
   const echo = page.locator('[aria-label="我的消息"]', { hasText: '答复：' + first });
@@ -493,6 +515,17 @@ try {
   assert.match(await text(latestReport.locator('.ct-warn-text')), /文件已改变或不存在/,
     'the latest version no longer matches its pinned bytes; the Ask and the record still open their own version');
   await shot('V07c-artifacts', ['canonical delivery card has all eight required fields', 'artifact without an exact evidence+passed-review link is 未关联验收', 'a changed latest version is invalid, not accepted']);
+  // V07f: a Thread-level citation from the Web write entry opens by its own reference, next to SQLite artifacts.
+  const threadCard = page.locator('.ct-card', { hasText: 'Thread 级证据引用' });
+  assert.equal(await threadCard.count(), 1);
+  assert.ok(await page.locator('.ct-card', { hasText: 'Watch 方案与评审报告' }).count(), 'a SQLite artifact is in the same list');
+  const threadButton = threadCard.getByRole('button', { name: 'Thread 级证据引用' });
+  await threadButton.click();
+  assert.equal(await threadButton.getAttribute('aria-expanded'), 'true');
+  const threadBody = threadCard.locator('.ct-artifact');
+  await threadBody.waitFor();
+  assert.match(await text(threadBody), /Thread 级证据（fixture）/);
+  await shot('V07f-thread-artifact', ['a Thread-only citation opens its own content', 'SQLite artifact and thread-only citation coexist']);
   await page.getByRole('button', { name: '对话', exact: true }).click();
 
   // V08: narrow layout drawers, restore and keyboard.

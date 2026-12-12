@@ -230,6 +230,51 @@ class WebApiTest(unittest.TestCase):
         plan.write_text("# changed")
         self.assertEqual((False, None), tuple(self.request("goals/main/artifacts/0")[1][k] for k in ("current", "content")))
 
+    def test_thread_only_citation_reads_beside_sqlite_artifacts(self):
+        self.login()
+        root = self.create("main")
+        plan = self.base / "plan.md"
+        plan.write_text("# sqlite plan")
+        with closing(Store(root)) as s:
+            s.create_todo("second", "second goal", "ok", [], auto=True)
+            s.pin_artifact("work", path=str(plan), title="SQLite 方案", created_by="user", pinned_by="user")
+        extra = self.base / "thread.md"
+        extra.write_text("# thread evidence")
+        posted = self.request("goals/main/artifacts", {"path": str(extra), "url": "", "title": "Thread 级证据"})[1]
+        self.assertEqual("Thread 级证据", posted["title"])
+        arts = self.request("goals/main/state")[1]["thread"]["artifacts"]
+        thread = next(a for a in arts if a["title"] == "Thread 级证据")
+        self.assertNotIn("id", thread)
+        self.assertTrue(thread["threadRef"].startswith("thread:"))
+        self.assertEqual(1, sum("id" in a for a in arts))
+        read = self.request("goals/main/artifacts/" + thread["threadRef"])[1]
+        self.assertEqual((str(extra.resolve()), "# thread evidence", True),
+                         (read["path"], read["content"], read["current"]))
+        stable = next(a for a in arts if a.get("id"))
+        self.assertEqual("# sqlite plan", self.request("goals/main/artifacts/" + stable["id"])[1]["content"])
+        self.assertEqual("# sqlite plan", self.request("goals/main/artifacts/index:0")[1]["content"])
+
+    def test_answered_ask_keeps_its_report_version_in_history(self):
+        self.login()
+        root = self.create("main")
+        report = self.base / "report.md"
+        report.write_text("# v1")
+        with closing(Store(root)) as s:
+            g = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
+            pinned = s.pin_artifact("work", path=str(report), title="报告", created_by="user", pinned_by="user")
+            ask = s.ask("work", s.todo("work")["revision"], g, "Approve?", "basis", ["yes"],
+                        report_ref=pinned["id"])
+        self.assertEqual(200, self.request("goals/main/decisions", {
+            "todoId": "work", "decisionId": ask["decision_id"], "expectedRevision": ask["revision"],
+            "answer": "yes"})[0])
+        thread = self.request("goals/main/state")[1]["thread"]
+        self.assertEqual([], thread["asks"])
+        hist = next(a for a in thread["historyAsks"] if a["id"] == ask["decision_id"])
+        self.assertEqual(("answered", pinned["id"], pinned["versionId"]),
+                         (hist["state"], hist["reportRef"], hist["reportVersionId"]))
+        self.assertEqual("# v1", self.request(
+            "goals/main/artifacts/%s?version=%s" % (pinned["id"], pinned["versionId"]))[1]["content"])
+
     def test_state_exposes_real_phases_work_items_and_management_facts(self):
         self.login()
         root = self.create("main")

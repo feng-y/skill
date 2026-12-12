@@ -129,6 +129,7 @@ export interface AskDto {
   options: string[]; // answer labels offered by the Chief; any other reply is always allowed
   created: Epoch;
   revision: number; // the Todo revision an answer must carry
+  state: 'open' | 'answered' | 'superseded' | string; // only an open Ask offers answer controls
   agentId: string | null; // null: a Thread-level Ask, never counted as an Agent
   kind: 'product' | 'merge' | 'scope' | 'retire' | string;
   candidate: string | null; // the exact candidate this Ask was written against
@@ -210,6 +211,7 @@ export interface ArtifactBase {
   state?: 'current' | 'pending' | 'verified' | 'invalid' | string; // projected from links, not stored
   provenance?: { sourceKind: string; sourceId: string | null; pinnedBy: string };
   requests: string[];
+  threadRef?: string; // thread.json read address for a citation with no SQLite artifact
 }
 export type ArtifactDto =
   | (ArtifactBase & { path: string; sha256: string; size: number; current: boolean | null })
@@ -220,11 +222,16 @@ export interface ArtifactReadDto {
   versionId?: string;
   state?: string;
   title: string;
+  category?: string;
+  taskId?: string | null;
   path?: string;
   url?: string;
+  version?: string;
   sha256?: string;
   current: boolean | null; // null for a link: there are no pinned bytes to compare
   content: string | null;
+  size?: number; // the version read, not the list entry's latest version
+  provenance?: { sourceKind: string; sourceId: string | null; pinnedBy: string };
 }
 
 export interface ProgressDto {
@@ -266,7 +273,8 @@ export interface ThreadDto {
   managementFacts: ManagementFactDto[];
   artifacts: ArtifactDto[];
   agents: AgentDto[];
-  asks: AskDto[];
+  asks: AskDto[]; // open decisions only; counts and Agent ownership read these
+  historyAsks: AskDto[]; // answered or superseded, read-only history
   counts: ThreadCounts;
   conclusion: string;
   chiefConclusion: string;
