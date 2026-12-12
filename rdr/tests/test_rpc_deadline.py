@@ -175,7 +175,8 @@ class KeepaliveTest(unittest.IsolatedAsyncioTestCase):
         try:
             enable_keepalive(writer)
             sock = writer.get_extra_info("socket")
-            self.assertEqual(sock.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE), 1)
+            # Darwin returns the SO_KEEPALIVE bit (8) rather than 1; any non-zero is enabled.
+            self.assertNotEqual(sock.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE), 0)
             if hasattr(socket, "TCP_KEEPIDLE"):
                 self.assertEqual(sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE), 60)
         finally:
