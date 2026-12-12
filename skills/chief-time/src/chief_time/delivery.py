@@ -1,14 +1,16 @@
-"""Version-bound independent review and authorized GitLab delivery.
+"""Version-bound independent review and authorized GitLab MR or GitHub PR delivery.
 
-Remote GitLab owns MR head/target/check/merge facts; group_native owns the
+The remote forge owns head/target/check/merge facts; group_native owns the
 reviewer's words; the actions ledger owns the merge effect. This module only
 binds them together and adds no second merge engine or effect state machine.
+GhTransport normalizes a GitHub PR into the GitLab MR vocabulary the gates use.
 """
 import hashlib
 import json
 import re
 import shutil
 import subprocess
+import time
 import uuid
 from urllib.parse import quote, urlparse
 
@@ -37,8 +39,10 @@ SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 HOST = re.compile(r"(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+")
 PROJECT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)+")
 VERDICT = re.compile(r"\[chief-review:([0-9a-f]{32}) sha=([0-9a-f]{40}(?:[0-9a-f]{24})?) verdict=(pass|fail)\]")
-# GitLab rejects these before merging; anything else after the call is unknown.
+# The forge rejects these before merging; anything else after the call is unknown.
 REJECTED = {401, 403, 404, 405, 406, 409, 422}
+# shortcut: the forge is derived from the host, so a GHES host fails closed at the URL check; register an explicit forge when one is needed.
+GITHUB = "github.com"
 
 
 class TransportError(RuntimeError):
@@ -69,11 +73,11 @@ class GlabTransport:
         except (OSError, subprocess.TimeoutExpired) as e:
             raise TransportError(str(e)) from e
         if p.returncode:
-            raise TransportError((p.stderr or p.stdout or "glab failed").strip()[-300:])
+            raise TransportError((p.stderr or p.stdout or "api call failed").strip()[-300:])
         try:
             return json.loads(p.stdout)
         except ValueError as e:
-            raise TransportError("glab returned non-JSON") from e
+            raise TransportError("api returned non-JSON") from e
 
     def mr(self, host, project, iid):
         return self._get(host, f"projects/{quote(project, safe='')}/merge_requests/{iid}")
@@ -81,22 +85,105 @@ class GlabTransport:
     def jobs(self, host, project, pipeline_id):
         return self._get(host, f"projects/{quote(project, safe='')}/pipelines/{pipeline_id}/jobs?per_page=100", "--paginate")
 
-    def merge(self, host, project, iid, sha):
-        """Return (HTTP status or None, body). None means no status was observed."""
+    def _put(self, host, path, sha):
+        """Return (HTTP status or None, body, response head). None means no status was observed."""
         try:
-            p = self._run(host, ["-i", "-X", "PUT", f"projects/{quote(project, safe='')}/merge_requests/{iid}/merge",
-                                 "-f", "sha=" + sha], 120)
+            p = self._run(host, ["-i", "-X", "PUT", path, "-f", "sha=" + sha], 120)
         except (OSError, subprocess.TimeoutExpired) as e:
-            return None, {"error": str(e)}
+            return None, {"error": str(e)}, ""
         m = re.match(r"HTTP/[\d.]+ (\d{3})", p.stdout)
         if not m:
-            return None, {"error": (p.stderr or p.stdout or "no HTTP status").strip()[-300:]}
+            return None, {"error": (p.stderr or p.stdout or "no HTTP status").strip()[-300:]}, ""
         parts = re.split(r"\r?\n\r?\n", p.stdout, maxsplit=1)
         try:
             body = json.loads(parts[1]) if len(parts) > 1 else None
         except ValueError:
             body = None
-        return int(m.group(1)), body
+        return int(m.group(1)), body, parts[0]
+
+    def merge(self, host, project, iid, sha):
+        """Return (HTTP status or None, body). None means no status was observed."""
+        return self._put(host, f"projects/{quote(project, safe='')}/merge_requests/{iid}/merge", sha)[:2]
+
+
+class GhTransport(GlabTransport):
+    """The same reads and merge through the user's installed, authenticated gh (its `api` matches glab's),
+    normalized into the GitLab MR vocabulary: a PR's head SHA stands in for the pipeline id."""
+
+    MERGEABLE = {"clean", "has_hooks", "unstable"}
+
+    def __init__(self, executable=None, sleep=time.sleep):
+        self.executable = executable or shutil.which("gh") or "gh"
+        self.sleep = sleep
+
+    def mr(self, host, project, number):
+        path = f"repos/{project}/pulls/{number}"
+        pr = self._get(host, path)
+        for _ in range(3):  # GitHub computes mergeability lazily; the first read of an open PR is often null
+            if not isinstance(pr, dict) or pr.get("state") != "open" or pr.get("mergeable") is not None:
+                break
+            self.sleep(2)
+            pr = self._get(host, path)
+        if not isinstance(pr, dict):
+            raise TransportError("pull request response is not an object")
+        head, base = pr.get("head") or {}, pr.get("base") or {}
+        if (base.get("repo") or {}).get("full_name") != project:
+            raise TransportError("pull request base repository is not " + project)
+        mb = self._get(host, f"repos/{project}/compare/{quote(str(base.get('ref')), safe='/')}...{head.get('sha')}",
+                       "--jq", ".merge_base_commit")
+        merged = bool(pr.get("merged_at"))
+        return {"iid": pr.get("number"), "state": "opened" if pr.get("state") == "open" else "merged" if merged else "closed",
+                "sha": head.get("sha"), "target_branch": base.get("ref"), "web_url": pr.get("html_url"),
+                "diff_refs": {"base_sha": mb.get("sha") if isinstance(mb, dict) else None},
+                "detailed_merge_status": "draft" if pr.get("draft") else "mergeable" if (
+                    pr.get("mergeable") is True and pr.get("mergeable_state") in self.MERGEABLE) else pr.get("mergeable_state"),
+                "head_pipeline": {"id": head.get("sha"), "sha": head.get("sha")},
+                "merge_commit_sha": pr.get("merge_commit_sha") if merged else None, "merged_at": pr.get("merged_at")}
+
+    def jobs(self, host, project, sha):
+        """Check runs and commit statuses of one head SHA as GitLab-shaped jobs; same-named ones stay duplicates."""
+        runs = self._get(host, f"repos/{project}/commits/{sha}/check-runs?per_page=100", "--paginate", "--slurp")
+        statuses = self._get(host, f"repos/{project}/commits/{sha}/status?per_page=100", "--paginate", "--slurp")
+        return ([{"id": r.get("id"), "name": r.get("name"), "pipeline": {"id": sha}, "commit": {"id": r.get("head_sha")},
+                  "status": "success" if (r.get("status"), r.get("conclusion")) == ("completed", "success")
+                  else r.get("conclusion") or r.get("status")}
+                 for page in runs for r in page.get("check_runs") or []] +
+                [{"id": c.get("id"), "name": c.get("context"), "status": c.get("state"),
+                  "pipeline": {"id": sha}, "commit": {"id": page.get("sha")}}
+                 for page in statuses for c in page.get("statuses") or []])
+
+    def merge(self, host, project, number, sha):
+        status, body, head = self._put(host, f"repos/{project}/pulls/{number}/merge", sha)
+        if status in (401, 403, 404) and isinstance(body, dict):
+            m = re.search(r"(?im)^x-accepted-github-permissions:[ \t]*(.*?)\s*$", head)
+            if m:
+                body["accepted_permissions"] = m.group(1)
+        if status != 200 or not isinstance(body, dict) or body.get("merged") is not True:
+            return status, body
+        # The PUT response `sha` is the merge commit, not the head; confirm both from the PR itself.
+        try:
+            pr = self.mr(host, project, number)
+        except Exception as e:
+            return None, {"merge": body, "error": "read-back failed: " + str(e)}
+        if pr["state"] == "merged" and pr["sha"] == sha and pr["merge_commit_sha"] == body.get("sha"):
+            return 200, pr
+        return None, {"merge": body, "read_back": pr, "error": "read-back does not match the merge"}
+
+
+class Transport:
+    """Route each call by host: gh for GitHub, glab for every other host."""
+
+    def _for(self, host):
+        return GhTransport() if host == GITHUB else GlabTransport()
+
+    def mr(self, host, *a):
+        return self._for(host).mr(host, *a)
+
+    def jobs(self, host, *a):
+        return self._for(host).jobs(host, *a)
+
+    def merge(self, host, *a):
+        return self._for(host).merge(host, *a)
 
 
 def contract(t):
@@ -114,6 +201,8 @@ def register_target(s, todo_id, host, project, mr, required_checks):
         raise Conflict("host must be an exact lower-case hostname")
     if not isinstance(project, str) or not PROJECT.fullmatch(project) or ".." in project:
         raise Conflict("project must be an exact namespace/project path")
+    if host == GITHUB and project.count("/") != 1:
+        raise Conflict("GitHub project must be exactly owner/repo")
     if not isinstance(mr, int) or isinstance(mr, bool) or mr <= 0:
         raise Conflict("mr must be a positive MR iid")
     if (not isinstance(required_checks, list) or not required_checks or
@@ -156,8 +245,8 @@ def _remote_mr(transport, tgt):
     if not isinstance(mr, dict):
         raise Conflict("blocked: remote MR response is not an object")
     url = urlparse(str(mr.get("web_url", "")))
-    if (mr.get("iid") != tgt["mr"] or url.hostname != tgt["host"] or
-            url.path != f"/{tgt['project']}/-/merge_requests/{tgt['mr']}"):
+    path = f"/{tgt['project']}/pull/{tgt['mr']}" if tgt["host"] == GITHUB else f"/{tgt['project']}/-/merge_requests/{tgt['mr']}"
+    if mr.get("iid") != tgt["mr"] or url.hostname != tgt["host"] or url.path != path:
         raise Conflict("blocked: remote MR is not the registered host/project/MR")
     refs = mr.get("diff_refs") or {}
     if not SHA.fullmatch(str(mr.get("sha"))) or not SHA.fullmatch(str(refs.get("base_sha"))) or not mr.get("target_branch"):
@@ -293,7 +382,7 @@ def collect_verdicts(s):
 
 def _verify_checks(transport, tgt, mr):
     if mr.get("detailed_merge_status") != "mergeable":
-        raise GateBlocked("blocked: GitLab merge status is " + str(mr.get("detailed_merge_status")))
+        raise GateBlocked("blocked: remote merge status is " + str(mr.get("detailed_merge_status")))
     p = mr.get("head_pipeline") or {}
     if not p.get("id") or p.get("sha") != mr["sha"]:
         raise GateBlocked("blocked: no head pipeline for the candidate SHA; required checks cannot be verified")
@@ -372,6 +461,10 @@ def merge(s, transport, generation, todo_id, wake_id=None, expected=None):
                    "web_url": body.get("web_url"), "checks": checks}
     elif status in REJECTED:
         state, receipt = "absent", {"remote": "merge rejected", "status": status, "message": body.get("message")}
+        if status in (401, 403, 404):
+            receipt["reason"] = "not found or insufficient permission" if status == 404 else "insufficient permission"
+            if body.get("accepted_permissions"):
+                receipt["accepted_permissions"] = body["accepted_permissions"]
     else:
         state, receipt = "unknown", {"status": status, "response": body, "reconcile": "reconcile_merge"}
     s.action_result(key, state, receipt)
@@ -467,7 +560,7 @@ def _confirmed_delivery(s,t,message_id,delivery_evidence,fact_id,version,confirm
 
 def completion_ready(s,t,*,delivery_evidence=None,confirmed_by=None,
                      confirmation_basis=None,confirmed=None):
-    """A registered GitLab target keeps its exact merged-SHA gate. Without one, completion
+    """A registered delivery target keeps its exact merged-SHA gate. Without one, completion
     needs a milestone fact for this Todo's read-back version, cited by the user's own
     confirmation message, so a stable artifact alone cannot close the Todo."""
     if not s.row("SELECT todo_id FROM delivery_targets WHERE todo_id=?",(t["id"],)):

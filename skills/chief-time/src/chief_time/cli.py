@@ -737,19 +737,19 @@ def main():
             m=group_chat.resolve(s,a.reviewer,automatic=True);t=h.checked(m["binding"])
             if not identity.labels_match(t.get("labels") or {},s.profile()["id"],m):
                 raise Conflict("reviewer ownership is not verified")
-            out(delivery.open_review(s,delivery.GlabTransport(),a.id,m["member_id"]))
+            out(delivery.open_review(s,delivery.Transport(),a.id,m["member_id"]))
         elif c=="review-status":
             from . import delivery
-            if a.refresh:delivery.refresh(s,delivery.GlabTransport(),a.id)
+            if a.refresh:delivery.refresh(s,delivery.Transport(),a.id)
             delivery.collect_verdicts(s)
             out({"target":delivery.target(s,a.id),"reviews":s.rows("SELECT * FROM delivery_reviews WHERE todo_id=? ORDER BY created DESC",(a.id,))})
         elif c=="delivery-merge":
             from . import delivery
             actor(s,h,a.generation);live_rook(s,h,a.id)
-            out(delivery.merge(s,delivery.GlabTransport(),a.generation,a.id,a.wake,expected=a.revision))
+            out(delivery.merge(s,delivery.Transport(),a.generation,a.id,a.wake,expected=a.revision))
         elif c=="delivery-reconcile":
             from . import delivery
-            out(delivery.reconcile_merge(s,delivery.GlabTransport(),a.action))
+            out(delivery.reconcile_merge(s,delivery.Transport(),a.action))
         elif c.startswith("rook-"):
             from . import rook
             if c=="rook-account":

@@ -4,6 +4,7 @@ import io
 import http.server
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -67,7 +68,7 @@ class FakeGitLab:
         return [c for c in self.calls if c[0] == "merge"]
 
 
-class DeliveryTests(unittest.TestCase):
+class DeliveryCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.s = Store(self.tmp.name)
@@ -80,8 +81,6 @@ class DeliveryTests(unittest.TestCase):
         self.s.bind("rev", binding("t3", 300))
         self.impl = self.worker("t2")
         self.reviewer = self.worker("t3")
-        self.gl = FakeGitLab()
-        d.register_target(self.s, "impl", HOST, PROJECT, IID, ["test", "lint"])
 
     def tearDown(self):
         self.s.close()
@@ -111,6 +110,13 @@ class DeliveryTests(unittest.TestCase):
 
     def action(self, key):
         return self.s.row("SELECT * FROM actions WHERE id=?", (key,))
+
+
+class DeliveryTests(DeliveryCase):
+    def setUp(self):
+        super().setUp()
+        self.gl = FakeGitLab()
+        d.register_target(self.s, "impl", HOST, PROJECT, IID, ["test", "lint"])
 
     def test_target_must_be_exact_and_user_registered(self):
         for host, project, mr in (("https://gitlab.example.test", PROJECT, 1), ("gitlab.example.test:8443", PROJECT, 1),
@@ -712,6 +718,195 @@ class DeliveryTests(unittest.TestCase):
             key = d.merge(self.s, self.gl, self.g, "impl")["action"]
             self.gl.mr_state.update(change)
             self.assertEqual("absent", d.reconcile_merge(self.s, self.gl, key)["state"])
+
+
+GH, REPO, PR = "github.com", "acme/app", 5
+URL, MC, BASE = f"https://github.com/{REPO}/pull/{PR}", "d" * 40, "c" * 40
+FAKE_GH = '''
+import json, pathlib, sys
+d = pathlib.Path(sys.argv[0]).resolve().parent
+args = sys.argv[1:]
+with open(d / "argv.jsonl", "a") as f:
+    f.write(json.dumps(args) + "\\n")
+state = json.loads((d / "state.json").read_text())
+path = next(a for a in args[3:] if "/" in a and not a.startswith(("-", "sha=")))
+r = state["routes"][path]
+if isinstance(r, list):
+    r = r.pop(0) if len(r) > 1 else r[0]
+if "-i" in args:
+    state["routes"].update(state.pop("after_put", {}))
+    head = "".join(f"{k}: {v}\\n" for k, v in r.get("headers", {}).items())
+    print(f"HTTP/2.0 {r['status']} X\\nContent-Type: application/json\\n{head}\\n{json.dumps(r['body'])}", end="")
+(d / "state.json").write_text(json.dumps(state))
+if "-i" in args:
+    sys.exit(1 if r["status"] >= 400 else 0)
+if isinstance(r, dict) and "__error__" in r:
+    sys.exit(print(r["__error__"], file=sys.stderr) or 1)
+print(json.dumps(r))
+'''
+
+
+def gh_pr(sha=A, **kw):
+    pr = {"number": PR, "state": "open", "draft": False, "mergeable": True, "mergeable_state": "clean",
+          "merged_at": None, "merge_commit_sha": "e" * 40, "html_url": URL,
+          "head": {"sha": sha, "ref": "feature"}, "base": {"ref": "main", "repo": {"full_name": REPO}}}
+    pr.update(kw)
+    return pr
+
+
+def merged_pr(sha=A):
+    return gh_pr(sha, state="closed", mergeable=None, mergeable_state="unknown",
+                 merged_at="2026-12-12T10:00:00Z", merge_commit_sha=MC)
+
+
+def run(name, id, conclusion="success", sha=A):
+    return {"id": id, "name": name, "status": "completed", "conclusion": conclusion, "head_sha": sha}
+
+
+class GitHubDeliveryTests(DeliveryCase):
+    """Drive the real GhTransport argv and `-i` parsing against a fake gh executable."""
+
+    def setUp(self):
+        super().setUp()
+        self.dir = Path(self.tmp.name, "gh")
+        self.dir.mkdir()
+        exe = self.dir / "gh"
+        exe.write_text(f"#!{sys.executable}\n" + FAKE_GH)
+        exe.chmod(0o755)
+        self.sleeps = []
+        self.gl = d.GhTransport(executable=str(exe), sleep=self.sleeps.append)
+        self.serve()
+        d.register_target(self.s, "impl", GH, REPO, PR, ["test", "lint"])
+
+    def serve(self, pr=None, runs=None, statuses=None, put=None, after_put=None):
+        api = f"repos/{REPO}"
+        routes = {f"{api}/pulls/{PR}": pr or gh_pr(),
+                  f"{api}/compare/main...{A}": {"sha": BASE}, f"{api}/compare/main...{B}": {"sha": BASE},
+                  f"{api}/commits/{A}/check-runs?per_page=100": [[{"total_count": 1, "check_runs": runs or [run("test", 11)]}]],
+                  f"{api}/commits/{A}/status?per_page=100": [[{"state": "pending", "sha": A, "statuses":
+                                                                statuses or [{"id": 22, "context": "lint", "state": "success"}]}]],
+                  f"{api}/pulls/{PR}/merge": put or {"status": 200, "body": {"merged": True, "sha": MC, "message": "Pull Request successfully merged"}}}
+        state = {"routes": routes, "after_put": {f"{api}/pulls/{PR}": merged_pr()} if after_put is None else after_put}
+        (self.dir / "state.json").write_text(json.dumps(state))
+        (self.dir / "argv.jsonl").unlink(missing_ok=True)
+
+    def argv(self):
+        p = self.dir / "argv.jsonl"
+        return [json.loads(l) for l in p.read_text().splitlines()] if p.exists() else []
+
+    def puts(self):
+        return [a for a in self.argv() if "-i" in a]
+
+    def test_github_target_is_owner_repo_and_normalized(self):
+        with self.assertRaisesRegex(Conflict, "exactly owner/repo"):
+            d.register_target(self.s, "rev", GH, "acme/app/sub", 6, ["test"])
+        self.assertEqual({"host": HOST, "project": "team/sub/app", "mr": 6, "required_checks": ["test"]},
+                         d.register_target(self.s, "rev", HOST, "team/sub/app", 6, ["test"]))
+        self.assertEqual({"iid": PR, "state": "opened", "sha": A, "target_branch": "main", "web_url": URL,
+                          "diff_refs": {"base_sha": BASE}, "detailed_merge_status": "mergeable",
+                          "head_pipeline": {"id": A, "sha": A}, "merge_commit_sha": None, "merged_at": None},
+                         self.gl.mr(GH, REPO, PR))
+        self.assertEqual([["api", "--hostname", GH, f"repos/{REPO}/pulls/{PR}"],
+                          ["api", "--hostname", GH, f"repos/{REPO}/compare/main...{A}", "--jq", ".merge_base_commit"]],
+                         self.argv())
+        self.serve(pr=gh_pr(base={"ref": "main", "repo": {"full_name": "fork/app"}}))
+        with self.assertRaisesRegex(Conflict, "cannot read remote MR: pull request base repository is not acme/app"):
+            d.open_review(self.s, self.gl, "impl", self.reviewer)
+        self.serve(pr=gh_pr(html_url=f"https://github.com/{REPO}/pull/6"))
+        with self.assertRaisesRegex(Conflict, "not the registered"):
+            d.open_review(self.s, self.gl, "impl", self.reviewer)
+
+    def test_github_review_binds_head_and_merge_base(self):
+        r = self.passed()
+        row = self.s.row("SELECT head_sha,target_branch,base_sha,state FROM delivery_reviews WHERE id=?", (r["id"],))
+        self.assertEqual({"head_sha": A, "target_branch": "main", "base_sha": BASE, "state": "passed"}, dict(row))
+        self.assertIn(f"MR: {URL}\nCandidate SHA: {A} -> main (base {BASE})", r["request"])
+
+    def test_github_mergeability_is_reread_while_null(self):
+        pending = gh_pr(mergeable=None, mergeable_state="unknown")
+        self.serve(pr=[pending, pending, gh_pr(mergeable_state="unstable")])
+        self.assertEqual("mergeable", self.gl.mr(GH, REPO, PR)["detailed_merge_status"])
+        self.assertEqual([2, 2], self.sleeps)
+        self.serve(pr=[pending])
+        self.assertEqual("unknown", self.gl.mr(GH, REPO, PR)["detailed_merge_status"])
+        self.assertEqual([2, 2, 2, 2, 2], self.sleeps)
+        self.assertEqual(4, sum(a[3] == f"repos/{REPO}/pulls/{PR}" for a in self.argv()))
+        self.serve(pr=merged_pr())
+        self.assertEqual(("merged", MC), (self.gl.mr(GH, REPO, PR)["state"], self.gl.mr(GH, REPO, PR)["merge_commit_sha"]))
+        self.assertEqual([2, 2, 2, 2, 2], self.sleeps)
+
+    def test_github_merge_gates_block_before_the_put(self):
+        self.passed()
+        cases = [({"runs": [run("test", 11, "failure")]}, "'test' is failure"),
+                 ({"statuses": [{"id": 22, "context": "lint", "state": "pending"}]}, "'lint' is pending"),
+                 ({"runs": [run("build", 11)]}, "'test' is missing or ambiguous"),
+                 ({"runs": [run("test", 11), run("lint", 12)]}, "'lint' is missing or ambiguous"),
+                 ({"runs": [run("test", 11, sha=B)]}, "'test' is success for the candidate"),
+                 ({"pr": gh_pr(draft=True)}, "status is draft"),
+                 ({"pr": gh_pr(mergeable=False, mergeable_state="dirty")}, "status is dirty"),
+                 ({"pr": gh_pr(mergeable_state="blocked")}, "status is blocked")]
+        for kw, msg in cases:
+            self.serve(**kw)
+            with self.assertRaisesRegex(Conflict, "blocked: .*" + re.escape(msg)):
+                d.merge(self.s, self.gl, self.g, "impl")
+            self.assertEqual([], self.puts())
+        self.assertIsNone(self.s.row("SELECT id FROM actions WHERE kind='merge'"))
+
+    def test_github_merge_confirms_only_by_read_back(self):
+        r = self.passed()
+        out = d.merge(self.s, self.gl, self.g, "impl")
+        self.assertEqual([["api", "--hostname", GH, "-i", "-X", "PUT", f"repos/{REPO}/pulls/{PR}/merge", "-f", "sha=" + A]],
+                         self.puts())
+        self.assertEqual(("confirmed", {"remote": "merge response", "sha": A, "merge_commit_sha": MC, "web_url": URL,
+                                        "checks": {"pipeline": A, "jobs": {"test": 11, "lint": 22}}}),
+                         (out["state"], out["receipt"]))
+        a = self.action(out["action"])
+        self.assertEqual(("confirmed", {"host": GH, "project": REPO, "mr": PR}, {"sha": A, "review": r["id"]}),
+                         (a["state"], json.loads(a["target"]), json.loads(a["intent"])))
+
+    def test_github_rejections_are_absent_with_the_permission_hint(self):
+        cases = [({"status": 409, "body": {"message": "Head branch was modified. Review and try the merge again."}},
+                  {"remote": "merge rejected", "status": 409, "message": "Head branch was modified. Review and try the merge again."}),
+                 ({"status": 403, "headers": {"X-Accepted-Github-Permissions": "contents=write; pull_requests=write"},
+                   "body": {"message": "Resource not accessible by personal access token"}},
+                  {"remote": "merge rejected", "status": 403, "message": "Resource not accessible by personal access token",
+                   "reason": "insufficient permission", "accepted_permissions": "contents=write; pull_requests=write"}),
+                 ({"status": 404, "body": {"message": "Not Found"}},
+                  {"remote": "merge rejected", "status": 404, "message": "Not Found", "reason": "not found or insufficient permission"})]
+        for put, receipt in cases:
+            self.tearDown()
+            self.setUp()
+            self.passed()
+            self.serve(put=put, after_put={})
+            out = d.merge(self.s, self.gl, self.g, "impl")
+            self.assertEqual(("absent", receipt), (out["state"], out["receipt"]))
+            self.assertEqual("absent", self.action(out["action"])["state"])
+
+    def test_github_unconfirmed_read_back_is_unknown_until_reconciled(self):
+        api = f"repos/{REPO}/pulls/{PR}"
+        for after_put, merged_head, final in (({api: gh_pr()}, A, "confirmed"),
+                                               ({api: dict(merged_pr(), merge_commit_sha="f" * 40)}, A, "confirmed"),
+                                               ({api: {"__error__": "gh: Bad Gateway (HTTP 502)"}}, B, "absent")):
+            self.tearDown()
+            self.setUp()
+            self.passed()
+            self.serve(after_put=after_put)
+            out = d.merge(self.s, self.gl, self.g, "impl")
+            self.assertEqual(("unknown", None, "reconcile_merge"),
+                             (out["state"], out["receipt"]["status"], out["receipt"]["reconcile"]))
+            self.assertEqual({"merged": True, "sha": MC, "message": "Pull Request successfully merged"},
+                             out["receipt"]["response"]["merge"])
+            self.serve(pr=merged_pr(merged_head))
+            res = d.reconcile_merge(self.s, self.gl, out["action"])
+            self.assertEqual((final, {"remote": "MR state", "state": "merged", "sha": merged_head, "merge_commit_sha": MC,
+                                      "merged_at": "2026-12-12T10:00:00Z"}), (res["state"], res["receipt"]))
+            self.assertEqual(final, self.action(out["action"])["state"])
+        self.assertEqual("read-back failed: gh: Bad Gateway (HTTP 502)", out["receipt"]["response"]["error"])
+
+    def test_router_sends_github_to_gh_and_other_hosts_to_glab(self):
+        t = d.Transport()
+        self.assertIsInstance(t._for(GH), d.GhTransport)
+        self.assertEqual(d.GlabTransport, type(t._for(HOST)))
 
 
 class Fixture(http.server.BaseHTTPRequestHandler):

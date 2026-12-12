@@ -283,7 +283,7 @@ Driver 每完成一次事实对账写入 `driver.heartbeat`；`doctor` 的 `driv
 - `survey-watch`、`adopt`：持续观察目录变化，按明确授权的 survey_id 批量接管；观察本身不授予控制权。
 - `worktree-create`、`worktree-cleanup`、`recover-plan`、`recover-worker`：归属明确的 Git 工作区与逻辑 Worker 恢复。
 - `coordinate`：将实际 Worker 消息关联至另一已授权目标。
-- `delivery-target`、`review-open`、`review-status --refresh`、`delivery-merge`、`delivery-reconcile`：GitLab MR 的独立评审、版本校验与授权合入。需要已有 glab 认证、明确 MR 与必要 CI 检查；不自动推断合入授权。
+- `delivery-target`、`review-open`、`review-status --refresh`、`delivery-merge`、`delivery-reconcile`：GitLab MR 或 GitHub PR（host 为 `github.com`）的独立评审、版本校验与授权合入。需要已有 glab 或 gh 认证、明确 MR/PR 与必要 CI 检查（GitHub 为 check run 名或 status context，且 PR 非 draft、mergeable_state 为 clean/has_hooks/unstable）；不自动推断合入授权。
 
 详细命令、权限与恢复边界见 [操作契约](references/operations.md)。
 本地正常退出验收目标为 Pi。Herdr 桌面、其他 Runtime 的正常退出、跨主机和整机重启分别验收。

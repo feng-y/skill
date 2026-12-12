@@ -287,11 +287,14 @@ Native hc/session reconciliation remains the owner of physical identity.
 Automatic recovery of an entire rebooted host is not established by this
 Worker recovery path.
 
-## Version-bound GitLab review and delivery
+## Version-bound GitLab or GitHub review and delivery
 
 A human registers an exact target using C delivery-target TODO HOST
-NAMESPACE/PROJECT MR_IID --check JOB [--check JOB]. This only registers the
-target and named required CI jobs; it does not authorize merge. A separate
+NAMESPACE/PROJECT MR_IID --check JOB [--check JOB]. Host `github.com` makes it
+a GitHub PR: PROJECT is exactly OWNER/REPO, MR_IID is the PR number, and each
+--check names a check run or commit status context on the head SHA. Every
+other host is a GitLab MR. This only registers the target and named required
+checks; it does not authorize merge. A separate
 explicit merge scope on that Todo is required for automated merge. Choose a
 distinct authorized independent review goal and bound reviewer, not an
 implementation Worker or the same native conversation relabeled.
@@ -356,11 +359,13 @@ Todo's authority.
 
 For an authorized delivery, C delivery-merge TODO --generation G --revision N
 --wake WAKE verifies a passed review against the actual remote MR and named
-required jobs, checks GitLab's mergeable state, then uses the existing
-action ledger and an exact-SHA conditional GitLab merge through the configured
-glab. The receipt must prove the actual merge and resulting commit. Unknown
-results use delivery-reconcile ACTION to read the remote MR, not a claimed
-success or blind retry. A merge-authorized goal cannot auto-complete without
-a matching confirmed merge receipt. An unavailable or incompatible GitLab
-API is a real blocker; do not weaken its gates. No deployment or push
+required checks, checks the mergeable state (GitLab `mergeable`; GitHub
+non-draft with mergeable_state clean, has_hooks or unstable), then uses the
+existing action ledger and an exact-SHA conditional merge through the user's
+authenticated glab or gh. The receipt must prove the actual merge and
+resulting commit; a GitHub merge is confirmed only by reading the PR back.
+Unknown results use delivery-reconcile ACTION to read the remote MR or PR, not
+a claimed success or blind retry. A merge-authorized goal cannot auto-complete
+without a matching confirmed merge receipt. An unavailable or incompatible
+GitLab or GitHub API is a real blocker; do not weaken its gates. No deployment or push
 authorization is inferred.
