@@ -154,7 +154,7 @@ function AgentFacts({ agent, events, review, onNative }: {
   const { state, go } = useChief();
   const ownReview = review?.own ? review : null;
   const authored = review && !review.own ? review : null;
-  const verification = reviewState(ownReview?.review ?? null);
+  const verification = ownReview ? reviewState(ownReview.review) : { text: '未独立验证', tone: 'muted' };
   const authoredState = reviewState(authored?.review ?? null);
   const self = [...events].reverse().find(e => e.kind === 'worker_post');
   const interrupted = agent.routeState !== 'bound' ? '已断开'
@@ -175,7 +175,7 @@ function AgentFacts({ agent, events, review, onNative }: {
         <dt>下一步</dt><dd>{nextActionText(agent.nextAction) || '未记录'}</dd>
         <dt>Agent 自报</dt><dd>{self ? `${summaryText(recordText(self))} · ${formatClock(self.created)} · 未独立验证` : '未记录自报'}</dd>
         <dt>记录的证据</dt><dd>{agent.evidence.length ? `${agent.evidence.join('；')} · 未独立验证` : '未记录'}</dd>
-        <dt>独立验证</dt><dd><span className="ct-chip" data-tone={verification.tone}>{verification.text}</span>{ownReview?.review.reviewerHandle ? ` · ${ownReview.review.reviewerHandle}` : ''}</dd>
+        <dt>独立验证</dt><dd><span className="ct-chip" data-tone={verification.tone}>{verification.text}</span>{ownReview?.review.reviewerHandle ? ` · ${ownReview.review.reviewerHandle}` : ownReview ? '' : ' · 下一步：安排独立复审'}</dd>
         {authored ? <><dt>本人审核</dt><dd><span className="ct-chip" data-tone={authoredState.tone}>{authoredState.text}</span>{` · 针对 ${authored.todoId}`}</dd></> : null}
         <dt>Chief 判断</dt><dd>{state.thread.chiefConclusion ? `${state.thread.chiefConclusion} · 本 Thread 最近结算` : '未记录'}</dd>
       </dl>

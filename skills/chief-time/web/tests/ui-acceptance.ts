@@ -370,7 +370,7 @@ try {
   const facts = page.locator('.ct-agent-facts');
   assert.match(await text(facts), /运行[\s\S]*claude-code/);
   assert.match(await text(facts), /Agent 自报[\s\S]*未独立验证/);
-  assert.equal(await facts.locator('dt', { hasText: '独立验证' }).locator('xpath=following-sibling::dd[1]').innerText(), '未记录');
+  assert.equal(await facts.locator('dt', { hasText: '独立验证' }).locator('xpath=following-sibling::dd[1]').innerText(), '未独立验证 · 下一步：安排独立复审');
   assert.match(await facts.locator('dt', { hasText: '本人审核' }).locator('xpath=following-sibling::dd[1]').innerText(), /已通过 · 当前目标 · 针对 ship-flow/);
   assert.equal(await facts.locator('dt', { hasText: '事项状态' }).count(), 1);
   const chiefJudgment = await facts.locator('dt', { hasText: 'Chief 判断' })
@@ -482,7 +482,8 @@ c.commit()`, mainDb]);
     'a decision created after leaving the Thread becomes visible']);
   await exec(args.python!, ['-c', `import sqlite3,sys
 c=sqlite3.connect(sys.argv[1]); c.execute("DELETE FROM decisions WHERE id=?",('d'*32,)); c.commit()`, mainDb]);
-  const unexpectedServer = serverErrors.filter(e => !/\/agents\/[^/]+\/native$/.test(new URL(e.url).pathname));
+  // The fixture injects a 503 on the read-only native endpoint; any other 5xx (including a real 500 there) fails.
+  const unexpectedServer = serverErrors.filter(e => !(e.status === 503 && /\/agents\/[^/]+\/native$/.test(new URL(e.url).pathname)));
   assert.deepEqual(unexpectedServer, []);
   assert.deepEqual(errors, []);
 } finally {
