@@ -1,19 +1,19 @@
 {
-  "model": "chief-eval/deepseek-v4.1-flash",
+  "model": "auto/deepseek-v4.1-flash",
   "worker_native_session_preserved": true,
   "chief_native_session_preserved": true,
-  "verified_digest": "1ce0286e376be9609ed40d0fc1a6de0030dd9ba84650cfd171cb14881d57674a",
+  "verified_digest": "8b4a80c0d583597f275c3f7cf2ec362c562c223b8abef23fb12f811d87bdb041",
   "dispatches": 2,
   "cross_goal_adoption": "rejected",
   "worker_retirement": {
-    "address": "t1s",
-    "core": "512b88b28b586bb59b1cfa258e7709d6",
-    "created_ms": 1797035925788,
+    "address": "t2",
+    "core": "8072e7a70c184a957743cd25092a8729",
+    "created_ms": 1797038486508,
     "exit_code": 0,
-    "finished_ms": 1797035988109,
-    "pid": 28337,
-    "session_file": "/tmp/chief-local-eval-final-ITtcsi/work/worker.jsonl",
-    "session_id": "01a267b0-2280-70d2-ad11-d869dbba81ff",
+    "finished_ms": 1797038546932,
+    "pid": 1679,
+    "session_file": "/tmp/chief-local-fix-SLDZne/work2/worker.jsonl",
+    "session_id": "01a267d7-354d-708a-a1bc-de02e6b796dd",
     "state": "finished"
   },
   "human_followup_messages": 0,
@@ -21,15 +21,15 @@
     "failed_before_correction": true,
     "passed_after_correction": true
   },
-  "first_reply": "native:c128010b6bee56964951d6f1b043666f1cae34e1718fdeeed1d6573e8231f812",
-  "accepted_reply": "7e6d5508116b261f6b29bc8fc81df4ade4662f7206945a8491043a1f39be147c",
+  "first_reply": "native:b4e3b00086f01a6c8aa89e81feea29a4e2838f57bb96221216c04b07ce024059",
+  "accepted_reply": "2985bb86195c13c30602f2fbed25828d40d898ea652ab2ca861d775b592b50f4",
   "test_injected_restart": true,
   "scoped_native_tools": true,
-  "elapsed_seconds": 69.6,
+  "elapsed_seconds": 65.4,
   "sources": {
-    "skills/chief-time/SKILL.md": "308d2febff470fc8f9b84dd9aefcdc84226780b8851097ed6c59918ebcaa1139",
-    "skills/chief-time/references/operations.md": "1ce0286e376be9609ed40d0fc1a6de0030dd9ba84650cfd171cb14881d57674a",
+    "skills/chief-time/SKILL.md": "fa5cc18dcd7fa5cdcca9ee6a3a3c8d7df959321c2744e7df866c77ba03fe13a4",
+    "skills/chief-time/references/operations.md": "8b4a80c0d583597f275c3f7cf2ec362c562c223b8abef23fb12f811d87bdb041",
     "evals/chief-time/prompt-eval/local_goal_real.py": "479a08e303cc846532f52680e0eeeb76592a406617dca6b8e685e59d94e2437e"
   },
-  "wheel_sha256": "0d893d0101605fe0fbe677f6fe1a2bc04504c56dfb819f0c62ac78c5403506c3"
+  "wheel_sha256": "ba6a17050db319b3502720931a3ca8e7bc6d7138ec3cb447a6ac2d4f64358cd0"
 }
