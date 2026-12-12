@@ -30,7 +30,7 @@ from typing import Any
 
 from .client import RDRClient
 from .config import ConfigError, resolve_access_token
-from .protocol import ProtocolError, read_frame, write_frame
+from .protocol import ProtocolError, enable_keepalive, read_frame, write_frame
 
 logger = logging.getLogger("rdr.relay")
 
@@ -96,10 +96,12 @@ class RelayAgent:
         self.max_backoff = max_backoff
 
     async def _open_gateway(self) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-        return await asyncio.wait_for(
+        reader, writer = await asyncio.wait_for(
             asyncio.open_connection(*self.gateway, ssl=self.tls, server_hostname=self.server_name),
             _CONNECT_TIMEOUT,
         )
+        enable_keepalive(writer)
+        return reader, writer
 
     def _hello(self, role: str, **extra: Any) -> dict[str, Any]:
         return {"type": "relay.hello", "role": role, "device": self.device, "token": self.device_token,
