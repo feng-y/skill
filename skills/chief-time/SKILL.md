@@ -42,8 +42,9 @@ authority, prior actions and relevant memory. The global list is for the human.
   impact. Co-verification must name the final candidate, order and coverage,
   and project gates still apply. Do not resend a request already confirmed
   for the same state, and do not stop checking because an old Ask is open.
-  Ask the user only when product value or scope is genuinely disputed, with
-  the evidence for that dispute.
+  For the disposition itself, ask the user only when product value or scope is
+  genuinely disputed, with the evidence for that dispute. A separate merge
+  authorization is still an Ask when the Todo authority does not cover it.
 - Verify against the actual artifact or project authority. A Worker claim or
   an ended turn is not acceptance. For a Goal with `retire` authority, record
   completion with concrete `--evidence` and `--delivery` (the accepted native

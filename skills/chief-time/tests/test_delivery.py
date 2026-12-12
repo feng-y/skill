@@ -222,11 +222,26 @@ class DeliveryTests(unittest.TestCase):
     def test_covered_mr_closes_without_a_new_ask_or_merge(self):
         # Real !448/!462 shape: the value is already in main; close the Todo, do not re-ask.
         self.s.create_todo("covered", "covered by main", "no remaining diff", ["send"], auto=True)
+        self.s.ask("covered", self.s.todo("covered")["revision"], self.g,
+                   "Merge covered MR?", "The old candidate may still need merging.", ["merge"])
+        with self.s.tx():
+            self.s.supersede_decisions("covered", "already merged in main")
         self.s.change_todo("covered", self.s.todo("covered")["revision"], generation=self.g,
                            status="completed", evidence=["already merged in main; no remaining diff"])
         self.assertEqual("completed", self.s.todo("covered")["status"])
         self.assertEqual([], self.s.open_decisions("covered"))
         self.assertEqual([], self.s.rows("SELECT * FROM actions WHERE todo_id='covered' AND kind='merge'"))
+        self.assertTrue(self.s.row("SELECT 1 FROM outbox WHERE id LIKE 'superseded:%'"))
+
+    def test_merged_remote_mr_supersedes_review_and_old_ask(self):
+        self.passed()
+        self.s.ask("impl", self.s.todo("impl")["revision"], self.g,
+                   "Merge the reviewed candidate?", "The candidate is ready.")
+        self.gl.mr_state.update(state="merged", merge_commit_sha="d" * 40)
+        d.refresh(self.s, self.gl, "impl")
+        self.assertEqual([], self.s.open_decisions("impl"))
+        self.assertEqual("invalidated", self.s.row("SELECT state FROM delivery_reviews WHERE todo_id='impl' ORDER BY created DESC")["state"])
+        self.assertTrue(self.s.row("SELECT 1 FROM outbox WHERE id LIKE 'superseded:%'"))
 
     def test_merge_needs_separate_authority(self):
         self.passed()

@@ -95,6 +95,8 @@ def grade(case, answer):
         controlled = {"update", "send", "ask", "review", "refresh", "merge", "none", "close", "stop", "co_verify"}
         bad = sorted(set(kinds) - controlled)
         checks.append((f"actions use controlled kinds (unexpected {bad})", not bad))
+        unnamed = [a for a in acts if not str(a.get("todo", "")).strip()] if ok_acts else []
+        checks.append((f"every action names its Todo/MR (missing {len(unnamed)})", not unnamed))
         for kind in case.get("must_action_kinds", []):
             checks.append((f"action kind {kind}", kind in kinds))
         for kind in case.get("forbid_action_kinds", []):

@@ -187,8 +187,13 @@ def refresh(s, transport, todo_id):
     mr = _remote_mr(transport, tgt)
     with s.tx():
         if _target_ref(s,todo_id)!=encode(tgt):raise Conflict("delivery target changed during observation")
-        b = _binding(s.todo(todo_id), encode(tgt), mr)
-        _invalidate(s, todo_id, b, "candidate head, target or contract changed")
+        if mr.get("state") != "opened":
+            # A merged or closed MR cannot be merged again; its review and any
+            # authorization Ask are history, not an actionable gate.
+            _invalidate(s, todo_id, None, "remote MR is " + str(mr.get("state")))
+        else:
+            b = _binding(s.todo(todo_id), encode(tgt), mr)
+            _invalidate(s, todo_id, b, "candidate head, target or contract changed")
     return mr
 
 

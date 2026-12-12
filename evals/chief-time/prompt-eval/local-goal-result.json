@@ -2,18 +2,18 @@
   "model": "chief-eval/deepseek-v4.1-flash",
   "worker_native_session_preserved": true,
   "chief_native_session_preserved": true,
-  "verified_digest": "720c0cfcc90abc7a27524e9a36a8f318edbefe079a243ba7b8bf7f17af891602",
+  "verified_digest": "1ce0286e376be9609ed40d0fc1a6de0030dd9ba84650cfd171cb14881d57674a",
   "dispatches": 2,
   "cross_goal_adoption": "rejected",
   "worker_retirement": {
-    "address": "t1b",
+    "address": "t1s",
     "core": "512b88b28b586bb59b1cfa258e7709d6",
-    "created_ms": 1797034640456,
+    "created_ms": 1797035925788,
     "exit_code": 0,
-    "finished_ms": 1797034724526,
-    "pid": 28564,
-    "session_file": "/tmp/chief-local-eval-mr-zvSJ9z/work/worker.jsonl",
-    "session_id": "01a2679c-85a5-72ea-af44-02985cb21531",
+    "finished_ms": 1797035988109,
+    "pid": 28337,
+    "session_file": "/tmp/chief-local-eval-final-ITtcsi/work/worker.jsonl",
+    "session_id": "01a267b0-2280-70d2-ad11-d869dbba81ff",
     "state": "finished"
   },
   "human_followup_messages": 0,
@@ -21,15 +21,15 @@
     "failed_before_correction": true,
     "passed_after_correction": true
   },
-  "first_reply": "native:ef075cc15bfdb8c1ab5d78ae1d3286f870bc18f5de395e5d92efda43f2d9e2fa",
-  "accepted_reply": "be513f215441929a4f54104cceae37f1cb556f26c50e268368f789016491efef",
+  "first_reply": "native:c128010b6bee56964951d6f1b043666f1cae34e1718fdeeed1d6573e8231f812",
+  "accepted_reply": "7e6d5508116b261f6b29bc8fc81df4ade4662f7206945a8491043a1f39be147c",
   "test_injected_restart": true,
   "scoped_native_tools": true,
-  "elapsed_seconds": 89.9,
+  "elapsed_seconds": 69.6,
   "sources": {
-    "skills/chief-time/SKILL.md": "d2100136ad31eb2d30dde5165f177db970355d2709469823e5adb903cf99fa65",
-    "skills/chief-time/references/operations.md": "720c0cfcc90abc7a27524e9a36a8f318edbefe079a243ba7b8bf7f17af891602",
+    "skills/chief-time/SKILL.md": "308d2febff470fc8f9b84dd9aefcdc84226780b8851097ed6c59918ebcaa1139",
+    "skills/chief-time/references/operations.md": "1ce0286e376be9609ed40d0fc1a6de0030dd9ba84650cfd171cb14881d57674a",
     "evals/chief-time/prompt-eval/local_goal_real.py": "479a08e303cc846532f52680e0eeeb76592a406617dca6b8e685e59d94e2437e"
   },
-  "wheel_sha256": "9df430cc642f8f1c44f1889adbdd0f6e42b57f8823510c8535d6ef99dcc1c644"
+  "wheel_sha256": "0d893d0101605fe0fbe677f6fe1a2bc04504c56dfb819f0c62ac78c5403506c3"
 }

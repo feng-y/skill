@@ -294,7 +294,11 @@ The Driver captures the reviewer message and records its verdict. C
 review-status TODO --refresh re-reads the actual MR and invalidates stale
 review evidence. A changed candidate head, target branch/base, contract or
 registration also supersedes any open decision for that Todo; the old Ask is
-history, not an actionable authorization. A failed review cannot be shopped to
+history, not an actionable authorization. A merged or closed remote MR also
+voids its review and Ask on `review-status --refresh`. When no delivery target
+exists, `update --supersede-decision --decision-reason ...` voids the open Ask
+before the Todo is closed; the Ask stays as history and is never actionable.
+A failed review cannot be shopped to
 a different reviewer on the same candidate/contract; correct the candidate
 first.
 
@@ -330,8 +334,10 @@ name the final candidate, verification order and coverage relationship, and it
 does not relax the project's gates. A confirmed request for the same state is
 not sent again; inspect `history` before repeating management. An open old Ask
 does not stop verification: refresh it and supersede it when its candidate or
-basis changed. Ask the user only for a genuine product-value or scope dispute,
-with the evidence that makes it a user decision.
+basis changed. For the disposition itself, ask the user only for a
+genuine product-value or scope dispute, with the evidence that makes it a user
+decision. A separate merge authorization still follows the checklist and the
+Todo's authority.
 
 For an authorized delivery, C delivery-merge TODO --generation G --revision N
 --wake WAKE verifies a passed review against the actual remote MR and named

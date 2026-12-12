@@ -330,6 +330,8 @@ def parser():
     p.add_argument("--depends-on",action="append");p.add_argument("--clear-dependencies",action="store_true")
     p.add_argument("--evidence",action="append");p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept","retire"])
     p.add_argument("--delivery",help="accepted native Worker reply ID")
+    p.add_argument("--supersede-decision",action="store_true",help="void the open Ask before this update")
+    p.add_argument("--decision-reason",default="superseded by the current assessment")
     p=cmd("bind","id","address");p.add_argument("--generation",type=int);p.add_argument("--pi-ref")
     cmd("unbind","id","address")
     cmd("adopt","file")
@@ -553,6 +555,9 @@ def main():
             if a.generation is not None:
                 actor(s,h,a.generation)
                 if a.status=="completed":live_rook(s,h,a.id)
+            if a.supersede_decision:
+                with s.tx():
+                    s.supersede_decisions(a.id,a.decision_reason)
             out(s.change_todo(a.id,a.revision,generation=a.generation,mode=a.mode,status=a.status,
                               next_action=a.next_action,evidence=a.evidence,goal=a.goal,acceptance=a.acceptance,authority=a.allow,
                               priority=a.priority,project=a.project,spec_ref=a.spec_ref,topic=a.topic,
