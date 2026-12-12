@@ -4,6 +4,7 @@ from pathlib import Path
 import fcntl
 import json
 import os
+import re
 import sqlite3
 import time
 import uuid
@@ -15,6 +16,12 @@ class Conflict(RuntimeError):
 
 # rook: create/link/update the Rook Task and its collaboration writes; accept: Rook accept/return.
 AUTHORITY={"send","launch","worktree","merge","rook","accept","retire"}
+# v10 has no decision-kind column. Every new Ask carries an invisible Markdown
+# marker in its basis. The wording fallback is only for legacy rows without a
+# marker; a marked product Ask survives even when its question says "merge".
+MERGE_MARKER="<!-- chief:decision=merge -->"
+PRODUCT_MARKER="<!-- chief:decision=product -->"
+MERGE_ASK=re.compile(r"(?i)\bmerge\b|合入|合并")
 # v7 adds Rook links; an RC6 Chief (max 6) refuses to open a v7 profile and so cannot bypass the Rook gate.
 SCHEMA_VERSION=10
 
@@ -396,6 +403,43 @@ class Store:
         return [{**r,"options":decode(r["options"])} for r in
                 self.rows("SELECT * FROM decisions WHERE todo_id=? AND state='open' ORDER BY created,id",(todo_id,))]
 
+    def supersede_decisions(self,todo_id,reason,kind=None,bump=False):
+        """Inside a tx: void open decisions whose delivery context changed; the user must see them as stale.
+
+        `kind="merge"` only voids merge-authorization Asks, so a product/scope
+        decision on the same Todo survives a candidate change. `kind=None`
+        voids every open decision and is reserved for an explicit user change.
+        `bump` advances the Todo revision when no later change_todo does so.
+        """
+        if kind not in (None,"merge"):
+            raise Conflict("unknown decision kind")
+        t=self.todo(todo_id)
+        if t["decision"]:
+            self._legacy_decision(t)
+        opened=self.open_decisions(todo_id)
+        if kind=="merge":
+            # Marked product Asks survive; unmarked legacy rows fall back to wording.
+            opened=[d for d in opened
+                    if PRODUCT_MARKER not in (d["basis"] or "")
+                    and (MERGE_MARKER in (d["basis"] or "")
+                         or MERGE_ASK.search(d["question"] or ""))]
+        if not opened:
+            return False
+        for d in opened:
+            self._publish("superseded:"+d["id"],todo_id,"decision.superseded",reason+": "+d["question"])
+            self.db.execute("UPDATE outbox SET seen=1 WHERE id=?",("decision:"+d["id"],))
+            self.db.execute("UPDATE decisions SET state='superseded',updated=? WHERE id=?",(now(),d["id"]))
+        if self.open_decisions(todo_id):
+            self._gate(todo_id)
+        else:
+            status="active" if t["status"]=="blocked" else t["status"]
+            next_action=reason if t["next_action"] in (None,"","await user decision") else t["next_action"]
+            self.db.execute("UPDATE todos SET decision=NULL,decision_id=NULL,decision_basis=NULL,status=?,next_action=?,updated=? WHERE id=?",
+                            (status,next_action,now(),todo_id))
+        if bump:
+            self.db.execute("UPDATE todos SET revision=revision+1,updated=? WHERE id=?",(now(),todo_id))
+        return True
+
     def _gate(self,todo_id):
         """The todos decision columns mirror the oldest open decision; they stay the one gate every reader checks."""
         first=(self.open_decisions(todo_id) or [None])[0]
@@ -405,8 +449,14 @@ class Store:
         else:
             self.db.execute("UPDATE todos SET decision=NULL,decision_id=NULL,decision_basis=NULL,status='active',next_action='apply user decision' WHERE id=?",(todo_id,))
 
-    def ask(self,todo_id,expected,generation,question,basis,options=()):
+    def ask(self,todo_id,expected,generation,question,basis,options=(),kind=None):
         if not question.strip() or not basis.strip():raise Conflict("decision requires question and impact/recommendation")
+        if kind not in (None,"merge"):
+            raise Conflict("unknown decision kind")
+        if kind=="merge" and MERGE_MARKER not in basis:
+            basis=basis.rstrip()+"\n\n"+MERGE_MARKER
+        elif kind is None and PRODUCT_MARKER not in basis:
+            basis=basis.rstrip()+"\n\n"+PRODUCT_MARKER
         if any(not isinstance(o,str) or not o.strip() or len(o)>40 for o in options) or len(options)>4:
             raise Conflict("decision options are up to 4 short labels")
         with self.tx():
@@ -560,11 +610,14 @@ class Store:
     def change_todo(self, todo_id, expected, *, generation=None, mode=None, status=None,
                     next_action=None, evidence=None, decision=None, goal=None,
                     acceptance=None, authority=None, priority=None,project=None,spec_ref=None,depends_on=None,topic=None,
-                    delivery=None):
+                    delivery=None,supersede_decision=False,decision_reason="superseded by the current assessment",decision_kind=None):
         with self.tx():
             t = self.todo(todo_id)
             if t["revision"] != expected:
                 raise Conflict("todo revision changed")
+            if supersede_decision:
+                self.supersede_decisions(todo_id,decision_reason,kind=decision_kind)
+                t = self.todo(todo_id)
             if generation is not None:
                 self.check_generation(generation)
                 if t["mode"] != "auto" or t["status"] in ("completed", "cancelled"):

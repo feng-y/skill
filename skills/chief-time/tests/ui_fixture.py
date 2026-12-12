@@ -13,8 +13,8 @@ import time
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from chief_time import group, handoff
-from chief_time.store import Store
+from chief_time import delivery, group, handoff
+from chief_time.store import Store, encode
 
 NAME = "chief-ui-fixture-v1"
 _MIDNIGHT = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
@@ -51,10 +51,10 @@ def reply(s, g, text, hhmm, rid):
     return wake
 
 
-def post(s, todo, address, body, hhmm, pid):
+def post(s, todo, address, body, hhmm, pid, kind="progress"):
     """The Worker's own evidence post, through the same verified path a real Worker uses."""
     with at(hhmm):
-        s.post_worker(next(m for m in group.members(s) if m["todo_id"] == todo), pid, body, "progress", None)
+        s.post_worker(next(m for m in group.members(s) if m["todo_id"] == todo), pid, body, kind, None)
 
 
 def thread(catalog, name, project, title):
@@ -79,22 +79,65 @@ def build(catalog):
     root, s, g = thread(catalog, "main", "Chief Time", "Chief 管理能力建设")
     with closing(s):
         with at("16:10"):
-            s.create_todo("ship-flow", "功能实现与浏览器回测", "回测记录齐全", [], auto=True)
-            s.change_todo("ship-flow", 1, generation=g, status="completed", evidence=["功能验证记录 (fixture)"])
+            s.create_todo("ship-flow", "功能实现与浏览器回测", "回测记录齐全", ["send", "launch", "worktree", "rook", "accept"], auto=True)
         with at("16:20"):
-            s.create_todo("watch-impl", "Watch 方案实施", "测试、Check、Build、E2E 通过", [], auto=True)
-            s.create_todo("ui-review", "管理界面复核", "浏览器复核证据", [], auto=True)
-            s.create_todo("mr-report", "更新 MR 与报告", "审核通过的代码与验收报告", [], auto=True, depends_on=["watch-impl", "ui-review"])
-            s.create_todo("release", "Multica 候选发布及回测", "候选回测通过", [], auto=True, depends_on=["mr-report"])
+            s.create_todo("watch-impl", "Watch 方案实施", "测试、Check、Build、E2E 通过", ["send", "worktree", "accept"], auto=True)
+            s.create_todo("ui-review", "管理界面复核", "浏览器复核证据", ["send", "launch", "accept"], auto=True)
+            s.create_todo("mr-report", "更新 MR 与报告", "审核通过的代码与验收报告", ["send"], auto=True, depends_on=["ship-flow", "watch-impl", "ui-review"])
+            s.create_todo("release", "Multica 候选发布及回测", "候选回测通过", ["send"], auto=True, depends_on=["mr-report"])
             s.bind("watch-impl", {"address": "t-fixture-a", "app": "claude-code"})
             s.bind("ui-review", {"address": "t-fixture-b", "app": "claude-code"})
+        # A passed independent review with the labelled fields the delivery card reads.
+        with at("16:30"):
+            delivery.register_target(s, "ship-flow", "gitlab.example", "group/chief-time", 458, ["verify", "build"])
+            reviewer = s.row("SELECT worker_id FROM workers WHERE address='t-fixture-b'")["worker_id"]
+            sha, base = "a" * 40, "b" * 40
+            stamp = int(DAY + 16 * 3600 + 30 * 60)
+            rid = "f" * 32
+            post(s, "ui-review", "t-fixture-b",
+                 "Method: browser regression plus unit tests.\nResult: verify and build passed; 12/12 tests.\n"
+                 "Omissions: mobile 390 not re-run.\nRisks: none.\nRecommendation: merge.\n"
+                 "[chief-review:%s sha=%s verdict=pass]" % (rid, sha),
+                 "16:30", "fx-review-post", "review")
+            s.db.execute("INSERT INTO delivery_reviews(id,todo_id,target,head_sha,target_branch,base_sha,contract,reviewer,state,message_id,reason,created,updated)"
+                         " VALUES(?,'ship-flow',?,?,'main',?,?,?,'open',NULL,NULL,?,?)",
+                         (rid, encode(delivery.target(s, "ship-flow")), sha, base, delivery.contract(s.todo("ship-flow")), reviewer,
+                          stamp, stamp))
+            delivery.collect_verdicts(s)
+            # A failed review and a passed review whose target is no longer current: explicit states, no acceptance.
+            for review_id, todo, state, mr, at_min in (("r-release", "release", "failed", 459, 15 * 60),
+                                                        ("r-mr", "mr-report", "passed", 460, 15 * 60 + 5)):
+                s.db.execute("INSERT INTO delivery_reviews(id,todo_id,target,head_sha,target_branch,base_sha,contract,reviewer,state,message_id,reason,created,updated)"
+                             " VALUES(?,?,?,?,'main',?,?,?,?,NULL,'fixture review state',?,?)",
+                             (review_id, todo, encode({"host": "gitlab.example", "project": "group/chief-time", "mr": mr, "required_checks": ["verify"]}),
+                              "c" * 40, "d" * 40, "e" * 64, reviewer, state,
+                              int(DAY + 16 * 3600 + at_min), int(DAY + 16 * 3600 + at_min)))
         post(s, "watch-impl", "t-fixture-a", "方案和评审证据已提交。", "16:41", "fx-post-a")
         post(s, "ui-review", "t-fixture-b", "管理界面浏览器回测完成，证据已提交。", "16:58", "fx-post-b")
-        s.db.execute("UPDATE inbox SET settled=1 WHERE settled=0")
+        s.db.execute("UPDATE inbox SET settled=1 WHERE settled=0 AND id<>?", ("review:" + rid,))
+        # A resolved merge Ask keeps the delivery checklist visible as history: per-item state,
+        # candidate, evidence link, and the actual executor/verifier. The project is not Rook, so
+        # the Multica gate is explicitly N/A rather than copied from Rook's rule.
+        with at("16:50"):
+            s.ask("ship-flow", s.todo("ship-flow")["revision"], g, "是否批准合入 ship-flow 候选 abc1234？",
+                  "**交付检查（候选 abc1234）**\n\n"
+                  "| 项 | 状态 | 证据 | 执行 / 验证 |\n"
+                  "| --- | --- | --- | --- |\n"
+                  "| 同步最新 main | 通过 | base bbbb2222 | Chief 执行 |\n"
+                  "| Review | 通过 | [审核报告](https://example.invalid/review) | reviewer-2 独立验证 |\n"
+                  "| 测试 | 通过 | 12/12 | ci-bot 执行 |\n"
+                  "| Multica 部署回测 | N/A | 非 Rook 项目 | — |\n"
+                  "| UI 截图 | N/A | 无 UI 影响 | — |",
+                  ["批准合入", "暂不合入"], kind="merge")
+            merge_ask = s.row("SELECT id FROM decisions WHERE todo_id='ship-flow' AND state='open'")
+            s.answer("ship-flow", s.todo("ship-flow")["revision"], merge_ask["id"], "批准合入")
         with at("17:03"):
             say(s, "继续减轻 Agent 管理负担。先完成 Watch 方案评审，独立复核管理界面的实际交互。")
-        reply(s, g, "方案评审已完成。watch-impl 已提交实施候选，ui-review 提交了浏览器复核证据。以下两位 Agent 需要你处理。",
+        reply(s, g, "ship-flow 已通过独立复核。watch-impl 已提交实施候选，ui-review 提交了浏览器复核证据。以下两位 Agent 需要你处理。",
               "17:04", "fx-reply-1")
+        with at("17:05"):
+            s.change_todo("ship-flow", s.todo("ship-flow")["revision"], generation=g, status="completed",
+                          evidence=["功能验证记录 (fixture)"])
         with at("17:04"):
             s.ask("watch-impl", s.todo("watch-impl")["revision"], g, "是否批准 Watch 方案进入实施？",
                   "原授权覆盖方案构建和评审，尚未覆盖实施。当前候选方案已完成评审。\n\n**Chief 建议**：批准实施。按评审后的方案推进，完成测试及交付复核。",
@@ -105,8 +148,18 @@ def build(catalog):
         with at("17:06"):
             s.ask("watch-impl", s.todo("watch-impl")["revision"], g, "交付后是否让 watch-impl 正常退出？",
                   "实施和复核完成后会话不再需要。\n\n**Chief 建议**：正常退出，保留工作树与证据。", ["正常退出", "保留会话"])
+        # A superseded Ask stays in Chat as history, never actionable. Created at 16:20, then the
+        # Todo change at 16:21 cancels the open decision and publishes decision.superseded.
+        with at("16:20"):
+            s.create_todo("stale-ask", "旧决策：是否继续旧方案？", "不适用", ["send"], auto=True)
+            s.ask("stale-ask", s.todo("stale-ask")["revision"], g, "旧的授权问题是否继续？",
+                  "旧建议：继续旧方案。", ["继续"])
+        with at("16:21"):
+            s.change_todo("stale-ask", 2, status="cancelled")
     m = handoff.meta(root)
-    handoff.atomic_json(root / handoff.META, {**m, "artifacts": handoff.artifacts([{"path": str(plan), "title": "Watch 方案与评审报告"}])})
+    handoff.atomic_json(root / handoff.META, {**m,
+        "summary": "把 Chat 变成用户与 Chief 的管理协作面，减少跨面板重建成本。",
+        "artifacts": handoff.artifacts([{"path": str(plan), "title": "Watch 方案与评审报告"}])})
 
     for name, project, title, todo, goal, hhmm in (
             ("parity", "Rook", "Runtime Skill Parity", "parity-run", "运行回归", "15:20"),

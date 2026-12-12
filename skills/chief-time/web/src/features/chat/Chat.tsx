@@ -7,6 +7,8 @@ import { ERROR_TEXT, formatClock, formatDay, label } from '../../components/ui.t
 import { useChief } from '../../module/context.ts';
 import { deliver, draftKey, newMessageId, pendingKey, readPending, startKey, type SendOutcome } from '../../module/send.ts';
 import type { DraftStore } from '../../module/types.ts';
+import { order } from '../progress/Progress.tsx';
+import { DeliveryFields, reviewState } from '../delivery/Delivery.tsx';
 import { AskCard } from './AskCard.tsx';
 import { rows, type Row } from './provenance.ts';
 
@@ -14,9 +16,76 @@ export function Chat() {
   const followNext = useRef(false);
   return (
     <div className="ct-chat">
+      <CollabBaseline />
       <MessageList followNext={followNext} />
       <Composer onSent={() => { followNext.current = true; }} />
     </div>
+  );
+}
+
+// A compact, collapsible work baseline. It repeats neither the header counts nor the right rail.
+function CollabBaseline() {
+  const { state, go, draftStore } = useChief();
+  const thread = state.thread;
+  const key = `${state.served.profileId}:baseline`;
+  // Once the user has written in this Thread, the compact baseline starts collapsed; an explicit toggle wins.
+  const sent = state.messages.some(m => m.kind === 'human_input' || m.id.startsWith('outbox:answer:'));
+  const [open, setOpen] = useState(() => {
+    const remembered = draftStore.get(key);
+    return remembered ? remembered !== 'closed' : !sent;
+  });
+  const agents = thread.agents.filter(a => a.group === 'active' || a.group === 'pending');
+  const steps = order(state.todos.filter(t => t.status !== 'cancelled'));
+  const progress = thread.progress;
+  const ask = thread.asks[0];
+  const current = progress.currentGoal
+    ? progress.currentGoal
+    : steps.length ? '计划已记录，尚未开始' : '尚未记录计划';
+  return (
+    <details className="ct-baseline" open={open} onToggle={e => {
+      const next = e.currentTarget.open;
+      setOpen(next);
+      if (next) draftStore.remove(key); else draftStore.set(key, 'closed');
+    }}>
+      <summary className="ct-baseline-head">
+        协作基线 <span className="ct-chip">实时</span>
+        {ask ? (
+          <button type="button" className="ct-baseline-jump" onClick={() => go({ tab: 'chat', focus: ask.id })}>
+            待你决定：{ask.question} →
+          </button>
+        ) : null}
+      </summary>
+      <div className="ct-baseline-grid">
+        <div>
+          <span>分工</span>
+          {agents.length ? agents.map(a => <b key={a.id}>{a.handle} → {a.goal || 'Chief'}</b>) : <b>尚无 Agent</b>}
+        </div>
+        <div>
+          <span>计划</span>
+          <b>{steps.length ? steps.map(t => t.goal).join(' → ') : '尚未记录计划'}</b>
+          <small>{steps.length ? `${progress.done}/${progress.total} 已完成 · ${progress.blocked} 个阻塞` : '没有虚构的进度'}</small>
+        </div>
+        <div>
+          <span>当前与阻塞</span>
+          <b>{current}</b>
+          <small>{ask ? `${thread.counts.asks} 个待决策` : '无待决策'} · {progress.blocked ? `${progress.blocked} 个阻塞` : '无阻塞'}</small>
+        </div>
+      </div>
+    </details>
+  );
+}
+
+function DeliveryDigest({ todoId }: { todoId: string }) {
+  const { state, go } = useChief();
+  const entry = state.todos.find(t => t.id === todoId && t.latestReview);
+  if (!entry) return null;
+  const status = reviewState(entry.latestReview);
+  return (
+    <aside className="ct-delivery" data-tone={status.tone} aria-label="交付决定摘要">
+      <header><b>交付决定 · {entry.id}</b><span className="ct-chip" data-tone={status.tone}>{status.text}</span></header>
+      <DeliveryFields todo={entry} todos={state.todos} />
+      <button type="button" className="ct-linklike" onClick={() => go({ tab: 'artifacts' })}>查看完整交付决定 →</button>
+    </aside>
   );
 }
 
@@ -79,7 +148,7 @@ function MessageList({ followNext }: { followNext: { current: boolean } }) {
           const d = formatDay(item.m.created);
           const divider = d !== day ? <div className="ct-day" key={'day' + d}>{d}</div> : null;
           day = d;
-          return [divider, <Item key={item.m.id} item={item} />];
+          return [divider, <Item key={item.m.id} item={item} deliveries={item.m.deliveryTodoIds} />];
         }) : <p className="ct-blank">从讨论开始。Chief 会读取你关联的方案和上下文，必要时再组织 Agent。</p>}
       </div>
       {unseen ? (
@@ -95,7 +164,7 @@ const RECEIPT: Record<string, string> = {
   queued: 'Chief 待读取', not_queued: '未入队', delivered: 'Chief 已收到', processed: 'Chief 已处理', replied: 'Chief 已回复',
 };
 
-function Item({ item }: { item: Row }) {
+function Item({ item, deliveries = [] }: { item: Row; deliveries?: string[] }) {
   const { state } = useChief();
   const m = item.m;
   const time = <time className="ct-time" dateTime={new Date(m.created * 1000).toISOString()}>{formatClock(m.created)}</time>;
@@ -122,6 +191,8 @@ function Item({ item }: { item: Row }) {
         </header>
         {item.kind === 'user' && item.answerTo !== undefined ? <p className="ct-meta">答复：{item.answerTo}</p> : null}
         <div className={user ? 'ct-user-bubble' : 'ct-chief-text'}><Markdown text={m.body} /></div>
+        {user ? null : <p className="ct-source"><span>Chief 判断</span></p>}
+        {deliveries.map(id => <DeliveryDigest key={id} todoId={id} />)}
       </div>
     </article>
   );

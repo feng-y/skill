@@ -19,7 +19,8 @@ function unscoped(css: string): string[] {
     }
     return [...parts, p.slice(start)].map(s => s.trim());
   });
-  return selectors.filter(s => !s.startsWith('[data-chief-time]'));
+  // Keyframe steps are not selectors.
+  return selectors.filter(s => !s.startsWith('[data-chief-time]') && !/^(from|to|\d+(\.\d+)?%)$/.test(s));
 }
 
 test('the checker flags global selectors', () => {

@@ -17,16 +17,22 @@ const { values: args } = parseArgs({ options: {
   cli: { type: 'string' }, python: { type: 'string' }, out: { type: 'string' }, viewport: { type: 'string' },
   chrome: { type: 'string', default: '/usr/bin/google-chrome' },
 } });
-assert.ok(args.cli && args.python && args.out && (args.viewport === 'desktop' || args.viewport === 'mobile'), 'pass --cli --python --out --viewport desktop|mobile');
+assert.ok(args.cli && args.python && args.out && (args.viewport === 'desktop' || args.viewport === 'wide' || args.viewport === 'mobile'), 'pass --cli --python --out --viewport desktop|wide|mobile');
 assert.ok(!process.env.HC_TERMINAL_ID, 'run from a user shell outside hc');
-const VIEWPORT = args.viewport === 'desktop' ? { width: 1440, height: 900 } : { width: 390, height: 844 };
+const VIEWPORT = args.viewport === 'desktop' ? { width: 1440, height: 900 }
+  : args.viewport === 'wide' ? { width: 1672, height: 941 } : { width: 390, height: 844 };
 const mobile = args.viewport === 'mobile';
 const out = resolve(args.out, args.viewport);
 const catalog = join(out, 'fixture', 'catalog');
 const fixture = resolve(import.meta.dirname, '../../tests/ui_fixture.py');
 const git = (...a: string[]) => exec('git', a, { cwd: import.meta.dirname }).then(r => r.stdout.trim());
 const commit = await git('rev-parse', '--short', 'HEAD');
-const dirty = (await git('status', '--porcelain', '--untracked-files=no', '--', '..')).length > 0;
+// Untracked candidate source also makes the tree dirty; only known build/runtime
+// output is ignored, so a new untracked file cannot hide behind this gate.
+const generated = /(^|\/)(node_modules|__pycache__|build|dist|venv|\.venv)(\/|$)|(^|\/)chief_time\.egg-info(\/|$)/;
+const changed = (await git('status', '--porcelain', '--', '..')).split('\n').filter(Boolean)
+  .filter(line => !generated.test(line.slice(3).replace(/^"|"$/g, '')));
+const dirty = changed.length > 0;
 
 await mkdir(out, { recursive: true });
 await exec(args.python, [fixture, 'build', catalog]);
@@ -47,7 +53,30 @@ const origin = new URL(launch).origin;
 const browser = await chromium.launch({ executablePath: args.chrome });
 const page = await browser.newPage({ viewport: VIEWPORT, deviceScaleFactor: 1, locale: 'zh-CN', colorScheme: 'light' });
 const errors: string[] = [];
+const expectedErrors: string[] = [];
+const serverErrors: { url: string; status: number }[] = [];
 page.on('pageerror', e => errors.push(e.message));
+// This fixture deliberately drops /decisions and /goals and requests the unavailable native
+// terminal, so those failures are expected; any other console/request failure fails H31.
+const expectedNetwork = (url: string, error: string) =>
+  (url.includes('/decisions') && error.includes('ERR_CONNECTION_RESET')) ||
+  (url.includes('/api/chief/v1/goals') && error.includes('ERR_ABORTED')) ||
+  (url.includes('/api/chief/v1/session') && error.includes('ERR_ABORTED'));
+page.on('console', m => {
+  if (m.type() !== 'error') return;
+  if (/^(Failed to load resource: (the server responded with a status of 503|net::ERR_CONNECTION_RESET|net::ERR_ABORTED))/.test(m.text()))
+    expectedErrors.push('console: ' + m.text());
+  else errors.push('console: ' + m.text());
+});
+page.on('requestfailed', r => {
+  const url = r.url().replace(/#.*/, '');
+  const error = r.failure()?.errorText ?? '';
+  if (expectedNetwork(url, error)) expectedErrors.push('requestfailed: ' + url + ' ' + error);
+  else errors.push('requestfailed: ' + url + ' ' + error);
+});
+page.on('response', r => {
+  if (r.status() >= 500) serverErrors.push({ url: r.url().replace(/#.*/, ''), status: r.status() });
+});
 
 async function shot(id: string, checks: string[]) {
   const file = `${id}.png`;
@@ -61,6 +90,13 @@ const counts = () => text(page.getByTestId('thread-counts'));
 const stat = (label: string) => page.locator('.ct-stat', { hasText: label });
 const waitStat = (label: string, value: number) => stat(label).locator('b').filter({ hasText: new RegExp(`^${value}$`) }).waitFor();
 const openCards = () => page.locator('[data-ask][data-status="open"]').count();
+async function appliedAnswers(question: string) {
+  const db = join(catalog, 'main', 'chief.db');
+  const { stdout } = await exec(args.python!, ['-c', `import sqlite3,sys
+c=sqlite3.connect(sys.argv[1])
+print(c.execute("select count(*) from outbox o join decisions d on o.id='answer:'||d.id where d.question=?",(sys.argv[2],)).fetchone()[0])`, db, question]);
+  return Number(stdout.trim());
+}
 const railRow = (title: string) => page.locator('.host-thread', { hasText: title });
 async function noOverflow() {
   const [w, inner] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
@@ -92,12 +128,14 @@ try {
 
   // V01: overview groups work by display project, never by worktree path, and navigates.
   await page.getByRole('heading', { name: '需要你关注的 Thread' }).waitFor();
-  assert.equal(await page.locator('.ct-overview').getByRole('button', { name: /批准|通过|答复/ }).count(), 0);
+  assert.equal(await page.locator('.ct-overview').getByRole('button', { name: /^(批准实施|要求修改|通过复核|退回修复|正常退出|保留会话|答复)$/ }).count(), 0);
   const folders = await page.locator('.host-project > summary').allInnerTexts();
   assert.deepEqual(folders.map(s => s.replace(/\s+/g, ' ').replace(/^▱\s*/, '').replace(/\d+$/, '').trim()), ['Chief Time', 'Rook', 'DaVinci']);
   assert.equal(await page.locator('.host-rail').getByText(/\/tmp\/|\/code\/b\//).count(), 0);
   const mainRow = page.locator('.ct-workrow', { hasText: 'Chief 管理能力建设' });
   assert.match(await text(mainRow), /2 活跃[\s\S]*2 待处理/);
+  assert.match(await text(mainRow), /进度[\s\S]*1\/5[\s\S]*Watch 方案实施/);
+  assert.match(await text(mainRow), /决策[\s\S]*3 个待决策[\s\S]*是否批准 Watch 方案进入实施/);
   assert.match(await text(page.locator('.ct-summary').first()), /5 个活跃 Agent · 2 个待处理 Agent/);
   await noOverflow();
   await shot('V01-overview', ['overview lists live Threads under Chief Time/Rook/DaVinci', 'no raw worktree paths', 'no decision controls']);
@@ -117,15 +155,30 @@ try {
   assert.equal(await page.getByLabel('发给 Chief 的消息').inputValue(), '先讨论一下 Watch 方案的验收口径。');
   await page.getByRole('button', { name: '重新检查' }).click();
   await page.locator('.ct-notice', { hasText: '阻塞' }).waitFor();
+  assert.match(await text(page.locator('.ct-baseline')), /尚无 Agent[\s\S]*尚未记录计划/);
   await shot('V02b-first-message', ['first message created the Thread and started its Chief',
     'start blocked for real (fixture points CHIEF_HC at a missing hc): blocker shown, text kept in the composer, nothing claimed as sent']);
 
   // V03: the main Thread: four status cards, four tabs, progress strip, timeline Chat, four Agent blocks.
+  await page.route('**/api/chief/v1/goals/main/state?*', async r => {
+    await new Promise(resolve => setTimeout(resolve, 600));
+    await r.continue();
+  }, { times: 1 });
   await page.goto(`${origin}/?thread=main`);
+  await page.locator('.ct-skeleton').waitFor();
+  await page.locator('.ct-skeleton').waitFor({ state: 'detached' });
+  await page.unroute('**/api/chief/v1/goals/main/state?*');
   await page.getByTestId('thread-counts').waitFor();
   assert.match(await counts(), /活跃 Agent[\s\S]*2[\s\S]*待处理 Agent[\s\S]*2/);
   assert.deepEqual(await page.locator('.ct-stat span').allInnerTexts(), ['活跃 Agent', '待处理 Agent', '待退出', '最近更新']);
   assert.equal(await page.locator('.ct-stat').count(), 4);
+  const baseline = page.locator('.ct-baseline');
+  if (!(await baseline.evaluate(e => (e as HTMLDetailsElement).open))) await baseline.locator('summary').click();
+  assert.match(await text(baseline), /分工[\s\S]*watch-impl → Watch 方案实施[\s\S]*ui-review → 管理界面复核/);
+  assert.match(await text(baseline), /计划[\s\S]*功能实现与浏览器回测[\s\S]*Watch 方案实施[\s\S]*1\/5 已完成[\s\S]*4 个阻塞/);
+  assert.match(await text(baseline), /当前与阻塞[\s\S]*Watch 方案实施[\s\S]*3 个待决策/);
+  assert.doesNotMatch(await text(baseline), /授权/, 'authority is per Todo, not a Thread union');
+  if (await baseline.evaluate(e => (e as HTMLDetailsElement).open)) await baseline.locator('summary').click();
   const recent = page.locator('.ct-stat-when');
   assert.match(await text(recent), /刚刚|分钟前|小时前|天前|\d{2}\/\d{2}/);
   assert.match((await recent.getAttribute('title')) ?? '', /\d{2}\/\d{2}/);
@@ -142,10 +195,10 @@ try {
     assert.equal(panels.length, 4);
     assert.match(panels[0]!, /待处理 Agent\s*2/);
     assert.match(panels[1]!, /活跃 Agent\s*2/);
-    assert.match(panels[2]!, /选中 Agent 时间轴/);
+    assert.match(panels[2]!, /选中 Agent/);
     assert.match(panels[3]!, /待退出\s*0/);
     assert.equal(await page.locator('#ct-pending .ct-pending-agent').count(), 2);
-    assert.equal(await page.getByRole('button', { name: '定位到主对话' }).count(), 2);
+    assert.equal(await page.locator('#ct-pending').getByRole('button', { name: '定位到主对话' }).count(), 2);
     assert.equal(await page.locator('#ct-pending .ct-button.ct-primary.ct-locate').count(), 2);
     assert.match(await text(await pendingAgent('watch-impl')), /watch-impl[\s\S]*claude-code[\s\S]*待批准/);
     assert.match(await text(await pendingAgent('ui-review')), /ui-review[\s\S]*claude-code[\s\S]*待复核/);
@@ -171,13 +224,19 @@ try {
   const review = page.locator('[data-ask][data-focused]');
   await review.waitFor();
   assert.match(await text(review), /复核管理界面的实际交互/);
-  assert.ok(await review.evaluate(e => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }));
+  // A long Ask may exceed the log viewport; locating must put its head in view, not force all content to fit.
+  assert.ok(await review.evaluate(e => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight; }));
   await shot('V04-pending-to-card', ['clicking 定位到主对话 on ui-review focuses its single actionable card in the Chat']);
 
   // V05: answers. Failure first: the request is dropped, the card stays actionable and counts do not move.
   const first = '是否批准 Watch 方案进入实施？';
   await page.locator('[data-ask]', { has: page.getByRole('heading', { name: first }) }).locator('..').scrollIntoViewIfNeeded();
-  await shot('V05a-pre-answer', ['watch-impl has 2 open Asks, ui-review 1']);
+  const firstCard = page.locator('[data-ask]', { has: page.getByRole('heading', { name: first }) });
+  assert.match(await text(firstCard), /Chief 说明/);
+  assert.match(await text(firstCard), /授权范围[\s\S]*send[\s\S]*worktree[\s\S]*accept/);
+  assert.match(await text(firstCard), /验收条件[\s\S]*测试、Check、Build、E2E 通过/);
+  assert.equal(await firstCard.locator('.ct-suggest').count(), 0, 'no recommendation inferred from option order');
+  await shot('V05a-pre-answer', ['watch-impl has 2 open Asks, ui-review 1', 'Ask shows its own authority scopes, acceptance, and the Chief basis verbatim']);
   await page.route('**/decisions', r => r.abort('connectionreset'), { times: 1 });
   await page.locator('[data-ask]', { has: page.getByRole('heading', { name: first }) }).getByRole('button', { name: '批准实施' }).click();
   await page.getByText('答复结果待核对').waitFor();
@@ -193,14 +252,49 @@ try {
   await echo.scrollIntoViewIfNeeded();
   await shot('V05c-first-answer-queued', ['answer is a user message in the main Chat with receipt Chief 待读取',
     'card resolved, not actionable', 'watch-impl still pending (1 Ask left): 2 待处理']);
-  await answer('交付后是否让 watch-impl 正常退出？', '正常退出');
+  // H18: the server applies the answer, then the response is lost. The card must stay open until a
+  // readback, and the reload must show exactly one applied answer, not a duplicate or a lost write.
+  const second = '交付后是否让 watch-impl 正常退出？';
+  assert.equal(await appliedAnswers(second), 0);
+  let forwarded = false;
+  await page.route('**/decisions', async route => {
+    const request = route.request();
+    const response = await fetch(request.url(), {
+      method: request.method(), headers: await request.allHeaders(), body: request.postData() ?? undefined,
+    });
+    forwarded = response.ok;
+    // The server applied the answer; the browser request is dropped before any response reaches it.
+    await route.abort('connectionreset');
+  }, { times: 1 });
+  await page.locator('[data-ask]', { has: page.getByRole('heading', { name: second }) })
+    .getByRole('button', { name: '正常退出' }).click();
+  await page.getByText('答复响应丢失；重新读取后已确认写入，未重复提交。').waitFor();
+  assert.ok(forwarded, 'the decision reached the server before the response was dropped');
+  assert.equal(await openCards(), 1, 'readback shows the applied answer, not a phantom open card');
   await waitStat('待处理 Agent', 1);
+  assert.equal(await appliedAnswers(second), 1, 'one applied answer after the lost response');
+  await shot('V05d-unknown-applied', ['server applied the answer; the lost response is stated and readback resolves the card']);
+  await page.reload();
+  await page.getByTestId('thread-counts').waitFor();
+  await waitStat('待处理 Agent', 1);
+  assert.equal(await openCards(), 1);
+  assert.equal(await appliedAnswers(second), 1, 'reload does not duplicate the applied answer');
+  await shot('V05e-unknown-recovered', ['reload after the lost response: one answer row, counts 2 -> 1']);
   if (!mobile) assert.equal(await text(railRow('Chief 管理能力建设').locator('.host-badge')), '1');
-  await shot('V05d-agent-resolved-2to1', ['all watch-impl Asks answered: 2 -> 1 in header, tree and Agents']);
+  await shot('V05f-agent-resolved-2to1', ['all watch-impl Asks answered: 2 -> 1 in header, tree and Agents']);
+  // H17: the overview row uses the open Thread's last snapshot, so an answer shows immediately even when the list poll is down.
+  await page.route('**/api/chief/v1/goals', r => r.abort());
+  await railOpen(() => page.getByRole('button', { name: '工作台' }).click());
+  await page.locator('.ct-overview').waitFor();
+  const liveRow = page.locator('.ct-workrow', { hasText: 'Chief 管理能力建设' });
+  assert.match(await text(liveRow), /1 待处理/);
+  await page.goBack();
+  await page.getByTestId('thread-counts').waitFor();
+  await page.unroute('**/api/chief/v1/goals');
   await settle();
   await page.locator('[aria-label="我的消息"] .ct-receipt[data-state="replied"]').first().waitFor({ timeout: 10_000 });
   await page.locator('.ct-msg[aria-label="Chief 的消息"]').last().scrollIntoViewIfNeeded();
-  await shot('V05e-processed', ['fixture Chief settled the answers: receipts now Chief 已回复, Chief reply in Chat']);
+  await shot('V05g-processed', ['fixture Chief settled the answers: receipts now Chief 已回复, Chief reply in Chat']);
   const card = page.locator('[data-ask]', { has: page.getByRole('heading', { name: '复核管理界面的实际交互' }) });
   await card.getByRole('button', { name: '其他答复' }).click();
   await card.getByLabel('其他答复').fill('通过，但请把退回路径的截图补进报告。');
@@ -208,26 +302,99 @@ try {
   await waitStat('待处理 Agent', 0);
   assert.equal(await openCards(), 0);
   if (!mobile) assert.equal(await railRow('Chief 管理能力建设').locator('.host-badge').count(), 0);
-  await shot('V05f-all-resolved-1to0', ['custom reply resolves ui-review: 1 -> 0, no badge']);
+  await shot('V05h-all-resolved-1to0', ['custom reply resolves ui-review: 1 -> 0, no badge']);
   await page.reload();
   await page.getByTestId('thread-counts').waitFor();
   assert.equal(await openCards(), 0);
-  assert.equal(await page.locator('[data-ask][data-status="resolved"]').count(), 3);
-  await shot('V05g-reload', ['after reload: 3 resolved cards, none actionable, 0 待处理']);
+  assert.equal(await page.locator('[data-ask][data-status="resolved"]').count(), 4);
+  await shot('V05i-reload', ['after reload: 4 resolved cards, none actionable, 0 待处理']);
+  // H19: a superseded Ask remains as history with an explicit state and no action.
+  const stale = page.locator('[data-ask]', { has: page.getByRole('heading', { name: '旧的授权问题是否继续？' }) });
+  await stale.scrollIntoViewIfNeeded();
+  assert.equal(await stale.getAttribute('data-status'), 'superseded');
+  assert.match(await text(stale), /已失效[\s\S]*此事项已由后续变更取代，无需处理。/);
+  assert.equal(await stale.getByRole('button').count(), 0, 'a superseded Ask is never actionable');
+  await shot('V05j-superseded-ask', ['superseded Ask shows 已失效 and disappears from counts and actions']);
+  await shot('V05k-delivery-digest', ['inline delivery summary uses the review body fields', 'no field is inferred when absent']);
+  // The merge checklist is carried by the existing Chat Ask, not a new page: per-item state,
+  // candidate version, evidence links and the actual executor/verifier; non-Rook gates are N/A.
+  const mergeAsk = page.locator('[data-ask]', { has: page.getByRole('heading', { name: '是否批准合入 ship-flow 候选 abc1234？' }) });
+  await mergeAsk.scrollIntoViewIfNeeded();
+  assert.equal(await mergeAsk.getAttribute('data-status'), 'resolved');
+  assert.match(await text(mergeAsk), /交付检查（候选 abc1234）/);
+  assert.match(await text(mergeAsk), /同步最新 main[\s\S]*通过[\s\S]*Chief 执行/);
+  assert.match(await text(mergeAsk), /Multica 部署回测[\s\S]*N\/A[\s\S]*非 Rook 项目/);
+  assert.match(await text(mergeAsk), /UI 截图[\s\S]*N\/A[\s\S]*无 UI 影响/);
+  const reportLink = mergeAsk.getByRole('link', { name: '审核报告' });
+  assert.equal(await reportLink.getAttribute('href'), 'https://example.invalid/review');
+  assert.equal(await reportLink.getAttribute('target'), '_blank');
+  await shot('V05l-merge-checklist', ['merge Ask is history in Chat, checklist states and links rendered', 'non-Rook deployment gate is N/A']);
+
+  // H13/H14: the Chat delivery summary reads the real review fields; missing fields stay 未记录.
+  const delivery = page.locator('.ct-delivery');
+  await delivery.waitFor();
+  await delivery.scrollIntoViewIfNeeded();
+  assert.match(await text(delivery), /交付决定 · ship-flow/);
+  const deliveryWake = page.locator('.ct-msg[aria-label="Chief 的消息"]', { hasText: 'ship-flow 已通过独立复核' });
+  assert.equal(await deliveryWake.locator('.ct-delivery').count(), 1, 'the digest sits at the Chief wake that settled the review');
+  const settledLater = page.locator('.ct-msg[aria-label="Chief 的消息"]', { hasText: '已收到你的答复，按答复继续推进。' });
+  assert.equal(await settledLater.locator('.ct-delivery').count(), 0, 'a later settle message does not inherit the digest');
+  assert.match(await text(delivery), /已通过 · 当前目标/);
+  const labels = await delivery.locator('dt').allInnerTexts();
+  assert.deepEqual(labels, ['改动', '理由', '测试人 / 方法', '结果', '遗漏', '风险', '建议', '后续']);
+  const deliveryFacts = await delivery.locator('dd').allInnerTexts();
+  assert.match(deliveryFacts[0]!, /功能实现与浏览器回测[\s\S]*group\/chief-time!458[\s\S]*aaaaaaaaaaaa/);
+  assert.equal(deliveryFacts[1], '回测记录齐全');
+  assert.match(deliveryFacts[2]!, /ui-review · browser regression plus unit tests\./);
+  assert.match(deliveryFacts[3]!, /verify and build passed; 12\/12 tests\./);
+  assert.equal(deliveryFacts[4], 'mobile 390 not re-run.');
+  assert.equal(deliveryFacts[5], 'none.');
+  assert.equal(deliveryFacts[6], 'merge.');
+  assert.equal(deliveryFacts[7], 'mr-report');
 
   // V06: progress and two different Agent timelines.
   await page.getByRole('button', { name: '进度时间轴', exact: true }).click();
   const steps = await page.locator('.ct-step b').allInnerTexts();
-  assert.equal(steps[0], '功能实现与浏览器回测');
-  assert.deepEqual(steps.slice(1, 3).sort(), ['Watch 方案实施', '管理界面复核'].sort());
-  assert.deepEqual(steps.slice(3), ['更新 MR 与报告', 'Multica 候选发布及回测']);
-  await shot('V06a-progress', ['done -> two parallel running steps -> dependants in order', 'no percentage']);
+  assert.equal(steps.length, 6);
+  assert.deepEqual([...steps].sort(), ['Multica 候选发布及回测', 'Watch 方案实施', '功能实现与浏览器回测', '更新 MR 与报告', '管理界面复核', '旧决策：是否继续旧方案？'].sort());
+  assert.match(await text(page.locator('.ct-goal')), /目标[\s\S]*把 Chat 变成用户与 Chief 的管理协作面/);
+  assert.ok((await page.locator('.ct-progress .ct-h2').allInnerTexts()).includes('已完成'));
+  assert.ok((await page.locator('.ct-progress .ct-h2').allInnerTexts()).includes('已取消'));
+  await shot('V06a-progress', ['goal from the Thread summary', 'current/blocked/next/completed/cancelled sections', 'cancelled Ask is separate', 'no percentage']);
   await page.getByRole('button', { name: '对话', exact: true }).click();
   await agentsOpen();
   const select = page.getByLabel('选择 Agent');
   const value = await select.locator('option', { hasText: 'ui-review' }).getAttribute('value');
   await select.selectOption(value!);
   await page.locator('.ct-timeline').waitFor();
+  const facts = page.locator('.ct-agent-facts');
+  assert.match(await text(facts), /运行[\s\S]*claude-code/);
+  assert.match(await text(facts), /Agent 自报[\s\S]*未独立验证/);
+  assert.equal(await facts.locator('dt', { hasText: '独立验证' }).locator('xpath=following-sibling::dd[1]').innerText(), '未独立验证 · 下一步：安排独立复审');
+  assert.match(await facts.locator('dt', { hasText: '本人审核' }).locator('xpath=following-sibling::dd[1]').innerText(), /已通过 · 当前目标 · 针对 ship-flow/);
+  assert.equal(await facts.locator('dt', { hasText: '事项状态' }).count(), 1);
+  const chiefJudgment = await facts.locator('dt', { hasText: 'Chief 判断' })
+    .locator('xpath=following-sibling::dd[1]').innerText();
+  assert.match(chiefJudgment, /本 Thread 最近结算/);
+  assert.doesNotMatch(chiefJudgment, /交付后是否让 watch-impl 正常退出/);
+  assert.deepEqual(await facts.locator('.ct-agent-state small').allInnerTexts(), ['连接', '中断', '切换', '退出']);
+  assert.equal(await facts.locator('.ct-agent-state > span').count(), 4);
+  const nativeButton = page.getByRole('button', { name: '查看原生显示（只读）' });
+  await nativeButton.focus();
+  await nativeButton.click();
+  const native = page.getByRole('dialog', { name: /ui-review 原生显示/ });
+  await native.waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), '关闭原生显示',
+    'opening the viewer moves focus to its close control');
+  await native.locator('[role="alert"]').waitFor();
+  assert.equal(await native.locator('textarea, input').count(), 0, 'native view has no input surface');
+  assert.match(await text(native), /原生终端暂时不可达/);
+  await shot('V06c-native-unavailable', ['native view is read-only and reports an unavailable terminal with retry', 'no input or send control']);
+  await page.keyboard.press('Escape');
+  assert.equal(await native.count(), 0);
+  assert.equal(await nativeButton.evaluate(e => e === document.activeElement), true,
+    'closing the viewer returns focus to its trigger');
+  await shot('V06d-agent-facts', ['structured Agent facts split self-report from independent review', 'transition strip 连接/中断/切换/退出']);
   const reviewEvents = await page.locator('.ct-event').count();
   const reviewTitles = await page.locator('.ct-event strong').allInnerTexts();
   assert.ok(reviewEvents >= 4);
@@ -245,15 +412,39 @@ try {
     'different event counts per Agent', 'each event expands to its raw evidence']);
   if (mobile && await page.getByRole('button', { name: '关闭 Agents' }).isVisible()) await page.getByRole('button', { name: '关闭 Agents' }).click();
 
-  // V07: management records hold raw evidence, never the main Chat.
+  // V07: management records default to Chief -> Agent actions; raw evidence is a separate view.
   await page.getByRole('button', { name: '管理记录', exact: true }).click();
   assert.ok(await page.locator('.ct-record').count() >= 2);
+  assert.match(await text(page.locator('.ct-management-head')), /Chief → Agent 的派发、跟进、评审、验收与退出/);
+  assert.doesNotMatch(await text(page.locator('.ct-management')), /w-[0-9a-f]{12}/, 'management names handles, not raw worker ids');
   await page.locator('.ct-record > summary').first().click();
   await page.locator('.ct-record .ct-raw').first().waitFor();
-  assert.ok(await page.getByRole('button', { name: /复制原始记录/ }).count() >= 1);
-  await shot('V07-management', ['worker posts and bindings are management records', 'raw body expanded and copyable']);
+  assert.ok(await page.getByRole('button', { name: /复制(管理动作|原始记录)/ }).count() >= 1);
+  await shot('V07-management', ['default view lists structured management actions with receipt/effect', 'action body expanded and copyable']);
+  await page.getByRole('button', { name: '原始证据', exact: true }).click();
+  assert.ok(await page.locator('.ct-record').count() >= 2);
+  await page.locator('.ct-record > summary').first().click();
+  assert.ok(await page.getByRole('button', { name: '复制原始记录' }).count() >= 1);
+  await shot('V07b-raw', ['raw evidence is a separate explicit view', 'exact body stays copyable']);
   await page.getByRole('button', { name: '对话', exact: true }).click();
   assert.equal(await page.locator('.ct-record').count(), 0);
+
+  // V07c: the canonical delivery card and an artifact without a proven acceptance link.
+  await page.getByRole('button', { name: '关键产出', exact: true }).click();
+  const deliveryCard = page.locator('.ct-delivery-card').first();
+  await deliveryCard.waitFor();
+  assert.match(await text(deliveryCard), /交付决定 · ship-flow[\s\S]*已通过 · 当前目标/);
+  assert.match(await text(deliveryCard), /测试人 \/ 方法[\s\S]*ui-review · browser regression plus unit tests\./);
+  assert.equal(await deliveryCard.locator('.ct-delivery-fields dt').count(), 8);
+  assert.match(await text(deliveryCard), /后续[\s\S]*mr-report/, 'a completed reviewed Todo keeps its dependent');
+  assert.match(await text(page.locator('.ct-delivery-card', { hasText: /交付决定 · release/ })), /独立复审未通过/);
+  assert.match(await text(page.locator('.ct-delivery-card', { hasText: /交付决定 · mr-report/ })), /评审已过期/);
+  assert.match(await text(page.locator('.ct-artifacts')), /未关联验收/);
+  await page.getByRole('button', { name: 'Watch 方案与评审报告' }).click();
+  await page.locator('.ct-artifact').waitFor();
+  assert.match(await text(page.locator('.ct-artifact')), /Watch 方案（fixture）/);
+  await shot('V07c-artifacts', ['canonical delivery card has all eight required fields', 'artifact without an exact evidence+passed-review link is 未关联验收']);
+  await page.getByRole('button', { name: '对话', exact: true }).click();
 
   // V08: narrow layout drawers, restore and keyboard.
   if (mobile) {
@@ -276,9 +467,28 @@ try {
     await noOverflow();
     await shot('V08c-restore-keyboard', ['reload restores the selected Thread', 'composer reachable and visible', 'no horizontal overflow']);
   }
+  // H17b: after leaving a Thread, its last in-Thread snapshot must not mask a later external decision.
+  await railOpen(() => page.getByRole('button', { name: '工作台' }).click());
+  await page.locator('.ct-overview').waitFor();
+  const mainDb = join(catalog, 'main', 'chief.db');
+  await exec(args.python!, ['-c', `import sqlite3,sys,time
+c=sqlite3.connect(sys.argv[1]); n=time.time()
+c.execute("INSERT OR REPLACE INTO decisions(id,todo_id,question,basis,options,created,state,updated) VALUES(?,?,?,?,?,?,'open',?)",
+          ('d'*32,'watch-impl','离开 Thread 后的新问题','过期快照回归','[]',n,n))
+c.commit()`, mainDb]);
+  const freshRow = page.locator('.ct-workrow', { hasText: 'Chief 管理能力建设' });
+  await freshRow.filter({ hasText: /1 待处理/ }).waitFor({ timeout: 10_000 });
+  await shot('V09-overview-fresh-after-leave', ['the overview replaces the last in-Thread snapshot once a list poll succeeds',
+    'a decision created after leaving the Thread becomes visible']);
+  await exec(args.python!, ['-c', `import sqlite3,sys
+c=sqlite3.connect(sys.argv[1]); c.execute("DELETE FROM decisions WHERE id=?",('d'*32,)); c.commit()`, mainDb]);
+  // The fixture injects a 503 on the read-only native endpoint; any other 5xx (including a real 500 there) fails.
+  const unexpectedServer = serverErrors.filter(e => !(e.status === 503 && /\/agents\/[^/]+\/native$/.test(new URL(e.url).pathname)));
+  assert.deepEqual(unexpectedServer, []);
   assert.deepEqual(errors, []);
 } finally {
-  await writeFile(join(out, 'scenes.json'), JSON.stringify({ fixture: 'chief-ui-fixture-v1', viewport: VIEWPORT, commit, dirty, errors, scenes }, null, 2));
+  await writeFile(join(out, 'scenes.json'), JSON.stringify({ fixture: 'chief-ui-fixture-v1', viewport: VIEWPORT, commit, dirty,
+    errors, expectedErrors, serverErrors, scenes }, null, 2));
   await browser.close();
   child.kill('SIGINT');
 }

@@ -1,35 +1,35 @@
 {
-  "accepted_reply": "59871d8afa52aaf525c98a85731fe698405aa30a928a80929d508c07317c6a0d",
+  "model": "auto/deepseek-v4.1-flash",
+  "worker_native_session_preserved": true,
   "chief_native_session_preserved": true,
-  "cross_goal_adoption": "rejected",
+  "verified_digest": "8b4a80c0d583597f275c3f7cf2ec362c562c223b8abef23fb12f811d87bdb041",
   "dispatches": 2,
-  "elapsed_seconds": 61.2,
-  "first_reply": "native:6179e2352b5c1516db51259f2121b5b60db8951e313bbb7dd66e1ea4a99d98f4",
-  "human_followup_messages": 0,
-  "model": "magpie/ct-bitto/deepseek-v4.1-flash",
-  "scoped_native_tools": true,
-  "sources": {
-    "evals/chief-time/prompt-eval/local_goal_real.py": "479a08e303cc846532f52680e0eeeb76592a406617dca6b8e685e59d94e2437e",
-    "skills/chief-time/SKILL.md": "a71c685c1e41a81dcefeca1cdd4c0b51dbd45638ae15be4462c6de8771e93ae5",
-    "skills/chief-time/references/operations.md": "c2eafd3ef58523628381252c92cf62d7e518cbbdbf106877bdcfa04014c9792d"
+  "cross_goal_adoption": "rejected",
+  "worker_retirement": {
+    "address": "t8",
+    "core": "8072e7a70c184a957743cd25092a8729",
+    "created_ms": 1797039366315,
+    "exit_code": 0,
+    "finished_ms": 1797039425771,
+    "pid": 3282,
+    "session_file": "/tmp/chief-local-2e9-E1JCKL/work/worker.jsonl",
+    "session_id": "01a267e4-a210-773e-b82c-0f691aed87eb",
+    "state": "finished"
   },
-  "test_injected_restart": true,
+  "human_followup_messages": 0,
   "verification": {
     "failed_before_correction": true,
     "passed_after_correction": true
   },
-  "verified_digest": "c2eafd3ef58523628381252c92cf62d7e518cbbdbf106877bdcfa04014c9792d",
-  "wheel_sha256": "632c220f95fb21c7613c97c95df2683c6ecd3b7df0535ba1c3c2dc4f919cf7bf",
-  "worker_native_session_preserved": true,
-  "worker_retirement": {
-    "address": "t1",
-    "core": "2edb2c43d44d093a92328447121030d9",
-    "created_ms": 1797000419890,
-    "exit_code": 0,
-    "finished_ms": 1797000476285,
-    "pid": 40343,
-    "session_file": "/tmp/ct-deploy-uZOtJi/eval-work/worker.jsonl",
-    "session_id": "01a26592-5b87-730d-9e09-300b5b75931c",
-    "state": "finished"
-  }
+  "first_reply": "native:1286a62268173042d1dff6222077b3d4df4b97a899fbabbc015fc5443050c159",
+  "accepted_reply": "e2386735c03697e3c93991d8775399b53d62fa6a46dc815cbab63f1c65ad698a",
+  "test_injected_restart": true,
+  "scoped_native_tools": true,
+  "elapsed_seconds": 64.8,
+  "sources": {
+    "skills/chief-time/SKILL.md": "fa5cc18dcd7fa5cdcca9ee6a3a3c8d7df959321c2744e7df866c77ba03fe13a4",
+    "skills/chief-time/references/operations.md": "8b4a80c0d583597f275c3f7cf2ec362c562c223b8abef23fb12f811d87bdb041",
+    "evals/chief-time/prompt-eval/local_goal_real.py": "479a08e303cc846532f52680e0eeeb76592a406617dca6b8e685e59d94e2437e"
+  },
+  "wheel_sha256": "2aef103a77e2f549d4bad76eb10181413c6ea0b95ece1e705434a0886d975147"
 }

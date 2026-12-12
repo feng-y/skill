@@ -14,7 +14,7 @@ Use mode manual/stopped to pause/stop; workers continue. Resume via mode auto (h
 - add ID GOAL --acceptance REF --project PROJECT --spec-ref PATH --priority N --depends-on ID --allow send --allow launch --auto creates a goal. Separate worktree and merge scopes are available for explicitly delegated lifecycle and GitLab delivery. All optional fields are omitted when not relevant. Do not manufacture approval or acceptance requirements. Keep canonical engineering specs as references, not duplicate documents. A dependency must already exist, and the graph cannot be cyclic. Only completed prerequisites release dependent automatic work. Configuring a Rook account does not affect standalone Goals.
 
 - update ID --revision N is a user-authorized edit. It can change goal, acceptance, spec-ref, project, topic, priority, mode and dependencies (repeat --depends-on; --clear-dependencies empties them). Automatic Chief progress edits require --generation G, and cannot change those user-scope fields. Set --status and --next-action and repeat --evidence for concrete artifact/test/version pointers. A completed goal requires evidence and no unresolved dependency, decision or action. A user's substantive goal change invalidates the previous completion and decision.
-- Use ask TODO QUESTION --basis IMPACT_AND_RECOMMENDATION [--option LABEL ...] --generation G --revision N for a genuine user decision. Up to 4 short options become answer buttons in the Web; a free-form answer is always allowed. A Todo may hold several open decisions; it stays blocked until every one is answered or superseded. Only that goal is blocked. Present the exact pending question and recommendation; accept a response only through answer TODO DECISION_ID ANSWER --revision N after actual user input. It records a versioned answer, releases the gate, and emits a continuation event. Do not generate your own approval. Goal/contract changes supersede old pending decisions.
+- Use ask TODO QUESTION --basis IMPACT_AND_RECOMMENDATION [--option LABEL ...] [--kind merge] --generation G --revision N for a genuine user decision. A merge-authorization Ask uses --kind merge so a candidate change supersedes only that Ask; other open decisions on the Todo stay answerable. Up to 4 short options become answer buttons in the Web; a free-form answer is always allowed. A Todo may hold several open decisions; it stays blocked until every one is answered or superseded. Only that goal is blocked. Present the exact pending question and recommendation; accept a response only through answer TODO DECISION_ID ANSWER --revision N after actual user input. It records a versioned answer, releases the gate, and emits a continuation event. Do not generate your own approval. Goal/contract changes supersede old pending decisions.
 - Human takeover of a specific goal: update TODO --revision N --mode manual or paused. The driver can continue to observe, but new automatic effects are fenced. After human input resume the goal using --mode auto and re-observe actual hc/repository state.
 
 ## Retire a handed-off Worker
@@ -292,8 +292,55 @@ returns its actual findings and the requested final verdict marker for that
 review ID and SHA, either via original native reply or post --kind review.
 The Driver captures the reviewer message and records its verdict. C
 review-status TODO --refresh re-reads the actual MR and invalidates stale
-review evidence. A failed review cannot be shopped to a different reviewer
-on the same candidate/contract; correct the candidate first.
+review evidence. A changed candidate head, target branch/base, contract or
+registration also supersedes only an open merge Ask for that Todo; the old Ask
+is history, not an actionable authorization, while a product/scope decision on
+the same Todo stays answerable. A merged or closed remote MR also voids its
+review and merge Ask on `review-status --refresh`. When no delivery target
+exists, `update --supersede-decision --decision-kind merge --decision-reason ...`
+voids the merge Ask before the Todo is closed; use `--decision-kind all` only
+when the user's goal or scope itself changed. The Ask stays as history and is
+never actionable.
+A failed review cannot be shopped to
+a different reviewer on the same candidate/contract; correct the candidate
+first.
+
+Before asking a merge decision, build the delivery checklist from actual
+records: project-required gates (for Rook: sync latest main, independent Review
+pass, applicable tests, Multica deployment and regression on the same
+candidate), each with pass/fail/unverified/N/A, candidate version, evidence,
+and actual executor/verifier. Link the research report, independent review,
+test/deployment regression and, when UI changed, the real-browser screenshot
+report; mark UI N/A when it did not change. Verify the candidate and links are
+current and accessible. If a gate or report is missing, advance it within the
+existing authority; do not turn an unmet gate into a merge-authorization Ask.
+Only when the gates pass does a merge decision become askable, and only for a
+fork the current Todo authority does not already cover. These Rook gates are a
+project rule, not a universal sequence; other projects use their own gates.
+
+### MR value and disposition
+
+For a Todo with a registered MR, each supervision round takes the disposition
+from current facts: the MR-linked development note (`group`, `group-message`,
+`history`), the Todo goal and acceptance, the actual diff, latest main, and the
+current MR/deploy state (`delivery-target`, `review-status --refresh`). Judge
+remaining user value, whether main already covers the change, duplicate or
+obsolete work, dependencies, and remaining delivery cost. Choose continue,
+co-verify related MRs, absorb into existing work, stop, or close as done, and
+record the basis, next action and execution evidence with
+`update --next-action ... --evidence ...`. The original note and action
+history stay the record; do not create a second assessment store.
+
+Reuse notes, reports and evidence that remain valid. Run only the checks the
+change invalidated, at a depth proportional to its impact. Co-verification must
+name the final candidate, verification order and coverage relationship, and it
+does not relax the project's gates. A confirmed request for the same state is
+not sent again; inspect `history` before repeating management. An open old Ask
+does not stop verification: refresh it and supersede it when its candidate or
+basis changed. For the disposition itself, ask the user only for a
+genuine product-value or scope dispute, with the evidence that makes it a user
+decision. A separate merge authorization still follows the checklist and the
+Todo's authority.
 
 For an authorized delivery, C delivery-merge TODO --generation G --revision N
 --wake WAKE verifies a passed review against the actual remote MR and named

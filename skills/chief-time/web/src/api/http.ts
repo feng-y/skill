@@ -28,8 +28,11 @@ function client(base: string) {
       throw new ChiefApiError(response.ok ? indefinite : STATUS[response.status] ?? indefinite, `HTTP ${response.status} without a readable body`);
     }
     if (response.ok) return payload as T;
-    const message = (payload as { error?: { message?: unknown } } | null)?.error?.message;
-    throw new ChiefApiError(STATUS[response.status] ?? indefinite, typeof message === 'string' ? message : `HTTP ${response.status}`);
+    const error = (payload as { error?: { code?: unknown; message?: unknown } } | null)?.error;
+    const message = error?.message;
+    // The native reader distinguishes ended/identity_changed inside 409; keep that precise state.
+    const specific = error?.code === 'ended' || error?.code === 'identity_changed' ? error.code : null;
+    throw new ChiefApiError(specific ?? STATUS[response.status] ?? indefinite, typeof message === 'string' ? message : `HTTP ${response.status}`);
   }
 
   return call;
@@ -65,6 +68,7 @@ export function createHttpApi(base: string): ChiefApi {
     postMessage: input => call('messages', input),
     answerDecision: input => call('decisions', input),
     getAgent: (id, signal) => call(item('agents', id), undefined, signal),
+    getNative: (id, signal) => call(`${item('agents', id)}/native`, undefined, signal),
     getArtifact: (index, signal) => call(item('artifacts', String(index)), undefined, signal),
     addArtifact: input => call('artifacts', input),
     startChief: () => call('chief', {}),

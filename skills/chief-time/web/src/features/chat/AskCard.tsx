@@ -15,6 +15,7 @@ export function AskCard({ message, decisionId }: { message: MessageDto; decision
   const ask = state.thread.asks.find(a => a.id === decisionId);
   const answer = state.messages.find(m => m.id === 'outbox:answer:' + decisionId);
   const agent = state.thread.agents.find(a => a.id === ask?.agentId);
+  const todo = state.todos.find(t => t.id === (ask?.todoId ?? message.todoId));
   const [other, setOther] = useState<string | null>(null);
   const [sending, setSending] = useState<string | null>(null);
   const [failure, setFailure] = useState<{ code: ApiErrorCode; message: string } | null>(null);
@@ -47,18 +48,23 @@ export function AskCard({ message, decisionId }: { message: MessageDto; decision
         <span className="ct-grow" />
       </div>
       <h3>{question}</h3>
-      {basis.join('\n').trim() ? <Markdown text={basis.join('\n')} /> : null}
+      <div className="ct-ask-basis"><span>Chief 说明</span>{basis.join('\n').trim() ? <Markdown text={basis.join('\n')} /> : '未记录建议'}</div>
+      {todo ? (
+        <dl className="ct-ask-facts">
+          <dt>授权范围</dt>
+          <dd>{todo.authority.length ? todo.authority.map(a => <span className="ct-chip" key={a}>{a}</span>) : '未记录'}</dd>
+          <dt>验收条件</dt>
+          <dd>{todo.acceptance || '未记录'}</dd>
+        </dl>
+      ) : null}
       <p className="ct-meta">
         {agent ? `${agent.handle} · ${agent.runtime}` : ask ? 'Thread 级' : ''}{agent || ask ? ' · ' : ''}{formatClock(message.created)}
       </p>
-      {status === 'open' && ask?.options.length ? (
-        <p className="ct-suggest"><span>Chief 建议</span><b>{ask.options[0]}</b></p>
-      ) : null}
       {status === 'open' ? (
         <>
           <div className="ct-actions">
-            {ask!.options.map((o, i) => (
-              <button key={o} type="button" className={i ? 'ct-button' : 'ct-button ct-primary'} disabled={!!sending} onClick={() => reply(o)}>
+            {ask!.options.map(o => (
+              <button key={o} type="button" className="ct-button" disabled={!!sending} onClick={() => reply(o)}>
                 {sending === o ? '提交中…' : o}
               </button>
             ))}
@@ -83,10 +89,15 @@ export function AskCard({ message, decisionId }: { message: MessageDto; decision
           ) : null}
         </>
       ) : answer ? (
-        <p className="ct-answer">
-          我的答复：<b>{answer.body}</b>
-          <span className="ct-receipt" data-state={answer.state ?? undefined}>{RECEIPT[answer.state ?? ''] ?? label(answer.state ?? 'unknown')}</span>
-        </p>
+        <>
+          <p className="ct-answer">
+            我的答复：<b>{answer.body}</b>
+            <span className="ct-receipt" data-state={answer.state ?? undefined}>{RECEIPT[answer.state ?? ''] ?? label(answer.state ?? 'unknown')}</span>
+          </p>
+          {failure && (failure.code === 'unknown' || failure.code === 'unavailable') ? (
+            <p className="ct-error" role="alert">答复响应丢失；重新读取后已确认写入，未重复提交。</p>
+          ) : null}
+        </>
       ) : <p className="ct-meta">此事项已由后续变更取代，无需处理。</p>}
     </section>
   );
