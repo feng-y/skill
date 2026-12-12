@@ -485,6 +485,101 @@ class RegistryTest(unittest.TestCase):
         asyncio.run(scenario())
 
     @unittest.skipIf(ClientSession is None, "RelayDevices needs the optional MCP dependency")
+    def test_idle_liveness_skips_borrowed_client(self) -> None:
+        from rdr import gateway, mcp_tools
+
+        class ProbeClient:
+            connected = True
+
+            def __init__(self) -> None:
+                self.identity_calls = 0
+
+            async def get_identity(self) -> dict:
+                self.identity_calls += 1
+                return {}
+
+            async def close(self) -> None:
+                pass
+
+        class FakeLink:
+            def __init__(self) -> None:
+                self.pending: dict = {}
+                self.status: dict = {}
+                self.channels: set = set()
+                self.sent: list[dict] = []
+
+            async def send(self, header: dict) -> None:
+                self.sent.append(header)
+
+        async def scenario() -> None:
+            with tempfile.TemporaryDirectory() as tmp:
+                registry = gateway.Registry(Path(tmp) / "devices.json")
+                gateway._save_registry(registry.path, {"a": {"token_sha256": "0" * 64}})
+                registry.reload()
+                devices = gateway.RelayDevices(
+                    registry, usage=mcp_tools.Usage(), liveness_idle=0.0, liveness_timeout=0.05
+                )
+                link, client = FakeLink(), ProbeClient()
+                devices.links["a"] = link
+                devices._clients["a"] = (link, client, 0.0, 0)
+
+                devices.borrow("a", client)
+                self.assertIs(await devices.client("a"), client)
+                self.assertEqual(client.identity_calls, 0)
+
+                devices.release("a", client)
+                await asyncio.sleep(0.01)
+                self.assertIs(await devices.client("a"), client)
+                self.assertEqual(client.identity_calls, 1)
+
+        asyncio.run(scenario())
+
+    @unittest.skipIf(ClientSession is None, "RelayDevices needs the optional MCP dependency")
+    def test_idle_liveness_failure_closes_failed_client_once(self) -> None:
+        from rdr import gateway, mcp_tools
+        from rdr.client import RDRClientError
+
+        class FailingClient:
+            connected = True
+
+            def __init__(self) -> None:
+                self.close_calls = 0
+
+            async def get_identity(self) -> dict:
+                raise RDRClientError("closed", "connection_closed")
+
+            async def close(self) -> None:
+                self.close_calls += 1
+
+        class FakeLink:
+            def __init__(self) -> None:
+                self.pending: dict = {}
+                self.status: dict = {}
+                self.channels: set = set()
+
+            async def send(self, header: dict) -> None:
+                raise OSError("dial failed")
+
+        async def scenario() -> None:
+            with tempfile.TemporaryDirectory() as tmp:
+                registry = gateway.Registry(Path(tmp) / "devices.json")
+                gateway._save_registry(registry.path, {"a": {"token_sha256": "0" * 64}})
+                registry.reload()
+                devices = gateway.RelayDevices(
+                    registry, usage=mcp_tools.Usage(), liveness_idle=0.0, liveness_timeout=0.05
+                )
+                link, client = FakeLink(), FailingClient()
+                devices.links["a"] = link
+                devices._clients["a"] = (link, client, 0.0, 0)
+
+                with self.assertRaises(mcp_tools.DeviceOffline):
+                    await devices.client("a")
+                await asyncio.sleep(0.01)
+                self.assertEqual(client.close_calls, 1)
+
+        asyncio.run(scenario())
+
+    @unittest.skipIf(ClientSession is None, "RelayDevices needs the optional MCP dependency")
     def test_client_dialed_on_a_replaced_link_is_not_reused(self) -> None:
         """After a NAT rebind the old data channel can look open; its control link is gone."""
         from rdr import gateway, mcp_tools
@@ -517,7 +612,7 @@ class RegistryTest(unittest.TestCase):
                 old, new = FakeLink(), FakeLink()
                 stale = StaleClient()
                 devices.links["a"] = new
-                devices._clients["a"] = (old, stale)
+                devices._clients["a"] = (old, stale, 0.0, 0)
                 # Sanity: without the fix this client looks usable and the call would hang.
                 with self.assertRaises(mcp_tools.DeviceOffline):
                     await devices.client("a")

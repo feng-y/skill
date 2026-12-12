@@ -209,7 +209,7 @@ class RelayDevices:
         self.sessions: Counter[str] = Counter()
         # Each client belongs to the control link it was dialed on; a client whose
         # link is gone must be redialed even if its socket has not reported the loss.
-        self._clients: dict[str, tuple[DeviceLink, RDRClient, float]] = {}
+        self._clients: dict[str, tuple[DeviceLink, RDRClient, float, int]] = {}
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._dialed: set[str] = set()
         self._unauthenticated = 0
@@ -227,18 +227,21 @@ class RelayDevices:
         async with self._locks[name]:
             current = self._clients.get(name)
             if current is not None and current[0] is self.links.get(name) and current[1].connected:
-                link, cached, last_used = current
-                if time.monotonic() - last_used <= self.liveness_idle:
-                    self._clients[name] = (link, cached, time.monotonic())
+                link, cached, last_used, active = current
+                # Do not probe a borrowed client: a long RPC may legitimately outlive
+                # the idle window, and a probe timeout must not interrupt it.
+                if active or time.monotonic() - last_used <= self.liveness_idle:
+                    self._clients[name] = (link, cached, time.monotonic(), active)
                     return cached
                 # An idle data channel can be half-open even when the control link
                 # is ready. Probe it briefly; if it does not answer, redial.
                 try:
                     await asyncio.wait_for(cached.get_identity(), self.liveness_timeout)
-                    self._clients[name] = (link, cached, time.monotonic())
+                    self._clients[name] = (link, cached, time.monotonic(), active)
                     return cached
                 except (RDRClientError, OSError, EOFError, ProtocolError, asyncio.TimeoutError):
                     self.drop(name, cached)
+                    current = None
             if current is not None:  # its link ended or its channel closed: release it
                 self.drop(name, current[1])
             link = self.links.get(name)
@@ -266,8 +269,20 @@ class RelayDevices:
             if name in self._dialed:
                 self.usage.reconnects[name] += 1
             self._dialed.add(name)
-            self._clients[name] = (link, client, time.monotonic())
+            self._clients[name] = (link, client, time.monotonic(), 0)
             return client
+
+    def borrow(self, name: str, client: RDRClient) -> None:
+        entry = self._clients.get(name)
+        if entry is not None and entry[1] is client:
+            self._clients[name] = (entry[0], entry[1], time.monotonic(), entry[3] + 1)
+
+    def release(self, name: str, client: RDRClient) -> None:
+        entry = self._clients.get(name)
+        if entry is not None and entry[1] is client:
+            self._clients[name] = (
+                entry[0], entry[1], time.monotonic(), max(0, entry[3] - 1)
+            )
 
     async def status(self, name: str) -> dict[str, Any]:
         entry = self.registry.devices.get(name, {})

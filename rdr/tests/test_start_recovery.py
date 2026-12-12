@@ -177,7 +177,7 @@ class StartRecoveryTest(unittest.IsolatedAsyncioTestCase):
             mcp_tools_module._START_RECOVERY_SECONDS = previous_seconds
             mcp_tools_module._START_RECOVERY_QUERY_SECONDS = previous_query
 
-    async def test_connection_closed_not_found_is_definite(self) -> None:
+    async def test_connection_closed_not_found_is_query_time_only(self) -> None:
         previous_seconds = mcp_tools_module._START_RECOVERY_SECONDS
         previous_query = mcp_tools_module._START_RECOVERY_QUERY_SECONDS
         mcp_tools_module._START_RECOVERY_SECONDS = 0.3
@@ -193,7 +193,8 @@ class StartRecoveryTest(unittest.IsolatedAsyncioTestCase):
                 )
             message = str(raised.exception)
             self.assertIn("not_found", message)
-            self.assertIn("not confirmed as dispatched", message)
+            self.assertIn("query time", message)
+            self.assertIn("does not prove the start was not executed", message)
             self.assertEqual(failed.start_calls, 1)
             self.assertEqual(probe.start_calls, 0)
         finally:

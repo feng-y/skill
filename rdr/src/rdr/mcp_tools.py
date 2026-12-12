@@ -251,7 +251,9 @@ async def _recover_start(
     """Fresh-channel read-only recovery after a start reply was lost.
 
     Returns the runtime record if the original start was dispatched, or a
-    structured not_found/offline/stale result.  It never resends process.start.
+    structured query-time result.  A not_found result only means no record was
+    visible at that moment; it does not prove non-execution.  It never resends
+    process.start.
     """
     started = time.monotonic()
     deadline = started + _START_RECOVERY_SECONDS
@@ -272,6 +274,12 @@ async def _recover_start(
                 break
             await asyncio.sleep(0.05)
             continue
+        borrow = getattr(tools.devices, "borrow", None)
+        release = getattr(tools.devices, "release", None)
+        borrowed = False
+        if borrow is not None:
+            borrow(device, probe)
+            borrowed = True
         try:
             record = await asyncio.wait_for(
                 probe.get_process(execution_id, epoch=epoch),
@@ -289,6 +297,10 @@ async def _recover_start(
             last = classify(exc)[0]
         except OSError as exc:
             last = classify(exc)[0]
+        finally:
+            if borrowed and release is not None:
+                with contextlib.suppress(Exception):
+                    release(device, probe)
         if last == "not_found":
             await asyncio.sleep(0.05)
             continue
@@ -354,6 +366,7 @@ class RDRTools:
         started = time.monotonic()
         entry: dict[str, Any] = {"tool": tool, "device": device, "at": time.time()}
         client: RDRClient | None = None
+        borrowed = False
         try:
             if device is not None:
                 self.authorize(device)
@@ -362,6 +375,10 @@ class RDRTools:
                 connect_started = time.monotonic()
                 client = await self.devices.client(device)
                 _connect_ms.set(int((time.monotonic() - connect_started) * 1000))
+                borrow = getattr(self.devices, "borrow", None)
+                if borrow is not None:
+                    borrow(device, client)
+                    borrowed = True
             else:
                 _connect_ms.set(None)
             result = await work(client)
@@ -383,6 +400,11 @@ class RDRTools:
             entry.update(ok=False, error=category)
             raise ToolError(f"[{category}] {message}") from exc
         finally:
+            if borrowed and device is not None and client is not None:
+                release = getattr(self.devices, "release", None)
+                if release is not None:
+                    with contextlib.suppress(Exception):
+                        release(device, client)
             entry["elapsed_ms"] = int((time.monotonic() - started) * 1000)
             self.usage.record(entry)
 
@@ -627,9 +649,10 @@ def build_server(
         start returns the same retained record when the epoch and id match.
         If the data channel closes before the start reply, a bounded
         fresh-channel get_process recovery returns the committed record
-        (`recovered: true`) or a definite not_found/offline/stale result; it
-        never resends the start. A recovered result has no early stdout/stderr;
-        read them with read_process_output.
+        (`recovered: true`) or a query-time not_found/offline/stale result;
+        not_found only means no record was visible then and does not prove
+        non-execution. It never resends the start. A recovered result has no
+        early stdout/stderr; read them with read_process_output.
         """
         device = device_id(device, deviceId)
         if timeout_ms is not None:
@@ -673,8 +696,10 @@ def build_server(
                         }
                     if recovery["result"] == "not_found":
                         detail = (
-                            "The runtime has no record for this id/epoch after a fresh-channel "
-                            "query; the start request is not confirmed as dispatched."
+                            "The runtime has no record for this id/epoch at fresh-channel "
+                            "query time; this does not prove the start was not executed "
+                            "(registration delay, record retention, or a late dispatch can "
+                            "still produce a record)."
                         )
                     elif recovery["result"] == "stale":
                         detail = (
