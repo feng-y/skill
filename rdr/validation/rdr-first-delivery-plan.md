@@ -154,10 +154,12 @@ RDC 契约对照、A/B 与空闲阶梯见上一节；本节只记录五机制品
 | F4 | Mac 自动启动/sleep/网络切换/keep-awake | pending | 需 Mac 指纹；不改系统电源策略，keep-awake 仅在有证据且获批后可选 |
 | F5 | 生产 Gateway 级 idle/disconnect 真实客户端验收 | pending | 需已认证 MCP 客户端；canary 已覆盖同一代码路径 |
 
-确认缺陷：被撤销设备的 relay 会在当前 unit 下重启循环；三台设备存在 RDR runtime 版本
-漂移（用户报告，source-digest 指纹待取）。最小改动：relay unit drop-in、三台设备安装
-#208 wheel、Mac 缺 supervisor 时补 launchd；不新增 Runtime 重启持久化、HA 或第二控制
-平面。所有 unit/部署改动先测试审核，再部署/合入。
+五台设备的 start/read marker/hostname/exit 0/EOF 目前是 **用户 ChatGPT 报告**；独立
+tool-level 结果与 `tools/list=48` 仍待验收，HTTP 200 不作为结果证据。确认缺陷：被撤销设备
+的 relay 会在当前 unit 下重启循环；三台设备存在 RDR runtime 版本漂移（用户报告，
+source-digest 指纹待取）。最小改动：relay unit drop-in、三台设备安装 #208 wheel、Mac 缺
+supervisor 时补 launchd；不新增 Runtime 重启持久化、HA 或第二控制平面。所有 unit/部署
+改动先测试审核，再部署/合入。
 
 ### P2 非阻塞：ChatGPT 插件图标（低于 #208，不阻塞 P0）
 

@@ -22,13 +22,20 @@ token、Auth0 标识和私有拓扑不进入本文件；设备以 D1–D5 表示
 
 ## 2. 制品指纹方法（不依赖版本字符串）
 
-RDR 的包版本长期保持 `1.1.0rc3`，不能据此判断制品。使用 **source digest**：
+RDR 的包版本长期保持 `1.1.0rc3`，不能据此判断制品。使用 **source digest**，精确序列化为：
 
-```text
-sha256( for each sorted rdr/*.py in the installed package:
-        file name + file bytes )
+```python
+import hashlib, pathlib, rdr
+site = pathlib.Path(rdr.__file__).parent
+h = hashlib.sha256()
+for p in sorted(site.glob("*.py")):      # Path string order; all files are in one dir
+    h.update(p.name.encode("utf-8"))     # file name, UTF-8, no separator
+    h.update(p.read_bytes())             # raw file bytes, no separator
+print(h.hexdigest())
 ```
 
+即：按 `Path` 字符串排序（同一目录，等价于文件名顺序），对每个文件依次 update
+`filename.encode("utf-8")` 和 `read_bytes()`，两者之间及文件之间都**不加任何分隔符**。
 已知制品的 digest：
 
 | 制品 | 版本字符串 | source digest（前 16 位） |
@@ -79,7 +86,8 @@ dial。因此 RDC “临时网络中断通常数分钟内自动重连”的契�
 | `Restart=on-failure` | 0 | 1（不重启） |
 | `Restart=always` | 0 | 5（持续重启，验证回收路径） |
 | `Restart=on-failure` | 3 | 5（重启循环） |
-| `Restart=on-failure` + `RestartPreventExitStatus=3` | 3 | 1（不再重启） |
+| `Restart=on-failure` + `RestartPreventExitStatus=3` | 3 | 1（不重启） |
+| `Restart=always` + `RestartPreventExitStatus=3` | 3 | 1（不重启；**提议组合**） |
 
 最小改动（待 review，不先部署）：为 `rdr-fleet-relay.service` 增加 drop-in：
 
@@ -106,7 +114,7 @@ systemd 结论替代。若 Mac 没有 launchd/supervisor，最小改动是 `RunA
 | 类别 | 内容 |
 |---|---|
 | 已通过 | #208 生产基线；5/5 online/ready；D1/D2 设备本地 100/100、文件、断连恢复、空闲阶梯；canary 故障恢复与 90/120/300 s idle（见上一节） |
-| 需验收 | D3/D4/D5 的 source-digest/supervisor 指纹；三台旧 runtime 升级；Mac 自动启动/sleep/网络切换；生产 Gateway 级 idle/disconnect（需已认证客户端） |
+| 需验收 | D3/D4/D5 的 source-digest/supervisor 指纹与独立 tool-level 结果、`tools/list=48`；五台设备 start/read 目前是用户报告，不是本文件的独立复跑；三台旧 runtime 升级；Mac 自动启动/sleep/网络切换；生产 Gateway 级 idle/disconnect（需已认证客户端） |
 | 确认缺陷 | 被撤销设备的 relay 在当前 unit 下重启循环（§4.2）；三台设备存在 RDR runtime 版本漂移（用户报告，指纹待取） |
 | 最小改动 | relay unit drop-in；三台设备安装 #208 wheel；Mac 若缺 supervisor 再补 launchd；不新增 Runtime 重启持久化、HA、第二控制平面 |
 
