@@ -61,6 +61,8 @@ class SendDeadlineTest(unittest.IsolatedAsyncioTestCase):
                 header, _ = await read_frame(reader)
                 if header.get("type") != "auth":
                     return
+                sock = writer.get_extra_info("socket")
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
                 await write_frame(
                     writer,
                     {"type": "ready", "protocol": 1, "identity": {}, "capabilities": ["fs.v1"],
