@@ -65,3 +65,11 @@ rdr account pair --help
 - 真实公网 RTT、真实 ChatGPT 性能、生产设备上的 HC 1/5/20、Gateway/Relay journal 关联、
   长命令运行时长边界（`exec` 仍不设 RPC timeout）。
 - 不在本轮合并、部署、切 Gateway 或修改 Auth0。
+
+## 6. 本轮构建记录（2026-12-11）
+
+- base：`main` `af62fde1`（#204/#205）；candidate 分支已合入 main 的提交 `aef51de`。
+- wheel：`rdr_runtime-1.1.0rc3-py3-none-any.whl`，SHA256
+  `7f6cc88c764b6cc7d31435b715dbf97ff7d52c0bca7f667aadedef0f014f180d`。
+- 在测试 venv 中安装该 wheel；`rdr account pair --help` 正常；`RDR_EXPECT_INSTALLED=1`
+  全量测试 184 passed、7 skipped、9 subtests（113s）。未部署到任何 Gateway/runtime。
