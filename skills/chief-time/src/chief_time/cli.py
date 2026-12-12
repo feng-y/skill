@@ -330,7 +330,8 @@ def parser():
     p.add_argument("--depends-on",action="append");p.add_argument("--clear-dependencies",action="store_true")
     p.add_argument("--evidence",action="append");p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept","retire"])
     p.add_argument("--delivery",help="accepted native Worker reply ID")
-    p.add_argument("--supersede-decision",action="store_true",help="void the open Ask before this update")
+    p.add_argument("--supersede-decision",action="store_true",help="void open Ask(s) in the same transaction as this update")
+    p.add_argument("--decision-kind",choices=("all","merge"),default="all",help="merge voids only a merge-authorization Ask; all voids every open Ask")
     p.add_argument("--decision-reason",default="superseded by the current assessment")
     p=cmd("bind","id","address");p.add_argument("--generation",type=int);p.add_argument("--pi-ref")
     cmd("unbind","id","address")
@@ -358,7 +359,7 @@ def parser():
     p=cmd("rook-activity","id");p.add_argument("--after",type=int,default=0)
     p=cmd("rook-confirm-spec","id","version");p.add_argument("--generation",type=int)
     cmd("rook-sync");cmd("rook-intents");cmd("rook-reconcile","action")
-    p=cmd("ask","id","question");p.add_argument("--basis",required=True);p.add_argument("--option",action="append",default=[],help="answer button label; the user can always reply otherwise");p.add_argument("--revision",type=int,required=True);p.add_argument("--generation",type=int,required=True)
+    p=cmd("ask","id","question");p.add_argument("--basis",required=True);p.add_argument("--option",action="append",default=[],help="answer button label; the user can always reply otherwise");p.add_argument("--kind",choices=("merge",),help="mark a merge-authorization Ask so a candidate change voids only that decision");p.add_argument("--revision",type=int,required=True);p.add_argument("--generation",type=int,required=True)
     p=cmd("answer","id","decision_id","answer");p.add_argument("--revision",type=int,required=True)
     p=cmd("timer","id","todo","seconds","reason");p.add_argument("--generation",type=int)
     p=cmd("claim","wake");p.add_argument("--generation",type=int,required=True)
@@ -549,19 +550,18 @@ def main():
         elif c=="topics":out(s.topics())
         elif c=="add":out(s.create_todo(a.id,a.goal,a.acceptance,a.allow,a.priority,a.auto,a.project,a.spec_ref,a.depends_on,a.topic))
         elif c=="ask":
-            actor(s,h,a.generation);out(s.ask(a.id,a.revision,a.generation,a.question,a.basis,a.option))
+            actor(s,h,a.generation);out(s.ask(a.id,a.revision,a.generation,a.question,a.basis,a.option,a.kind))
         elif c=="answer":out(s.answer(a.id,a.revision,a.decision_id,a.answer))
         elif c=="update":
             if a.generation is not None:
                 actor(s,h,a.generation)
                 if a.status=="completed":live_rook(s,h,a.id)
-            if a.supersede_decision:
-                with s.tx():
-                    s.supersede_decisions(a.id,a.decision_reason)
             out(s.change_todo(a.id,a.revision,generation=a.generation,mode=a.mode,status=a.status,
                               next_action=a.next_action,evidence=a.evidence,goal=a.goal,acceptance=a.acceptance,authority=a.allow,
                               priority=a.priority,project=a.project,spec_ref=a.spec_ref,topic=a.topic,
-                              depends_on=[] if a.clear_dependencies else a.depends_on,delivery=a.delivery))
+                              depends_on=[] if a.clear_dependencies else a.depends_on,delivery=a.delivery,
+                              supersede_decision=a.supersede_decision,decision_reason=a.decision_reason,
+                              decision_kind=None if a.decision_kind=="all" else a.decision_kind))
         elif c=="bind":
             if a.generation is not None:
                 actor(s,h,a.generation)

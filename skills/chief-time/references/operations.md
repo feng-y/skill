@@ -14,7 +14,7 @@ Use mode manual/stopped to pause/stop; workers continue. Resume via mode auto (h
 - add ID GOAL --acceptance REF --project PROJECT --spec-ref PATH --priority N --depends-on ID --allow send --allow launch --auto creates a goal. Separate worktree and merge scopes are available for explicitly delegated lifecycle and GitLab delivery. All optional fields are omitted when not relevant. Do not manufacture approval or acceptance requirements. Keep canonical engineering specs as references, not duplicate documents. A dependency must already exist, and the graph cannot be cyclic. Only completed prerequisites release dependent automatic work. Configuring a Rook account does not affect standalone Goals.
 
 - update ID --revision N is a user-authorized edit. It can change goal, acceptance, spec-ref, project, topic, priority, mode and dependencies (repeat --depends-on; --clear-dependencies empties them). Automatic Chief progress edits require --generation G, and cannot change those user-scope fields. Set --status and --next-action and repeat --evidence for concrete artifact/test/version pointers. A completed goal requires evidence and no unresolved dependency, decision or action. A user's substantive goal change invalidates the previous completion and decision.
-- Use ask TODO QUESTION --basis IMPACT_AND_RECOMMENDATION [--option LABEL ...] --generation G --revision N for a genuine user decision. Up to 4 short options become answer buttons in the Web; a free-form answer is always allowed. A Todo may hold several open decisions; it stays blocked until every one is answered or superseded. Only that goal is blocked. Present the exact pending question and recommendation; accept a response only through answer TODO DECISION_ID ANSWER --revision N after actual user input. It records a versioned answer, releases the gate, and emits a continuation event. Do not generate your own approval. Goal/contract changes supersede old pending decisions.
+- Use ask TODO QUESTION --basis IMPACT_AND_RECOMMENDATION [--option LABEL ...] [--kind merge] --generation G --revision N for a genuine user decision. A merge-authorization Ask uses --kind merge so a candidate change supersedes only that Ask; other open decisions on the Todo stay answerable. Up to 4 short options become answer buttons in the Web; a free-form answer is always allowed. A Todo may hold several open decisions; it stays blocked until every one is answered or superseded. Only that goal is blocked. Present the exact pending question and recommendation; accept a response only through answer TODO DECISION_ID ANSWER --revision N after actual user input. It records a versioned answer, releases the gate, and emits a continuation event. Do not generate your own approval. Goal/contract changes supersede old pending decisions.
 - Human takeover of a specific goal: update TODO --revision N --mode manual or paused. The driver can continue to observe, but new automatic effects are fenced. After human input resume the goal using --mode auto and re-observe actual hc/repository state.
 
 ## Retire a handed-off Worker
@@ -293,11 +293,14 @@ review ID and SHA, either via original native reply or post --kind review.
 The Driver captures the reviewer message and records its verdict. C
 review-status TODO --refresh re-reads the actual MR and invalidates stale
 review evidence. A changed candidate head, target branch/base, contract or
-registration also supersedes any open decision for that Todo; the old Ask is
-history, not an actionable authorization. A merged or closed remote MR also
-voids its review and Ask on `review-status --refresh`. When no delivery target
-exists, `update --supersede-decision --decision-reason ...` voids the open Ask
-before the Todo is closed; the Ask stays as history and is never actionable.
+registration also supersedes only an open merge Ask for that Todo; the old Ask
+is history, not an actionable authorization, while a product/scope decision on
+the same Todo stays answerable. A merged or closed remote MR also voids its
+review and merge Ask on `review-status --refresh`. When no delivery target
+exists, `update --supersede-decision --decision-kind merge --decision-reason ...`
+voids the merge Ask before the Todo is closed; use `--decision-kind all` only
+when the user's goal or scope itself changed. The Ask stays as history and is
+never actionable.
 A failed review cannot be shopped to
 a different reviewer on the same candidate/contract; correct the candidate
 first.

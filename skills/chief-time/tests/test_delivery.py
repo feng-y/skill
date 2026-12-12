@@ -3,6 +3,7 @@ import http.server
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -198,6 +199,72 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(1, self.s.row("SELECT count(*) n FROM outbox WHERE kind='decision.superseded'")["n"])
         self.assertEqual(B, d.open_review(self.s, self.gl, "impl", self.reviewer)["head_sha"])
 
+    def test_candidate_change_keeps_a_product_scope_ask(self):
+        # A candidate change voids the merge authorization, not the user's product decision.
+        r = self.passed()
+        t = self.s.todo("impl")
+        merge = self.s.ask("impl", t["revision"], self.g, "Merge candidate A?",
+                           "checklist: review A passed", ["Merge"], kind="merge")
+        t = self.s.todo("impl")
+        self.s.ask("impl", t["revision"], self.g, "Should the product scope expand?",
+                   "The user owns this scope decision.", ["Yes", "No"])
+        scope_id = self.s.row("SELECT id FROM decisions WHERE question=? AND state='open'",
+                              ("Should the product scope expand?",))["id"]
+        self.gl.set(B)
+        d.refresh(self.s, self.gl, "impl")
+        self.assertEqual("invalidated", self.s.row("SELECT state FROM delivery_reviews WHERE id=?", (r["id"],))["state"])
+        self.assertEqual("superseded", self.s.row("SELECT state FROM decisions WHERE id=?", (merge["decision_id"],))["state"])
+        self.assertEqual("open", self.s.row("SELECT state FROM decisions WHERE id=?", (scope_id,))["state"])
+        todo = self.s.todo("impl")
+        self.assertEqual(scope_id, todo["decision_id"])
+        self.assertEqual("blocked", todo["status"])
+        self.assertEqual([scope_id], [x["id"] for x in self.s.open_decisions("impl")])
+        self.assertEqual(B, d.open_review(self.s, self.gl, "impl", self.reviewer)["head_sha"])
+
+    def test_update_supersedes_only_the_merge_ask_in_one_transaction(self):
+        self.passed()
+        t = self.s.todo("impl")
+        merge = self.s.ask("impl", t["revision"], self.g, "Merge candidate A?", "ready", kind="merge")
+        t = self.s.todo("impl")
+        self.s.ask("impl", t["revision"], self.g, "Should the product scope expand?", "user decides", ["Yes"])
+        scope_id = self.s.row("SELECT id FROM decisions WHERE question=? AND state='open'",
+                              ("Should the product scope expand?",))["id"]
+        t = self.s.todo("impl")
+        self.s.change_todo("impl", t["revision"], next_action="recheck candidate",
+                           supersede_decision=True, decision_kind="merge", decision_reason="merge Ask is stale")
+        self.assertEqual("superseded", self.s.row("SELECT state FROM decisions WHERE id=?", (merge["decision_id"],))["state"])
+        self.assertEqual("open", self.s.row("SELECT state FROM decisions WHERE id=?", (scope_id,))["state"])
+        self.assertEqual(scope_id, self.s.todo("impl")["decision_id"])
+        self.assertEqual("recheck candidate", self.s.todo("impl")["next_action"])
+
+    def test_unreadable_checks_keep_the_merge_ask(self):
+        # A transport failure is not a failed gate; do not turn it into a lost user decision.
+        self.passed()
+        ask = self.s.ask("impl", self.s.todo("impl")["revision"], self.g, "Merge candidate A?", "ready", kind="merge")
+        self.gl.jobs = mock.Mock(side_effect=d.TransportError("HTTP 502"))
+        with self.assertRaisesRegex(Conflict, "cannot read required checks"):
+            d.merge(self.s, self.gl, self.g, "impl")
+        self.assertEqual("open", self.s.row("SELECT state FROM decisions WHERE id=?", (ask["decision_id"],))["state"])
+
+    def test_update_cli_supersedes_only_the_merge_ask(self):
+        self.passed()
+        t = self.s.todo("impl")
+        merge = self.s.ask("impl", t["revision"], self.g, "Merge candidate A?", "ready", kind="merge")
+        t = self.s.todo("impl")
+        self.s.ask("impl", t["revision"], self.g, "Should the product scope expand?", "user decides", ["Yes"])
+        scope_id = self.s.row("SELECT id FROM decisions WHERE question=? AND state='open'",
+                              ("Should the product scope expand?",))["id"]
+        rev = self.s.todo("impl")["revision"]
+        env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")}
+        p = subprocess.run([sys.executable, "-m", "chief_time", "--root", self.tmp.name,
+                            "update", "impl", "--revision", str(rev), "--supersede-decision",
+                            "--decision-kind", "merge", "--decision-reason", "merge Ask is stale"],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(0, p.returncode, p.stderr)
+        self.assertEqual("superseded", self.s.row("SELECT state FROM decisions WHERE id=?", (merge["decision_id"],))["state"])
+        self.assertEqual("open", self.s.row("SELECT state FROM decisions WHERE id=?", (scope_id,))["state"])
+        self.assertEqual(scope_id, self.s.todo("impl")["decision_id"])
+
     def test_failed_required_checks_supersede_the_merge_ask(self):
         self.passed()
         self.s.ask("impl", self.s.todo("impl")["revision"], self.g, "Merge candidate A?", "All gates checked on A.")
@@ -224,10 +291,10 @@ class DeliveryTests(unittest.TestCase):
         self.s.create_todo("covered", "covered by main", "no remaining diff", ["send"], auto=True)
         self.s.ask("covered", self.s.todo("covered")["revision"], self.g,
                    "Merge covered MR?", "The old candidate may still need merging.", ["merge"])
-        with self.s.tx():
-            self.s.supersede_decisions("covered", "already merged in main")
         self.s.change_todo("covered", self.s.todo("covered")["revision"], generation=self.g,
-                           status="completed", evidence=["already merged in main; no remaining diff"])
+                           status="completed", evidence=["already merged in main; no remaining diff"],
+                           supersede_decision=True, decision_kind="merge",
+                           decision_reason="already merged in main")
         self.assertEqual("completed", self.s.todo("covered")["status"])
         self.assertEqual([], self.s.open_decisions("covered"))
         self.assertEqual([], self.s.rows("SELECT * FROM actions WHERE todo_id='covered' AND kind='merge'"))

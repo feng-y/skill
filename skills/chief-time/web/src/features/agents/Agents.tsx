@@ -135,19 +135,27 @@ export function Agents({ wide = true }: { wide?: boolean }) {
   );
 }
 
-// A reviewer's current verification first, then its latest, then the review of its own Todo.
-function agentReview(todos: TodoDto[], agent: AgentDto): DeliveryReviewDto | null {
-  const authored = todos.flatMap(t => t.latestReview ? [t.latestReview] : [])
-    .filter(r => r.reviewer === agent.id)
-    .sort((a, b) => Number(b.current) - Number(a.current) || b.updated - a.updated);
-  return authored[0] ?? todos.find(t => t.id === agent.todoId)?.latestReview ?? null;
+// A review of this Agent's own Todo is independent verification of its work.
+// A review the Agent wrote for another Todo is its own review, not verification
+// of its work; keep that fact and the reviewed Todo explicit.
+type AgentReview = { review: DeliveryReviewDto; todoId: string; own: boolean };
+function agentReview(todos: TodoDto[], agent: AgentDto): AgentReview | null {
+  const own = agent.todoId ? todos.find(t => t.id === agent.todoId) : undefined;
+  if (own?.latestReview) return { review: own.latestReview, todoId: own.id, own: true };
+  const authored = todos.flatMap(t => t.latestReview ? [{ todoId: t.id, review: t.latestReview }] : [])
+    .filter(r => r.review.reviewer === agent.id)
+    .sort((a, b) => Number(b.review.current) - Number(a.review.current) || b.review.updated - a.review.updated);
+  return authored[0] ? { ...authored[0], own: false } : null;
 }
 
 function AgentFacts({ agent, events, review, onNative }: {
-  agent: AgentDto; events: MessageDto[]; review: DeliveryReviewDto | null; onNative: () => void;
+  agent: AgentDto; events: MessageDto[]; review: AgentReview | null; onNative: () => void;
 }) {
   const { state, go } = useChief();
-  const verification = reviewState(review);
+  const ownReview = review?.own ? review : null;
+  const authored = review && !review.own ? review : null;
+  const verification = reviewState(ownReview?.review ?? null);
+  const authoredState = reviewState(authored?.review ?? null);
   const self = [...events].reverse().find(e => e.kind === 'worker_post');
   const interrupted = agent.routeState !== 'bound' ? '已断开'
     : ['unavailable', 'error', 'identity_changed'].includes(agent.nativeStatus) ? label(agent.nativeStatus) : '无';
@@ -167,7 +175,8 @@ function AgentFacts({ agent, events, review, onNative }: {
         <dt>下一步</dt><dd>{nextActionText(agent.nextAction) || '未记录'}</dd>
         <dt>Agent 自报</dt><dd>{self ? `${summaryText(recordText(self))} · ${formatClock(self.created)} · 未独立验证` : '未记录自报'}</dd>
         <dt>记录的证据</dt><dd>{agent.evidence.length ? `${agent.evidence.join('；')} · 未独立验证` : '未记录'}</dd>
-        <dt>独立验证</dt><dd><span className="ct-chip" data-tone={verification.tone}>{verification.text}</span>{review?.reviewerHandle ? ` · ${review.reviewerHandle}` : ''}</dd>
+        <dt>独立验证</dt><dd><span className="ct-chip" data-tone={verification.tone}>{verification.text}</span>{ownReview?.review.reviewerHandle ? ` · ${ownReview.review.reviewerHandle}` : ''}</dd>
+        {authored ? <><dt>本人审核</dt><dd><span className="ct-chip" data-tone={authoredState.tone}>{authoredState.text}</span>{` · 针对 ${authored.todoId}`}</dd></> : null}
         <dt>Chief 判断</dt><dd>{state.thread.chiefConclusion ? `${state.thread.chiefConclusion} · 本 Thread 最近结算` : '未记录'}</dd>
       </dl>
       <div className="ct-agent-state" aria-label="Agent 状态转换">

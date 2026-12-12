@@ -45,6 +45,14 @@ class TransportError(RuntimeError):
     pass
 
 
+class GateBlocked(Conflict):
+    """A merge gate is blocked; `stale=False` means the check could not be read, so the Ask survives."""
+
+    def __init__(self, message, stale=True):
+        super().__init__(message)
+        self.stale = stale
+
+
 class GlabTransport:
     """Reads and the one merge call through the user's installed, authenticated glab."""
 
@@ -175,10 +183,10 @@ def _invalidate(s, todo_id, binding, reason):
         s.db.execute("UPDATE delivery_reviews SET state='invalidated',reason=?,updated=? WHERE id=?", (reason, now(), r["id"]))
         s._event("review-void:" + r["id"], todo_id, "review.invalidated", {"review": r["id"], "reason": reason})
         changed = True
-    # A decision that authorized the old candidate is stale with its review. Clear it through
-    # the existing superseded state so the user sees history, never an actionable old Ask.
+    # A decision that authorized the old candidate is stale with its review. Clear only the
+    # merge Ask; a product/scope decision on the same Todo is still the user's to answer.
     if changed:
-        s.supersede_decisions(todo_id, reason)
+        s.supersede_decisions(todo_id, reason, kind="merge", bump=True)
 
 
 def refresh(s, transport, todo_id):
@@ -285,23 +293,23 @@ def collect_verdicts(s):
 
 def _verify_checks(transport, tgt, mr):
     if mr.get("detailed_merge_status") != "mergeable":
-        raise Conflict("blocked: GitLab merge status is " + str(mr.get("detailed_merge_status")))
+        raise GateBlocked("blocked: GitLab merge status is " + str(mr.get("detailed_merge_status")))
     p = mr.get("head_pipeline") or {}
     if not p.get("id") or p.get("sha") != mr["sha"]:
-        raise Conflict("blocked: no head pipeline for the candidate SHA; required checks cannot be verified")
+        raise GateBlocked("blocked: no head pipeline for the candidate SHA; required checks cannot be verified")
     try:
         jobs = transport.jobs(tgt["host"], tgt["project"], p["id"])
     except Exception as e:
-        raise Conflict("blocked: cannot read required checks: " + str(e)) from e
+        raise GateBlocked("blocked: cannot read required checks: " + str(e), stale=False) from e
     verified = {}
     for name in tgt["required_checks"]:
         js = [j for j in jobs or [] if j.get("name") == name]
         if len(js) != 1:
-            raise Conflict(f"blocked: required check {name!r} is missing or ambiguous")
+            raise GateBlocked(f"blocked: required check {name!r} is missing or ambiguous")
         j = js[0]
         if (j.get("status") != "success" or (j.get("pipeline") or {}).get("id") != p["id"] or
                 (j.get("commit") or {}).get("id") != mr["sha"]):
-            raise Conflict(f"blocked: required check {name!r} is {j.get('status')} for the candidate")
+            raise GateBlocked(f"blocked: required check {name!r} is {j.get('status')} for the candidate")
         verified[name] = j.get("id")
     return {"pipeline": p["id"], "jobs": verified}
 
@@ -317,11 +325,13 @@ def merge(s, transport, generation, todo_id, wake_id=None, expected=None):
         raise Conflict("blocked: remote MR is " + str(mr.get("state")))
     try:
         checks = _verify_checks(transport, tgt, mr)
-    except Conflict:
-        # A merge Ask is only valid while the gates hold. Void it explicitly instead of
-        # leaving an actionable question the Chief must not act on.
+    except GateBlocked as e:
+        # A merge Ask is only valid while the gates hold. A read error is not proof the
+        # gate failed, so keep the Ask actionable until the check can be read.
+        if not e.stale:
+            raise
         with s.tx():
-            s.supersede_decisions(todo_id, "merge gate is not satisfied; merge Ask is stale")
+            s.supersede_decisions(todo_id, "merge gate is not satisfied; merge Ask is stale", kind="merge", bump=True)
         raise
     t = s.todo(todo_id)
     if expected is not None and t["revision"]!=expected:raise Conflict("Todo revision changed")

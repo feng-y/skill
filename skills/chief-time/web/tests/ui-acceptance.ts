@@ -27,7 +27,12 @@ const catalog = join(out, 'fixture', 'catalog');
 const fixture = resolve(import.meta.dirname, '../../tests/ui_fixture.py');
 const git = (...a: string[]) => exec('git', a, { cwd: import.meta.dirname }).then(r => r.stdout.trim());
 const commit = await git('rev-parse', '--short', 'HEAD');
-const dirty = (await git('status', '--porcelain', '--untracked-files=no', '--', '..')).length > 0;
+// Untracked candidate source also makes the tree dirty; only known build/runtime
+// output is ignored, so a new untracked file cannot hide behind this gate.
+const generated = /(^|\/)(node_modules|__pycache__|build|dist|venv|\.venv)(\/|$)|(^|\/)chief_time\.egg-info(\/|$)/;
+const changed = (await git('status', '--porcelain', '--', '..')).split('\n').filter(Boolean)
+  .filter(line => !generated.test(line.slice(3).replace(/^"|"$/g, '')));
+const dirty = changed.length > 0;
 
 await mkdir(out, { recursive: true });
 await exec(args.python, [fixture, 'build', catalog]);
@@ -48,7 +53,30 @@ const origin = new URL(launch).origin;
 const browser = await chromium.launch({ executablePath: args.chrome });
 const page = await browser.newPage({ viewport: VIEWPORT, deviceScaleFactor: 1, locale: 'zh-CN', colorScheme: 'light' });
 const errors: string[] = [];
+const expectedErrors: string[] = [];
+const serverErrors: { url: string; status: number }[] = [];
 page.on('pageerror', e => errors.push(e.message));
+// This fixture deliberately drops /decisions and /goals and requests the unavailable native
+// terminal, so those failures are expected; any other console/request failure fails H31.
+const expectedNetwork = (url: string, error: string) =>
+  (url.includes('/decisions') && error.includes('ERR_CONNECTION_RESET')) ||
+  (url.includes('/api/chief/v1/goals') && error.includes('ERR_ABORTED')) ||
+  (url.includes('/api/chief/v1/session') && error.includes('ERR_ABORTED'));
+page.on('console', m => {
+  if (m.type() !== 'error') return;
+  if (/^(Failed to load resource: (the server responded with a status of 503|net::ERR_CONNECTION_RESET|net::ERR_ABORTED))/.test(m.text()))
+    expectedErrors.push('console: ' + m.text());
+  else errors.push('console: ' + m.text());
+});
+page.on('requestfailed', r => {
+  const url = r.url().replace(/#.*/, '');
+  const error = r.failure()?.errorText ?? '';
+  if (expectedNetwork(url, error)) expectedErrors.push('requestfailed: ' + url + ' ' + error);
+  else errors.push('requestfailed: ' + url + ' ' + error);
+});
+page.on('response', r => {
+  if (r.status() >= 500) serverErrors.push({ url: r.url().replace(/#.*/, ''), status: r.status() });
+});
 
 async function shot(id: string, checks: string[]) {
   const file = `${id}.png`;
@@ -342,7 +370,8 @@ try {
   const facts = page.locator('.ct-agent-facts');
   assert.match(await text(facts), /运行[\s\S]*claude-code/);
   assert.match(await text(facts), /Agent 自报[\s\S]*未独立验证/);
-  assert.match(await text(facts), /独立验证[\s\S]*已通过 · 当前目标/);
+  assert.equal(await facts.locator('dt', { hasText: '独立验证' }).locator('xpath=following-sibling::dd[1]').innerText(), '未记录');
+  assert.match(await facts.locator('dt', { hasText: '本人审核' }).locator('xpath=following-sibling::dd[1]').innerText(), /已通过 · 当前目标 · 针对 ship-flow/);
   assert.equal(await facts.locator('dt', { hasText: '事项状态' }).count(), 1);
   const chiefJudgment = await facts.locator('dt', { hasText: 'Chief 判断' })
     .locator('xpath=following-sibling::dd[1]').innerText();
@@ -453,9 +482,12 @@ c.commit()`, mainDb]);
     'a decision created after leaving the Thread becomes visible']);
   await exec(args.python!, ['-c', `import sqlite3,sys
 c=sqlite3.connect(sys.argv[1]); c.execute("DELETE FROM decisions WHERE id=?",('d'*32,)); c.commit()`, mainDb]);
+  const unexpectedServer = serverErrors.filter(e => !/\/agents\/[^/]+\/native$/.test(new URL(e.url).pathname));
+  assert.deepEqual(unexpectedServer, []);
   assert.deepEqual(errors, []);
 } finally {
-  await writeFile(join(out, 'scenes.json'), JSON.stringify({ fixture: 'chief-ui-fixture-v1', viewport: VIEWPORT, commit, dirty, errors, scenes }, null, 2));
+  await writeFile(join(out, 'scenes.json'), JSON.stringify({ fixture: 'chief-ui-fixture-v1', viewport: VIEWPORT, commit, dirty,
+    errors, expectedErrors, serverErrors, scenes }, null, 2));
   await browser.close();
   child.kill('SIGINT');
 }

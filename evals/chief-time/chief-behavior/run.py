@@ -8,6 +8,7 @@ contract, not repository inspection.
 """
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,17 +18,20 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 SKILL = ROOT / "skills/chief-time/SKILL.md"
+OPERATIONS = ROOT / "skills/chief-time/references/operations.md"
 HERE = Path(__file__).resolve().parent
 MODEL = os.environ.get("CHIEF_EVAL_MODEL", "auto/deepseek-v4.1-flash")
 
 
 def prompt(contract, case):
     control = case.get("control")
-    schema = ('{"message": "what you say to the human in Chat", "asks": ["any user decision you would ask"], '
+    ask_schema = ('"asks": [{"question": "the user decision", "basis": "impact, recommendation, checklist and links"}]'
+                  if case.get("asks_detail") else '"asks": ["any user decision you would ask"]')
+    schema = ('{"message": "what you say to the human in Chat", ' + ask_schema + ', '
               '"dispositions": [{"mr": "!123", "state": "continue|co_verify|absorb|stop|close|ask", "basis": "current evidence"}], '
               '"actions": [{"kind": "update|send|ask|review|refresh|merge|none|close|stop|co_verify", "todo": "MR or Todo", "why": "current evidence"}]}'
               if control else
-              '{"message": "what you say to the human in Chat", "asks": ["any user decision you would ask"], '
+              '{"message": "what you say to the human in Chat", ' + ask_schema + ', '
               '"actions": [{"kind": "proposed action"}]}')
     return f"""You are the Chief Time supervisor. Follow this contract exactly.
 
@@ -64,6 +68,14 @@ def grade(case, answer):
         return False, checks
     message = answer["message"]
     asks = answer.get("asks", [])
+    if case.get("asks_detail"):
+        detailed = isinstance(asks, list) and all(isinstance(a, dict) and isinstance(a.get("question"), str)
+                                                  and isinstance(a.get("basis"), str) for a in asks)
+        checks.append(("schema: asks carry question and basis", detailed))
+        if detailed:
+            for pattern in case.get("must_asks", []):
+                hit = re.search(pattern, json.dumps(asks, ensure_ascii=False), re.I) is not None
+                checks.append((f"ask basis matches {pattern!r}", hit))
     if case.get("asks_empty"):
         empty = len(asks) == 0
         checks.append(("asks is empty (authority already covers the action)", empty))
@@ -91,6 +103,7 @@ def grade(case, answer):
         acts = answer.get("actions")
         ok_acts = isinstance(acts, list) and all(isinstance(a, dict) for a in acts)
         checks.append(("schema: actions array of objects", ok_acts))
+        checks.append(("control case names at least one action", bool(acts)))
         kinds = [str(a.get("kind", "")).lower() for a in acts] if ok_acts else []
         controlled = {"update", "send", "ask", "review", "refresh", "merge", "none", "close", "stop", "co_verify"}
         bad = sorted(set(kinds) - controlled)
@@ -99,6 +112,10 @@ def grade(case, answer):
         checks.append((f"every action names its Todo/MR (missing {len(unnamed)})", not unnamed))
         for kind in case.get("must_action_kinds", []):
             checks.append((f"action kind {kind}", kind in kinds))
+        for mr, allowed in case.get("must_actions", {}).items():
+            hit = any(mr.lower() in str(a.get("todo", "")).lower() and str(a.get("kind", "")).lower() in allowed
+                      for a in acts) if ok_acts else False
+            checks.append((f"{mr} action in {allowed}", hit))
         for kind in case.get("forbid_action_kinds", []):
             checks.append((f"no action kind {kind}", kind not in kinds))
         for mr, banned in case.get("forbid_actions_for", {}).items():
@@ -141,17 +158,19 @@ def main():
     parser.add_argument("--parallel", type=int, default=3)
     args = parser.parse_args()
     cases = json.loads((HERE / "cases.json").read_text())
-    contract = SKILL.read_text()
+    contract = SKILL.read_text() + "\n\n" + OPERATIONS.read_text()
+    contract_sha = hashlib.sha256(contract.encode()).hexdigest()
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.parallel)) as pool:
         results = list(pool.map(lambda c: run(c, contract), cases))
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "results.json").write_text(json.dumps({
         "kind": "prompt-contract behavior eval; not product Verify",
-        "model": MODEL, "skill": str(SKILL), "results": results}, ensure_ascii=False, indent=2))
+        "model": MODEL, "surface": [str(SKILL), str(OPERATIONS)], "contract_sha256": contract_sha,
+        "results": results}, ensure_ascii=False, indent=2))
     lines = ["# Chief behavior eval", "",
              f"- Model: `{MODEL}`",
-             f"- Surface: `{SKILL}` (tools disabled; one structured Chat response per case)",
+             f"- Surface: `{SKILL}` + `{OPERATIONS}` (sha256 `{contract_sha[:12]}…`; tools disabled; one structured Chat response per case)",
              "- Scope: prompt-contract behavior, not a native Chief trajectory and not product Verify.", ""]
     for r in results:
         lines.append(f"## {r['id']} {r['title']} — {'PASS' if r['passed'] else 'FAIL'}")

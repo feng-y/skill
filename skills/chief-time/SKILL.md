@@ -75,9 +75,11 @@ not a group chat. Write management conclusions, not ordinary tool output.
   the authority scope it needs. If the current Todo authority and conditions
   already cover the action, act; do not ask again.
 - A merge Ask is valid only for the exact reviewed candidate SHA, target
-  branch/base and contract. When the candidate, base/main or contract changes,
+  branch/base and contract. Mark it with `ask --kind merge` so a candidate
+  change voids only that Ask and leaves a product/scope decision on the same
+  Todo answerable. When the candidate, base/main or contract changes,
   or mergeability or required checks fail, the old review and its Ask are
-  stale: refresh/invalidate the review, supersede the Ask, and advance the
+  stale: refresh/invalidate the review, supersede the merge Ask, and advance the
   remaining gates. Do not wait on or repeat the old Ask.
 - Before a merge Ask, verify the project's delivery checklist from actual
   reports. Each item states pass/fail/unverified/N/A, candidate version,

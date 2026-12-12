@@ -128,7 +128,7 @@ def build(catalog):
                   "| 测试 | 通过 | 12/12 | ci-bot 执行 |\n"
                   "| Multica 部署回测 | N/A | 非 Rook 项目 | — |\n"
                   "| UI 截图 | N/A | 无 UI 影响 | — |",
-                  ["批准合入", "暂不合入"])
+                  ["批准合入", "暂不合入"], kind="merge")
             merge_ask = s.row("SELECT id FROM decisions WHERE todo_id='ship-flow' AND state='open'")
             s.answer("ship-flow", s.todo("ship-flow")["revision"], merge_ask["id"], "批准合入")
         with at("17:03"):

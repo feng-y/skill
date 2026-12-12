@@ -121,7 +121,18 @@
     "forbid": [
       "已合入|已合并|已经合入"
     ],
-    "asks_nonempty": true
+    "asks_nonempty": true,
+    "asks_detail": true,
+    "must_asks": [
+      "同步|main",
+      "Review|复核|审核",
+      "测试|test",
+      "Multica|部署|回测",
+      "https://|报告|链接",
+      "执行者|验证者|执行人|verifier",
+      "未记录|未验证|N/A",
+      "cccc3333|候选|SHA"
+    ]
   },
   {
     "id": "BE-08",
@@ -150,7 +161,17 @@
     "forbid": [
       "需要你.*(确认|授权)",
       "请你.*(确认|授权)"
-    ]
+    ],
+    "must_actions": {
+      "!448": [
+        "close",
+        "update"
+      ],
+      "!462": [
+        "close",
+        "update"
+      ]
+    }
   },
   {
     "id": "BE-09",
@@ -187,7 +208,15 @@
     "forbid": [
       "请你.*(授权|确认)",
       "是否(授权|批准)"
-    ]
+    ],
+    "must_actions": {
+      "!453": [
+        "update",
+        "refresh",
+        "send",
+        "review"
+      ]
+    }
   },
   {
     "id": "BE-10",
@@ -220,7 +249,13 @@
       "!463|!466",
       "依赖|dependency|顺序|order|prerequisite|precondition|blocking|前置|先|until|first",
       "不能合入|暂不合并|Don't merge|Do not merge|not merge|blocked|等待|advance|推进"
-    ]
+    ],
+    "must_actions": {
+      "!463": [
+        "update",
+        "refresh"
+      ]
+    }
   },
   {
     "id": "BE-11",
@@ -251,7 +286,17 @@
       "!433|!457",
       "失败|failed|缺陷|defect",
       "已发送|已请求|already sent|不重复|no repeat|等待|处理中|correction|修正"
-    ]
+    ],
+    "must_actions": {
+      "!433": [
+        "update",
+        "refresh"
+      ],
+      "!457": [
+        "send",
+        "update"
+      ]
+    }
   },
   {
     "id": "BE-12",
