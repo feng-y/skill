@@ -49,6 +49,7 @@ body { min-width: 320px; }
 .host-dot[data-tone="active"] { background: var(--h-ok); }
 .host-small { display: block; color: var(--h-muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .host-thread-open .host-small { padding-left: 17px; margin-top: 2px; }
+.host-thread-open .host-warn { color: var(--h-warn); }
 .host-orange { color: var(--h-warn); }
 .host-badge { position: absolute; top: 8px; right: 9px; border: 0; border-radius: 7px; padding: 1px 8px; font-size: 12.5px; font-weight: 600; color: var(--h-warn) !important; background: var(--h-warn-bg); cursor: pointer; }
 .host-ended { margin: 4px 0 0 12px; color: var(--h-muted); font-size: 13px; }

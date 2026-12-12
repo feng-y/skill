@@ -1,6 +1,6 @@
 import { Check, Copy } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import type { ApiErrorCode } from '../api/types.ts';
+import type { ApiErrorCode, StalledDto } from '../api/types.ts';
 
 export const ERROR_TEXT: Record<ApiErrorCode, string> = {
   invalid: '服务拒绝了这项输入。',
@@ -27,6 +27,10 @@ export const label = (value: string) => LABELS[value] ?? value;
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 export const formatTime = (epoch: number | null | undefined) => (epoch ? timeFormat.format(epoch * 1000) : '尚未观测');
+export function stalledText(x: StalledDto): string {
+  if (x.due) return `等待已到期 ${formatTime(x.due)}（最后推进 ${formatTime(x.lastProgress)}）`;
+  return `最后推进 ${formatTime(x.lastProgress)}`;
+}
 const clockFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hour12: false });
 export const formatClock = (epoch: number) => clockFormat.format(epoch * 1000);
 export const formatDay = (epoch: number) => { const d = new Date(epoch * 1000); return `${d.getMonth() + 1} 月 ${d.getDate()} 日`; };

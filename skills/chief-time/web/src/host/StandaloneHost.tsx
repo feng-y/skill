@@ -3,8 +3,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { errorCode } from '../api/error.ts';
 import { goalCatalog } from '../api/http.ts';
 import type { ApiErrorCode, StateDto, ThreadSummary } from '../api/types.ts';
-import { ERROR_TEXT, label } from '../components/ui.tsx';
-import { summaryText, threadName } from '../components/coreText.ts';
+import { ERROR_TEXT, label, stalledText } from '../components/ui.tsx';
+import { summaryText, threadName, workStatusText } from '../components/coreText.ts';
 import { ChiefModule, type ChiefTheme, type DraftStore, type ThreadRoute, type ThreadTab } from '../module/index.ts';
 import { draftKey, newMessageId, startKey } from '../module/send.ts';
 
@@ -117,7 +117,7 @@ export function StandaloneHost() {
   // Leaving a Thread keeps that last snapshot, so the overview row reflects an answer immediately, not after the next 4s list poll.
   const merged = useMemo(() => (threads ?? []).map(t => live && t.thread === live.thread && !t.unavailable
     ? { ...t, counts: live.state.thread.counts, conclusion: live.state.thread.conclusion || t.conclusion,
-        progress: live.state.thread.progress,
+        progress: live.state.thread.progress, workStatus: live.state.thread.workStatus, stalled: live.state.thread.stalled,
         decision: { firstId: live.state.thread.asks[0]?.id ?? '', firstQuestion: live.state.thread.asks[0]?.question ?? '', threadAsks: live.state.thread.counts.threadAsks } }
     : t), [threads, live]);
   const selected = page.view === 'thread' ? merged.find(t => t.thread === page.thread) : undefined;
@@ -212,13 +212,18 @@ function ThreadRow({ t, page, onOpen }: { t: Live; page: Page; onOpen: (thread: 
   const current = page.view === 'thread' && page.thread === t.thread;
   const tone = t.counts.pending || t.counts.threadAsks ? 'pending' : t.counts.active ? 'active' : 'idle';
   const state = t.ended ? '已结束' : t.chief.mode === 'stopped' ? '已停用' : '';
-  const status = `${t.counts.active} 个活跃 Agent · ${t.counts.pending} 个待处理 Agent`;
+  const status = `${workStatusText(t.workStatus)} · ${t.counts.active} 个活跃 Agent · ${t.counts.pending} 个待处理 Agent`;
   return (
     <div className="host-thread" data-selected={current || undefined} data-thread={t.thread}>
       <button type="button" className="host-thread-open" aria-current={current ? 'page' : undefined}
         title={`${t.thread}\n${t.title}`} onClick={() => onOpen(t.thread)}>
         <span className="host-line"><i className="host-dot" data-tone={tone} aria-hidden /><b>{threadName(t.thread, t.title)}</b></span>
         <span className="host-small">{status}{state ? ` · ${state}` : t.chief.bound ? '' : ' · Chief ' + label(t.chief.health)}</span>
+        {t.stalled.length ? (
+          <span className="host-small host-warn" title={t.stalled.map(x => `${x.todoId} · ${x.goal}`).join('\n')}>
+            长时间未推进：{t.stalled.map(x => `${x.todoId}（${stalledText(x)}）`).join('；')}
+          </span>
+        ) : null}
       </button>
       {t.counts.pending ? (
         <button type="button" className="host-badge" aria-label={`${t.counts.pending} 个待处理 Agent，打开列表`} onClick={() => onOpen(t.thread, { agentsOpen: true })}>

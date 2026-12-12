@@ -26,6 +26,8 @@ MESSAGE_ID = re.compile(r"[0-9a-f]{32}")
 MAX_TEXT = 16000
 MAX_BODY = 4 * MAX_TEXT + 4096
 TERMINAL = ("completed", "cancelled")
+# The driver flags a bound Agent whose root status has not changed for this long (cli.observe_workers).
+STALL_SECONDS = 900
 SECURITY = {"Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self';"
             " connect-src 'self'; frame-ancestors 'none'; base-uri 'none'", "X-Content-Type-Options": "nosniff"}
 
@@ -248,6 +250,93 @@ def thread_goal(m):
     return (m.get("summary") or "").strip()[:400]
 
 
+def effective_progress(s, t, workers):
+    """Todo revision, HC status/turn changes, and confirmed delivery receipts; patrols and follow-up timers do not count."""
+    stamps = [t["updated"]] + [w["progress_at"] for w in workers if w["todo_id"] == t["id"]]
+    stamps += [r["at"] for r in s.rows(
+        "SELECT COALESCE(created,updated) AS at FROM actions WHERE todo_id=? AND state='confirmed'", (t["id"],))]
+    stamps += [r["updated"] for r in s.rows("SELECT updated FROM delivery_reviews WHERE todo_id=?", (t["id"],))]
+    stamps = [x for x in stamps if x]
+    return max(stamps) if stamps else None
+
+
+def stalled_todos(s, unfinished, workers, now_ts):
+    """Unfinished, unpaused Todos past their real deadline; a scheduled wait uses its own due time."""
+    out = []
+    for t in unfinished:
+        if t["mode"] == "paused" or t["decision"] or t["unmet_dependencies"]:
+            # Explicit user decisions and dependencies are waits with their own state, not stalls.
+            continue
+        # Generic reconciliation timers (ensure_followups) are not scheduled waits and never refresh progress.
+        due = s.row("SELECT MIN(due) AS due FROM timers WHERE todo_id=? AND fired=0 AND cancelled=0"
+                    " AND id NOT LIKE 'watch:%'", (t["id"],))["due"]
+        if due is not None and due > now_ts:
+            continue
+        last = effective_progress(s, t, workers)
+        if due is not None and last <= due:
+            out.append({"todoId": t["id"], "goal": t["goal"], "lastProgress": int(last),
+                        "due": int(due), "limitSeconds": 0})
+        elif now_ts - last > STALL_SECONDS:
+            out.append({"todoId": t["id"], "goal": t["goal"], "lastProgress": int(last), "due": None,
+                        "limitSeconds": STALL_SECONDS})
+    return out
+
+
+def work_state(s, todos, asks, now_ts=None):
+    """One Thread work status from the existing Todo ledger, real HC observation and open Thread Asks."""
+    now_ts = now() if now_ts is None else now_ts
+    unfinished = [t for t in todos if t["status"] not in TERMINAL]
+    completed = [t for t in todos if t["status"] == "completed"]
+    thread_asks = [a for a in asks if a["agentId"] is None]
+    workers = s.workers(active_only=False)
+    progressing = any(
+        t["mode"] != "paused" and not t["unmet_dependencies"] and not t["decision"]
+        and (t["status"] in ("active", "reviewing")
+             or any(w["todo_id"] == t["id"] and w["route_state"] != "detached"
+                    and (w["observed"] or {}).get("status") == "working" for w in workers))
+        for t in unfinished)
+    if completed and not unfinished and not thread_asks:
+        status = "completed"
+    elif unfinished and all(t["mode"] == "paused" for t in unfinished):
+        status = "paused"
+    elif progressing:
+        status = "active"
+    elif unfinished or thread_asks:
+        status = "waiting"
+    else:
+        status = "not_started"
+    return {"status": status, "stalled": stalled_todos(s, unfinished, workers, now_ts)}
+
+
+CONTRIBUTION = {"send": "派发", "launch": "启动", "merge": "合入", "retire": "退出 Agent", "worktree": "准备工作树"}
+
+
+def contributions(s, todo_id):
+    """Only recorded actions: no attribution is inferred from narrative evidence."""
+    items = []
+    for a in s.rows("SELECT id,kind,sender,state,COALESCE(created,updated) AS at FROM actions"
+                    " WHERE todo_id=? AND state='confirmed' ORDER BY at DESC,id DESC", (todo_id,)):
+        items.append({"actor": "用户" if a["sender"] == "human" else "Chief",
+                      "action": CONTRIBUTION.get(a["kind"], a["kind"]), "state": "已确认",
+                      "at": a["at"], "ref": "action:" + a["id"]})
+    for r in s.rows("SELECT id,reviewer,state,updated FROM delivery_reviews WHERE todo_id=?"
+                    " ORDER BY updated DESC,id DESC", (todo_id,)):
+        items.append({"actor": reviewer_handle(s, r["reviewer"]) or "独立评审", "action": "独立评审",
+                      "state": r["state"], "at": r["updated"], "ref": "review:" + r["id"]})
+    for n in s.rows("SELECT id,address,kind,created FROM group_native WHERE todo_id=? AND role='worker'"
+                    " AND kind IN ('worker_post','native_reply') ORDER BY created DESC,id DESC", (todo_id,)):
+        items.append({"actor": n["address"], "action": "Worker 回报" if n["kind"] == "worker_post" else "Worker 原生回复",
+                      "state": "已记录", "at": n["created"], "ref": "native:" + n["id"]})
+    seen = {}
+    for item in items:
+        key = (item["actor"], item["action"], item["state"])
+        if key in seen:
+            seen[key]["count"] += 1
+        else:
+            seen[key] = {**item, "count": 1}
+    return sorted(seen.values(), key=lambda x: (x["at"] or 0, x["ref"]), reverse=True)[:8]
+
+
 def reviewer_handle(s, reviewer):
     if not reviewer:
         return ""
@@ -339,6 +428,8 @@ def thread_summary(root):
         prog = progress(s)
         project = m.get("project") or next((r["project"] for r in s.rows("SELECT project FROM todos WHERE project<>'' LIMIT 1")), "")
         statuses = [r["status"] for r in s.rows("SELECT status FROM todos")]
+        todos = [s.todo(r["id"]) for r in s.rows("SELECT id FROM todos")]
+        work = work_state(s, todos, v["asks"])
     # A blank Thread whose Chief has not started yet is new, not ended.
     ended = p["mode"] == "stopped" and bool(statuses) and all(x in TERMINAL for x in statuses) and not v["counts"]["asks"]
     asks = v["asks"]
@@ -349,7 +440,8 @@ def thread_summary(root):
             "decision": {"firstId": asks[0]["id"] if asks else "",
                          "firstQuestion": asks[0]["question"] if asks else "",
                          "threadAsks": v["counts"]["threadAsks"]},
-            "conclusion": v["conclusion"], "chiefConclusion": v["chiefConclusion"], "updated": v["updated"], "ended": ended}
+            "conclusion": v["conclusion"], "chiefConclusion": v["chiefConclusion"], "updated": v["updated"], "ended": ended,
+            "workStatus": work["status"], "stalled": work["stalled"]}
 
 
 def list_threads(catalog):
@@ -404,6 +496,7 @@ def todo_dto(s, t, workers, rook_configured):
                      "link": r["link"], "fresh": fresh(s, r)} if r else None,
             "localOnly": rook_configured and not r, "workers": workers.get(t["id"], []),
             "latestReview": review_dto(s, t, review),
+            "contributions": contributions(s, t["id"]) if t["status"] == "completed" else [],
             "updated": t["updated"]}
 
 
@@ -482,6 +575,8 @@ def get_state(s, q):
     items = todos(s, [r["id"] for r in s.rows("SELECT id FROM todos ORDER BY priority DESC,updated DESC,id")])
     wake = s.open_wake()
     phases = phase_list(s)
+    projected = projection(s)
+    work = work_state(s, [s.todo(r["id"]) for r in s.rows("SELECT id FROM todos")], projected["asks"])
     return {"served": served(s),
             "profile": {"id": p["id"], "mode": p["mode"], "health": p["health"], "generation": p["generation"],
                         "observedAt": p["observed_at"], "frozen": bool(p["transfer_id"])},
@@ -495,7 +590,8 @@ def get_state(s, q):
                        "progress": progress(s), "artifacts": state_artifacts(s, m),
                        "phases": phases, "planState": "recorded" if phases else "none",
                        "managementFacts": management_fact_list(s),
-                       **projection(s)},
+                       "workStatus": work["status"], "stalled": work["stalled"],
+                       **projected},
             "wake": {"id": wake["id"], "state": wake["state"]} if wake else None,
             "rookConfigured": bool(s.row("SELECT 1 FROM rook_account WHERE slot=1"))}
 

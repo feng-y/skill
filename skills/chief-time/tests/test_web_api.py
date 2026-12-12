@@ -11,6 +11,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -536,6 +537,90 @@ class WebApiTest(unittest.TestCase):
         self.assertEqual(state["thread"]["progress"], listed["progress"])
         self.assertEqual("", listed["goal"])
         self.assertEqual({"firstId": "", "firstQuestion": "", "threadAsks": 0}, listed["decision"])
+
+    def test_thread_work_state_and_stalled_hint_use_only_recorded_facts(self):
+        self.login()
+        root = self.create()
+        listed = lambda: self.request("goals")[1][0]
+        self.assertEqual("waiting", listed()["workStatus"])
+        self.assertEqual([], listed()["stalled"])
+        with closing(Store(root)) as s:
+            generation = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
+            with s.tx():
+                s.db.execute("UPDATE todos SET updated=? WHERE id='work'", (time.time() - web_api.STALL_SECONDS - 5,))
+        self.assertEqual(["work"], [x["todoId"] for x in listed()["stalled"]])
+        # A generic reconciliation timer is not a scheduled wait and does not hide a stall.
+        with closing(Store(root)) as s:
+            s.timer("watch:fixture", "work", time.time() + 60, {"reason": "periodic reconciliation"})
+        self.assertEqual(["work"], [x["todoId"] for x in listed()["stalled"]])
+        # An explicit scheduled wait uses its real due time, so it is not yet stale.
+        with closing(Store(root)) as s:
+            s.timer("wait-1", "work", time.time() + 60, {"reason": "scheduled readback"})
+        self.assertEqual([], listed()["stalled"])
+        # Progress after an overdue wait supersedes that wait; it is not stale.
+        with closing(Store(root)) as s:
+            with s.tx():
+                s.db.execute("UPDATE timers SET due=? WHERE id='wait-1'", (time.time() - 60,))
+                s.db.execute("UPDATE todos SET updated=? WHERE id='work'", (time.time(),))
+        self.assertEqual([], listed()["stalled"])
+        # Paused work is outside current delivery and never gains the hint.
+        with closing(Store(root)) as s:
+            s.change_todo("work", 1, mode="paused")
+            with s.tx():
+                s.db.execute("UPDATE timers SET cancelled=1 WHERE id='wait-1'")
+        self.assertEqual("paused", listed()["workStatus"])
+        self.assertEqual([], listed()["stalled"])
+        # A recorded action and Worker post are the only contribution attribution.
+        with closing(Store(root)) as s:
+            s.change_todo("work", 2, mode="auto", status="active")
+            with s.tx():
+                s.db.execute("INSERT INTO actions(id,todo_id,generation,revision,kind,target,intent,state,updated,sender,created)"
+                             " VALUES('a-merge','work',?,3,'merge','work','{}','confirmed',?,'chief',?)",
+                             (generation, time.time(), time.time()))
+                s.db.execute("INSERT INTO group_native(id,member,todo_id,role,address,kind,body,source,created,captured)"
+                             " VALUES('n-post','w-1','work','worker','t-worker','worker_post','delivered','test',?,?)",
+                             (time.time(), time.time()))
+        self.assertEqual("active", listed()["workStatus"])
+        todo = next(t for t in self.request("goals/first/state")[1]["todos"] if t["id"] == "work")
+        self.assertEqual([], todo["contributions"], "an active Todo has no closure attribution")
+        with closing(Store(root)) as s:
+            with s.tx():
+                for review_id, state in (("rev-failed", "failed"), ("rev-passed", "passed")):
+                    s.db.execute("INSERT INTO delivery_reviews(id,todo_id,target,head_sha,target_branch,base_sha,"
+                                 "contract,reviewer,state,created,updated)"
+                                 " VALUES(?, 'work','{}','a','main','b','c','w-review',?,?,?)",
+                                 (review_id, state, time.time(), time.time()))
+            s.change_todo("work", 3, status="completed", evidence=["real proof"])
+        todo = next(t for t in self.request("goals/first/state")[1]["todos"] if t["id"] == "work")
+        self.assertEqual({("Chief", "合入", "已确认"), ("t-worker", "Worker 回报", "已记录"),
+                          ("w-review", "独立评审", "failed"), ("w-review", "独立评审", "passed")},
+                         {(c["actor"], c["action"], c["state"]) for c in todo["contributions"]})
+        self.assertEqual("completed", listed()["workStatus"])
+        with closing(Store(root)) as s:
+            with s.tx():
+                s.db.execute("UPDATE todos SET status='cancelled' WHERE id='work'")
+        self.assertEqual("not_started", listed()["workStatus"])
+
+    def test_open_decision_and_unmet_dependency_are_waits_not_stalls(self):
+        self.login()
+        root = self.create()
+        with closing(Store(root)) as s:
+            generation = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
+            s.ask("work", 1, generation, "Approve the merge?", "Recommend approve")
+            s.create_todo("later", "later work", "ok", [], auto=True, depends_on=["work"])
+            with s.tx():
+                s.db.execute("UPDATE todos SET updated=?", (time.time() - web_api.STALL_SECONDS - 5,))
+        listed = self.request("goals")[1][0]
+        self.assertEqual("waiting", listed["workStatus"])
+        self.assertEqual([], listed["stalled"])
+
+    def test_completed_todo_without_records_says_nothing_about_attribution(self):
+        self.login()
+        root = self.create()
+        with closing(Store(root)) as s:
+            s.change_todo("work", 1, status="completed", evidence=["real proof"])
+        todo = next(t for t in self.request("goals/first/state")[1]["todos"] if t["id"] == "work")
+        self.assertEqual([], todo["contributions"])
 
     def test_latest_review_exposes_message_reviewer_target_and_current_flag(self):
         self.login()

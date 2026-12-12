@@ -1,7 +1,9 @@
-import type { PhaseDto, TodoDto } from '../../api/types.ts';
-import { formatTime } from '../../components/ui.tsx';
+import type { ArtifactDto, PhaseDto, TodoDto } from '../../api/types.ts';
+import { formatTime, stalledText } from '../../components/ui.tsx';
 import { useChief } from '../../module/context.ts';
-import { nextActionText } from '../../components/coreText.ts';
+import { nextActionText, workStatusText } from '../../components/coreText.ts';
+
+const CONTRIBUTION_STATE: Record<string, string> = { passed: '通过', failed: '未通过', invalidated: '已失效', open: '待处理' };
 
 const RANK: Record<TodoDto['status'], number> = { completed: 0, cancelled: 0, reviewing: 1, active: 1, blocked: 1, pending: 2 };
 const STATUS: Record<TodoDto['status'], [string, string]> = {
@@ -54,18 +56,39 @@ export function Progress() {
   const cancelled = steps.filter(t => t.status === 'cancelled');
   const handle = (id: string) => state.thread.agents.find(a => a.id === id)?.handle ?? id;
   const askFor = (t: TodoDto) => state.thread.asks.find(a => a.todoId === t.id);
+  const all = state.thread.artifacts;
+  const planFor = (t: TodoDto): { artifact: ArtifactDto; index: number } | null =>
+    all.map((artifact, index) => ({ artifact, index }))
+      .find(x => x.artifact.taskId === t.id && x.artifact.category === 'design') ?? null;
+  const openArtifact = (artifact: ArtifactDto, index: number) => go({
+    tab: 'artifacts', artifactFrom: null, artifactReturnAsk: null,
+    artifact: { id: artifact.id ?? artifact.threadRef ?? String(index), versionId: artifact.versionId ?? '' },
+  });
   const row = (t: TodoDto) => {
     const ask = askFor(t);
+    const plan = planFor(t);
     return (
       <div key={t.id} className="ct-step" data-status={t.status}>
         <span className="ct-step-dot" aria-hidden>{STATUS[t.status][0]}</span>
         <div>
-          <b>{t.goal}</b>
-          <p className="ct-meta">验收：{t.acceptance || '未记录'}</p>
+          <b>{t.goal || '目标未记录'}</b>
+          <p className="ct-meta">验收：{t.acceptance || '未记录验收'}</p>
           <p className="ct-meta">
-            {[t.workers.map(handle).join('、'), t.status === 'completed' ? t.evidence.length ? '证据：' + t.evidence.join('；') : '未记录证据' : nextActionText(t.nextAction),
+            方案：{t.specRef ? <code>{t.specRef}</code> : '方案未记录'}
+            {plan ? <> · <button type="button" className="ct-link" onClick={() => openArtifact(plan.artifact, plan.index)}>打开方案 Artifact：{plan.artifact.title}</button></> : null}
+          </p>
+          <p className="ct-meta">已有成果：{t.evidence.length ? t.evidence.join('；') : '未记录成果'}</p>
+          <p className="ct-meta">
+            {[t.workers.map(handle).join('、'), t.status === 'completed' ? '' : nextActionText(t.nextAction),
               t.unmetDependencies.length ? '等待 ' + t.unmetDependencies.join('、') : ''].filter(Boolean).join(' · ')}
           </p>
+          {t.status === 'completed' ? (
+            <p className="ct-meta">
+              结案归属：{t.contributions.length
+                ? t.contributions.map(c => `${c.actor} ${c.action}${c.count > 1 ? ' ×' + c.count : ''}（${CONTRIBUTION_STATE[c.state] ?? c.state}）`).join('；')
+                : '未记录'}
+            </p>
+          ) : null}
           {ask ? (
             <button type="button" className="ct-link" onClick={() => go({ tab: 'chat', focus: ask.id })}>
               打开待决策：{ask.question}
@@ -90,6 +113,12 @@ export function Progress() {
         <b>{state.thread.goal || '未记录目标'}</b>
         <small>{state.thread.goal ? '来源：Thread 交接摘要' : '没有目标时不推断计划'}</small>
       </div>
+      <p className="ct-meta">工作状态：<b>{workStatusText(state.thread.workStatus)}</b> · 依据 Todo、实际 Agent 观察、待决策与等待记录</p>
+      {state.thread.stalled.length ? (
+        <p className="ct-warn-text">
+          长时间未推进：{state.thread.stalled.map(x => `${x.todoId}（${stalledText(x)}）`).join('；')}
+        </p>
+      ) : null}
       <h2 className="ct-h2">整体规划</h2>
       {phases.length ? (
         <div className="ct-phases">

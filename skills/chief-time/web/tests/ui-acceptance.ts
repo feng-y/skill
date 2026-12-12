@@ -134,9 +134,12 @@ try {
   const folders = await page.locator('.host-project > summary').allInnerTexts();
   assert.deepEqual(folders.map(s => s.replace(/\s+/g, ' ').replace(/^▱\s*/, '').replace(/\d+$/, '').trim()), ['Chief Time', 'Rook', 'DaVinci']);
   assert.equal(await page.locator('.host-rail').getByText(/\/tmp\/|\/code\/b\//).count(), 0);
+  assert.match(await text(railRow('空白协作')), /未开始 · 0 个活跃 Agent · 0 个待处理 Agent/);
+  assert.match(await text(railRow('暂停中的交付')), /已暂停 · 0 个活跃 Agent · 0 个待处理 Agent/);
+  assert.doesNotMatch(await text(railRow('暂停中的交付')), /长时间未推进/);
   const mainRow = page.locator('.ct-workrow', { hasText: 'Chief 管理能力建设' });
   assert.match(await text(mainRow), /3 活跃[\s\S]*2 待处理/);
-  assert.match(await text(mainRow), /进度[\s\S]*1\/5[\s\S]*Watch 方案实施/);
+  assert.match(await text(mainRow), /进度[\s\S]*1\/6[\s\S]*Watch 方案实施/);
   assert.match(await text(mainRow), /决策[\s\S]*3 个待决策[\s\S]*是否批准 Watch 方案进入实施/);
   assert.match(await text(page.locator('.ct-summary').first()), /6 个活跃 Agent · 2 个待处理 Agent/);
   await noOverflow();
@@ -402,12 +405,25 @@ try {
   assert.deepEqual(phaseSteps, ['方案与评审', '双 Agent 独立清单', '独立复核', '交付与发布']);
   assert.equal(await page.locator('.ct-phase[data-status="completed"]').count(), 1);
   const steps = await page.locator('.ct-step b').allInnerTexts();
-  assert.equal(steps.length, 6);
-  assert.deepEqual([...steps].sort(), ['Multica 候选发布及回测', 'Watch 方案实施', '功能实现与浏览器回测', '更新 MR 与报告', '管理界面复核', '旧决策：是否继续旧方案？'].sort());
+  assert.equal(steps.length, 7);
+  assert.deepEqual([...steps].sort(), ['Multica 候选发布及回测', 'Watch 方案实施', '功能实现与浏览器回测', '更新 MR 与报告', '待派单的后续项', '管理界面复核', '旧决策：是否继续旧方案？'].sort());
   assert.match(await text(page.locator('.ct-goal')), /目标[\s\S]*把 Chat 变成用户与 Chief 的管理协作面/);
+  assert.match(await text(page.locator('.ct-progress')), /工作状态：进行中/);
+  assert.match(await text(page.locator('.ct-progress')), /长时间未推进：backlog（等待已到期/);
+  assert.match(await text(railRow('Chief 管理能力建设')), /进行中 · 3 个活跃 Agent · 0 个待处理 Agent/);
+  assert.match(await text(railRow('Chief 管理能力建设')), /长时间未推进：backlog（等待已到期/);
+  const doneRow = page.locator('.ct-step', { hasText: '功能实现与浏览器回测' });
+  assert.match(await text(doneRow), /验收：回测记录齐全/);
+  assert.match(await text(doneRow), /方案未记录/);
+  assert.match(await text(doneRow), /已有成果：功能验证记录/);
+  assert.match(await text(doneRow), /结案归属：[\s\S]*独立评审/);
+  const planRow = page.locator('.ct-step', { hasText: 'Watch 方案实施' });
+  assert.match(await text(planRow), /方案未记录[\s\S]*打开方案 Artifact：Watch 方案与评审报告/);
   assert.ok((await page.locator('.ct-progress .ct-h2').allInnerTexts()).includes('已完成'));
   assert.ok((await page.locator('.ct-progress .ct-h2').allInnerTexts()).includes('已取消'));
-  await shot('V06a-progress', ['goal from the Thread summary', 'current/blocked/next/completed/cancelled sections', 'cancelled Ask is separate', 'no percentage']);
+  await shot('V06a-progress', ['goal from the Thread summary', 'work state from Todos, HC observation, Asks and waits',
+    'stalled Todos listed separately with last real progress', 'plan reference and existing results are explicit',
+    'closure attribution only from recorded actions', 'current/blocked/next/completed/cancelled sections', 'no percentage']);
   await page.getByRole('button', { name: '对话', exact: true }).click();
   await agentsOpen();
   const select = page.getByLabel('选择 Agent');

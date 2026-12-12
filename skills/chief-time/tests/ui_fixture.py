@@ -87,6 +87,9 @@ def build(catalog):
             s.create_todo("ui-review", "管理界面复核", "浏览器复核证据", ["send", "launch", "accept"], auto=True)
             s.create_todo("mr-report", "更新 MR 与报告", "审核通过的代码与验收报告", ["send"], auto=True, depends_on=["ship-flow", "watch-impl", "ui-review"])
             s.create_todo("release", "Multica 候选发布及回测", "候选回测通过", ["send"], auto=True, depends_on=["mr-report"])
+            # An overdue explicit wait: it stays visibly stalled, with the wait deadline shown as such.
+            s.create_todo("backlog", "待派单的后续项", "排期后派单", ["send"], auto=True)
+            s.timer("backlog-wait", "backlog", int(DAY + 16 * 3600 + 30 * 60), {"reason": "排期等待"})
             s.bind("watch-impl", {"address": "t-fixture-a", "app": "claude-code"})
             s.bind("ui-review", {"address": "t-fixture-b", "app": "claude-code"})
             # An ended record with no stored terminal address must not gain an invented identity.
@@ -104,7 +107,7 @@ def build(catalog):
             s.upsert_work_item("watch-impl", a, "agents", "双 Agent 清单与切换", 0, "active", "等待独立复核", generation=g)
             s.upsert_work_item("watch-impl", a, "filters", "组合筛选", 1, "pending", "复核通过后继续", generation=g)
             s.upsert_work_item("ui-review", b, "review", "管理界面独立复核", 0, "active", "补 390 截图", generation=g)
-            s.pin_artifact("watch-impl", path=str(plan), title="Watch 方案与评审报告",
+            s.pin_artifact("watch-impl", path=str(plan), title="Watch 方案与评审报告", category="design",
                            created_by="user", pinned_by="user", source_kind="user_attach")
         # A passed independent review with the labelled fields the delivery card reads.
         with at("16:30"):
@@ -259,6 +262,15 @@ def build(catalog):
             s.create_todo("spec-fix", "Spec 导入修复", "导入回归通过", [], auto=True)
             s.change_todo("spec-fix", 1, generation=g, status="completed", evidence=["回归记录 (fixture)"])
             s.set_mode("stopped")
+
+    root, s, g = thread(catalog, "blank", "Chief Time", "空白协作")
+    s.close()
+
+    root, s, g = thread(catalog, "paused", "Rook", "暂停中的交付")
+    with closing(s):
+        with at("14:00"):
+            s.create_todo("paused-work", "暂停中的工作", "保持现状", ["send"], auto=True)
+            s.change_todo("paused-work", 1, mode="paused")
     print(json.dumps({"fixture": NAME, "catalog": str(catalog), "threads": sorted(p.name for p in catalog.iterdir() if (p / "chief.db").exists())}))
 
 

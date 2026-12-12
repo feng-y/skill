@@ -1,4 +1,4 @@
-import type { MessageDto } from '../api/types.ts';
+import type { MessageDto, WorkStatus } from '../api/types.ts';
 
 // Chinese for text the core itself writes in English: fixed next_action values, record speakers and templated
 // management records (store.py, retirement.py). Exact rules only; user, Chief and Agent text is shown as written,
@@ -41,6 +41,11 @@ export function threadName(id: string, title?: string | null): string {
   const stored = (title || '').trim();
   return stored && stored !== key ? stored : key || '未命名 Thread';
 }
+
+const WORK_STATUS: Record<WorkStatus, string> = {
+  completed: '已完成', paused: '已暂停', active: '进行中', waiting: '待处理', not_started: '未开始',
+};
+export const workStatusText = (status: WorkStatus) => WORK_STATUS[status] ?? status;
 
 export const nextActionText = (raw: string) => NEXT_ACTION[raw] ?? raw;
 export const conclusionText = (raw: string) => ARCHIVE[raw] ?? raw;

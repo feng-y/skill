@@ -118,6 +118,7 @@ export interface TodoDto {
   localOnly: boolean; // a Rook account is configured but this Todo has no Rook task: history, not a Rook task
   workers: string[]; // member ids
   latestReview: DeliveryReviewDto | null;
+  contributions: ContributionDto[]; // recorded actors only; empty means none was recorded
   updated: Epoch;
 }
 
@@ -234,6 +235,25 @@ export interface ArtifactReadDto {
   provenance?: { sourceKind: string; sourceId: string | null; pinnedBy: string };
 }
 
+export type WorkStatus = 'completed' | 'paused' | 'active' | 'waiting' | 'not_started';
+
+export interface StalledDto {
+  todoId: string;
+  goal: string;
+  lastProgress: Epoch; // the last real progress, never the wait deadline
+  due: Epoch | null; // the overdue scheduled wait, when that is why this Todo is listed
+  limitSeconds: number;
+}
+
+export interface ContributionDto {
+  actor: string;
+  action: string;
+  state: string;
+  at: Epoch;
+  ref: string;
+  count: number;
+}
+
 export interface ProgressDto {
   done: number;
   total: number; // cancelled work is excluded
@@ -273,6 +293,8 @@ export interface ThreadDto {
   planState: 'recorded' | 'none' | string;
   managementFacts: ManagementFactDto[];
   artifacts: ArtifactDto[];
+  workStatus: WorkStatus;
+  stalled: StalledDto[];
   agents: AgentDto[];
   asks: AskDto[]; // open decisions only; counts and Agent ownership read these
   historyAsks: AskDto[]; // answered or superseded, read-only history
@@ -421,6 +443,8 @@ export type ThreadSummary = { thread: string; unavailable: true } | {
   counts: ThreadCounts;
   progress: ProgressDto;
   decision: DecisionPreviewDto;
+  workStatus: WorkStatus;
+  stalled: StalledDto[];
   conclusion: string;
   chiefConclusion: string;
   updated: Epoch;
