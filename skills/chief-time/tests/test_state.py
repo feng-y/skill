@@ -212,6 +212,9 @@ class ChiefStateTests(unittest.TestCase):
             def __init__(self):self.status="working";self.sends=0
             def checked(self,b):return {"status":{"state":self.status},"turn":4}
             def observe(self,b):return {"status":"working","turn":1}
+            def call(self,*args,**kwargs):
+                assert args[0]=="read"
+                return {"text":"Ask Codex to do anything"}
             def send(self,b,message):
                 self.sends+=1
                 raise HCError("transport interrupted")
