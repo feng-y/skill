@@ -19,7 +19,7 @@ class HC:
         self.calls = []
 
     def checked(self, binding):
-        return {}
+        return {"state": "live", "status": {"state": "idle"}, "turn": 0}
 
     def call(self, *args, **kw):
         self.calls.append(args)
@@ -237,6 +237,26 @@ class HandoffTest(unittest.TestCase):
         self.assertNotIn("startIntent", handoff.meta(root))
         self.assertEqual(["chief"], self.starts)
 
+    def test_idle_hook_review_submenu_is_not_ready(self):
+        class IdleModal(HC):
+            modal = True
+            def call(self, *args, **kw):
+                super().call(*args, **kw)
+                if args[0] == "read":
+                    return {"text": "SessionStart hooks\n2 hooks need review before they can run.\nspace/enter toggle · esc back" if self.modal else "Ask Codex to do anything"}
+                return {}
+        h = IdleModal()
+        r = handoff.handoff(self.catalog, h, self.body())
+        self.assertEqual("waiting_for_native_readiness", r["chief"]["state"])
+        self.assertEqual("hooks_review", r["chief"]["prompt"])
+        root = self.catalog / r["thread"]
+        self.assertTrue(handoff.meta(root).get("startIntent"))
+        h.modal = False
+        again = handoff.handoff(self.catalog, h, self.body())
+        self.assertEqual("running", again["chief"]["state"])
+        self.assertNotIn("startIntent", handoff.meta(root))
+        self.assertEqual(["chief"], self.starts)
+
     def test_herdr_labels_are_applied_to_the_chief_on_every_request(self):
         h = HC()
         r = handoff.handoff(self.catalog, h, self.body())
@@ -245,7 +265,8 @@ class HandoffTest(unittest.TestCase):
         handoff.handoff(self.catalog, h, self.body(), herdr=("chief-time", "thread-x"))
         handoff.handoff(self.catalog, h, self.body())
         keep, labelled = ("keep", "t9", "--json"), ("label", "t9", "--json", "herdr.space=chief-time", "herdr.tab=thread-x")
-        self.assertEqual([keep, ("label", "t9", "--json", "herdr.space=" + name, "herdr.tab=" + name), keep, labelled, keep, labelled], h.calls)
+        self.assertEqual([keep, ("label", "t9", "--json", "herdr.space=" + name, "herdr.tab=" + name), keep, labelled, keep, labelled],
+                         [c for c in h.calls if c[0] != "read"])
 
     def test_a_chief_waiting_on_a_native_dialog_names_it_and_is_already_shown_in_herdr(self):
         class Dialog(HC):

@@ -21,7 +21,7 @@ CHIEF_PROFILE = "chief"
 # The update prompt is not a trust decision, so a Chief never stops on it; hook trust still goes to the user.
 DEFAULT_CHIEF_ARGV = ["codex", "-c", "check_for_update_on_startup=false"]
 # Native start dialogs a waiting Chief can show. The user answers them in the Chief's terminal; Chief Time never does.
-DIALOGS = (("Hooks need review", "hooks_review"), ("Update available", "update"), ("trust the contents", "directory_trust"))
+DIALOGS = (("Hooks need review", "hooks_review"), ("hooks need review before they can run.", "hooks_review"), ("Update available", "update"), ("trust the contents", "directory_trust"))
 WEB_ENTRY = ".web.json"
 TEXT = 16000
 REQUEST_ID = re.compile(r"[A-Za-z0-9._:-]{1,200}")
@@ -313,9 +313,12 @@ def ready_state(h, binding, mode="auto"):
     except (HCError, Conflict) as e:
         return {"state": "unavailable", "address": address, "reason": str(e)[:300]}
     status = (t.get("status") or {}).get("state")
-    if status and status not in ("idle", "done"):
-        return {"state": "waiting_for_native_readiness", "address": address, "prompt": native_prompt(h, address),
-                "reason": "native Chief is " + str(status)}
+    # HC can report idle while a native startup modal is still on the screen.
+    # An idle status alone is not sufficient evidence of readiness.
+    prompt = native_prompt(h, address)
+    if prompt or status not in ("idle", "done"):
+        return {"state": "waiting_for_native_readiness", "address": address, "prompt": prompt,
+                "reason": "native Chief is " + (prompt or str(status or "unreported"))}
     return {"state": "started", "address": address, "mode": mode}
 
 

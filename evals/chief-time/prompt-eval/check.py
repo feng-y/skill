@@ -16,10 +16,14 @@ REPO=HERE.parents[2]
 LOCAL_GOAL_BASE="a05896814ba324469216148815badc07f08dec1d"
 LOCAL_GOAL_SOURCES=("skills/chief-time/SKILL.md","skills/chief-time/references/operations.md",
                     "evals/chief-time/prompt-eval/local_goal_real.py")
-# The one reviewed document delta for the first release: operations.md at the
-# frozen 7be6217 candidate (Schema 11 command documentation). The historical
-# native eval was not rerun, so no other operations.md revision is accepted.
-LOCAL_GOAL_OPERATIONS_REVIEWED="3a51c551b5d7a6d1501dbed5dabfb3e603eb958c5067b027f7f4035324ec09cb"
+# Exact reviewed documentation deltas. Historical native evidence is still
+# checked against its original bytes. The second revision documents the
+# existing authority/review gates for the GitHub transport and the authorized
+# start-intent recovery path; it does not claim a new native behavioral eval.
+LOCAL_GOAL_OPERATIONS_REVIEWED=(
+    "3a51c551b5d7a6d1501dbed5dabfb3e603eb958c5067b027f7f4035324ec09cb",
+    "3dd6b14b1bb0a14d95fa84385d36f9a9a28ea3718a188d3293bacefc4a1dd2a4",
+)
 def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def blob(path):
     try:
@@ -78,7 +82,7 @@ def main():
     for path,digest in local["sources"].items():
         current=sha(REPO/path)
         if path=="skills/chief-time/references/operations.md":
-            assert current in (digest,LOCAL_GOAL_OPERATIONS_REVIEWED),\
+            assert current in (digest,*LOCAL_GOAL_OPERATIONS_REVIEWED),\
                 "unreviewed operations.md revision: "+current
         else:
             assert current==digest,"unevaluated change to a local Goal input: "+path

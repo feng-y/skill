@@ -127,6 +127,11 @@ def tick(s,h):
         s.set_health("automatic management "+p["mode"])
         page(s)
         return {"state":"inactive"}
+    from . import deployment, handoff
+    if deployment.start_intent(s.root):
+        s.set_health("chief start awaiting native readiness")
+        page(s)
+        return {"state":"start_pending"}
     try:
         t=h.checked(p["binding"])
         if hasattr(h,"session_directory") and not identity.labels_match(t.get("labels") or {},p["id"],{"role":"controller","member_id":p["id"],"todo_id":None}):
@@ -137,6 +142,14 @@ def tick(s,h):
         return {"state":"unavailable"}
     status=(t.get("status") or {}).get("state")
     w=s.open_wake()
+    # Check the live screen when a notification was not actually claimed.
+    # Do not treat idle in a native modal as permission to send again.
+    if status in ("idle","done") and w and not w["claimed"]:
+        prompt=handoff.native_prompt(h,p["binding"]["address"])
+        if prompt:
+            s.set_health("chief native dialog: "+prompt)
+            page(s)
+            return {"state":"native_dialog","prompt":prompt}
     wake=None
     if w:
         # A reported end of the *claimed* native turn can justify resuming the
@@ -278,7 +291,10 @@ def driver(s,h,interval):
                     deployment.heartbeat(s.root,interval)
                 try:
                     started=recover_start(s,h)
-                    if started:out(started)
+                    if started:
+                        out(started)
+                        if started["chief"].get("state") in ("started","running"):
+                            continue
                 except (Conflict,HCError, OSError) as e:
                     s.set_health(str(e))
                     out({"error":str(e)})

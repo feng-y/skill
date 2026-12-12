@@ -36,6 +36,16 @@ class DriverTest(unittest.TestCase):
         self.assertEqual("inactive", result["state"])
         self.assertEqual("working", self.s.workers()[0]["observed"]["status"])
 
+    def test_pending_start_preserves_work_and_does_not_dispatch_a_wake(self):
+        chief = binding("t1", 1)
+        self.h.add(chief, "/chief")
+        self.s.activate(chief, auto=True)
+        self.intent(now() + 15)
+        result = cli.tick(self.s, self.h)
+        self.assertEqual("start_pending", result["state"])
+        self.assertIsNone(self.s.open_wake())
+        self.assertEqual("working", self.s.workers()[0]["observed"]["status"])
+
     def test_a_missed_completion_event_is_found_by_the_next_fact_pass(self):
         cli.reconcile_once(self.s, self.h)
         terminal = self.h.terminals["t2"]
