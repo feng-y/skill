@@ -50,6 +50,13 @@ DEVICE_SCOPE = "rdr:device:"
 _HELLO_TIMEOUT = 10.0
 # Connections that have not yet sent a valid hello; more are closed on accept.
 _MAX_UNAUTHENTICATED = 64
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return max(0.0, float(os.environ.get(name, default)))
+    except (TypeError, ValueError):
+        return default
 _ALLOWED_ALGORITHMS = frozenset({"RS256", "RS384", "RS512", "ES256", "ES384", "PS256"})
 _RPC_PEEK_BYTES = 64 * 1024
 _RPC_PEEK_TIMEOUT = 1.0  # shortcut: bound the pre-read wait; a slow body is replayed to the app
@@ -184,7 +191,11 @@ class DeviceLink:
 class RelayDevices:
     """`Devices` for mcp_tools: reaches runtimes through relay data channels."""
 
-    def __init__(self, registry: Registry, usage: Any, *, heartbeat: float = 5.0, dial_timeout: float = 10.0) -> None:
+    def __init__(
+        self, registry: Registry, usage: Any, *, heartbeat: float = 5.0,
+        dial_timeout: float = 10.0, liveness_idle: float = 60.0,
+        liveness_timeout: float = 2.0,
+    ) -> None:
         from .mcp_tools import DeviceOffline
 
         self._offline = DeviceOffline
@@ -192,11 +203,13 @@ class RelayDevices:
         self.usage = usage
         self.heartbeat = heartbeat
         self.dial_timeout = dial_timeout
+        self.liveness_idle = _env_float("RDR_DATA_LIVENESS_IDLE_SECONDS", liveness_idle)
+        self.liveness_timeout = _env_float("RDR_DATA_LIVENESS_TIMEOUT_SECONDS", liveness_timeout)
         self.links: dict[str, DeviceLink] = {}
         self.sessions: Counter[str] = Counter()
         # Each client belongs to the control link it was dialed on; a client whose
         # link is gone must be redialed even if its socket has not reported the loss.
-        self._clients: dict[str, tuple[DeviceLink, RDRClient]] = {}
+        self._clients: dict[str, tuple[DeviceLink, RDRClient, float]] = {}
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._dialed: set[str] = set()
         self._unauthenticated = 0
@@ -214,7 +227,18 @@ class RelayDevices:
         async with self._locks[name]:
             current = self._clients.get(name)
             if current is not None and current[0] is self.links.get(name) and current[1].connected:
-                return current[1]
+                link, cached, last_used = current
+                if time.monotonic() - last_used <= self.liveness_idle:
+                    self._clients[name] = (link, cached, time.monotonic())
+                    return cached
+                # An idle data channel can be half-open even when the control link
+                # is ready. Probe it briefly; if it does not answer, redial.
+                try:
+                    await asyncio.wait_for(cached.get_identity(), self.liveness_timeout)
+                    self._clients[name] = (link, cached, time.monotonic())
+                    return cached
+                except (RDRClientError, OSError, EOFError, ProtocolError, asyncio.TimeoutError):
+                    self.drop(name, cached)
             if current is not None:  # its link ended or its channel closed: release it
                 self.drop(name, current[1])
             link = self.links.get(name)
@@ -242,7 +266,7 @@ class RelayDevices:
             if name in self._dialed:
                 self.usage.reconnects[name] += 1
             self._dialed.add(name)
-            self._clients[name] = (link, client)
+            self._clients[name] = (link, client, time.monotonic())
             return client
 
     async def status(self, name: str) -> dict[str, Any]:

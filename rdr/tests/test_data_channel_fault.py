@@ -17,6 +17,8 @@ class TcpProxy:
         self.blackhole = False
         self.stop_reading = False
         self.closed = False
+        self.fault_first_only = False
+        self.connection_count = 0
         self.server: asyncio.AbstractServer | None = None
         self.writers: set[asyncio.StreamWriter] = set()
 
@@ -27,18 +29,21 @@ class TcpProxy:
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         target_reader, target_writer = await asyncio.open_connection(*self.target)
         self.writers.update((writer, target_writer))
+        self.connection_count += 1
+        index = self.connection_count
+        fault_this = not self.fault_first_only or index == 1
 
         async def pump(source: asyncio.StreamReader, sink: asyncio.StreamWriter) -> None:
             try:
                 while True:
-                    while self.blackhole and self.stop_reading and not self.closed:
+                    while self.blackhole and self.stop_reading and fault_this and not self.closed:
                         await asyncio.sleep(0.01)
                     if self.closed:
                         return
                     data = await source.read(65536)
                     if not data:
                         return
-                    if self.blackhole:
+                    if self.blackhole and fault_this:
                         continue
                     sink.write(data)
                     await sink.drain()
@@ -202,6 +207,55 @@ class DataChannelFaultTest(GatewayFixture):
                     self.assertIn("[offline]", str(exc))
                     await asyncio.sleep(0.2)
             self.assertIsNotNone(record, "gateway did not redial after a data-only FIN")
+            devices = await self.devices(mcp)
+            self.assertTrue(devices["a"]["online"] and devices["a"]["ready"])
+
+        for _ in range(50):
+            if marker.exists():
+                break
+            await asyncio.sleep(0.1)
+        self.assertEqual(marker.read_text(), "once")
+
+
+class DataLivenessTest(GatewayFixture):
+    def env(self, **extra: str) -> dict[str, str]:
+        return {
+            **super().env(),
+            "RDR_RPC_TIMEOUT_SECONDS": "0.5",
+            "RDR_DATA_LIVENESS_IDLE_SECONDS": "0.5",
+            "RDR_DATA_LIVENESS_TIMEOUT_SECONDS": "0.5",
+            **extra,
+        }
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.stop("agent-a", signal.SIGKILL)
+        self.proxy = TcpProxy("127.0.0.1", self.runtime_port["a"])
+        port = await self.proxy.start()
+        self.start_agent("a", runtime_port=port)
+        async with self.session("rdr:device:a") as mcp:
+            await self.until(mcp, lambda devices: devices["a"]["ready"])
+
+    async def asyncTearDown(self) -> None:
+        if hasattr(self, "proxy"):
+            await self.proxy.close()
+        await super().asyncTearDown()
+
+    async def test_idle_cached_channel_is_probed_and_redialed(self) -> None:
+        marker = Path(self.dir) / "idle-marker"
+        async with self.session("rdr:device:a") as mcp:
+            await self.call(mcp, "list_processes", device="a")  # cache the data client
+            self.proxy.fault_first_only = True
+            self.proxy.blackhole = True
+            self.proxy.stop_reading = True
+            # Do not probe during the idle window; let the cached channel go stale.
+            await asyncio.sleep(0.7)
+            result = await self.call(
+                mcp, "start_process", device="a", execution_id="idle-redial",
+                command=f"printf once >> {shlex.quote(str(marker))}", wait_seconds=0,
+            )
+            self.assertTrue(result["start_confirmed"])
+            self.assertEqual(result["process"]["execution_id"], "idle-redial")
             devices = await self.devices(mcp)
             self.assertTrue(devices["a"]["online"] and devices["a"]["ready"])
 
