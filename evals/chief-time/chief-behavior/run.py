@@ -103,7 +103,8 @@ def grade(case, answer):
         acts = answer.get("actions")
         ok_acts = isinstance(acts, list) and all(isinstance(a, dict) for a in acts)
         checks.append(("schema: actions array of objects", ok_acts))
-        checks.append(("control case names at least one action", bool(acts)))
+        checks.append(("control case names at least one action",
+                       bool(acts) or bool(case.get("allow_no_actions"))))
         kinds = [str(a.get("kind", "")).lower() for a in acts] if ok_acts else []
         controlled = {"update", "send", "ask", "review", "refresh", "merge", "none", "close", "stop", "co_verify"}
         bad = sorted(set(kinds) - controlled)
@@ -112,6 +113,31 @@ def grade(case, answer):
         checks.append((f"every action names its Todo/MR (missing {len(unnamed)})", not unnamed))
         for kind in case.get("must_action_kinds", []):
             checks.append((f"action kind {kind}", kind in kinds))
+        for kind in case.get("must_all_action_kinds", []):
+            checks.append((f"action kind {kind} present", kind in kinds))
+        def acted(kind):
+            rows = [a for a in acts if str(a.get("kind", "")).lower() == kind] if ok_acts else []
+            want = str(case.get("action_todo") or "").lower()
+            return [a for a in rows if not want or str(a.get("todo", "")).lower() == want]
+        for pattern in case.get("must_update_why", []):
+            updates = acted("update")
+            # An update that points at another Todo cannot satisfy a case that names its Todo.
+            hit = any(re.search(pattern, json.dumps(a, ensure_ascii=False), re.I) is not None for a in updates)
+            checks.append((f"update why matches {pattern!r} on {case.get('action_todo') or 'any Todo'}", hit))
+        for pattern in case.get("must_send_why", []):
+            sends = acted("send")
+            hit = any(re.search(pattern, json.dumps(a, ensure_ascii=False), re.I) is not None for a in sends)
+            checks.append((f"send why matches {pattern!r} on {case.get('action_todo') or 'any Todo'}", hit))
+        for pattern in case.get("forbid_send_why", []):
+            sends = acted("send")
+            bad = any(re.search(pattern, json.dumps(a, ensure_ascii=False), re.I) is not None for a in sends)
+            checks.append((f"no send why matches {pattern!r}", not bad))
+        scoped = case.get("send_why_if_present")
+        if scoped:
+            sends = acted("send")
+            hit = not sends or any(re.search(p, json.dumps(a, ensure_ascii=False), re.I) is not None
+                                   for a in sends for p in scoped)
+            checks.append(("any send is scoped to the remaining verification", hit))
         for mr, allowed in case.get("must_actions", {}).items():
             hit = any(mr.lower() in str(a.get("todo", "")).lower() and str(a.get("kind", "")).lower() in allowed
                       for a in acts) if ok_acts else False

@@ -180,8 +180,14 @@ def projection(s):
         t = todos_by_id[w["todo_id"]]
         mine = [a["id"] for a in asks if a["agentId"] == w["worker_id"]]
         last = s.row("SELECT id,kind,state,updated FROM actions WHERE todo_id=? ORDER BY updated DESC,id DESC LIMIT 1", (t["id"],))
-        group_name = ("pending" if mine else "active" if t["status"] not in TERMINAL
-                      else "retiring" if t["id"] in retiring else "ended")
+        # A native process that finished has left active work. A retire action that is
+        # prepared or unknown keeps the Agent retiring until an actual exit receipt,
+        # even if the Todo already closed.
+        native = (w["observed"] or {}).get("status")
+        group_name = ("ended" if native == "finished"
+                      else "retiring" if t["id"] in retiring
+                      else "ended" if t["status"] in TERMINAL
+                      else "pending" if mine else "active")
         items = [work_item_dto(r) for r in s.rows(
             "SELECT * FROM work_items WHERE todo_id=? AND agent_id=? ORDER BY ordinal,id",
             (t["id"], w["worker_id"]))] if has_table(s, "work_items") else []
@@ -222,12 +228,16 @@ def label_status(t):
 
 
 def progress(s):
-    """One projection behind every progress surface. Cancelled work is not done."""
+    """One projection behind every progress surface. Paused work is outside the current delivery, while completed records always count."""
     todos = [s.todo(r["id"]) for r in s.rows("SELECT id FROM todos ORDER BY priority DESC,updated DESC,id")]
-    total = sum(t["status"] != "cancelled" for t in todos)
-    done = sum(t["status"] == "completed" for t in todos)
-    blocked = sum(t["status"] == "blocked" or bool(t["unmet_dependencies"]) or bool(t["decision"]) for t in todos)
-    current = next((t for t in todos if t["status"] in ("active", "reviewing", "blocked")), None)
+    delivery = [t for t in todos if t["status"] == "completed"
+                or (t["status"] != "cancelled" and t["mode"] != "paused")]
+    total = len(delivery)
+    done = sum(t["status"] == "completed" for t in delivery)
+    blocked = sum(t["status"] != "completed" and
+                  (t["status"] == "blocked" or bool(t["unmet_dependencies"]) or bool(t["decision"]))
+                  for t in delivery)
+    current = next((t for t in delivery if t["status"] in ("active", "reviewing", "blocked")), None)
     return {"done": done, "total": total, "blocked": blocked,
             "currentGoal": current["goal"] if current else "",
             "currentStatus": current["status"] if current else ""}

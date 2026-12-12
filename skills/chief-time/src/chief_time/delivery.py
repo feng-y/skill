@@ -398,10 +398,83 @@ def reconcile_merge(s, transport, action_id):
     s.action_result(action_id, state, observed)
     return {"action": action_id, "state": state, "receipt": observed}
 
-def completion_ready(s,t):
-    """An auto-managed delivery with merge scope needs a matching remote receipt."""
+# Explicit refusal of closure. A narrow phrase check, not a general semantic parser.
+NO_CLOSURE = re.compile(
+    r"(?:暂|先|暂时|现在)?(?:不要|不|别|勿|暂勿|不能|不可以|无需|不需要)(?:再)?(?:结案|关闭|收口)"
+    r"|(?:先)?别(?:结案|关闭)|do\s+not\s+(?:close|complete)|don't\s+close|not\s+close",
+    re.I)
+
+
+def _delivery_evidence(s,t,ref):
+    """An unregistered delivery is a milestone fact naming the read-back version.
+    A stable artifact id with any pinned version only proves a record exists; the
+    fact must cite a repository/PR URL artifact pinned at that exact version."""
+    kind,sep,rest=ref.partition(":") if isinstance(ref,str) else ("","","")
+    fid,at,version=rest.partition("@")
+    if kind!="fact" or not sep or not fid or not at or not version:
+        raise Conflict("delivery evidence must be fact:<id>@<read-back version>")
+    f=s.row("SELECT * FROM management_facts WHERE id=? AND todo_id=? AND kind='milestone'",(fid,t["id"]))
+    if not f:
+        raise Conflict("delivery evidence must be a milestone fact of this Todo")
+    if f["source_kind"] not in ("action","message"):
+        raise Conflict("delivery fact must come from a read-back receipt")
+    if f["source_kind"]=="action" and not s.row(
+            "SELECT 1 FROM actions WHERE id=? AND todo_id=? AND state='confirmed'",(f["source_id"],t["id"])):
+        raise Conflict("delivery fact must come from a confirmed read-back action")
+    if version not in f["result"]:
+        raise Conflict("delivery fact must state the read-back version")
+    if not s.row("SELECT 1 FROM management_fact_refs WHERE fact_id=? AND ref_kind='artifact'",(fid,)):
+        raise Conflict("delivery fact must cite the repository/PR artifact")
+    # The management link names the version the fact wrote, so appending a newer
+    # artifact version after the fact cannot satisfy the delivery.
+    if not s.row("SELECT 1 FROM management_fact_refs r JOIN artifacts a ON a.id=r.ref_id"
+                 " JOIN artifact_links l ON l.artifact_id=a.id AND l.link_kind='management' AND l.link_id=r.fact_id"
+                 " JOIN artifact_versions v ON v.id=l.version_id"
+                 " WHERE r.fact_id=? AND r.ref_kind='artifact' AND a.todo_id=?"
+                 " AND a.source_key LIKE 'url:%' AND (v.version=? OR v.sha256=?)",(fid,t["id"],version,version)):
+        raise Conflict("delivery fact must cite the repository/PR artifact version it saw")
+    return f,version
+
+
+def _confirmed_delivery(s,t,message_id,delivery_evidence,fact_id,version,confirmation_basis,confirmed):
+    if confirmed is not True:
+        raise Conflict("the user's message does not confirm this delivery")
+    if not message_id or not re.fullmatch(r"[0-9a-f]{32}",message_id):
+        raise Conflict("delivery completion needs the user's confirmation message id")
+    w=s.open_wake()
+    e=s.row("SELECT * FROM inbox WHERE id=?",("group:"+message_id,))
+    body=s.row("SELECT body FROM group_inputs WHERE id=?",(message_id,))
+    if (not w or w["state"]!="running" or not body or not e or e["kind"]!="human.message"
+            or e["wake_id"]!=w["id"] or e["settled"]):
+        raise Conflict("delivery confirmation must be the user's own unsettled message in this wake")
+    # Quoting the message is not enough when the message itself refuses closure.
+    if NO_CLOSURE.search(body["body"]):
+        raise Conflict("the user's message explicitly refuses closure")
+    if not s.row("SELECT 1 FROM management_fact_refs WHERE fact_id=? AND ref_kind='message' AND ref_id=?",
+                 (fact_id,message_id)):
+        raise Conflict("delivery fact must cite this user's confirmation message")
+    if not isinstance(confirmation_basis,str) or not confirmation_basis.strip() or confirmation_basis not in body["body"]:
+        raise Conflict("confirmation basis must quote the human message")
+    if s.row("SELECT id FROM inbox WHERE id=?",("confirm:"+message_id,)):
+        raise Conflict("delivery confirmation already used")
+    s.db.execute("INSERT INTO inbox(id,todo_id,topic_id,kind,payload,created,settled,disposition)"
+                 " VALUES(?,?,?,'delivery.confirmed',?,?,1,'user confirmation receipt')",
+                 ("confirm:"+message_id,t["id"],t["topic_id"],
+                  encode({"message_id":message_id,"evidence":delivery_evidence,
+                          "version":version,"body":body["body"],
+                          "basis":confirmation_basis}),now()))
+
+
+def completion_ready(s,t,*,delivery_evidence=None,confirmed_by=None,
+                     confirmation_basis=None,confirmed=None):
+    """A registered GitLab target keeps its exact merged-SHA gate. Without one, completion
+    needs a milestone fact for this Todo's read-back version, cited by the user's own
+    confirmation message, so a stable artifact alone cannot close the Todo."""
     if not s.row("SELECT todo_id FROM delivery_targets WHERE todo_id=?",(t["id"],)):
-        raise Conflict("merge-authorized Todo needs an explicitly registered target")
+        f,version=_delivery_evidence(s,t,delivery_evidence)
+        _confirmed_delivery(s,t,confirmed_by,delivery_evidence,f["id"],version,
+                            confirmation_basis,confirmed)
+        return True
     tgt=target(s,t["id"]);ref={k:tgt[k] for k in ("host","project","mr")}
     for a in s.rows("SELECT * FROM actions WHERE todo_id=? AND kind='merge' AND state='confirmed'",(t["id"],)):
         intent=decode(a["intent"]);receipt=decode(a["receipt"]) or {}

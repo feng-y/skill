@@ -1,4 +1,6 @@
+import contextlib
 import copy
+import io
 import http.server
 import json
 import os
@@ -15,6 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from chief_time.store import Store, Conflict, now, encode
 from chief_time import delivery as d
+from chief_time import cli
 from chief_time import group as g
 
 HOST, PROJECT, IID = "gitlab.example.test", "team/app", 7
@@ -369,6 +372,286 @@ class DeliveryTests(unittest.TestCase):
         d.merge(self.s,self.gl,self.g,"impl")
         self.s.change_todo("impl",rev,generation=self.g,status="completed",evidence=["confirmed exact merge"])
         self.assertEqual("completed",self.s.todo("impl")["status"])
+
+    def confirm(self, body):
+        with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": ""}):
+            mid = g.say(self.s, None, "@chief", body)["message_id"]
+        wake = self.s.prepare_wake(self.g)
+        self.s.claim(wake, self.g)
+        return mid
+
+    def release_fact(self, todo, mid, version="24340e9",
+                     url="https://github.com/feng-y/skill/pull/211", result=None):
+        art = self.s.pin_artifact(todo, url=url, version=version, title="PR #211", category="report",
+                                  created_by="chief", pinned_by="chief", source_kind="chief_cite",
+                                  generation=self.g, expected_revision=self.s.todo(todo)["revision"])
+        fact = self.s.record_management_fact(
+            todo, "release-" + todo, "milestone", "PR #211 merged",
+            "Read the merged PR and the deployed version back from the repository",
+            "merge", result or ("PR #211 MERGED, deployed version " + version),
+            "message", mid,
+            refs=[{"kind": "artifact", "id": art["id"]}, {"kind": "message", "id": mid}],
+            generation=self.g, expected_revision=self.s.todo(todo)["revision"])
+        return "fact:" + fact["id"] + "@" + version
+
+    def test_unregistered_delivery_needs_this_todos_evidence_and_matching_user_confirmation(self):
+        # PR #211 shape: merge scope but no registered GitLab MR. Arbitrary text is not a credential.
+        self.s.create_todo("pr", "GitHub delivery", "merged and deployed", ["send", "merge"], auto=True)
+        rev = self.s.todo("pr")["revision"]
+        with self.assertRaisesRegex(Conflict, "delivery evidence"):
+            self.s.change_todo("pr", rev, generation=self.g, status="completed", evidence=["PR #211 merged"])
+        with self.assertRaisesRegex(Conflict, "delivery evidence"):
+            self.s.change_todo("pr", rev, generation=self.g, status="completed", evidence=["PR #211 merged"],
+                               delivery_evidence="PR #211 merged at 24340e9", confirmed_by="a" * 32)
+        with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": ""}):
+            mid = g.say(self.s, None, "@chief", "第一版已完成，可以结案。")["message_id"]
+            unrelated = g.say(self.s, None, "@chief", "另一条无关消息。")["message_id"]
+        wake = self.s.prepare_wake(self.g)
+        self.s.claim(wake, self.g)
+        art = self.s.pin_artifact("pr", url="https://github.com/feng-y/skill/pull/211", version="24340e9",
+                                  title="PR #211", category="report", created_by="chief", pinned_by="chief",
+                                  source_kind="chief_cite", generation=self.g,
+                                  expected_revision=self.s.todo("pr")["revision"])
+        with self.assertRaisesRegex(Conflict, "must be fact"):
+            self.s.change_todo("pr", rev, generation=self.g, status="completed", evidence=["merged"],
+                               delivery_evidence="artifact:" + art["id"], confirmed_by=mid)
+        # A fact without the version, or without the repository/PR artifact at that version, is not evidence.
+        bare = self.s.record_management_fact(
+            "pr", "bare", "milestone", "PR merged", "read back", "merge", "PR #211 merged",
+            "message", mid, refs=[{"kind": "message", "id": mid}],
+            generation=self.g, expected_revision=self.s.todo("pr")["revision"])
+        with self.assertRaisesRegex(Conflict, "read-back version"):
+            self.s.change_todo("pr", rev, generation=self.g, status="completed", evidence=["merged"],
+                               delivery_evidence="fact:" + bare["id"] + "@24340e9", confirmed_by=mid)
+        noart = self.s.record_management_fact(
+            "pr", "noart", "milestone", "PR merged", "read back", "merge", "PR #211 MERGED at 24340e9",
+            "message", mid, refs=[{"kind": "message", "id": mid}],
+            generation=self.g, expected_revision=self.s.todo("pr")["revision"])
+        with self.assertRaisesRegex(Conflict, "repository/PR artifact"):
+            self.s.change_todo("pr", rev, generation=self.g, status="completed", evidence=["merged"],
+                               delivery_evidence="fact:" + noart["id"] + "@24340e9", confirmed_by=mid)
+        # An action-sourced fact is read back only when that action is actually confirmed;
+        # a prepared ledger row is not native delivery.
+        with self.s.tx():
+            self.s.db.execute("INSERT INTO actions(id,todo_id,generation,revision,kind,target,state,sender,intent,created,updated)"
+                              " VALUES('prep','pr',?,1,'send','{}','prepared','chief','{}',1,1)", (self.g,))
+        prep = self.s.record_management_fact(
+            "pr", "prep-fact", "milestone", "PR merged", "read back", "merge", "PR #211 MERGED at 24340e9",
+            "action", "prep", refs=[{"kind": "artifact", "id": art["id"]}, {"kind": "message", "id": mid}],
+            generation=self.g, expected_revision=self.s.todo("pr")["revision"])
+        with self.assertRaisesRegex(Conflict, "confirmed read-back action"):
+            self.s.change_todo("pr", rev, generation=self.g, status="completed", evidence=["merged"],
+                               delivery_evidence="fact:" + prep["id"] + "@24340e9", confirmed_by=mid,
+                               confirmed=True, confirmation_basis="可以结案")
+        ref = self.release_fact("pr", mid)
+        # The exact version, not merely a stable artifact with any pinned version, is the evidence.
+        with self.assertRaisesRegex(Conflict, "read-back version"):
+            self.s.change_todo("pr", rev, generation=self.g, status="completed", evidence=["merged"],
+                               delivery_evidence=ref.replace("24340e9", "deadbee"), confirmed_by=mid)
+        # A confirmation the fact does not cite cannot close it.
+        with self.assertRaisesRegex(Conflict, "must cite this user"):
+            self.s.change_todo("pr", rev, generation=self.g, status="completed", evidence=["merged"],
+                               delivery_evidence=ref, confirmed_by=unrelated, confirmed=True)
+        self.s.change_todo("pr", rev, generation=self.g, status="completed", evidence=["merged"],
+                           delivery_evidence=ref, confirmed_by=mid, confirmed=True,
+                           confirmation_basis="可以结案")
+        self.assertEqual("completed", self.s.todo("pr")["status"])
+        receipt = json.loads(self.s.row("SELECT payload FROM inbox WHERE id=?", ("confirm:" + mid,))["payload"])
+        self.assertEqual((ref, "24340e9", "第一版已完成，可以结案。"),
+                         (receipt["evidence"], receipt["version"], receipt["body"]))
+        with self.assertRaises(Conflict):
+            self.s.change_todo("pr", self.s.todo("pr")["revision"], generation=self.g, status="completed",
+                               evidence=["merged"], delivery_evidence=ref, confirmed_by=mid)
+
+    def test_a_message_that_does_not_confirm_the_closure_cannot_close_it(self):
+        # The Chief's judgment is the gate, not the message id or a hand-written marker.
+        self.s.create_todo("pr", "GitHub delivery", "merged and deployed", ["send", "merge"], auto=True)
+        with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": ""}):
+            mid = g.say(self.s, None, "@chief",
+                        "PR 还在等 CI，先不要结案，只报告一下进度。")["message_id"]
+        wake = self.s.prepare_wake(self.g)
+        self.s.claim(wake, self.g)
+        ref = self.release_fact("pr", mid)
+        rev = self.s.todo("pr")["revision"]
+        for kwargs in ({"confirmed": False, "confirmation_basis": "先不要结案"},
+                       {"confirmation_basis": "先不要结案"},
+                       {"confirmed": True},
+                       {"confirmed": True, "confirmation_basis": "先不要结案"},
+                       {"confirmed": True, "confirmation_basis": "已确认结案"}):
+            with self.assertRaisesRegex(Conflict, "confirm|basis|refuses closure"):
+                self.s.change_todo("pr", rev, generation=self.g, status="completed",
+                                   evidence=["merged"], delivery_evidence=ref,
+                                   confirmed_by=mid, **kwargs)
+        self.assertNotEqual("completed", self.s.todo("pr")["status"])
+
+    def test_a_later_appended_artifact_version_cannot_stand_in_for_the_bound_version(self):
+        self.s.create_todo("pr", "GitHub delivery", "merged and deployed", ["send", "merge"], auto=True)
+        with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": ""}):
+            mid = g.say(self.s, None, "@chief", "PR #211 已合入 24340e9，已确认，可以结案。")["message_id"]
+        wake = self.s.prepare_wake(self.g)
+        self.s.claim(wake, self.g)
+        ref = self.release_fact("pr", mid)
+        rev = self.s.todo("pr")["revision"]
+        # The same artifact gains a newer version after the fact was written.
+        self.s.pin_artifact("pr", url="https://github.com/feng-y/skill/pull/211", version="deadbee",
+                            title="PR #211", category="report", created_by="chief", pinned_by="chief",
+                            source_kind="chief_cite", generation=self.g,
+                            expected_revision=self.s.todo("pr")["revision"])
+        with self.assertRaisesRegex(Conflict, "read-back version"):
+            self.s.change_todo("pr", rev, generation=self.g, status="completed", evidence=["merged"],
+                               delivery_evidence=ref.replace("24340e9", "deadbee"), confirmed_by=mid,
+                               confirmed=True, confirmation_basis="可以结案")
+        # A fact written after that append binds the newer version; the older one is not what it read.
+        late = self.s.record_management_fact(
+            "pr", "late", "milestone", "PR merged", "read back", "merge", "PR #211 MERGED at 24340e9",
+            "message", mid, refs=[{"kind": "artifact",
+                                   "id": self.s.row("SELECT id FROM artifacts WHERE todo_id='pr' AND source_key LIKE 'url:%'")["id"]},
+                                  {"kind": "message", "id": mid}],
+            generation=self.g, expected_revision=self.s.todo("pr")["revision"])
+        with self.assertRaisesRegex(Conflict, "version it saw"):
+            self.s.change_todo("pr", rev, generation=self.g, status="completed", evidence=["merged"],
+                               delivery_evidence="fact:" + late["id"] + "@24340e9", confirmed_by=mid,
+                               confirmed=True, confirmation_basis="可以结案")
+        # The version the original fact bound still closes.
+        self.s.change_todo("pr", rev, generation=self.g, status="completed", evidence=["merged"],
+                           delivery_evidence=ref, confirmed_by=mid, confirmed=True,
+                           confirmation_basis="可以结案")
+        self.assertEqual("completed", self.s.todo("pr")["status"])
+
+    def test_the_cli_refuses_to_close_on_the_users_own_refusal_words(self):
+        self.s.create_todo("pr", "GitHub delivery", "merged and deployed", ["send", "merge"], auto=True)
+        with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": ""}):
+            mid = g.say(self.s, None, "@chief", "PR 还在等 CI，先不要结案，只报告进度。")["message_id"]
+        wake = self.s.prepare_wake(self.g)
+        self.s.claim(wake, self.g)
+        ref = self.release_fact("pr", mid)
+        rev = self.s.todo("pr")["revision"]
+        pid = self.s.profile()["id"]
+
+        class FakeHC:
+            def checked(self, b):
+                return {"turn": 1, "labels": {"chief.profile": pid, "chief.role": "controller", "chief.member": pid}}
+
+        argv = ["chief-time", "--root", self.tmp.name, "update", "pr", "--revision", str(rev),
+                "--generation", str(self.g), "--status", "completed", "--evidence", "merged",
+                "--delivery-evidence", ref, "--confirmed-by", mid, "--confirmed",
+                "--confirmation-basis", "先不要结案"]
+        with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t1"}), mock.patch.object(cli, "HC", FakeHC), \
+             mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()), \
+             contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(2, cli.main())
+        self.assertNotEqual("completed", self.s.todo("pr")["status"])
+
+    def test_one_confirmation_closes_and_registers_its_follow_up_once(self):
+        self.s.create_todo("release", "first release", "merged and deployed", ["send", "merge"], auto=True)
+        with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": ""}):
+            mid = g.say(self.s, None, "@chief",
+                        "Hoopoe 第一版已完成并确认，PR #211 合入 24340e9。结案后请登记下一项 follow-up 并继续。")["message_id"]
+        wake = self.s.prepare_wake(self.g)
+        self.s.claim(wake, self.g)
+        ref = self.release_fact("release", mid)
+        auth = g.authorize_add(self.s, self.g, wake, mid, "next", "/code/b/skill", ["send"], ["send"],
+                               basis="结案后请登记")
+        self.s.create_todo("next", "follow-up", "next proof", ["send"], auto=True,
+                           project="/code/b/skill", authorization=auth)
+        self.s.change_todo("release", self.s.todo("release")["revision"], generation=self.g, status="completed",
+                           evidence=["merged"], delivery_evidence=ref, confirmed_by=mid, confirmed=True,
+                           confirmation_basis="已完成并确认")
+        self.s.settle(wake, self.g, "first release closed; follow-up registered")
+        self.assertEqual(1, self.s.row("SELECT count(*) n FROM outbox WHERE kind='wake' AND body=?",
+                                       ("first release closed; follow-up registered",))["n"])
+        self.assertEqual(1, self.s.row("SELECT count(*) n FROM inbox WHERE id=?", ("delegate:" + mid,))["n"])
+        self.assertEqual(1, self.s.row("SELECT count(*) n FROM inbox WHERE id=?", ("confirm:" + mid,))["n"])
+        with self.assertRaisesRegex(Conflict, "already used"):
+            self.s.create_todo("next", "follow-up", "next proof", ["send"], auto=True,
+                               project="/code/b/skill", authorization=auth)
+        with self.assertRaises(Conflict):
+            self.s.change_todo("release", self.s.todo("release")["revision"], generation=self.g, status="completed",
+                               evidence=["merged"], delivery_evidence=ref, confirmed_by=mid)
+
+    def test_natural_language_first_release_drives_the_cli_and_repeats_safely(self):
+        self.s.create_todo("release", "first release", "merged and deployed", ["send", "merge"], auto=True)
+        with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": ""}):
+            mid = g.say(self.s, None, "@chief",
+                        "Hoopoe 第一版已完成并确认，PR #211 合入 24340e9。结案后请登记 next 并继续。")["message_id"]
+        wake = self.s.prepare_wake(self.g)
+        self.s.claim(wake, self.g)
+        ref = self.release_fact("release", mid)
+        rev = self.s.todo("release")["revision"]
+        pid = self.s.profile()["id"]
+
+        class FakeHC:
+            def checked(self, b):
+                return {"turn": 1, "labels": {"chief.profile": pid, "chief.role": "controller", "chief.member": pid}}
+
+        def run(argv):
+            with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t1"}), mock.patch.object(cli, "HC", FakeHC), \
+                 mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()), \
+                 contextlib.redirect_stderr(io.StringIO()):
+                return cli.main()
+
+        closing = ["chief-time", "--root", self.tmp.name, "update", "release", "--revision", str(rev),
+                   "--generation", str(self.g), "--status", "completed", "--evidence", "PR #211 merged",
+                   "--delivery-evidence", ref, "--confirmed-by", mid, "--confirmed",
+                   "--confirmation-basis", "已完成并确认"]
+        self.assertEqual(0, run(closing))
+        self.assertEqual("completed", self.s.todo("release")["status"])
+        follow = ["chief-time", "--root", self.tmp.name, "add", "next", "follow-up", "--acceptance", "proof",
+                  "--auto", "--allow", "send", "--delegated-allow", "send", "--project", "/code/b/skill",
+                  "--delegation-basis", "登记 next", "--generation", str(self.g), "--wake", wake,
+                  "--authorized-by", mid]
+        self.assertEqual(0, run(follow))
+        self.assertEqual("auto", self.s.todo("next")["mode"])
+        n = {"address": "t-next", "core": "fixture", "created_ms": 1, "pid": 3, "foreground_pid": 3,
+             "app": "claude-code", "session": None}
+        self.s.bind("next", n)
+        self.s.prepare_action(self.g, "next", self.s.todo("next")["revision"], "n1", "send", n,
+                              {"message": "read-only evidence request"}, wake_id=wake)
+        self.s.begin_action("n1", self.g)
+        self.assertEqual("send", self.s.row("SELECT kind FROM actions WHERE id='n1'")["kind"])
+        # Replaying the same natural-language handling changes nothing.
+        self.assertEqual(2, run(follow))
+        self.assertEqual(2, run(closing))
+        self.assertEqual(1, self.s.row("SELECT count(*) n FROM inbox WHERE id=?", ("delegate:" + mid,))["n"])
+        self.assertEqual(1, self.s.row("SELECT count(*) n FROM inbox WHERE id=?", ("confirm:" + mid,))["n"])
+
+    def test_one_scope_ask_is_superseded_without_voiding_its_same_kind_sibling(self):
+        s = self.s
+        s.ask("impl", s.todo("impl")["revision"], self.g,
+              "请提供四台主机的 SSH 入口。", "读取入口缺失,需要用户提供。", kind="scope")
+        stale = s.row("SELECT id FROM decisions WHERE todo_id='impl' AND state='open'")["id"]
+        s.ask("impl", s.todo("impl")["revision"], self.g,
+              "是否授予 staging 环境权限?", "这是另一个环境,确需用户授权。", kind="scope")
+        self.assertEqual(2, len(s.open_decisions("impl")))
+        wake = s.prepare_wake(self.g)
+        s.claim(wake, self.g)
+        target = json.loads(s.row("SELECT binding FROM workers WHERE address='t2'")["binding"])
+        with self.assertRaisesRegex(Conflict, "not automatically managed"):
+            s.prepare_action(self.g, "impl", s.todo("impl")["revision"], "x1", "send", target,
+                             {"message": "read"}, wake_id=wake)
+        # Only the Ask whose own basis is gone is voided; the same-kind authorization Ask survives.
+        s.change_todo("impl", s.todo("impl")["revision"], generation=self.g, supersede_decision_id=stale,
+                      next_action="use the authorized read path", decision_reason="authorized RDR path exists; this Ask is invalid")
+        left = s.open_decisions("impl")
+        self.assertEqual(["是否授予 staging 环境权限?"], [d["question"] for d in left])
+        self.assertEqual(("blocked", left[0]["id"]), (s.todo("impl")["status"], s.todo("impl")["decision_id"]))
+        self.assertEqual("superseded", s.row("SELECT state FROM decisions WHERE id=?", (stale,))["state"])
+        self.assertEqual(2, len(s.rows("SELECT id FROM decisions WHERE todo_id='impl'")))
+        # The remaining Ask still gates the action ledger.
+        with self.assertRaisesRegex(Conflict, "not automatically managed"):
+            s.prepare_action(self.g, "impl", s.todo("impl")["revision"], "x2", "send", target,
+                             {"message": "read"}, wake_id=wake)
+        # The user can still answer the surviving Ask.
+        s.answer("impl", s.todo("impl")["revision"], left[0]["id"], "granted for staging only")
+        self.assertEqual("active", s.todo("impl")["status"])
+        # The existing by-kind batch semantics still void every same-kind Ask.
+        s.ask("impl", s.todo("impl")["revision"], self.g, "SSH again?", "missing", kind="scope")
+        s.ask("impl", s.todo("impl")["revision"], self.g, "Staging again?", "different env", kind="scope")
+        self.assertEqual(2, len(s.open_decisions("impl")))
+        s.change_todo("impl", s.todo("impl")["revision"], generation=self.g,
+                      supersede_decision=True, decision_kind="scope", decision_reason="context changed")
+        self.assertEqual([], s.open_decisions("impl"))
+        self.assertEqual("active", s.todo("impl")["status"])
 
     def test_conditional_merge_uses_exact_sha_and_ledger(self):
         r = self.passed()

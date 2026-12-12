@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
-from chief_time.store import Store
+from chief_time.store import Store, Conflict
 from chief_time import group as g
 from chief_time.views import ui_state
 from test_group import binding
@@ -65,6 +65,47 @@ class PatrolTests(unittest.TestCase):
         ids={x["id"] for x in g.timeline(self.s,100)}
         self.assertTrue({"native:native-material","native:mixed-reply","native:api-error"}<=ids)
         self.assertEqual(0,g.patrol_count(self.s))
+
+    def test_green_ci_for_the_current_head_ends_the_wait_and_advances_once(self):
+        # The waiting record was a backfill timer polling this PR, not a reusable loop.
+        self.s.timer("ci-watch","a",0,{"reason":"PR #212 checks still running"})
+        self.assertEqual(1,self.s.fire_timers())
+        w=self.claim()
+        head="cc548551e71de45bd6b8294dd40aefd31d650987"
+        self.s.prepare_action(self.gen,"a",self.s.todo("a")["revision"],"ci-read","send",binding("t2"),
+                              {"instruction":"read run 48961010840 back from the repository"},wake_id=w)
+        self.s.begin_action("ci-read",self.gen)
+        self.s.action_result("ci-read","confirmed",{"started":True,"run":48961010840,"head":head})
+        art=self.s.pin_artifact("a",url="https://github.com/feng-y/skill/pull/212",version=head,
+                                title="PR #212",category="report",created_by="chief",pinned_by="chief",
+                                source_kind="chief_cite",generation=self.gen,
+                                expected_revision=self.s.todo("a")["revision"])
+        self.s.record_management_fact(
+            "a","ci-green","milestone","required CI passed",
+            "Read the workflow run and its jobs back from the repository",
+            "check run 48961010840","run 48961010840 success, 4 jobs, head "+head,
+            "action","ci-read",refs=[{"kind":"artifact","id":art["id"]}],
+            generation=self.gen,expected_revision=self.s.todo("a")["revision"])
+        # Fresh evidence re-enters management; the fired timer does not fire again.
+        self.s.settle(w,self.gen,"CI green for the current head; advance the authorized next step")
+        self.assertEqual(0,self.s.fire_timers())
+        self.s.change_todo("a",self.s.todo("a")["revision"],generation=self.gen,status="active",
+                           next_action="advance with the authorized next step")
+        self.assertEqual("active",self.s.todo("a")["status"])
+        self.s.prepare_action(self.gen,"a",self.s.todo("a")["revision"],"advance","send",binding("t2"),
+                              {"instruction":"continue the authorized work"})
+        self.s.begin_action("advance",self.gen)
+        self.s.action_result("advance","confirmed",{"started":True})
+        # The same green evidence cannot send a second advance.
+        with self.assertRaisesRegex(Conflict,"same logical action"):
+            self.s.prepare_action(self.gen,"a",self.s.todo("a")["revision"],"advance-again","send",binding("t2"),
+                                  {"instruction":"continue the authorized work"})
+        # A separate real blocker still stops the advance.
+        self.s.ask("a",self.s.todo("a")["revision"],self.gen,"Merge PR #212?",
+                   "The maintainer must decide the merge.",kind="merge")
+        with self.assertRaises(Conflict):
+            self.s.prepare_action(self.gen,"a",self.s.todo("a")["revision"],"advance-2","send",binding("t2"),
+                                  {"instruction":"continue with the merge"})
 
     def test_unchanged_quiescent_blocker_does_not_rearm(self):
         self.poll("quiet")

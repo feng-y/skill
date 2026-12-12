@@ -454,12 +454,14 @@ class Store:
         if PRODUCT_MARKER in basis:return "product"
         return "merge" if MERGE_ASK.search(d.get("question") or "") else "product"
 
-    def supersede_decisions(self,todo_id,reason,kind=None,bump=False):
+    def supersede_decisions(self,todo_id,reason,kind=None,bump=False,decision_id=None):
         """Inside a tx: void open decisions whose delivery context changed; the user must see them as stale.
 
         `kind="merge"` only voids merge-authorization Asks, so a product/scope
         decision on the same Todo survives a candidate change. `kind=None`
         voids every open decision and is reserved for an explicit user change.
+        `decision_id` voids exactly one open Ask whose own basis is gone, so a
+        same-kind authorization Ask on the same Todo stays answerable.
         `bump` advances the Todo revision when no later change_todo does so.
         """
         if kind not in (None,"product","merge","scope","retire"):
@@ -468,7 +470,11 @@ class Store:
         if t["decision"]:
             self._legacy_decision(t)
         opened=self.open_decisions(todo_id)
-        if kind is not None:
+        if decision_id is not None:
+            opened=[d for d in opened if d["id"]==decision_id]
+            if not opened:
+                raise Conflict("decision is not open on this todo")
+        elif kind is not None:
             opened=[d for d in opened if self._decision_kind(d)==kind]
         if not opened:
             return False
@@ -987,16 +993,38 @@ class Store:
         with self.tx():
             self._event(event_id, todo_id, kind, payload)
 
-    def create_todo(self, todo_id, goal, acceptance, authority, priority=0, auto=False, project="",spec_ref="",depends_on=None,topic=""):
+    def create_todo(self, todo_id, goal, acceptance, authority, priority=0, auto=False, project="",spec_ref="",depends_on=None,topic="",*,authorization=None):
         with self.tx():
-            return self._create_todo(todo_id,goal,acceptance,authority,priority,auto,project,spec_ref,depends_on,topic)
+            return self._create_todo(todo_id,goal,acceptance,authority,priority,auto,project,spec_ref,depends_on,topic,authorization=authorization)
 
-    def _create_todo(self, todo_id, goal, acceptance, authority, priority=0, auto=False, project="",spec_ref="",depends_on=None,topic=""):
+    def _create_todo(self, todo_id, goal, acceptance, authority, priority=0, auto=False, project="",spec_ref="",depends_on=None,topic="",*,authorization=None):
         """Same canonical create operation, callable inside a batch transaction."""
         if not goal.strip() or not acceptance.strip():
             raise Conflict("goal and acceptance are required")
         if not set(authority) <= AUTHORITY:
             raise Conflict("unknown automatic action scope")
+        if self.row("SELECT id FROM todos WHERE id=?", (todo_id,)):
+            raise Conflict("todo id already used")
+        if authorization is not None:
+            # Scope, wake and one-time use travel with this transaction, not a prior read.
+            mid = authorization.get("message_id")
+            if (authorization.get("todo_id") != todo_id or authorization.get("project") != project
+                    or not set(authority) <= set(authorization.get("allow") or ())):
+                raise Conflict("Todo registration exceeds the human delegation")
+            if not mid or not authorization.get("wake") or self.row("SELECT id FROM inbox WHERE id=?", ("delegate:" + mid,)):
+                raise Conflict("delegation message already used for a Todo")
+            self.check_generation(authorization.get("generation"))
+            e = self.row("SELECT kind,wake_id,settled FROM inbox WHERE id=?", ("group:" + mid,))
+            w = self.row("SELECT generation,state FROM wakes WHERE id=?", (authorization["wake"],))
+            body = self.row("SELECT body FROM group_inputs WHERE id=?", (mid,))
+            if (not e or e["kind"] != "human.message" or e["wake_id"] != authorization["wake"]
+                    or e["settled"] or not w or w["state"] != "running"
+                    or w["generation"] != authorization["generation"]
+                    or not body or body["body"] != authorization.get("body")):
+                raise Conflict("delegation message no longer belongs to the current wake")
+            from .group import NO_DELEGATION
+            if NO_DELEGATION.search(body["body"]):
+                raise Conflict("the human message explicitly refuses delegation")
         if topic and not self.row("SELECT id FROM topics WHERE id=?", (topic,)):
             raise Conflict("unknown topic: " + topic)
         deps=self._dependencies(todo_id,depends_on or [])
@@ -1005,19 +1033,27 @@ class Store:
             " VALUES(?,?,?,?,'pending',?,?,?,?,?,?,?,?)",
             (todo_id, goal, acceptance, priority, "auto" if auto else "manual", encode(authority),
              "inspect current facts", now(),project,spec_ref,encode(deps),topic or None))
-        self._event("todo:"+todo_id+":1", todo_id, "todo.changed", {"revision": 1})
+        payload={"revision": 1}
+        if authorization:
+            payload["authorization"]=authorization
+            self.db.execute("INSERT INTO inbox(id,todo_id,topic_id,kind,payload,created,settled,disposition)"
+                            " VALUES(?,?,?,'todo.registered',?,?,1,'human delegation receipt')",
+                            ("delegate:"+authorization["message_id"], todo_id, topic or None, encode(authorization), now()))
+        self._event("todo:"+todo_id+":1", todo_id, "todo.changed", payload)
         return self.todo(todo_id)
 
     def change_todo(self, todo_id, expected, *, generation=None, mode=None, status=None,
                     next_action=None, evidence=None, decision=None, goal=None,
                     acceptance=None, authority=None, priority=None,project=None,spec_ref=None,depends_on=None,topic=None,
-                    delivery=None,supersede_decision=False,decision_reason="superseded by the current assessment",decision_kind=None):
+                    delivery=None,supersede_decision=False,decision_reason="superseded by the current assessment",decision_kind=None,
+                    supersede_decision_id=None,delivery_evidence=None,confirmed_by=None,
+                    confirmation_basis=None,confirmed=None):
         with self.tx():
             t = self.todo(todo_id)
             if t["revision"] != expected:
                 raise Conflict("todo revision changed")
-            if supersede_decision:
-                self.supersede_decisions(todo_id,decision_reason,kind=decision_kind)
+            if supersede_decision or supersede_decision_id is not None:
+                self.supersede_decisions(todo_id,decision_reason,kind=decision_kind,decision_id=supersede_decision_id)
                 t = self.todo(todo_id)
             if generation is not None:
                 self.check_generation(generation)
@@ -1029,14 +1065,20 @@ class Store:
                     raise Conflict("automatic chief cannot change user authority or goal; use ask for decisions")
                 if topic is not None and t["topic_id"] and topic != t["topic_id"]:
                     raise Conflict("an automatic Chief cannot move a Todo to another Topic; ask the user")
-                if not self.ready(t):
+                # A partial supersede may leave a real Ask open; progress notes are allowed,
+                # but the Todo stays blocked and no status may bypass the remaining gate.
+                superseded = supersede_decision or supersede_decision_id is not None
+                blocked_by_decision = (t["decision"] and t["mode"] == "auto" and t["status"] == "blocked"
+                                       and not t["unmet_dependencies"])
+                if not self.ready(t) and not (superseded and blocked_by_decision and status is None):
                     raise Conflict("Todo awaits dependency or user decision")
             if authority is not None and not set(authority) <= AUTHORITY:
                 raise Conflict("unknown automatic action scope")
             if status == "completed":
                 if generation is not None and "merge" in t["authority"]:
                     from .delivery import completion_ready
-                    completion_ready(self,t)
+                    completion_ready(self,t,delivery_evidence=delivery_evidence,confirmed_by=confirmed_by,
+                                     confirmation_basis=confirmation_basis,confirmed=confirmed)
                 if generation is not None:
                     from .rook import completion_ready as rook_done
                     rook_done(self,t)

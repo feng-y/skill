@@ -396,6 +396,126 @@ class WebApiTest(unittest.TestCase):
         with closing(sqlite3.connect(root / "chief.db")) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
 
+    def test_finished_worker_leaves_active_count_and_keeps_binding_and_receipt(self):
+        self.login()
+        root = self.create()
+        b = {"address": "t-done", "app": "claude-code", "core": "c-done",
+             "created_ms": 1, "pid": 2, "foreground_pid": 2, "session": None}
+        with closing(Store(root)) as s:
+            s.bind("work", b)
+            worker = s.row("SELECT worker_id FROM workers WHERE address='t-done'")["worker_id"]
+            s.observe("work", "t-done", {"status": "finished", "exit_code": 0})
+            s.db.execute("INSERT INTO actions(id,todo_id,worker_id,generation,revision,kind,target,state,sender,intent,receipt,created,updated)"
+                         " VALUES('a1','work',?,1,1,'send',?,'confirmed','chief',?,?,1,1)",
+                         (worker, encode(b), encode({"message": "deliver"}), encode({"state": "delivered"})))
+        state = self.request("goals/first/state")[1]["thread"]
+        listed = self.request("goals")[1][0]["counts"]
+        self.assertEqual(0, state["counts"]["active"])
+        self.assertEqual(state["counts"], listed)
+        agent = next(a for a in state["agents"] if a["id"] == worker)
+        self.assertEqual(("finished", "ended"), (agent["nativeStatus"], agent["group"]))
+        self.assertEqual("a1", agent["lastReceipt"]["id"])
+
+    def test_finished_worker_with_an_open_ask_is_ended_and_keeps_the_ask(self):
+        self.login()
+        root = self.create()
+        b = {"address": "t-done", "app": "claude-code", "core": "c-done",
+             "created_ms": 1, "pid": 2, "foreground_pid": 2, "session": None}
+        with closing(Store(root)) as s:
+            g = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
+            s.bind("work", b)
+            worker = s.row("SELECT worker_id FROM workers WHERE address='t-done'")["worker_id"]
+            s.ask("work", 1, g, "Approve the delivery?", "Recommend approve", agent_id=worker)
+            decision_id = s.row("SELECT id FROM decisions WHERE todo_id='work' AND state='open'")["id"]
+            s.observe("work", "t-done", {"status": "finished", "exit_code": 0})
+        state = self.request("goals/first/state")[1]["thread"]
+        self.assertEqual(0, state["counts"]["active"])
+        self.assertEqual(1, state["counts"]["asks"])
+        agent = next(a for a in state["agents"] if a["id"] == worker)
+        self.assertEqual(("finished", "ended"), (agent["nativeStatus"], agent["group"]))
+        self.assertEqual([decision_id], agent["asks"])
+        ask = next(a for a in state["asks"] if a["id"] == decision_id)
+        self.assertEqual(worker, ask["agentId"])
+        # The ended Agent's pending decision remains answerable.
+        body = {"todoId": "work", "decisionId": decision_id,
+                "expectedRevision": ask["revision"], "answer": "approved"}
+        self.assertEqual(200, self.request("goals/first/decisions", body)[0])
+
+    def test_completed_todo_with_a_prepared_retire_action_stays_retiring_until_the_exit_receipt(self):
+        self.login()
+        root = self.create()
+        b = {"address": "t-pi", "app": "pi", "core": "c-pi",
+             "created_ms": 1, "pid": 2, "foreground_pid": 2, "session": None}
+        with closing(Store(root)) as s:
+            s.bind("work", b)
+            worker = s.row("SELECT worker_id FROM workers WHERE address='t-pi'")["worker_id"]
+            s.observe("work", "t-pi", {"status": "idle"})
+            s.db.execute("INSERT INTO actions(id,todo_id,worker_id,generation,revision,kind,target,state,sender,intent,receipt,created,updated)"
+                         " VALUES('retire-1','work',?,1,1,'retire',?,'prepared','chief',?,NULL,1,1)",
+                         (worker, encode(b), encode({"message": "retire the worker"})))
+        state = self.request("goals/first/state")[1]["thread"]
+        agent = next(a for a in state["agents"] if a["id"] == worker)
+        # A live Pi with a prepared retire action is visibly retiring, and still active work.
+        self.assertEqual(("retiring", 1), (agent["group"], state["counts"]["retiring"]))
+        with closing(Store(root)) as s:
+            with s.tx():
+                s.db.execute("UPDATE todos SET status='completed' WHERE id='work'")
+        state = self.request("goals/first/state")[1]["thread"]
+        agent = next(a for a in state["agents"] if a["id"] == worker)
+        # Closing the Todo does not end an online Pi with a prepared retire action; it stays retiring.
+        self.assertEqual(("retiring", 1, 0), (agent["group"], state["counts"]["retiring"], state["counts"]["active"]))
+        with closing(Store(root)) as s:
+            with s.tx():
+                s.db.execute("UPDATE actions SET state='confirmed' WHERE id='retire-1'")
+        state = self.request("goals/first/state")[1]["thread"]
+        agent = next(a for a in state["agents"] if a["id"] == worker)
+        # The actual exit receipt ends it and leaves the active count.
+        self.assertEqual(("ended", 0, 0), (agent["group"], state["counts"]["retiring"], state["counts"]["active"]))
+        # The counterexample: native finished still leaves active/pending, keeps the Ask, history and unknown receipt.
+        with closing(Store(root)) as s:
+            g = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
+            s.create_todo("late", "late work", "ok", [], auto=True)
+            late = {"address": "t-late", "app": "pi", "core": "c-late",
+                    "created_ms": 1, "pid": 3, "foreground_pid": 3, "session": None}
+            s.bind("late", late)
+            wid = s.row("SELECT worker_id FROM workers WHERE address='t-late'")["worker_id"]
+            s.ask("late", 1, g, "Approve the late delivery?", "Recommend approve", agent_id=wid)
+            did = s.row("SELECT id FROM decisions WHERE todo_id='late' AND state='open'")["id"]
+            s.observe("late", "t-late", {"status": "finished", "exit_code": 0})
+            s.db.execute("INSERT INTO actions(id,todo_id,worker_id,generation,revision,kind,target,state,sender,intent,receipt,created,updated)"
+                         " VALUES('unknown-1','late',?,1,1,'send',?,'unknown','chief',?,NULL,1,1)",
+                         (wid, encode(late), encode({"message": "deliver"})))
+            s.db.execute("INSERT INTO decisions(id,todo_id,question,basis,options,created,state,updated,kind)"
+                         " VALUES('old-ask','late','Earlier question','basis','[]',1,'answered',2,'product')")
+        state = self.request("goals/first/state")[1]["thread"]
+        agent = next(a for a in state["agents"] if a["id"] == wid)
+        self.assertEqual(("finished", "ended"), (agent["nativeStatus"], agent["group"]))
+        self.assertEqual(0, state["counts"]["active"])
+        self.assertEqual(0, state["counts"]["pending"])
+        self.assertEqual("unknown", agent["lastReceipt"]["state"])
+        self.assertEqual([did], agent["asks"])
+        self.assertIn("old-ask", [a["id"] for a in state["historyAsks"]])
+        ask = next(a for a in state["asks"] if a["id"] == did)
+        body = {"todoId": "late", "decisionId": did,
+                "expectedRevision": ask["revision"], "answer": "approved"}
+        self.assertEqual(200, self.request("goals/first/decisions", body)[0])
+
+    def test_progress_excludes_paused_deferred_work_and_keeps_completed_records(self):
+        self.login()
+        root = self.create()
+        with closing(Store(root)) as s:
+            s.create_todo("done", "accepted milestone", "ok", [], auto=True)
+            s.create_todo("deferred", "deferred delivery", "ok", [], auto=True)
+            s.create_todo("dropped", "cancelled work", "ok", [], auto=True)
+            with s.tx():
+                s.db.execute("UPDATE todos SET status='completed' WHERE id='done'")
+                s.db.execute("UPDATE todos SET mode='paused' WHERE id='deferred'")
+                s.db.execute("UPDATE todos SET status='cancelled' WHERE id='dropped'")
+        progress = self.request("goals/first/state")[1]["thread"]["progress"]
+        # "work" (active) plus the accepted completion stay; the paused and cancelled Todos leave.
+        self.assertEqual(1, progress["done"])
+        self.assertEqual(2, progress["total"])
+
     def test_one_progress_projection_is_shared_by_state_and_overview(self):
         self.login()
         root = self.create()

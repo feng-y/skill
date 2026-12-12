@@ -323,6 +323,10 @@ def parser():
     p.add_argument("--priority",type=int,default=0);p.add_argument("--auto",action="store_true")
     p.add_argument("--project",default="");p.add_argument("--spec-ref",default="")
     p.add_argument("--depends-on",action="append",default=[]);p.add_argument("--topic",default="")
+    p.add_argument("--generation",type=int);p.add_argument("--wake")
+    p.add_argument("--authorized-by",help="the user's unsettled human.message in the claimed wake; its verbatim body is the delegation audit basis. Ask the user when that message has no concrete Todo, project or scope")
+    p.add_argument("--delegated-allow",action="append",choices=["send","launch","worktree","merge","rook","accept","retire"],default=[],help="the minimal scope read from that message; --allow must be a subset")
+    p.add_argument("--delegation-basis",default="",help="the verbatim excerpt of that message that delegates this Todo; a report-only message has no such basis and must not register")
     p=cmd("update","id");p.add_argument("--revision",type=int,required=True);p.add_argument("--generation",type=int)
     p.add_argument("--mode",choices=["auto","manual","paused"]);p.add_argument("--status",choices=["pending","active","reviewing","blocked","completed","cancelled"])
     for a in ("next-action","goal","acceptance","project","spec-ref"):p.add_argument("--"+a)
@@ -330,7 +334,12 @@ def parser():
     p.add_argument("--depends-on",action="append");p.add_argument("--clear-dependencies",action="store_true")
     p.add_argument("--evidence",action="append");p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept","retire"])
     p.add_argument("--delivery",help="accepted native Worker reply ID")
+    p.add_argument("--delivery-evidence",help="fact:<id>@<read-back version>; the milestone fact must cite the repository/PR artifact pinned at that version")
+    p.add_argument("--confirmed-by",help="the user's unsettled message id; the milestone fact must cite it")
+    p.add_argument("--confirmed",action="store_true",help="the Chief judged that message to confirm the delivery; pass --confirmation-basis to quote it")
+    p.add_argument("--confirmation-basis",help="the sentence in the user's message that confirms the delivery")
     p.add_argument("--supersede-decision",action="store_true",help="void open Ask(s) in the same transaction as this update")
+    p.add_argument("--supersede-decision-id",help="void exactly this open Ask when its own evidence is gone; a same-kind Ask on the Todo stays answerable")
     p.add_argument("--decision-kind",choices=("all","product","merge","scope","retire"),default="all",help="void only this Ask kind; all voids every open Ask")
     p.add_argument("--decision-reason",default="superseded by the current assessment")
     p=cmd("bind","id","address");p.add_argument("--generation",type=int);p.add_argument("--pi-ref")
@@ -463,10 +472,11 @@ def main():
         print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr);return 2
     h=HC()
     try:
-        if os.environ.get("HC_TERMINAL_ID") and a.goal_profile and c in ("start","add","bind","unbind","answer"):
+        automatic_add = c=="add" and a.generation is not None
+        if os.environ.get("HC_TERMINAL_ID") and a.goal_profile and (c in ("start","bind","unbind","answer") or (c=="add" and not automatic_add)):
             # Setup/handoff must come from a user's local CLI or Herdr.
             raise Conflict("set up local Goal ownership from a user shell outside hc")
-        if c in ("start","add","answer","bind","unbind") or (c=="update" and a.generation is None):
+        if c in ("start","answer","bind","unbind") or (c in ("add","update") and a.generation is None):
             group_chat.human_only(s)
         if s.profile()["transfer_id"] and c not in deployment.READONLY_AFTER_EXPORT:
             raise Conflict("profile exported; source is fenced")
@@ -569,7 +579,16 @@ def main():
             out(s.change_topic(a.id,a.brief,a.goal,a.generation))
         elif c=="topic-show":out({**s.topic(a.id),"events":s.topic_events(a.id,a.advance)})
         elif c=="topics":out(s.topics())
-        elif c=="add":out(s.create_todo(a.id,a.goal,a.acceptance,a.allow,a.priority,a.auto,a.project,a.spec_ref,a.depends_on,a.topic))
+        elif c=="add":
+            authorization=None
+            if automatic_add:
+                actor(s,h,a.generation)
+                if not a.wake or not a.authorized_by or not a.project:
+                    raise Conflict("automatic Todo registration needs --wake, --authorized-by and the delegated --project")
+                authorization=group_chat.authorize_add(s,a.generation,a.wake,a.authorized_by,a.id,a.project,
+                                                       a.delegated_allow,a.allow,basis=a.delegation_basis)
+            out(s.create_todo(a.id,a.goal,a.acceptance,a.allow,a.priority,a.auto,a.project,a.spec_ref,
+                              a.depends_on,a.topic,authorization=authorization))
         elif c=="ask":
             actor(s,h,a.generation);out(s.ask(a.id,a.revision,a.generation,a.question,a.basis,a.option,a.kind,
                                              agent_id=a.agent,candidate=a.candidate,checklist=a.checklist,
@@ -628,7 +647,11 @@ def main():
                               priority=a.priority,project=a.project,spec_ref=a.spec_ref,topic=a.topic,
                               depends_on=[] if a.clear_dependencies else a.depends_on,delivery=a.delivery,
                               supersede_decision=a.supersede_decision,decision_reason=a.decision_reason,
-                              decision_kind=None if a.decision_kind=="all" else a.decision_kind))
+                              decision_kind=None if a.decision_kind=="all" else a.decision_kind,
+                              supersede_decision_id=a.supersede_decision_id,
+                              delivery_evidence=a.delivery_evidence,confirmed_by=a.confirmed_by,
+                              confirmation_basis=a.confirmation_basis,
+                              confirmed=True if a.confirmed else None))
         elif c=="bind":
             if a.generation is not None:
                 actor(s,h,a.generation)

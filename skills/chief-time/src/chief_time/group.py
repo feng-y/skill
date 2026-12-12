@@ -65,6 +65,46 @@ def human_only(s):
         raise Conflict("human group input must come from a separate user terminal, not a managed agent")
 
 
+AUTHORITY = {"send","launch","worktree","merge","rook","accept","retire"}
+# Explicit refusal of delegated work. This is a narrow phrase check, not a general
+# semantic parser: it only rejects the common "report only / do not delegate" wording.
+NO_DELEGATION = re.compile(
+    r"(?:暂|先|暂时|现在)?(?:不要|不|别|勿|暂勿|无需|不需要)(?:再)?(?:交办|派单|新建|登记|启动|推进)"
+    r"|(?:只|仅)(?:做|是)?(?:报告|汇报)|report\s+only|do\s+not\s+(?:delegate|dispatch)|don't\s+delegate",
+    re.I)
+
+
+def authorize_add(s,generation,wake,message_id,todo_id,project,delegated,requested=(),*,basis="",delegates=True):
+    """A delegated Todo may be registered only while handling the user's own unsettled message.
+    group_inputs is written solely by the human entry, so a Worker post never authorizes.
+    The message is natural language; the Chief records its reading of that message as
+    `delegates`, the verbatim basis it relied on, the Todo, project and minimal scope.
+    A message the Chief judged as report-only, or a basis not found in the message, refuses."""
+    if delegates is not True:
+        raise Conflict("the human message does not delegate this Todo")
+    if not message_id or not re.fullmatch(r"[0-9a-f]{32}",message_id):
+        raise Conflict("Todo registration needs the authorizing human message id")
+    if not todo_id or not project:
+        raise Conflict("Todo registration needs a concrete Todo id and project")
+    if not set(delegated) <= AUTHORITY or not set(requested) <= set(delegated):
+        raise Conflict("registration requests authority the human did not state")
+    w=s.row("SELECT * FROM wakes WHERE id=?",(wake,))
+    if not w or w["generation"]!=generation or w["state"]!="running":
+        raise Conflict("Todo registration needs the current claimed wake")
+    e=s.row("SELECT * FROM inbox WHERE id=?",("group:"+message_id,))
+    body=s.row("SELECT body FROM group_inputs WHERE id=?",(message_id,))
+    if (not e or e["kind"]!="human.message" or e["wake_id"]!=wake or e["settled"] or not body):
+        raise Conflict("Todo registration needs an unsettled human.message from this Profile in this wake")
+    # Quoting the message is not enough when the message itself refuses delegation.
+    if NO_DELEGATION.search(body["body"]):
+        raise Conflict("the human message explicitly refuses delegation")
+    if not isinstance(basis,str) or not basis.strip() or basis not in body["body"]:
+        raise Conflict("delegation basis must quote the human message")
+    return {"message_id":message_id,"wake":wake,"generation":generation,
+            "todo_id":todo_id,"project":project,"allow":sorted(delegated),
+            "requested":sorted(requested),"body":body["body"],"basis":basis}
+
+
 def current_worker(s,h):
     """Use the caller's native hc identity; no caller-supplied sender."""
     from .identity import labels_match
