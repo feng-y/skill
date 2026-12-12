@@ -121,3 +121,12 @@ and terminal receipts stay private. The current test exercises one managed
 Goal and a second isolated Goal record. It does not measure a production
 workload, multiple simultaneous Chief Runtime processes, provider comparisons,
 or Herdr UI behavior.
+
+`local-goal-result.json` is pinned to the inputs it actually ran on at commit
+`a058968`: `check.py` verifies each recorded source hash against that commit's
+blob, not against the working tree. It separately requires the current runner
+to expose the same scoped commands and the current `operations.md` to document
+all of them. A changed command surface fails the gate. A change to the local
+Goal procedure itself does not inherit this historical evidence: it needs the
+native rerun registered as the V8 non-core evaluation, which the current
+release defers.
