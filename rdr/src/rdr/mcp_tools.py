@@ -28,6 +28,7 @@ from typing import Any, Literal, Protocol
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
+from mcp.types import ToolAnnotations
 
 from . import __version__, fs_helper
 from .client import RDRClient, RDRClientError
@@ -41,6 +42,50 @@ _MAX_ENV_ARG = 100_000  # Linux caps one env string at 128 KiB.
 _SEARCH_PREFIX = "search-"
 _SEARCH_PAGE_BYTES = 256 * 1024
 _MAX_EPOCHS = 10_000
+
+_READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
+_DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
+_EXECUTE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=True)
+_CHANGE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+
+# Tool hints are deliberately conservative: an arbitrary command or PTY input is
+# open-ended and destructive; read tools make no remote change.
+TOOL_ANNOTATIONS = {
+    "list_devices": _READ_ONLY,
+    "doctor": _READ_ONLY,
+    "get_config": _READ_ONLY,
+    "get_usage_stats": _READ_ONLY,
+    "get_recent_tool_calls": _READ_ONLY,
+    "start_process": _EXECUTE,
+    "read_process_output": _READ_ONLY,
+    "interact_with_process": _EXECUTE,
+    "close_process_stdin": _CHANGE,
+    "get_process": _READ_ONLY,
+    "list_processes": _READ_ONLY,
+    "force_terminate": _DESTRUCTIVE,
+    "list_system_processes": _READ_ONLY,
+    "terminate_system_process": _DESTRUCTIVE,
+    "list_terminals": _READ_ONLY,
+    "create_terminal": _EXECUTE,
+    "get_terminal": _READ_ONLY,
+    "read_terminal_output": _READ_ONLY,
+    "write_terminal": _EXECUTE,
+    "resize_terminal": _CHANGE,
+    "signal_terminal": _DESTRUCTIVE,
+    "close_terminal": _DESTRUCTIVE,
+    "read_file": _READ_ONLY,
+    "get_file_info": _READ_ONLY,
+    "list_directory": _READ_ONLY,
+    "create_directory": _CHANGE,
+    "move_file": _DESTRUCTIVE,
+    "edit_block": _DESTRUCTIVE,
+    "read_multiple_files": _READ_ONLY,
+    "write_file": _DESTRUCTIVE,
+    "start_search": _READ_ONLY,
+    "get_more_search_results": _READ_ONLY,
+    "stop_search": _CHANGE,
+    "list_searches": _READ_ONLY,
+}
 
 
 class DeviceOffline(RuntimeError):
@@ -285,8 +330,25 @@ class RDRTools:
         return await self.call("doctor", device, work)
 
 
-def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> FastMCP:
-    mcp = FastMCP(
+def build_server(
+    tools: RDRTools,
+    *,
+    name: str = "rdr",
+    security_schemes: list[dict[str, Any]] | None = None,
+    list_tools_hook: Callable[[int], None] | None = None,
+    **settings: Any,
+) -> FastMCP:
+    class Server(FastMCP):
+        async def list_tools(self) -> list[Any]:
+            listed = await super().list_tools()
+            if list_tools_hook is not None:
+                try:
+                    list_tools_hook(len(listed))
+                except Exception:
+                    pass  # observability must never change the tool list
+            return listed
+
+    mcp = Server(
         name,
         instructions=(
             "Remote diagnostic runtime. Every tool takes a `device` from list_devices. "
@@ -298,18 +360,25 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
         ),
         **settings,
     )
+    meta = {"securitySchemes": security_schemes} if security_schemes else None
 
-    @mcp.tool()
+    def tool():
+        def register(fn: Callable[..., Any]) -> Callable[..., Any]:
+            return mcp.tool(annotations=TOOL_ANNOTATIONS.get(fn.__name__), meta=meta)(fn)
+
+        return register
+
+    @tool()
     async def list_devices() -> dict[str, Any]:
         """List devices with identity, presence (reachable) and readiness (runtime answering)."""
         return await tools.list_devices()
 
-    @mcp.tool()
+    @tool()
     async def doctor(device: str) -> dict[str, Any]:
         """Check one device: round trip, identity, runtime epoch, capabilities and limits."""
         return await tools.doctor(device)
 
-    @mcp.tool()
+    @tool()
     async def get_config() -> dict[str, Any]:
         """Show the adapter's device list and tool limits (no secrets)."""
         return {
@@ -320,12 +389,12 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
             "max_inline_argument_bytes": _MAX_ENV_ARG,
         }
 
-    @mcp.tool()
+    @tool()
     async def get_usage_stats() -> dict[str, Any]:
         """Call counts, failures by category and reconnects since the adapter started."""
         return tools.usage.stats(tools.allowed)
 
-    @mcp.tool()
+    @tool()
     async def get_recent_tool_calls(limit: int = 20) -> dict[str, Any]:
         """Recent calls: tool, device, ok/error category, elapsed_ms, bytes, first_output_ms."""
         calls = [c for c in tools.usage.recent if c["device"] is None or tools.allowed(c["device"])]
@@ -333,7 +402,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
     # -- processes -----------------------------------------------------------
 
-    @mcp.tool()
+    @tool()
     async def start_process(
         device: str,
         command: str,
@@ -384,7 +453,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         return await tools.call("start_process", device, work)
 
-    @mcp.tool()
+    @tool()
     async def read_process_output(
         device: str,
         execution_id: str,
@@ -414,7 +483,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         return await tools.call("read_process_output", device, work)
 
-    @mcp.tool()
+    @tool()
     async def interact_with_process(
         device: str,
         execution_id: str,
@@ -439,7 +508,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         return await tools.call("interact_with_process", device, work)
 
-    @mcp.tool()
+    @tool()
     async def close_process_stdin(device: str, execution_id: str, epoch: str | None = None) -> dict[str, Any]:
         """Send EOF to a process's stdin."""
 
@@ -452,7 +521,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         return await tools.call("close_process_stdin", device, work)
 
-    @mcp.tool()
+    @tool()
     async def get_process(device: str, execution_id: str, epoch: str | None = None) -> dict[str, Any]:
         """Get one process record: state, exit_code, signal, stream bounds."""
 
@@ -463,7 +532,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         return await tools.call("get_process", device, work)
 
-    @mcp.tool()
+    @tool()
     async def list_processes(device: str) -> dict[str, Any]:
         """List process records retained by the device runtime (running and finished)."""
 
@@ -474,7 +543,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         return await tools.call("list_processes", device, work)
 
-    @mcp.tool()
+    @tool()
     async def force_terminate(device: str, execution_id: str, epoch: str | None = None) -> dict[str, Any]:
         """Terminate the process group (TERM, then KILL) and return the final record."""
 
@@ -485,7 +554,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         return await tools.call("force_terminate", device, work)
 
-    @mcp.tool()
+    @tool()
     async def list_system_processes(device: str, after_pid: int = 0, limit: int = 100) -> dict[str, Any]:
         """List OS processes visible to the runtime. Pass next_cursor as after_pid for more."""
         async def work(client: RDRClient | None) -> dict[str, Any]:
@@ -494,7 +563,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         return await tools.call("list_system_processes", device, work)
 
-    @mcp.tool()
+    @tool()
     async def terminate_system_process(
         device: str, pid: int, started_at: float, epoch: str, force: bool = False,
     ) -> dict[str, Any]:
@@ -507,7 +576,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
     # -- terminals -------------------------------------------------------------
 
-    @mcp.tool()
+    @tool()
     async def list_terminals(device: str) -> dict[str, Any]:
         """List PTY terminals owned by the device runtime, running and finished."""
 
@@ -517,7 +586,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         return await tools.call("list_terminals", device, work)
 
-    @mcp.tool()
+    @tool()
     async def create_terminal(
         device: str, terminal_id: str | None = None, command: str | None = None, cwd: str | None = None,
         rows: int = 24, cols: int = 80, epoch: str | None = None,
@@ -542,7 +611,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         return await tools.call("create_terminal", device, work)
 
-    @mcp.tool()
+    @tool()
     async def get_terminal(
         device: str, terminal_id: str, epoch: str | None = None, instance: str | None = None,
     ) -> dict[str, Any]:
@@ -553,7 +622,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         return await tools.call("get_terminal", device, work)
 
-    @mcp.tool()
+    @tool()
     async def read_terminal_output(
         device: str, terminal_id: str, cursor: int = 0, max_bytes: int = 65536, wait_seconds: float = 0.0,
         epoch: str | None = None, instance: str | None = None,
@@ -579,26 +648,26 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         return await tools.call(f"{action}_terminal", device, work)
 
-    @mcp.tool()
+    @tool()
     async def write_terminal(device: str, terminal_id: str, epoch: str, instance: str, input: str) -> dict[str, Any]:
         """Send UTF-8 input once to a PTY. Inspect output before retrying a lost reply."""
         return await terminal_control(device, terminal_id, epoch, instance, "write", data=input.encode("utf-8"))
 
-    @mcp.tool()
+    @tool()
     async def resize_terminal(
         device: str, terminal_id: str, epoch: str, instance: str, rows: int, cols: int,
     ) -> dict[str, Any]:
         """Resize the identified PTY."""
         return await terminal_control(device, terminal_id, epoch, instance, "resize", rows=rows, cols=cols)
 
-    @mcp.tool()
+    @tool()
     async def signal_terminal(
         device: str, terminal_id: str, epoch: str, instance: str, signal: str | int,
     ) -> dict[str, Any]:
         """Send a supported signal to the identified PTY."""
         return await terminal_control(device, terminal_id, epoch, instance, "signal", signal=signal)
 
-    @mcp.tool()
+    @tool()
     async def close_terminal(device: str, terminal_id: str, epoch: str, instance: str) -> dict[str, Any]:
         """Close the identified PTY and return its record. Output remains readable until eviction."""
         return await terminal_control(device, terminal_id, epoch, instance, "close")
@@ -623,7 +692,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         return await tools.call(name, device, work)
 
-    @mcp.tool()
+    @tool()
     async def read_file(
         device: str, path: str, offset: int = 0, length: int | None = None,
         max_bytes: int = MAX_READ_BYTES, cursor: int | None = None, revision: str | None = None,
@@ -639,12 +708,12 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
             max_bytes=max_bytes, cursor=cursor, revision=revision,
         )
 
-    @mcp.tool()
+    @tool()
     async def get_file_info(device: str, path: str) -> dict[str, Any]:
         """Path metadata. Native stat sets lines_complete when lines counts every LF byte."""
         return await file_op("get_file_info", device, "stat", path=path)
 
-    @mcp.tool()
+    @tool()
     async def list_directory(
         device: str, path: str, depth: int = 2, max_entries: int = 1000, cursor: int | None = None,
     ) -> dict[str, Any]:
@@ -652,17 +721,17 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
         args = {"cursor": cursor} if cursor is not None else {}
         return await file_op("list_directory", device, "list", path=path, depth=depth, max_entries=max_entries, **args)
 
-    @mcp.tool()
+    @tool()
     async def create_directory(device: str, path: str) -> dict[str, Any]:
         """Create a directory and its parents."""
         return await file_op("create_directory", device, "mkdir", path=path)
 
-    @mcp.tool()
+    @tool()
     async def move_file(device: str, source: str, destination: str) -> dict[str, Any]:
         """Move or rename a path; fails if the destination exists."""
         return await file_op("move_file", device, "move", source=source, destination=destination)
 
-    @mcp.tool()
+    @tool()
     async def edit_block(
         device: str, path: str, old_string: str, new_string: str, expected_replacements: int = 1
     ) -> dict[str, Any]:
@@ -674,7 +743,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
             "edit_block", device, "edit", path=path, old=old_string, new=new_string, expected=expected_replacements
         )
 
-    @mcp.tool()
+    @tool()
     async def read_multiple_files(device: str, paths: list[str], max_bytes: int = MAX_READ_BYTES) -> dict[str, Any]:
         """Read up to 50 text files in one call with a shared byte budget and per-file errors/cursors."""
 
@@ -697,7 +766,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         return await tools.call("read_multiple_files", device, work)
 
-    @mcp.tool()
+    @tool()
     async def write_file(
         device: str, path: str, content: str, mode: Literal["rewrite", "append"] = "rewrite"
     ) -> dict[str, Any]:
@@ -733,7 +802,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
     # -- search (runs as a runtime-owned process; pages through its output) -----
 
-    @mcp.tool()
+    @tool()
     async def start_search(
         device: str,
         path: str,
@@ -823,7 +892,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
             "state": meta["state"],
         }
 
-    @mcp.tool()
+    @tool()
     async def get_more_search_results(
         device: str, search_id: str, cursor: int, wait_seconds: float = 1.0, epoch: str | None = None
     ) -> dict[str, Any]:
@@ -837,7 +906,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         return await tools.call("get_more_search_results", device, work)
 
-    @mcp.tool()
+    @tool()
     async def stop_search(device: str, search_id: str, epoch: str | None = None) -> dict[str, Any]:
         """Stop a running search."""
 
@@ -849,7 +918,7 @@ def build_server(tools: RDRTools, *, name: str = "rdr", **settings: Any) -> Fast
 
         return await tools.call("stop_search", device, work)
 
-    @mcp.tool()
+    @tool()
     async def list_searches(device: str) -> dict[str, Any]:
         """List searches the device runtime still retains."""
 
