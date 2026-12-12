@@ -158,6 +158,9 @@ p99。`calls` 是每轮 MCP tool 调用总数（含 cleanup 的 `kill`/`rm`）�
 `start_process`/`read_process_output` 次数。runtime 往返数按 `3*starts + reads`（基线）和
 `2*starts + reads`（候选）估算，未把 MCP 传输本身计入。
 
+RTT/HC 数据采集于最后的 `_send`/`close` 有界化提交之前；该提交只在正常发送外加 deadline
+包装，不改变未阻塞的正常路径。按要求未重跑已有 benchmark。
+
 | N | 模式 | n | wall p50 / p95 (ms) | calls | starts | reads | 失败 |
 |---:|---|---:|---:|---:|---:|---:|---:|
 | 1 | baseline rc3 | 5 | 5334.8 / 5470.5 | 30 | 10 | 20 | 0/5 |
