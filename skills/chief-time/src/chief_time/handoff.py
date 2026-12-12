@@ -12,7 +12,7 @@ from urllib.request import urlopen
 
 from . import group
 from .bridge import HCError
-from .deployment import atomic_json, sha, start
+from .deployment import atomic_json, sha, start, start_driver
 from .store import AUTHORITY, Conflict, Store, decode, now
 from .views import goal_roots, valid_goal_name
 
@@ -248,35 +248,84 @@ def ensure_chief(s, h, attempts=4, herdr=None):
     if r.get("address") and r["state"] in ("started", "running", "waiting_for_native_readiness"):
         r["herdr"] = show_in_herdr(h, r["address"], *herdr_target(s.root, herdr))
     record_chief_start(s.root, r)
+    if r.get("state") not in ("started", "running"):
+        # The authorized start is unfinished. Keep the observation loop alive so a later
+        # retry reads the same hc terminal instead of waiting for another handoff.
+        try:
+            start_driver(s, h)
+        except (Conflict, HCError, OSError):
+            pass
     return r
 
 
-def record_chief_start(root, r):
-    """Keep the last real start blocker on the Thread, so reopening it still names the reason."""
+def mark_start(root):
+    """Persist the authorized start before touching hc, so an interrupted start is still recoverable."""
     m = meta(root)
-    if r.get("state") in ("started", "running"):
-        if "chiefStart" not in m:
-            return
-        m.pop("chiefStart")
-    else:
-        last = {k: r[k] for k in ("state", "reason", "address", "prompt") if r.get(k)}
-        if m.get("chiefStart") == last:
-            return
-        m["chiefStart"] = last
+    previous = m.get("startIntent") or {}
+    m["startIntent"] = {"state": "starting", "at": now(), "nextCheck": now(),
+                        "attempts": previous.get("attempts", 0)}
     try:
         atomic_json(Path(root) / META, m)
     except OSError:
         pass
 
 
+def clear_start(root):
+    """An explicit stop supersedes an unfinished start; the Driver must not reopen it."""
+    m = meta(root)
+    if "chiefStart" not in m and "startIntent" not in m:
+        return
+    m.pop("chiefStart", None)
+    m.pop("startIntent", None)
+    try:
+        atomic_json(Path(root) / META, m)
+    except OSError:
+        pass
+
+
+def record_chief_start(root, r):
+    """Keep the last real start blocker on the Thread, so reopening it still names the reason."""
+    m = meta(root)
+    if r.get("state") in ("started", "running"):
+        if "chiefStart" not in m and "startIntent" not in m:
+            return
+        m.pop("chiefStart", None)
+        m.pop("startIntent", None)
+    else:
+        last = {k: r[k] for k in ("state", "reason", "address", "prompt") if r.get(k)}
+        m["chiefStart"] = last
+        # The Driver retries an unfinished start on the first check, then at 120s
+        # and 900s. These are read windows, not process kills.
+        attempts = (m.get("startIntent") or {}).get("attempts", 0) + 1
+        delay = (15, 120, 900)[min(attempts - 1, 2)]
+        m["startIntent"] = {**last, "at": now(), "nextCheck": now() + delay, "attempts": attempts}
+    try:
+        atomic_json(Path(root) / META, m)
+    except OSError:
+        pass
+
+
+def ready_state(h, binding, mode="auto"):
+    """A live identity is not a ready native runtime; name the real screen instead of claiming started."""
+    address = binding["address"]
+    try:
+        t = h.checked(binding)
+    except (HCError, Conflict) as e:
+        return {"state": "unavailable", "address": address, "reason": str(e)[:300]}
+    status = (t.get("status") or {}).get("state")
+    if status and status not in ("idle", "done"):
+        return {"state": "waiting_for_native_readiness", "address": address, "prompt": native_prompt(h, address),
+                "reason": "native Chief is " + str(status)}
+    return {"state": "started", "address": address, "mode": mode}
+
+
 def start_chief(s, h, attempts):
     p = s.profile()
     if p["binding"] and p["mode"] != "stopped":
-        try:
-            h.checked(p["binding"])
-            return {"state": "running", "address": p["binding"]["address"], "mode": p["mode"]}
-        except (HCError, Conflict) as e:
-            return {"state": "unavailable", "address": p["binding"]["address"], "reason": str(e)[:300]}
+        r = ready_state(h, p["binding"], p["mode"])
+        if r["state"] == "started":
+            r["state"] = "running"
+        return r
     for _ in range(attempts):
         try:
             # start reuses the bound or chief-labelled controller and launches from the profile only when none exists.
@@ -284,7 +333,7 @@ def start_chief(s, h, attempts):
         except (Conflict, HCError) as e:
             return {"state": "blocked", "reason": str(e)[:300]}
         if r.get("state") == "started":
-            return {"state": "started", "address": s.profile()["binding"]["address"], "mode": "auto"}
+            return ready_state(h, s.profile()["binding"])
         time.sleep(1)
     return {"state": r.get("state", "blocked"), "address": r.get("address"), "prompt": native_prompt(h, r.get("address")),
             "reason": "native Chief not ready; inspect the hc terminal, then repeat the same handoff"}
@@ -410,6 +459,9 @@ def handoff(catalog, h, body, chief_argv=None, herdr=None):
         # Durable before the Chief exists: a start failure must not drop the takeover,
         # and the next start reads the same queued input.
         s.group_input(body_text, mid, require_binding=False)
+        p = s.profile()
+        if not (p["binding"] and p["mode"] != "stopped"):
+            mark_start(root)
         chief = ensure_chief(s, h, herdr=herdr)
         cache = cite_artifacts(root, r["artifacts"], r["requestId"], todo_id=d["id"] if d else None, store=s)
         return {**summary(root, s, r["requestId"], mid, chief), "created": created, "artifactCache": cache}

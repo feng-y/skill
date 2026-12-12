@@ -201,6 +201,50 @@ def tick(s,h):
     return {"state":"wake","wake":wake}
 
 
+def reconcile_once(s,h):
+    """One fact pass. A reconnect, a dropped event and a due timer all land here."""
+    identity.reconcile(s,h)
+    group_chat.sync(s,h)
+    from .delivery import collect_verdicts
+    collect_verdicts(s)
+    group_chat.deliver_queued(s,h)
+    group_chat.deliver_replies(s,h)
+    return tick(s,h)
+
+
+def recover_start(s,h):
+    """Confirm or resume the recorded start intent; an explicit stop removed it first."""
+    from . import deployment, handoff
+    intent=deployment.start_intent(s.root)
+    if not intent or now()<intent.get("nextCheck",0):return None
+    return {"state":"start_recovery","chief":handoff.ensure_chief(s,h,attempts=1)}
+
+
+def watch_events(h,profile_id,changed,stop):
+    """Translate hc's change stream into reconcile requests and survive its disconnects."""
+    while not stop.is_set():
+        proc=None
+        try:
+            proc=subprocess.Popen([h.executable,"events","--json","--label","chief.profile="+profile_id],
+                                  stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
+            # hc streams only changes; a surviving subscriber means a (re)connection,
+            # so reconcile once from get/ls without waiting for the next timer.
+            time.sleep(.2)
+            if not stop.is_set() and proc.poll() is None:
+                changed.set()
+            for _ in proc.stdout:
+                changed.set()
+                if stop.is_set():
+                    break
+            proc.wait()
+        except OSError:
+            pass
+        finally:
+            if proc and proc.poll() is None:
+                proc.terminate()
+        stop.wait(5)
+
+
 def driver(s,h,interval):
     # A separate non-LLM driver watches facts. The database is authoritative
     # even when the event stream disconnects or a process dies.
@@ -209,55 +253,48 @@ def driver(s,h,interval):
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:
             raise Conflict("driver already running")
+        from . import deployment
         s.recover_transport()
         changed=threading.Event()
         stop=threading.Event()
-        proc=None
         # Capture the ID on the owner thread; sqlite is not shared with a reader thread.
         profile_id=s.profile()["id"]
-        def reader():
-            nonlocal proc
-            while not stop.is_set():
-                try:
-                    proc=subprocess.Popen([h.executable,"events","--json","--label","chief.profile="+profile_id],
-                                          stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
-                    for _ in proc.stdout:
-                        changed.set()
-                        if stop.is_set():
-                            break
-                    proc.wait()
-                except OSError:
-                    pass
-                stop.wait(5)
-        thread=threading.Thread(target=reader,daemon=True)
+        thread=threading.Thread(target=watch_events,args=(h,profile_id,changed,stop),daemon=True)
         thread.start()
+        def wanted():
+            return s.profile()["mode"]!="stopped" or bool(deployment.start_intent(s.root))
         try:
-            while s.profile()["mode"]!="stopped":
+            while wanted():
                 version=s.db.execute("PRAGMA data_version").fetchone()[0]
                 result={}
                 try:
-                    identity.reconcile(s,h)
-                    group_chat.sync(s,h)
-                    from .delivery import collect_verdicts
-                    collect_verdicts(s)
-                    group_chat.deliver_queued(s,h)
-                    group_chat.deliver_replies(s,h)
-                    result=tick(s,h)
+                    result=reconcile_once(s,h)
                     if result["state"] not in ("idle","busy","open_wake","inactive"):
                         out(result)
+                except (Conflict,HCError, OSError) as e:
+                    s.set_health(str(e))
+                    out({"error":str(e)})
+                else:
+                    deployment.heartbeat(s.root,interval)
+                try:
+                    started=recover_start(s,h)
+                    if started:out(started)
                 except (Conflict,HCError, OSError) as e:
                     s.set_health(str(e))
                     out({"error":str(e)})
                 if result.get("state")=="requeued_notification":
                     continue
                 deadline=time.monotonic()+interval
-                # Cheap DB checks are not hc polling. Honor a due timer and
-                # user edits/stop promptly even when hc emits no event.
-                while s.profile()["mode"]!="stopped":
+                # Cheap DB checks are not hc polling. Honor a due timer, a pending
+                # start check and user edits/stop promptly even when hc emits no event.
+                while wanted():
                     due=s.next_timer_due()
                     delay=deadline-time.monotonic()
                     if due is not None:
                         delay=min(delay,due-now())
+                    intent=deployment.start_intent(s.root)
+                    if intent:
+                        delay=min(delay,intent.get("nextCheck",0)-now())
                     if delay<=0 or s.db.execute("PRAGMA data_version").fetchone()[0]!=version:
                         break
                     if changed.wait(min(delay,1)):
@@ -267,8 +304,6 @@ def driver(s,h,interval):
                 stop.wait(.2)
         finally:
             stop.set()
-            if proc and proc.poll() is None:
-                proc.terminate()
             thread.join(timeout=2)
 
 
@@ -489,7 +524,8 @@ def main():
         if c=="start":
             group_chat.human_only(s);out(deployment.start(s,h,a.terminal,a.profile,a.cwd,not a.manual,a.replace,a.pi_ref));page(s);return 0
         if c=="stop":
-            group_chat.human_only(s);out(s.set_mode("stopped"));page(s);return 0
+            from . import handoff
+            group_chat.human_only(s);out(s.set_mode("stopped"));handoff.clear_start(s.root);page(s);return 0
         if c=="service-spec":
             out(deployment.service_spec(s,a.platform,a.out));return 0
         if c=="mention":

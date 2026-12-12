@@ -112,7 +112,7 @@ class WebApiTest(unittest.TestCase):
         calls = []
 
         class Recorder:
-            def call(self, *args):
+            def call(self, *args, **kw):
                 calls.append(args)
                 return {}
         with patch.object(handoff, "start", lambda *a: {"state": "waiting_for_native_readiness", "address": "t8"}), \
@@ -121,7 +121,9 @@ class WebApiTest(unittest.TestCase):
         name = "chief-" + created["thread"]
         self.assertEqual({"state": "labelled", "space": name, "tab": name, "keep": True}, created["start"]["herdr"])
         self.assertEqual([("read", "t8", "--json"), ("keep", "t8", "--json"),
-                          ("label", "t8", "--json", "herdr.space=" + name, "herdr.tab=" + name)], calls)
+                          ("label", "t8", "--json", "herdr.space=" + name, "herdr.tab=" + name)], calls[:3])
+        # An unfinished start keeps a Driver alive to recheck the same terminal.
+        self.assertEqual(("run", "driver"), (calls[3][0], calls[3][-1]))
 
     def test_pending_counts_distinct_agents_and_drop_only_when_all_their_asks_resolve(self):
         self.login()

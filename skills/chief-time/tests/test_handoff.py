@@ -21,7 +21,7 @@ class HC:
     def checked(self, binding):
         return {}
 
-    def call(self, *args):
+    def call(self, *args, **kw):
         self.calls.append(args)
         return {}
 
@@ -219,6 +219,24 @@ class HandoffTest(unittest.TestCase):
             self.assertEqual(1, s.row("SELECT COUNT(*) n FROM group_inputs")["n"])
             self.assertEqual(1, s.row("SELECT COUNT(*) n FROM todos")["n"])
 
+    def test_a_live_but_unready_chief_is_not_reported_started(self):
+        class Working(HC):
+            def checked(self, binding):
+                return {"state": "live", "status": {"state": "working"}, "turn": 0}
+
+        r = handoff.handoff(self.catalog, Working(), self.body())
+        self.assertEqual("waiting_for_native_readiness", r["chief"]["state"])
+        root = self.catalog / r["thread"]
+        self.assertEqual("waiting_for_native_readiness", handoff.meta(root)["chiefStart"]["state"])
+        self.assertEqual(1, handoff.meta(root)["startIntent"]["attempts"])
+        self.assertGreater(handoff.meta(root)["startIntent"]["nextCheck"], handoff.meta(root)["startIntent"]["at"])
+        # Once the same bound terminal reports ready, the intent clears without another launch.
+        again = handoff.handoff(self.catalog, HC(), self.body())
+        self.assertEqual("running", again["chief"]["state"])
+        self.assertNotIn("chiefStart", handoff.meta(root))
+        self.assertNotIn("startIntent", handoff.meta(root))
+        self.assertEqual(["chief"], self.starts)
+
     def test_herdr_labels_are_applied_to_the_chief_on_every_request(self):
         h = HC()
         r = handoff.handoff(self.catalog, h, self.body())
@@ -231,8 +249,8 @@ class HandoffTest(unittest.TestCase):
 
     def test_a_chief_waiting_on_a_native_dialog_names_it_and_is_already_shown_in_herdr(self):
         class Dialog(HC):
-            def call(self, *args):
-                super().call(*args)
+            def call(self, *args, **kw):
+                super().call(*args, **kw)
                 return {"text": "\n  Hooks need review\n  4 hooks are new or changed.\n"} if args[0] == "read" else {}
         h = Dialog()
         with patch.object(handoff, "start", lambda *a: {"state": "waiting_for_native_readiness", "address": "t8"}), \

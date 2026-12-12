@@ -133,9 +133,11 @@ chief-time thread-status <thread> --request <requestId>
 - `message.state`：为 `queued`、`delivered`、`processed` 或 `replied`。
 
 Chief 未就绪时交办消息仍持久入队并出现在 Thread，只是不会送达；`chief.state`
-单独说明启动阻塞。之后从 Web 或 CLI 恢复同一个 Chief 时，这同一条消息进入首个
-wake，不会因一次启动失败而丢失，也不会因重复交办而重复登记。Chief Time 不代替
-用户回答原生对话框，hooks 信任由用户在终端里决定。处理掉对话框后，用同一请求重试。
+单独说明启动阻塞，`thread.json` 的 `startIntent` 保留未完成的启动。Driver 仍会
+观测已绑定 Worker，并按 15s、120s、900s 的复查窗口读取同一个 hc 终端；Chief
+就绪后同一条消息进入首个 wake，不会因一次启动失败而丢失，也不会因重复交办而
+重复登记。显式 `stop` 清除该意图，Driver 不会重新打开。Chief Time 不代替用户
+回答原生对话框，hooks 信任由用户在终端里决定。
 
 交办和 Web 用同一套 Chief 启动：Chief 终端执行 `hc keep`，并打上
 `herdr.space`/`herdr.tab` 标签，默认都是 `chief-<thread>`。`--herdr-space/--herdr-tab`
@@ -260,8 +262,9 @@ Chief 终端、原生会话、已发送动作和未结束的 Worker 不变；新
 
 `service-spec --platform linux|macos --out PATH` 生成可选 Driver
 监督配置，使用安装环境的解释器 `python -m chief_time`。
-系统服务与 native hc 的无人值守恢复须在目标机器实际验证；生成配置
-不启用服务。
+Driver 每完成一次事实对账写入 `driver.heartbeat`；`doctor` 的 `driver` 项按
+最近一次成功对账判断是否仍在观测，而不是只看 PID 或锁。系统服务与 native hc
+的无人值守恢复须在目标机器实际验证；生成配置不启用服务。
 
 - [Chief Skill](SKILL.md)
 - [操作契约](references/operations.md)
