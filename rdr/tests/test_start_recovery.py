@@ -6,11 +6,14 @@ import unittest
 
 try:
     from mcp.server.fastmcp import FastMCP
+    import rdr.mcp_tools as mcp_tools_module
+    from rdr.mcp_tools import RDRTools, build_server
 except ImportError:  # optional extra
     FastMCP = None
+    mcp_tools_module = None
+    RDRTools = build_server = None
 
 from rdr.client import RDRClientError
-from rdr.mcp_tools import RDRTools, build_server
 
 
 class FakeClient:
@@ -60,6 +63,47 @@ class RaisingDropDevices(FakeDevices):
         raise RuntimeError("close failed")
 
 
+class StartFailClient(FakeClient):
+    def __init__(self, code: str = "connection_closed") -> None:
+        super().__init__()
+        self.code = code
+        self.start_calls = 0
+
+    async def start_process(self, command: str, **kwargs):
+        self.start_calls += 1
+        raise RDRClientError("RDR connection closed", self.code)
+
+
+class ProbeClient(FakeClient):
+    def __init__(self, outcome) -> None:
+        super().__init__()
+        self.outcome = outcome
+        self.get_calls = 0
+        self.start_calls = 0
+
+    async def start_process(self, command: str, **kwargs):
+        self.start_calls += 1
+        raise AssertionError("recovery must never resend process.start")
+
+    async def get_process(self, execution_id: str, *, epoch=None):
+        self.get_calls += 1
+        if isinstance(self.outcome, BaseException):
+            raise self.outcome
+        return self.outcome
+
+
+class RecoveryDevices(FakeDevices):
+    def __init__(self, failed: StartFailClient, probe: ProbeClient) -> None:
+        super().__init__(failed)
+        self.failed = failed
+        self.probe = probe
+        self.client_calls = 0
+
+    async def client(self, name: str):
+        self.client_calls += 1
+        return self.failed if self.client_calls == 1 else self.probe
+
+
 class OutputClient(FakeClient):
     async def read_process(self, execution_id: str, *, stream: str = "stdout", **kwargs):
         if stream == "stderr":
@@ -107,6 +151,77 @@ class StartRecoveryTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["start_confirmed"])
         self.assertEqual(result["stdout"]["error"], "offline")
         self.assertIn("output_errors", result)
+
+    async def test_connection_closed_recovers_committed_start(self) -> None:
+        previous_seconds = mcp_tools_module._START_RECOVERY_SECONDS
+        previous_query = mcp_tools_module._START_RECOVERY_QUERY_SECONDS
+        mcp_tools_module._START_RECOVERY_SECONDS = 0.5
+        mcp_tools_module._START_RECOVERY_QUERY_SECONDS = 0.2
+        try:
+            failed = StartFailClient()
+            probe = ProbeClient(
+                {"execution_id": "recover", "epoch": "epoch-1", "pid": 7, "state": "running"}
+            )
+            tools = RDRTools(RecoveryDevices(failed, probe))
+            tool = build_server(tools)._tool_manager.get_tool("start_process")
+            result = await tool.fn(
+                command="printf x", device="lab", execution_id="recover", wait_seconds=0,
+            )
+            self.assertTrue(result["start_confirmed"])
+            self.assertTrue(result["recovered"])
+            self.assertEqual(result["process"]["execution_id"], "recover")
+            self.assertEqual(failed.start_calls, 1)
+            self.assertEqual(probe.start_calls, 0)
+            self.assertGreaterEqual(probe.get_calls, 1)
+        finally:
+            mcp_tools_module._START_RECOVERY_SECONDS = previous_seconds
+            mcp_tools_module._START_RECOVERY_QUERY_SECONDS = previous_query
+
+    async def test_connection_closed_not_found_is_definite(self) -> None:
+        previous_seconds = mcp_tools_module._START_RECOVERY_SECONDS
+        previous_query = mcp_tools_module._START_RECOVERY_QUERY_SECONDS
+        mcp_tools_module._START_RECOVERY_SECONDS = 0.3
+        mcp_tools_module._START_RECOVERY_QUERY_SECONDS = 0.1
+        try:
+            failed = StartFailClient()
+            probe = ProbeClient(RDRClientError("unknown execution", "not_found"))
+            tools = RDRTools(RecoveryDevices(failed, probe))
+            tool = build_server(tools)._tool_manager.get_tool("start_process")
+            with self.assertRaises(Exception) as raised:
+                await tool.fn(
+                    command="printf x", device="lab", execution_id="missing", wait_seconds=0,
+                )
+            message = str(raised.exception)
+            self.assertIn("not_found", message)
+            self.assertIn("not confirmed as dispatched", message)
+            self.assertEqual(failed.start_calls, 1)
+            self.assertEqual(probe.start_calls, 0)
+        finally:
+            mcp_tools_module._START_RECOVERY_SECONDS = previous_seconds
+            mcp_tools_module._START_RECOVERY_QUERY_SECONDS = previous_query
+
+    async def test_connection_closed_epoch_change_is_stale(self) -> None:
+        previous_seconds = mcp_tools_module._START_RECOVERY_SECONDS
+        previous_query = mcp_tools_module._START_RECOVERY_QUERY_SECONDS
+        mcp_tools_module._START_RECOVERY_SECONDS = 0.5
+        mcp_tools_module._START_RECOVERY_QUERY_SECONDS = 0.2
+        try:
+            failed = StartFailClient("timeout")
+            probe = ProbeClient(RDRClientError("runtime restarted", "epoch_mismatch"))
+            tools = RDRTools(RecoveryDevices(failed, probe))
+            tool = build_server(tools)._tool_manager.get_tool("start_process")
+            with self.assertRaises(Exception) as raised:
+                await tool.fn(
+                    command="printf x", device="lab", execution_id="stale", wait_seconds=0,
+                )
+            message = str(raised.exception)
+            self.assertIn("[stale]", message)
+            self.assertIn("epoch changed", message)
+            self.assertEqual(failed.start_calls, 1)
+            self.assertEqual(probe.start_calls, 0)
+        finally:
+            mcp_tools_module._START_RECOVERY_SECONDS = previous_seconds
+            mcp_tools_module._START_RECOVERY_QUERY_SECONDS = previous_query
 
     async def test_first_output_excludes_start_ack_and_connect(self) -> None:
         tools = RDRTools(FakeDevices(OutputClient()))
