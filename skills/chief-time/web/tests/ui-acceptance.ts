@@ -278,8 +278,8 @@ try {
   await page.reload();
   await page.getByTestId('thread-counts').waitFor();
   assert.equal(await openCards(), 0);
-  assert.equal(await page.locator('[data-ask][data-status="resolved"]').count(), 3);
-  await shot('V05i-reload', ['after reload: 3 resolved cards, none actionable, 0 待处理']);
+  assert.equal(await page.locator('[data-ask][data-status="resolved"]').count(), 4);
+  await shot('V05i-reload', ['after reload: 4 resolved cards, none actionable, 0 待处理']);
   // H19: a superseded Ask remains as history with an explicit state and no action.
   const stale = page.locator('[data-ask]', { has: page.getByRole('heading', { name: '旧的授权问题是否继续？' }) });
   await stale.scrollIntoViewIfNeeded();
@@ -287,6 +287,20 @@ try {
   assert.match(await text(stale), /已失效[\s\S]*此事项已由后续变更取代，无需处理。/);
   assert.equal(await stale.getByRole('button').count(), 0, 'a superseded Ask is never actionable');
   await shot('V05j-superseded-ask', ['superseded Ask shows 已失效 and disappears from counts and actions']);
+  await shot('V05k-delivery-digest', ['inline delivery summary uses the review body fields', 'no field is inferred when absent']);
+  // The merge checklist is carried by the existing Chat Ask, not a new page: per-item state,
+  // candidate version, evidence links and the actual executor/verifier; non-Rook gates are N/A.
+  const mergeAsk = page.locator('[data-ask]', { has: page.getByRole('heading', { name: '是否批准合入 ship-flow 候选 abc1234？' }) });
+  await mergeAsk.scrollIntoViewIfNeeded();
+  assert.equal(await mergeAsk.getAttribute('data-status'), 'resolved');
+  assert.match(await text(mergeAsk), /交付检查（候选 abc1234）/);
+  assert.match(await text(mergeAsk), /同步最新 main[\s\S]*通过[\s\S]*Chief 执行/);
+  assert.match(await text(mergeAsk), /Multica 部署回测[\s\S]*N\/A[\s\S]*非 Rook 项目/);
+  assert.match(await text(mergeAsk), /UI 截图[\s\S]*N\/A[\s\S]*无 UI 影响/);
+  const reportLink = mergeAsk.getByRole('link', { name: '审核报告' });
+  assert.equal(await reportLink.getAttribute('href'), 'https://example.invalid/review');
+  assert.equal(await reportLink.getAttribute('target'), '_blank');
+  await shot('V05l-merge-checklist', ['merge Ask is history in Chat, checklist states and links rendered', 'non-Rook deployment gate is N/A']);
 
   // H13/H14: the Chat delivery summary reads the real review fields; missing fields stay 未记录.
   const delivery = page.locator('.ct-delivery');
@@ -309,7 +323,6 @@ try {
   assert.equal(deliveryFacts[5], 'none.');
   assert.equal(deliveryFacts[6], 'merge.');
   assert.equal(deliveryFacts[7], 'mr-report');
-  await shot('V05k-delivery-digest', ['inline delivery summary uses the review body fields', 'no field is inferred when absent']);
 
   // V06: progress and two different Agent timelines.
   await page.getByRole('button', { name: '进度时间轴', exact: true }).click();

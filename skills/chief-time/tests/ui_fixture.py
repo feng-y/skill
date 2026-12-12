@@ -115,6 +115,22 @@ def build(catalog):
         post(s, "watch-impl", "t-fixture-a", "方案和评审证据已提交。", "16:41", "fx-post-a")
         post(s, "ui-review", "t-fixture-b", "管理界面浏览器回测完成，证据已提交。", "16:58", "fx-post-b")
         s.db.execute("UPDATE inbox SET settled=1 WHERE settled=0 AND id<>?", ("review:" + rid,))
+        # A resolved merge Ask keeps the delivery checklist visible as history: per-item state,
+        # candidate, evidence link, and the actual executor/verifier. The project is not Rook, so
+        # the Multica gate is explicitly N/A rather than copied from Rook's rule.
+        with at("16:50"):
+            s.ask("ship-flow", s.todo("ship-flow")["revision"], g, "是否批准合入 ship-flow 候选 abc1234？",
+                  "**交付检查（候选 abc1234）**\n\n"
+                  "| 项 | 状态 | 证据 | 执行 / 验证 |\n"
+                  "| --- | --- | --- | --- |\n"
+                  "| 同步最新 main | 通过 | base bbbb2222 | Chief 执行 |\n"
+                  "| Review | 通过 | [审核报告](https://example.invalid/review) | reviewer-2 独立验证 |\n"
+                  "| 测试 | 通过 | 12/12 | ci-bot 执行 |\n"
+                  "| Multica 部署回测 | N/A | 非 Rook 项目 | — |\n"
+                  "| UI 截图 | N/A | 无 UI 影响 | — |",
+                  ["批准合入", "暂不合入"])
+            merge_ask = s.row("SELECT id FROM decisions WHERE todo_id='ship-flow' AND state='open'")
+            s.answer("ship-flow", s.todo("ship-flow")["revision"], merge_ask["id"], "批准合入")
         with at("17:03"):
             say(s, "继续减轻 Agent 管理负担。先完成 Watch 方案评审，独立复核管理界面的实际交互。")
         reply(s, g, "ship-flow 已通过独立复核。watch-impl 已提交实施候选，ui-review 提交了浏览器复核证据。以下两位 Agent 需要你处理。",

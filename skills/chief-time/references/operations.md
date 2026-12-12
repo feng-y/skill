@@ -292,8 +292,24 @@ returns its actual findings and the requested final verdict marker for that
 review ID and SHA, either via original native reply or post --kind review.
 The Driver captures the reviewer message and records its verdict. C
 review-status TODO --refresh re-reads the actual MR and invalidates stale
-review evidence. A failed review cannot be shopped to a different reviewer
-on the same candidate/contract; correct the candidate first.
+review evidence. A changed candidate head, target branch/base, contract or
+registration also supersedes any open decision for that Todo; the old Ask is
+history, not an actionable authorization. A failed review cannot be shopped to
+a different reviewer on the same candidate/contract; correct the candidate
+first.
+
+Before asking a merge decision, build the delivery checklist from actual
+records: project-required gates (for Rook: sync latest main, independent Review
+pass, applicable tests, Multica deployment and regression on the same
+candidate), each with pass/fail/unverified/N/A, candidate version, evidence,
+and actual executor/verifier. Link the research report, independent review,
+test/deployment regression and, when UI changed, the real-browser screenshot
+report; mark UI N/A when it did not change. Verify the candidate and links are
+current and accessible. If a gate or report is missing, advance it within the
+existing authority; do not turn an unmet gate into a merge-authorization Ask.
+Only when the gates pass does a merge decision become askable, and only for a
+fork the current Todo authority does not already cover. These Rook gates are a
+project rule, not a universal sequence; other projects use their own gates.
 
 For an authorized delivery, C delivery-merge TODO --generation G --revision N
 --wake WAKE verifies a passed review against the actual remote MR and named

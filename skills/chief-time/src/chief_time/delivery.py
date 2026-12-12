@@ -168,11 +168,17 @@ def _same(r, b):
 
 def _invalidate(s, todo_id, binding, reason):
     """Inside a tx: void live reviews that do not bind `binding` (all of them when None)."""
+    changed = False
     for r in s.rows("SELECT * FROM delivery_reviews WHERE todo_id=? AND state IN ('open','passed')", (todo_id,)):
         if binding and _same(r, binding):
             continue
         s.db.execute("UPDATE delivery_reviews SET state='invalidated',reason=?,updated=? WHERE id=?", (reason, now(), r["id"]))
         s._event("review-void:" + r["id"], todo_id, "review.invalidated", {"review": r["id"], "reason": reason})
+        changed = True
+    # A decision that authorized the old candidate is stale with its review. Clear it through
+    # the existing superseded state so the user sees history, never an actionable old Ask.
+    if changed:
+        s.supersede_decisions(todo_id, reason)
 
 
 def refresh(s, transport, todo_id):
@@ -304,7 +310,14 @@ def merge(s, transport, generation, todo_id, wake_id=None, expected=None):
         raise Conflict("blocked: no passed independent review for the current candidate")
     if mr.get("state") != "opened":
         raise Conflict("blocked: remote MR is " + str(mr.get("state")))
-    checks = _verify_checks(transport, tgt, mr)
+    try:
+        checks = _verify_checks(transport, tgt, mr)
+    except Conflict:
+        # A merge Ask is only valid while the gates hold. Void it explicitly instead of
+        # leaving an actionable question the Chief must not act on.
+        with s.tx():
+            s.supersede_decisions(todo_id, "merge gate is not satisfied; merge Ask is stale")
+        raise
     t = s.todo(todo_id)
     if expected is not None and t["revision"]!=expected:raise Conflict("Todo revision changed")
     if not _same(review,_binding(t,encode(tgt),mr)) or _target_ref(s,todo_id)!=encode(tgt):

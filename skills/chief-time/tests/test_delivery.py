@@ -182,6 +182,33 @@ class DeliveryTests(unittest.TestCase):
         self.assertIsNone(self.s.row("SELECT id FROM delivery_reviews WHERE state='passed'"))
         self.assertEqual([], self.gl.merges())
 
+    def test_candidate_change_supersedes_the_stale_merge_ask(self):
+        r = self.passed()
+        t = self.s.todo("impl")
+        asked = self.s.ask("impl", t["revision"], self.g, "Merge candidate A?", "checklist: review A passed", ["Merge"])
+        self.gl.set(B)
+        d.refresh(self.s, self.gl, "impl")
+        self.assertEqual("invalidated", self.s.row("SELECT state FROM delivery_reviews WHERE id=?", (r["id"],))["state"])
+        self.assertEqual("superseded", self.s.row("SELECT state FROM decisions WHERE id=?", (asked["decision_id"],))["state"])
+        self.assertEqual([], self.s.open_decisions("impl"))
+        todo = self.s.todo("impl")
+        self.assertIsNone(todo["decision"])
+        self.assertIsNone(todo["decision_id"])
+        self.assertNotEqual("blocked", todo["status"])
+        self.assertEqual(1, self.s.row("SELECT count(*) n FROM outbox WHERE kind='decision.superseded'")["n"])
+        self.assertEqual(B, d.open_review(self.s, self.gl, "impl", self.reviewer)["head_sha"])
+
+    def test_failed_required_checks_supersede_the_merge_ask(self):
+        self.passed()
+        self.s.ask("impl", self.s.todo("impl")["revision"], self.g, "Merge candidate A?", "All gates checked on A.")
+        self.assertEqual(len(self.s.open_decisions("impl")), 1)
+        self.gl.set(A, status="failed")
+        with self.assertRaisesRegex(Conflict, "required check"):
+            d.merge(self.s, self.gl, self.g, "impl")
+        self.assertEqual(self.s.open_decisions("impl"), [])
+        self.assertIsNone(self.s.todo("impl")["decision"])
+        self.assertTrue(self.s.row("SELECT 1 FROM outbox WHERE id LIKE 'superseded:%'"))
+
     def test_merge_needs_separate_authority(self):
         self.passed()
         self.grant_merge(("send", "launch"))

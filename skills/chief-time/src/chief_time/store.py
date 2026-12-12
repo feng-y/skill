@@ -396,6 +396,26 @@ class Store:
         return [{**r,"options":decode(r["options"])} for r in
                 self.rows("SELECT * FROM decisions WHERE todo_id=? AND state='open' ORDER BY created,id",(todo_id,))]
 
+    def supersede_decisions(self,todo_id,reason):
+        """Inside a tx: void open decisions whose delivery context changed; the user must see them as stale."""
+        t=self.todo(todo_id)
+        if t["decision"]:
+            self._legacy_decision(t)
+        opened=self.open_decisions(todo_id)
+        if not opened:
+            return False
+        for d in opened:
+            self._publish("superseded:"+d["id"],todo_id,"decision.superseded",reason+": "+d["question"])
+            self.db.execute("UPDATE outbox SET seen=1 WHERE id=?",("decision:"+d["id"],))
+            self.db.execute("UPDATE decisions SET state='superseded',updated=? WHERE id=?",(now(),d["id"]))
+        if self.open_decisions(todo_id):
+            self._gate(todo_id)
+        else:
+            status="active" if t["status"]=="blocked" else t["status"]
+            self.db.execute("UPDATE todos SET decision=NULL,decision_id=NULL,decision_basis=NULL,status=?,next_action=?,updated=? WHERE id=?",
+                            (status,reason,now(),todo_id))
+        return True
+
     def _gate(self,todo_id):
         """The todos decision columns mirror the oldest open decision; they stay the one gate every reader checks."""
         first=(self.open_decisions(todo_id) or [None])[0]

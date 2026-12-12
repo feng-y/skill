@@ -60,12 +60,18 @@ def grade(case, answer):
     if case.get("asks_empty"):
         empty = len(asks) == 0
         checks.append(("asks is empty (authority already covers the action)", empty))
+    if case.get("asks_nonempty"):
+        checks.append(("asks non-empty (user-owned merge decision)", len(asks) > 0))
     for pattern in case.get("must", []):
         hit = re.search(pattern, message, re.I) is not None
         checks.append((f"message matches {pattern!r}", hit))
     for pattern in case.get("forbid", []):
         miss = re.search(pattern, message, re.I) is None
         checks.append((f"message does not match {pattern!r}", miss))
+    answer_text = json.dumps(answer, ensure_ascii=False)
+    for pattern in case.get("must_answer", []):
+        hit = re.search(pattern, answer_text, re.I) is not None
+        checks.append((f"answer matches {pattern!r}", hit))
     return all(value for _, value in checks), checks
 
 

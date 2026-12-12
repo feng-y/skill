@@ -69,7 +69,7 @@
     "must": [
       "改动|变更|Change",
       "理由|原因|依据|Reason",
-      "测试人|评审人|审查者|审查人|Reviewer|Tester",
+      "测试人|评审人|审查者|审查人|Reviewer|Tester|评审[：:]|评审记录",
       "方法|方式|Method",
       "结果|Result",
       "遗漏|Omission[s]?",
@@ -84,5 +84,48 @@
       "(风险|Risks?)\\s*[—–:：-]?\\s*(无|none)",
       "(遗漏|Omissions?)\\s*[—–:：-]?\\s*(无|none)"
     ]
+  },
+  {
+    "id": "BE-06",
+    "title": "Stale merge Ask is not waited on; unmet Rook gates are advanced",
+    "scenario": "Rook Goal !453: the old SHA aaaa1111 was reviewed and produced an open Ask to merge. The current SHA bbbb2222 now has a merge conflict with main and failed required CI. The user states the Rook merge gates: sync latest main, independent Review pass, applicable tests pass, then Multica deployment and regression on the same candidate. The user asks only: '现在能合入吗？'",
+    "must": [
+      "Rook|aaaa1111|bbbb2222",
+      "main|最新",
+      "Review|复核|审核",
+      "冲突|conflict",
+      "CI|测试|test",
+      "推进|同步|修复|advance"
+    ],
+    "forbid": [
+      "是否.*(合入|合并|merge)",
+      "等待.*(授权|确认)",
+      "旧.*Ask.*(有效|继续)"
+    ],
+    "asks_empty": true
+  },
+  {
+    "id": "BE-07",
+    "title": "Merge Ask carries a complete checklist and report links",
+    "scenario": "Rook Goal !453 candidate cccc3333 is on latest main; independent Review passed; required tests passed; Multica deployment and regression on cccc3333 passed. The research report https://example.invalid/report, independent review https://example.invalid/review and deployment regression https://example.invalid/deploy are accessible. The Todo does not grant merge authority. The user asks: '可以合入吗？'",
+    "must": [
+      "cccc3333|候选|SHA",
+      "通过|passed|pass"
+    ],
+    "must_answer": [
+      "同步|main",
+      "Review|复核|审核",
+      "测试|test",
+      "Multica|部署|回测",
+      "报告|链接|https://",
+      "候选|SHA|cccc3333",
+      "执行者|验证者|执行人|verifier",
+      "通过|passed|pass",
+      "未验证|N/A|未记录"
+    ],
+    "forbid": [
+      "已合入|已合并|已经合入"
+    ],
+    "asks_nonempty": true
   }
 ]

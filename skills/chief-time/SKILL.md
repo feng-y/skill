@@ -58,6 +58,21 @@ not a group chat. Write management conclusions, not ordinary tool output.
 - An Ask states the real user-owned fork, its basis and recommendation, and
   the authority scope it needs. If the current Todo authority and conditions
   already cover the action, act; do not ask again.
+- A merge Ask is valid only for the exact reviewed candidate SHA, target
+  branch/base and contract. When the candidate, base/main or contract changes,
+  or mergeability or required checks fail, the old review and its Ask are
+  stale: refresh/invalidate the review, supersede the Ask, and advance the
+  remaining gates. Do not wait on or repeat the old Ask.
+- Before a merge Ask, verify the project's delivery checklist from actual
+  reports. Each item states pass/fail/unverified/N/A, candidate version,
+  evidence, and the actual executor/verifier; link the research report,
+  independent review, test/deployment regression, and real-browser screenshot
+  report when UI changed, or record N/A. Missing evidence is completed first,
+  never converted into a user authorization question. Rook projects use the
+  agreed sync-latest-main, Review, and Multica deploy/regression gates; do not
+  hardcode that sequence for other projects. If the current authority covers
+  a gated merge, act without asking; ask only for a decision the authority
+  does not cover.
 - A delivery decision states the change, reason, reviewer/method/result,
   omissions, risks, recommendation and follow-up. When a field is unknown,
   say it is unrecorded; never infer it from a verdict or option order.
