@@ -8,6 +8,9 @@ import { nextActionText, recordText, summaryText } from '../../components/coreTe
 import { reviewState } from '../delivery/Delivery.tsx';
 
 const initials = (handle: string) => handle.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || 'AG';
+const WORK_STATUS: Record<string, string> = {
+  pending: '待开始', active: '进行中', reviewing: '待复核', accepted: '已通过', blocked: '受阻',
+};
 
 // The right rail is four collapsible blocks. Ask actions live only in the Chat; every button here locates or explains.
 export function Agents({ wide = true }: { wide?: boolean }) {
@@ -56,7 +59,8 @@ export function Agents({ wide = true }: { wide?: boolean }) {
               </span>
               <span className="ct-tag" data-tone="warn">{pendingLabel(a)}</span>
             </div>
-            <p className="ct-agent-brief">{a.conclusion || nextActionText(a.nextAction) || '等待你的答复'}</p>
+            <p className="ct-agent-brief">{a.currentWorkItem?.title || a.conclusion || nextActionText(a.nextAction) || '等待你的答复'}</p>
+            {a.nextStep ? <p className="ct-meta">下一步：{a.nextStep}</p> : null}
             {a.asks.length > 1 ? (
               <ul className="ct-ask-links">
                 {a.asks.map(id => <li key={id}><button type="button" className="ct-link" onClick={() => focus(a, id)}>{question(id)}</button></li>)}
@@ -81,7 +85,8 @@ export function Agents({ wide = true }: { wide?: boolean }) {
           <button key={a.id} type="button" className="ct-agent-row" data-selected={a.id === selected?.id || undefined} onClick={() => go({ agent: a.id })}>
             <span className="ct-avatar" aria-hidden>{initials(a.handle)}</span>
             <span className="ct-grow">
-              <span className="ct-agent-id"><b>{a.handle}</b><span className="ct-runtime">{a.runtime}</span></span>
+              <span className="ct-agent-id"><b>{a.handle}</b><span className="ct-runtime">{a.runtime}</span>
+                {a.address ? <span className="ct-handle">{a.address}</span> : null}</span>
               <span className="ct-agent-brief">{a.conclusion || nextActionText(a.nextAction)}</span>
             </span>
             <span className="ct-tag" data-tone={a.group === 'pending' ? 'warn' : 'neutral'}>{a.group === 'pending' ? '待处理' : '活跃'}</span>
@@ -95,7 +100,7 @@ export function Agents({ wide = true }: { wide?: boolean }) {
         </summary>
         {agents.length ? (
           <select className="ct-agent-select" aria-label="选择 Agent" value={selected?.id ?? ''} onChange={e => go({ agent: e.target.value })}>
-            {agents.map(a => <option key={a.id} value={a.id}>{a.handle} · {a.runtime} · {a.group === 'pending' ? '待处理' : a.group === 'active' ? '活跃' : a.group === 'retiring' ? '待退出' : '已结束'}</option>)}
+            {agents.map(a => <option key={a.id} value={a.id}>{a.handle} · {a.runtime}{a.address ? ` · ${a.address}` : ''} · {a.group === 'pending' ? '待处理' : a.group === 'active' ? '活跃' : a.group === 'retiring' ? '待退出' : '已结束'}</option>)}
           </select>
         ) : <p className="ct-meta ct-panel-empty">暂无 Agent。</p>}
         {selected ? (
@@ -171,8 +176,22 @@ function AgentFacts({ agent, events, review, onNative }: {
       <dl>
         <dt>运行</dt><dd>{agent.runtime} · {label(agent.nativeStatus)} · {agent.routeState === 'bound' ? '已连接' : '已断开'}</dd>
         <dt>当前工作</dt><dd>{agent.goal || '未记录'}</dd>
+        <dt>当前项</dt><dd>{agent.currentWorkItem ? agent.currentWorkItem.title : '尚未记录当前项'}</dd>
         <dt>事项状态</dt><dd>{agent.conclusion || '未记录'}</dd>
-        <dt>下一步</dt><dd>{nextActionText(agent.nextAction) || '未记录'}</dd>
+        <dt>下一步</dt><dd>{agent.nextStep || nextActionText(agent.nextAction) || '未记录'}</dd>
+        <dt>Agent Todo List</dt>
+        <dd>
+          {agent.checklist.length ? (
+            <ul className="ct-checklist">
+              {agent.checklist.map(i => (
+                <li key={i.id} data-status={i.status}>
+                  <span className="ct-chip">{WORK_STATUS[i.status] ?? i.status}</span>{i.title}
+                  {i.nextStep ? <small className="ct-meta"> · {i.nextStep}</small> : null}
+                </li>
+              ))}
+            </ul>
+          ) : '尚未记录工作清单'}
+        </dd>
         <dt>Agent 自报</dt><dd>{self ? `${summaryText(recordText(self))} · ${formatClock(self.created)} · 未独立验证` : '未记录自报'}</dd>
         <dt>记录的证据</dt><dd>{agent.evidence.length ? `${agent.evidence.join('；')} · 未独立验证` : '未记录'}</dd>
         <dt>独立验证</dt><dd><span className="ct-chip" data-tone={verification.tone}>{verification.text}</span>{ownReview?.review.reviewerHandle ? ` · ${ownReview.review.reviewerHandle}` : ownReview ? '' : ' · 下一步：安排独立复审'}</dd>

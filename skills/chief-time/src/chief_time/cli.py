@@ -331,7 +331,7 @@ def parser():
     p.add_argument("--evidence",action="append");p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept","retire"])
     p.add_argument("--delivery",help="accepted native Worker reply ID")
     p.add_argument("--supersede-decision",action="store_true",help="void open Ask(s) in the same transaction as this update")
-    p.add_argument("--decision-kind",choices=("all","merge"),default="all",help="merge voids only a merge-authorization Ask; all voids every open Ask")
+    p.add_argument("--decision-kind",choices=("all","product","merge","scope","retire"),default="all",help="void only this Ask kind; all voids every open Ask")
     p.add_argument("--decision-reason",default="superseded by the current assessment")
     p=cmd("bind","id","address");p.add_argument("--generation",type=int);p.add_argument("--pi-ref")
     cmd("unbind","id","address")
@@ -359,8 +359,17 @@ def parser():
     p=cmd("rook-activity","id");p.add_argument("--after",type=int,default=0)
     p=cmd("rook-confirm-spec","id","version");p.add_argument("--generation",type=int)
     cmd("rook-sync");cmd("rook-intents");cmd("rook-reconcile","action")
-    p=cmd("ask","id","question");p.add_argument("--basis",required=True);p.add_argument("--option",action="append",default=[],help="answer button label; the user can always reply otherwise");p.add_argument("--kind",choices=("merge",),help="mark a merge-authorization Ask so a candidate change voids only that decision");p.add_argument("--revision",type=int,required=True);p.add_argument("--generation",type=int,required=True)
+    p=cmd("ask","id","question");p.add_argument("--basis",required=True);p.add_argument("--option",action="append",default=[],help="answer button label; the user can always reply otherwise");p.add_argument("--kind",choices=("product","merge","scope","retire"),help="decision kind; merge is voided only by a candidate change");p.add_argument("--agent",help="bound worker_id that owns this Ask; omit for Thread-level");p.add_argument("--candidate");p.add_argument("--checklist",action="append",default=[]);p.add_argument("--report-ref");p.add_argument("--ask-key");p.add_argument("--revision",type=int,required=True);p.add_argument("--generation",type=int,required=True)
     p=cmd("answer","id","decision_id","answer");p.add_argument("--revision",type=int,required=True)
+    p=cmd("phase-set","id","phase_key","title");p.add_argument("--status",choices=["pending","active","reviewing","completed","blocked"],required=True);p.add_argument("--ordinal",type=int,default=0);p.add_argument("--acceptance",default="");p.add_argument("--evidence",action="append",default=[]);p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int)
+    p=cmd("work-item-set","id","agent","item_key","title");p.add_argument("--status",choices=["pending","active","reviewing","accepted","blocked"],required=True);p.add_argument("--ordinal",type=int,default=0);p.add_argument("--next-step",default="");p.add_argument("--evidence",action="append",default=[]);p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int)
+    p=cmd("fact-record","id","fact_key","kind","title");p.add_argument("--reason",required=True);p.add_argument("--action",required=True);p.add_argument("--result",required=True);p.add_argument("--next-step",default="");p.add_argument("--agent");p.add_argument("--source-kind",choices=["action","review","decision","message","worker"],required=True);p.add_argument("--source-id",required=True);p.add_argument("--ref",action="append",default=[],help="kind:id, e.g. artifact:<stable id> or review:<id>");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int)
+    p=cmd("artifact-pin","id");p.add_argument("--path");p.add_argument("--url");p.add_argument("--version");p.add_argument("--title",default="");p.add_argument("--category",choices=["design","code","review","backtest","report","screenshot","other"],default="other");p.add_argument("--source-kind",choices=["worker_post","review_report","chief_cite","user_attach"],default=None);p.add_argument("--source-id");p.add_argument("--generation",type=int);p.add_argument("--revision",type=int)
+    p=cmd("artifacts");p.add_argument("--todo")
+    p=cmd("artifact-show","ref");p.add_argument("--version")
+    cmd("artifact-rebuild")
+    p=cmd("migrate");p.add_argument("--artifact-todo")
+    cmd("schema-status")
     p=cmd("timer","id","todo","seconds","reason");p.add_argument("--generation",type=int)
     p=cmd("claim","wake");p.add_argument("--generation",type=int,required=True)
     p=cmd("settle","wake","summary");p.add_argument("--generation",type=int,required=True);p.add_argument("--defer-unknown",action="store_true");p.add_argument("--quiet",action="store_true")
@@ -415,6 +424,18 @@ def main():
         if not valid_goal_name(a.goal_profile):
             print('{"error":"invalid Goal name"}',file=sys.stderr);return 2
         a.root=str(CATALOG/a.goal_profile)
+    if c=="migrate":
+        try:
+            s=Store(a.root,a.artifact_todo)
+            try:
+                group_chat.human_only(s)
+                out({"schema":s.db.execute("PRAGMA user_version").fetchone()[0],
+                     "migration":s.migration,"cache_error":s.cache_error})
+            finally:
+                s.close()
+            return 0
+        except (Conflict,ValueError,OSError) as e:
+            print(json.dumps({"error":str(e)},ensure_ascii=False),file=sys.stderr);return 2
     if c=="goals":
         out([goal_summary(root) for root in goal_roots(CATALOG)]);return 0
     if c=="pi-extension-path":
@@ -550,8 +571,54 @@ def main():
         elif c=="topics":out(s.topics())
         elif c=="add":out(s.create_todo(a.id,a.goal,a.acceptance,a.allow,a.priority,a.auto,a.project,a.spec_ref,a.depends_on,a.topic))
         elif c=="ask":
-            actor(s,h,a.generation);out(s.ask(a.id,a.revision,a.generation,a.question,a.basis,a.option,a.kind))
+            actor(s,h,a.generation);out(s.ask(a.id,a.revision,a.generation,a.question,a.basis,a.option,a.kind,
+                                             agent_id=a.agent,candidate=a.candidate,checklist=a.checklist,
+                                             report_ref=a.report_ref,ask_key=a.ask_key))
         elif c=="answer":out(s.answer(a.id,a.revision,a.decision_id,a.answer))
+        elif c=="phase-set":
+            actor(s,h,a.generation)
+            out(s.upsert_phase(a.id,a.phase_key,a.title,a.ordinal,a.status,a.acceptance,a.evidence,
+                               generation=a.generation,expected_revision=a.revision))
+        elif c=="work-item-set":
+            actor(s,h,a.generation)
+            out(s.upsert_work_item(a.id,a.agent,a.item_key,a.title,a.ordinal,a.status,a.next_step,a.evidence,
+                                   generation=a.generation,expected_revision=a.revision))
+        elif c=="fact-record":
+            actor(s,h,a.generation)
+            refs=[]
+            for ref in a.ref:
+                kind,sep,ref_id=ref.partition(":")
+                if not sep:raise Conflict("--ref must be kind:id")
+                refs.append({"kind":kind,"id":ref_id})
+            out(s.record_management_fact(a.id,a.fact_key,a.kind,a.title,a.reason,a.action,a.result,
+                                         a.source_kind,a.source_id,a.next_step,a.agent,refs,
+                                         generation=a.generation,expected_revision=a.revision))
+        elif c=="artifact-pin":
+            if a.generation is None:
+                group_chat.human_only(s)
+                created_by,pinned_by="user","user"
+            else:
+                actor(s,h,a.generation)
+                created_by,pinned_by="chief","chief"
+            # A review report names its delivery review: bind that exact version as reviewed.
+            # Every other source kind keeps the ordinary message link.
+            link_kind="review" if a.source_kind=="review_report" and a.source_id else "message"
+            out(s.pin_artifact(a.id,path=a.path,url=a.url,version=a.version,
+                               title=a.title,category=a.category,created_by=created_by,pinned_by=pinned_by,
+                               source_kind=a.source_kind or ("chief_cite" if created_by=="chief" else "user_attach"),
+                               source_id=a.source_id,link_kind=link_kind,
+                               generation=a.generation,expected_revision=a.revision))
+        elif c=="artifacts":out(s.artifact_list(a.todo))
+        elif c=="artifact-show":
+            value=s.artifact(a.ref,a.version)
+            if not value:raise Conflict("unknown artifact")
+            out(value)
+        elif c=="artifact-rebuild":out(s.rebuild_artifact_cache())
+        elif c=="schema-status":
+            out({"schema":s.db.execute("PRAGMA user_version").fetchone()[0],
+                 "phases":s.row("SELECT COUNT(*) n FROM phases")["n"] if s.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='phases'") else 0,
+                 "work_items":s.row("SELECT COUNT(*) n FROM work_items")["n"] if s.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_items'") else 0,
+                 "artifacts":s.row("SELECT COUNT(*) n FROM artifacts")["n"] if s.row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='artifacts'") else 0})
         elif c=="update":
             if a.generation is not None:
                 actor(s,h,a.generation)

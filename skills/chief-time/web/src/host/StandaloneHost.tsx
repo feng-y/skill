@@ -171,7 +171,7 @@ function Rail({ threads, error, page, onOverview, onNew, onOpen, onClose }: {
   return (
     <nav className="host-rail" aria-label="项目与 Thread">
       <div className="host-brand">
-        <span className="host-brand-name"><Boxes size={19} aria-hidden /> Chief 管理界面</span>
+        <span className="host-brand-name"><Boxes size={19} aria-hidden /> Hoopoe</span>
         <button type="button" className="host-icon host-narrow" aria-label="关闭项目列表" onClick={onClose}><X size={16} aria-hidden /></button>
       </div>
       <button type="button" className="host-nav" aria-current={page.view === 'overview' ? 'page' : undefined} onClick={onOverview}

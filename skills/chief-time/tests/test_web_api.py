@@ -148,7 +148,8 @@ class WebApiTest(unittest.TestCase):
             current = {a["id"]: a for a in self.request("goals/main/state")[1]["thread"]["asks"]}[ask["id"]]
             body = {"todoId": ask["todoId"], "decisionId": ask["id"], "expectedRevision": current["revision"], "answer": "ok"}
             self.assertEqual(200, self.request("goals/main/decisions", body)[0])
-            self.assertEqual(409, self.request("goals/main/decisions", body)[0])
+            self.assertEqual(200, self.request("goals/main/decisions", body)[0])
+            self.assertEqual(409, self.request("goals/main/decisions", {**body, "answer": "different"})[0])
         answer(asks[0])
         self.assertEqual((2, 2, 2), counts()[1])
         answer(asks[1])
@@ -168,9 +169,21 @@ class WebApiTest(unittest.TestCase):
         with closing(Store(root)) as s:
             g = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
             asked = s.ask("work", 1, g, "Ship it?", "Recommend ship")
-        # What a schema 9 Driver leaves behind: the Ask only in the todos columns, no decisions table.
+        # What a schema 9 Driver leaves behind: the Ask only in the todos columns,
+        # no decisions table and no v11-only tables.
         with closing(sqlite3.connect(root / "chief.db")) as db:
-            db.executescript("DROP TABLE decisions; PRAGMA user_version=9;")
+            db.executescript("""
+                DROP TABLE IF EXISTS artifact_aliases;
+                DROP TABLE IF EXISTS artifact_links;
+                DROP TABLE IF EXISTS artifact_versions;
+                DROP TABLE IF EXISTS artifacts;
+                DROP TABLE IF EXISTS management_fact_refs;
+                DROP TABLE IF EXISTS management_facts;
+                DROP TABLE IF EXISTS work_items;
+                DROP TABLE IF EXISTS phases;
+                DROP TABLE decisions;
+                PRAGMA user_version=9;
+            """)
         self.assertEqual(503, self.request("goals/old/state")[0])
         self.assertEqual([{"thread": "old", "unavailable": True}], self.request("goals")[1])
         with open(root / "driver.lock", "a") as running:
@@ -197,14 +210,147 @@ class WebApiTest(unittest.TestCase):
         plan.write_text("# plan")
         self.create("main")
         self.assertEqual(400, self.request("goals/main/artifacts", {"path": "relative.md", "url": "", "title": ""})[0])
-        self.assertEqual(200, self.request("goals/main/artifacts", {"path": str(plan), "url": "", "title": "方案"})[0])
-        self.assertEqual(200, self.request("goals/main/artifacts", {"path": str(plan), "url": "", "title": "方案"})[0])
-        self.assertEqual([["web"]], [a["requests"] for a in self.request("goals/main/state")[1]["thread"]["artifacts"]])
+        first = self.request("goals/main/artifacts", {"path": str(plan), "url": "", "title": "方案"})[1]
+        again = self.request("goals/main/artifacts", {"path": str(plan), "url": "", "title": "方案"})[1]
+        self.assertEqual((first["id"], first["versionId"]), (again["id"], again["versionId"]))
+        state = self.request("goals/main/state")[1]
+        self.assertEqual([["web"]], [a["requests"] for a in state["thread"]["artifacts"]])
+        self.assertEqual(first["id"], state["thread"]["artifacts"][0]["id"])
         self.assertEqual((True, "# plan"), tuple(self.request("goals/main/artifacts/0")[1][k] for k in ("current", "content")))
+        self.assertEqual((True, "# plan"), tuple(self.request("goals/main/artifacts/index:0")[1][k] for k in ("current", "content")))
+        self.assertEqual((True, "# plan"), tuple(self.request("goals/main/artifacts/" + first["id"])[1][k]
+                                                   for k in ("current", "content")))
+        # SQLite owns the artifact; losing the handoff cache does not lose the read.
+        (self.catalog / "main" / "thread.json").unlink()
+        self.assertEqual(first["id"], self.request("goals/main/state")[1]["thread"]["artifacts"][0]["id"])
+        self.assertEqual((True, "# plan"), tuple(self.request("goals/main/artifacts/" + first["id"])[1][k]
+                                                   for k in ("current", "content")))
+        self.assertEqual(404, self.request("goals/main/artifacts/index:9")[0])
+        self.assertEqual(404, self.request("goals/main/artifacts/not-an-artifact")[0])
         plan.write_text("# changed")
         self.assertEqual((False, None), tuple(self.request("goals/main/artifacts/0")[1][k] for k in ("current", "content")))
 
-    def test_messages_and_revision_guarded_decisions_stay_in_profile(self):
+    def test_thread_only_citation_reads_beside_sqlite_artifacts(self):
+        self.login()
+        root = self.create("main")
+        plan = self.base / "plan.md"
+        plan.write_text("# sqlite plan")
+        with closing(Store(root)) as s:
+            s.create_todo("second", "second goal", "ok", [], auto=True)
+            s.pin_artifact("work", path=str(plan), title="SQLite 方案", created_by="user", pinned_by="user")
+        extra = self.base / "thread.md"
+        extra.write_text("# thread evidence")
+        posted = self.request("goals/main/artifacts", {"path": str(extra), "url": "", "title": "Thread 级证据"})[1]
+        self.assertEqual("Thread 级证据", posted["title"])
+        arts = self.request("goals/main/state")[1]["thread"]["artifacts"]
+        thread = next(a for a in arts if a["title"] == "Thread 级证据")
+        self.assertNotIn("id", thread)
+        self.assertTrue(thread["threadRef"].startswith("thread:"))
+        self.assertEqual(1, sum("id" in a for a in arts))
+        read = self.request("goals/main/artifacts/" + thread["threadRef"])[1]
+        self.assertEqual((str(extra.resolve()), "# thread evidence", True),
+                         (read["path"], read["content"], read["current"]))
+        stable = next(a for a in arts if a.get("id"))
+        self.assertEqual("# sqlite plan", self.request("goals/main/artifacts/" + stable["id"])[1]["content"])
+        self.assertEqual("# sqlite plan", self.request("goals/main/artifacts/index:0")[1]["content"])
+
+    def test_answered_ask_keeps_its_report_version_in_history(self):
+        self.login()
+        root = self.create("main")
+        report = self.base / "report.md"
+        report.write_text("# v1")
+        with closing(Store(root)) as s:
+            g = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
+            pinned = s.pin_artifact("work", path=str(report), title="报告", created_by="user", pinned_by="user")
+            ask = s.ask("work", s.todo("work")["revision"], g, "Approve?", "basis", ["yes"],
+                        report_ref=pinned["id"])
+        self.assertEqual(200, self.request("goals/main/decisions", {
+            "todoId": "work", "decisionId": ask["decision_id"], "expectedRevision": ask["revision"],
+            "answer": "yes"})[0])
+        thread = self.request("goals/main/state")[1]["thread"]
+        self.assertEqual([], thread["asks"])
+        hist = next(a for a in thread["historyAsks"] if a["id"] == ask["decision_id"])
+        self.assertEqual(("answered", pinned["id"], pinned["versionId"]),
+                         (hist["state"], hist["reportRef"], hist["reportVersionId"]))
+        self.assertEqual("# v1", self.request(
+            "goals/main/artifacts/%s?version=%s" % (pinned["id"], pinned["versionId"]))[1]["content"])
+
+    def test_a_review_verifies_only_its_own_todo_version(self):
+        self.login()
+        root = self.create("main")
+        plan = self.base / "plan.md"
+        plan.write_text("# v1")
+        with closing(Store(root)) as s:
+            s.create_todo("other", "other goal", "ok", ["send"], auto=True)
+            g = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
+            s.bind("work", {"address": "t-a", "app": "claude-code"})
+            a = s.row("SELECT worker_id FROM workers WHERE address='t-a'")["worker_id"]
+            first = s.pin_artifact("work", path=str(plan), title="报告", created_by="user", pinned_by="user")
+            s.db.execute("INSERT INTO delivery_reviews(id,todo_id,target,head_sha,target_branch,base_sha,contract,"
+                         "reviewer,state,created,updated) VALUES('r-work','work','{}',?,'main',?,'v',?,'passed',1000,1000)",
+                         ("a" * 40, "b" * 40, a))
+            s.pin_artifact("work", path=str(plan), title="报告", created_by="chief", pinned_by="chief",
+                           source_kind="review_report", source_id="r-work", link_kind="review", generation=g)
+            plan.write_text("# v2")
+            second = s.pin_artifact("work", path=str(plan), title="报告", created_by="user", pinned_by="user")
+            # A historical cross-Todo link stays readable but never turns the version green.
+            s.db.execute("INSERT INTO delivery_reviews(id,todo_id,target,head_sha,target_branch,base_sha,contract,"
+                         "reviewer,state,created,updated) VALUES('r-other','other','{}',?,'main',?,'v',?,'passed',1000,1000)",
+                         ("c" * 40, "d" * 40, a))
+            s.db.execute("INSERT INTO artifact_links(artifact_id,version_id,link_kind,link_id,created)"
+                         " VALUES(?,?,'review','r-other',1000)", (first["id"], second["versionId"]))
+            plan.write_text("# v1")  # v1 bytes are back, so the verified old version stays readable
+        state = self.request("goals/main/state")[1]["thread"]
+        read = self.request("goals/main/artifacts/%s?version=%s" % (first["id"], first["versionId"]))[1]
+        self.assertEqual(("verified", "# v1"), (read["state"], read["content"]))
+        new = self.request("goals/main/artifacts/%s?version=%s" % (first["id"], second["versionId"]))[1]
+        self.assertEqual("pending", new["state"])
+        self.assertNotEqual(read["versionId"], new["versionId"])
+
+    def test_state_exposes_real_phases_work_items_and_management_facts(self):
+        self.login()
+        root = self.create("main")
+        with closing(Store(root)) as s:
+            g = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
+            s.bind("work", {"address": "t-a", "app": "claude-code"})
+            s.bind("work", {"address": "t-b", "app": "claude-code"})
+            a = s.row("SELECT worker_id FROM workers WHERE address='t-a'")["worker_id"]
+            b = s.row("SELECT worker_id FROM workers WHERE address='t-b'")["worker_id"]
+            s.upsert_phase("work", "delivery", "交付", 0, "active", "验收通过", ["phase evidence"], generation=g)
+            s.upsert_work_item("work", a, "one", "A one", 0, "active", "next A", generation=g)
+            s.upsert_work_item("work", b, "one", "B one", 0, "active", "next B", generation=g)
+            report = root / "report.md"
+            report.write_text("# report v1")
+            pinned = s.pin_artifact("work", path=str(report), title="复核报告",
+                                    created_by="user", pinned_by="user")
+            fact = s.record_management_fact("work", "review:a:passed", "milestone", "A 完成",
+                                            "真实复核通过", "记录", "已发送", "worker", a, agent_id=a,
+                                            next_step="B 继续",
+                                            refs=[{"kind": "worker", "id": a},
+                                                  {"kind": "artifact", "id": pinned["id"]}],
+                                            generation=g)
+            s.ask("work", s.todo("work")["revision"], g, "Approve report?", "Impact", ["yes"],
+                  report_ref=pinned["id"])
+        state = self.request("goals/main/state")[1]
+        self.assertEqual([("交付", "active")],
+                         [(x["title"], x["status"]) for x in state["thread"]["phases"]])
+        self.assertEqual("recorded", state["thread"]["planState"])
+        agents = {x["id"]: x for x in state["thread"]["agents"]}
+        self.assertEqual("A one", agents[a]["currentWorkItem"]["title"])
+        self.assertEqual("next A", agents[a]["nextStep"])
+        self.assertEqual([("A one", "active")], [(x["title"], x["status"]) for x in agents[a]["checklist"]])
+        self.assertEqual("B one", agents[b]["currentWorkItem"]["title"])
+        self.assertEqual([fact["id"]], [x["id"] for x in state["thread"]["managementFacts"]])
+        self.assertEqual([{"kind": "worker", "id": a, "label": a, "versionId": None},
+                          {"kind": "artifact", "id": pinned["id"], "label": pinned["id"],
+                           "versionId": pinned["versionId"]}],
+                         state["thread"]["managementFacts"][0]["refs"])
+        ask = next(x for x in state["thread"]["asks"] if x["question"] == "Approve report?")
+        self.assertEqual((pinned["id"], pinned["versionId"]), (ask["reportRef"], ask["reportVersionId"]))
+        read = self.request("goals/main/artifacts/%s?version=%s" % (pinned["id"], pinned["versionId"]))[1]
+        self.assertEqual("# report v1", read["content"])
+        detail = self.request("goals/main/agents/" + a)[1]
+        self.assertEqual("A one", detail["agent"]["currentWorkItem"]["title"])
         self.login()
         for name in ("first", "other"):
             self.create(name)
@@ -225,7 +371,8 @@ class WebApiTest(unittest.TestCase):
         self.assertEqual(self.request("goals/other/decisions", decision)[0], 409)
         self.assertEqual(self.request("goals/first/decisions", {**decision, "expectedRevision": 1})[0], 409)
         self.assertEqual(self.request("goals/first/decisions", decision)[0], 200)
-        self.assertEqual(self.request("goals/first/decisions", decision)[0], 409)
+        self.assertEqual(self.request("goals/first/decisions", decision)[0], 200)
+        self.assertEqual(self.request("goals/first/decisions", {**decision, "answer": "csv"})[0], 409)
         with closing(web_api.open_store(root)) as s:
             self.assertEqual(s.todo("work")["decision_answer"]["answer"], "JSON")
             self.assertEqual(s.row("SELECT count(*) n FROM inbox WHERE kind='decision.answered'")["n"], 1)
@@ -377,3 +524,65 @@ class WebApiTest(unittest.TestCase):
         self.assertEqual(worker, body["memberId"])
         self.assertEqual(404, self.request("goals/first/agents/%s/native" % worker, {})[0])
         self.assertEqual(400, self.request(path + "?address=other")[0])
+
+    def _native_worker(self, binding):
+        self.login()
+        root = self.create()
+        with closing(Store(root)) as s:
+            s.bind("work", binding)
+            worker = s.row("SELECT worker_id FROM workers WHERE address='t-worker'")["worker_id"]
+        return root, worker, "goals/first/agents/%s/native" % worker
+
+    def test_native_snapshot_discards_a_screen_when_identity_changes_before_return(self):
+        binding = {"address": "t-worker", "app": "claude-code", "core": "c-worker",
+                   "created_ms": 1, "pid": 2, "foreground_pid": 2, "session": None}
+        _, worker, path = self._native_worker(binding)
+        seen = {"identify": 0}
+        class ChangingHC:
+            def read(self, address):
+                return {"state": "live"}
+            def identify(self, address, terminal=None):
+                seen["identify"] += 1
+                return {**binding, "pid": 2 if seen["identify"] == 1 else 99}
+            def screen(self, address):
+                return {"text": "stale screen", "complete": True, "truncated": False}
+        with patch.object(web_api, "HC", ChangingHC):
+            status, body, _ = self.request(path)
+        self.assertEqual((409, "identity_changed"), (status, body["error"]["code"]))
+        self.assertNotIn("text", body)
+
+    def test_native_snapshot_discards_a_screen_when_the_binding_detaches(self):
+        binding = {"address": "t-worker", "app": "claude-code", "core": "c-worker",
+                   "created_ms": 1, "pid": 2, "foreground_pid": 2, "session": None}
+        root, worker, path = self._native_worker(binding)
+        class DetachingHC:
+            def read(self, address):
+                return {"state": "live"}
+            def identify(self, address, terminal=None):
+                return {**binding}
+            def screen(self, address):
+                with closing(Store(root)) as s:
+                    s.db.execute("UPDATE workers SET route_state='detached' WHERE worker_id=?", (worker,))
+                return {"text": "stale screen", "complete": True, "truncated": False}
+        with patch.object(web_api, "HC", DetachingHC):
+            status, body, _ = self.request(path)
+        self.assertEqual((409, "unavailable"), (status, body["error"]["code"]))
+        self.assertNotIn("text", body)
+
+    def test_native_snapshot_discards_a_screen_when_the_binding_moves(self):
+        binding = {"address": "t-worker", "app": "claude-code", "core": "c-worker",
+                   "created_ms": 1, "pid": 2, "foreground_pid": 2, "session": None}
+        root, worker, path = self._native_worker(binding)
+        class RebindingHC:
+            def read(self, address):
+                return {"state": "live"}
+            def identify(self, address, terminal=None):
+                return {**binding}
+            def screen(self, address):
+                with closing(Store(root)) as s:
+                    s.rebind_worker(worker, binding, {**binding, "address": "t-next"}, None, "test rebind")
+                return {"text": "stale screen", "complete": True, "truncated": False}
+        with patch.object(web_api, "HC", RebindingHC):
+            status, body, _ = self.request(path)
+        self.assertEqual((409, "identity_changed"), (status, body["error"]["code"]))
+        self.assertNotIn("text", body)

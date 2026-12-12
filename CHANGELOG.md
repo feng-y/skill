@@ -1,5 +1,23 @@
 # Semantic Changelog
 
+## 2026-12-11 — chief-time schema 11: artifacts, per-Agent work and explicit Ask ownership
+
+Change: `chief/hoopoe-v2-product-alignment`.
+
+- **Old surface → new owner:** `thread.json` array index was the artifact identity; artifacts now live in SQLite (`artifacts`/`artifact_versions`/`artifact_links`/`artifact_aliases`) with a stable ID, and `thread.json` is only a cache. Legacy `index:<n>` stays a read alias.
+- **Preserved:** the single write path through `Store`, CAS/ask-key idempotency, delivery-review acceptance, and the rule that a new version does not inherit an old passed review.
+- **Extended:** `phases`, per-Agent `work_items` (one current item per Agent), Chief-written `management_facts` that emit no Inbox/Outbox, and Ask fields `kind`/`agent_id`/`candidate`/`checklist`/`report_ref`/`ask_key`.
+- **Retired:** inferring a historical Ask's owner from the current Worker set. Schema 10 rows have no original provenance, so migration leaves `agent_id` null and the UI projects them as Thread-level. New Asks must name an owner bound to the same Todo.
+- **Corrected after review:** `record_management_fact` now accepts an artifact ref from the same Todo and still rejects a cross-Todo one; an Ask records the exact report version it was written against and the UI opens that version from the Ask and from a management record, then returns to the same Ask or the same filter and expanded row. A changed latest version shows as invalid rather than as accepted content.
+- **Corrected after the second review:** an artifact card renders the state, sha256, size, source and body of the version it read, never the list entry's latest version; while loading or after the bytes change it makes no acceptance claim. An answered Ask keeps its basis and report version through `historyAsks`, with answer controls only on open Asks. A thread-only citation gets a named `thread:<n>` read address and opens its own content beside SQLite artifacts.
+- **Corrected after the third review:** a passed review marks a version green only when the review belongs to the artifact's Todo and is linked to that exact version. `Store.pin_artifact` refuses a missing or cross-Todo review link, while historical such links stay readable as `pending`, never `verified`. The artifact card ignores a late read response for a card the user already switched away from.
+- **Corrected after the fourth review:** `chief-time artifact-pin --source-kind review_report --source-id REVIEW` now binds the pinned version as a review link through the existing controlled pin path, instead of writing only a message link. Other source kinds and ordinary `source_id` references keep the message link; a missing or cross-Todo review is refused, and only a passed review of the same Todo shows green.
+- **Corrected after the fifth review:** a collapsed file artifact shows `已复审 · 当前文件待核验`, not `独立复审通过`, because the stored review binds the pinned bytes and the current file has not been read yet. Opening the card uses the actual read: unchanged bytes show the pass, changed bytes show `内容已失效`. No background polling hashes files.
+- **Corrected after the sixth review:** a phase write advances the Todo revision, so a second write carrying the old revision is refused and cannot overwrite the status; an identical retry stays a read, and neither a refused nor a duplicate write records a management action or replays a confirmed dispatch. The read-only native snapshot re-checks the current Worker binding, route epoch and terminal identity after reading the screen, and returns no text when the binding detached, moved or the identity changed.
+- **Corrected after the seventh review:** an Agent's active-list row and selector option show the bound terminal's HC handle beside the Todo name and runtime, so two Agents of the same Todo and runtime can be told apart before switching. The Worker ID still routes the selection; a historical record with no stored terminal address shows no invented handle.
+- **Corrected after the eighth review:** the standalone Web's outer brand and page title read `Hoopoe`, as §2 requires; `Chief` stays a role and the `Chief Time` project name, runtimes and data routes are unchanged.
+- **Evidence boundary:** isolated SQLite migration/rollback, 86 contract checks, backend tests and Chromium acceptance pass. TS schema-11 read compatibility, backup/manifest recovery, real Profile migration and deployment remain with their owners.
+
 ## 2026-12-10 — Manage weekly-report in the skill repository
 
 Change: `feat/weekly-report-20261210`.

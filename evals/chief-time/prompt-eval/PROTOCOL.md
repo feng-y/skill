@@ -121,3 +121,16 @@ and terminal receipts stay private. The current test exercises one managed
 Goal and a second isolated Goal record. It does not measure a production
 workload, multiple simultaneous Chief Runtime processes, provider comparisons,
 or Herdr UI behavior.
+
+`local-goal-result.json` is pinned to the inputs it actually ran on at commit
+`a058968`: `check.py` verifies each recorded source hash against that commit's
+blob. The current `SKILL.md` and `local_goal_real.py` must still match those
+bytes. `operations.md` must be either the historical version or the reviewed
+`3a51c551…` version frozen at `7be6217`; that Schema 11 command documentation is
+the only reviewed document delta for the first release, and the historical
+native eval was not rerun. Any other revision of any input fails the gate. The
+current runner must also expose the same scoped commands, and the current
+contract must document all of them; that check is additive, not a replacement
+for the byte pin. A change to the local Goal procedure itself needs the native
+rerun registered as the V8 non-core evaluation, which the current release
+defers.

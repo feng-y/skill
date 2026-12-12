@@ -69,7 +69,8 @@ export function createHttpApi(base: string): ChiefApi {
     answerDecision: input => call('decisions', input),
     getAgent: (id, signal) => call(item('agents', id), undefined, signal),
     getNative: (id, signal) => call(`${item('agents', id)}/native`, undefined, signal),
-    getArtifact: (index, signal) => call(item('artifacts', String(index)), undefined, signal),
+    getArtifact: (ref, version, signal) =>
+      call(item('artifacts', ref) + (version ? `?version=${encodeURIComponent(version)}` : ''), undefined, signal),
     addArtifact: input => call('artifacts', input),
     startChief: () => call('chief', {}),
   };

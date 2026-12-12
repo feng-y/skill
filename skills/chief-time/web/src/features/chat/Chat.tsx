@@ -7,7 +7,7 @@ import { ERROR_TEXT, formatClock, formatDay, label } from '../../components/ui.t
 import { useChief } from '../../module/context.ts';
 import { deliver, draftKey, newMessageId, pendingKey, readPending, startKey, type SendOutcome } from '../../module/send.ts';
 import type { DraftStore } from '../../module/types.ts';
-import { order } from '../progress/Progress.tsx';
+import { order, orderedPhases, planSummary } from '../progress/Progress.tsx';
 import { DeliveryFields, reviewState } from '../delivery/Delivery.tsx';
 import { AskCard } from './AskCard.tsx';
 import { rows, type Row } from './provenance.ts';
@@ -36,11 +36,13 @@ function CollabBaseline() {
   });
   const agents = thread.agents.filter(a => a.group === 'active' || a.group === 'pending');
   const steps = order(state.todos.filter(t => t.status !== 'cancelled'));
+  const plan = orderedPhases(thread.phases);
+  const planned = planSummary(thread.phases);
   const progress = thread.progress;
   const ask = thread.asks[0];
   const current = progress.currentGoal
     ? progress.currentGoal
-    : steps.length ? '计划已记录，尚未开始' : '尚未记录计划';
+    : plan.length ? '计划已记录，尚未开始' : steps.length ? '计划已记录，尚未开始' : '尚未记录计划';
   return (
     <details className="ct-baseline" open={open} onToggle={e => {
       const next = e.currentTarget.open;
@@ -62,8 +64,9 @@ function CollabBaseline() {
         </div>
         <div>
           <span>计划</span>
-          <b>{steps.length ? steps.map(t => t.goal).join(' → ') : '尚未记录计划'}</b>
-          <small>{steps.length ? `${progress.done}/${progress.total} 已完成 · ${progress.blocked} 个阻塞` : '没有虚构的进度'}</small>
+          <b>{plan.length ? plan.map(p => p.title).join(' → ') : steps.length ? steps.map(t => t.goal).join(' → ') : '尚未记录计划'}</b>
+          <small>{plan.length ? `${planned.done}/${planned.total} 已完成 · ${planned.blocked} 个阻塞`
+            : steps.length ? `${progress.done}/${progress.total} 已完成 · ${progress.blocked} 个阻塞` : '没有虚构的进度'}</small>
         </div>
         <div>
           <span>当前与阻塞</span>

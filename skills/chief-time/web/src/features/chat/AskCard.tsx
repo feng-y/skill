@@ -11,8 +11,10 @@ const RECEIPT: Record<string, string> = {
 
 // The one actionable surface for an Ask. After an answer the card stays as history: resolved or superseded, never clickable.
 export function AskCard({ message, decisionId }: { message: MessageDto; decisionId: string }) {
-  const { api, state, route, refresh } = useChief();
-  const ask = state.thread.asks.find(a => a.id === decisionId);
+  const { api, state, route, go, refresh } = useChief();
+  // An answered Ask leaves thread.asks; its history row keeps the basis and report version readable.
+  const ask = state.thread.asks.find(a => a.id === decisionId)
+    ?? state.thread.historyAsks.find(a => a.id === decisionId);
   const answer = state.messages.find(m => m.id === 'outbox:answer:' + decisionId);
   const agent = state.thread.agents.find(a => a.id === ask?.agentId);
   const todo = state.todos.find(t => t.id === (ask?.todoId ?? message.todoId));
@@ -36,7 +38,7 @@ export function AskCard({ message, decisionId }: { message: MessageDto; decision
     }
   }
 
-  const status = answer ? 'resolved' : ask ? 'open' : 'superseded';
+  const status = ask?.state === 'answered' || answer ? 'resolved' : ask?.state === 'open' ? 'open' : 'superseded';
   return (
     <section className="ct-card ct-ask" id={'ask-' + decisionId} data-ask={decisionId} data-status={status}
       data-focused={route.focus === decisionId || undefined} tabIndex={-1}>
@@ -49,6 +51,25 @@ export function AskCard({ message, decisionId }: { message: MessageDto; decision
       </div>
       <h3>{question}</h3>
       <div className="ct-ask-basis"><span>Chief 说明</span>{basis.join('\n').trim() ? <Markdown text={basis.join('\n')} /> : '未记录建议'}</div>
+      {ask?.candidate ? <p className="ct-meta">候选：<b>{ask.candidate}</b></p> : null}
+      {ask?.checklist.length ? (
+        <div className="ct-ask-basis">
+          <span>交付检查</span>
+          <ul className="ct-checklist">{ask.checklist.map((item, i) => <li key={i}>{item}</li>)}</ul>
+        </div>
+      ) : null}
+      {ask?.reportRef ? (
+        <p className="ct-meta">
+          依据报告：{state.thread.artifacts.find(a => a.id === ask.reportRef)?.title ?? ask.reportRef}
+          {ask.reportVersionId ? (
+            <button type="button" className="ct-link"
+              onClick={() => go({ tab: 'artifacts', artifact: { id: ask.reportRef!, versionId: ask.reportVersionId! },
+                artifactFrom: 'ask', artifactReturnAsk: ask.id })}>
+              打开当时版本 ›
+            </button>
+          ) : <span className="ct-warn-text"> · 未记录当时报告版本（缺口），不能定位到版本</span>}
+        </p>
+      ) : null}
       {todo ? (
         <dl className="ct-ask-facts">
           <dt>授权范围</dt>

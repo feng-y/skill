@@ -8,7 +8,7 @@ import { Agents } from '../features/agents/Agents.tsx';
 import { Artifacts } from '../features/artifacts/Artifacts.tsx';
 import { Chat } from '../features/chat/Chat.tsx';
 import { Management } from '../features/management/Management.tsx';
-import { order, Progress } from '../features/progress/Progress.tsx';
+import { order, orderedPhases, planSummary, Progress } from '../features/progress/Progress.tsx';
 import { ChiefContext, type ChiefContextValue } from './context.ts';
 import { loadSnapshot, type Snapshot } from './load.ts';
 import { startPoller, type Poller } from './poller.ts';
@@ -132,7 +132,7 @@ export function ChiefModule({ api, draftStore, title, theme = 'system', route, o
             <button key={t.value} type="button" aria-current={route.tab === t.value ? 'page' : undefined} onClick={() => go({ tab: t.value })}>{t.label}</button>
           ))}
         </nav>
-        {value ? <ProgressStrip todos={value.state.todos} go={go} /> : null}
+        {value ? <ProgressStrip todos={value.state.todos} phases={value.state.thread.phases} go={go} /> : null}
         {body ?? (
           <ChiefContext value={value!}>
             {route.tab === 'chat' ? <Chat /> : route.tab === 'progress' ? <Progress /> : route.tab === 'artifacts' ? <Artifacts /> : <Management />}
@@ -148,30 +148,38 @@ export function ChiefModule({ api, draftStore, title, theme = 'system', route, o
   );
 }
 
-// The same persisted Todos as the full timeline, compressed into one horizontal strip. No invented stages.
-function ProgressStrip({ todos, go }: { todos: TodoDto[]; go: (patch: Partial<ThreadRoute>) => void }) {
+// The recorded plan when one exists, otherwise the persisted Todos. No invented stages.
+function ProgressStrip({ todos, phases, go }: {
+  todos: TodoDto[]; phases: import('../api/types.ts').PhaseDto[]; go: (patch: Partial<ThreadRoute>) => void;
+}) {
   // Cancelled work is history, not a stage: it never inflates the denominator or the done count.
-  const steps = order(todos.filter(t => t.status !== 'cancelled'));
-  const done = steps.filter(t => t.status === 'completed').length;
-  const current = steps.find(t => t.status === 'active' || t.status === 'reviewing' || t.status === 'blocked');
+  const plan = orderedPhases(phases);
+  const planned = planSummary(phases);
+  const steps = plan.length ? plan : order(todos.filter(t => t.status !== 'cancelled'));
+  const done = plan.length ? planned.done : steps.filter(t => t.status === 'completed').length;
+  const active = steps.find(t => t.status === 'active' || t.status === 'reviewing' || t.status === 'blocked');
+  const current = plan.length ? planned.current?.title : active ? ('title' in active ? active.title : active.goal) : undefined;
   return (
     <section className="ct-progress-strip" aria-label="本 Thread 进度">
       <div className="ct-strip-info">
         <b>本 Thread 进度</b>
         <span className="ct-strip-stage">
-          {!steps.length ? '暂无进度：Chief 尚未记录计划' : current ? `当前：${current.goal}` : done === steps.length ? '全部步骤已完成' : '没有进行中的步骤'}
+          {!steps.length ? '暂无进度：Chief 尚未记录计划' : current ? `当前：${current}` : done === steps.length ? '全部步骤已完成' : '没有进行中的步骤'}
         </span>
         <span className="ct-strip-count">{steps.length ? `${done}/${steps.length} 已完成` : ''}</span>
       </div>
       {steps.length ? (
         <ol className="ct-strip-track" aria-label="进度节点">
-          {steps.map((t, i) => (
-            <li key={t.id} className="ct-strip-step" data-status={t.status} title={`${t.goal} · ${t.status}`} aria-label={`${t.goal}，${t.status}`}>
-              <span className="ct-strip-node" aria-hidden>{t.status === 'completed' ? <Check size={13} strokeWidth={3} /> : null}</span>
-              <span className="ct-strip-label">{t.goal}</span>
-              {i === steps.length - 1 ? null : <span className="ct-strip-connector" aria-hidden />}
-            </li>
-          ))}
+          {steps.map((t, i) => {
+            const title = 'title' in t ? t.title : t.goal;
+            return (
+              <li key={t.id} className="ct-strip-step" data-status={t.status} title={`${title} · ${t.status}`} aria-label={`${title}，${t.status}`}>
+                <span className="ct-strip-node" aria-hidden>{t.status === 'completed' ? <Check size={13} strokeWidth={3} /> : null}</span>
+                <span className="ct-strip-label">{title}</span>
+                {i === steps.length - 1 ? null : <span className="ct-strip-connector" aria-hidden />}
+              </li>
+            );
+          })}
         </ol>
       ) : <span className="ct-strip-track ct-strip-empty" aria-hidden />}
       <button type="button" className="ct-button ct-strip-more" onClick={() => go({ tab: 'progress' })}>

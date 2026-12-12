@@ -1,7 +1,9 @@
 """Check historical provenance and the evaluated local Goal role."""
 import hashlib
 import json
+import re
 import statistics
+import subprocess
 from pathlib import Path
 
 import score
@@ -9,7 +11,26 @@ import rook_score
 
 HERE=Path(__file__).resolve().parent
 REPO=HERE.parents[2]
+# The native local Goal round ran against these exact inputs; the record's
+# source hashes are checked against those committed bytes, never today's tree.
+LOCAL_GOAL_BASE="a05896814ba324469216148815badc07f08dec1d"
+LOCAL_GOAL_SOURCES=("skills/chief-time/SKILL.md","skills/chief-time/references/operations.md",
+                    "evals/chief-time/prompt-eval/local_goal_real.py")
+# The one reviewed document delta for the first release: operations.md at the
+# frozen 7be6217 candidate (Schema 11 command documentation). The historical
+# native eval was not rerun, so no other operations.md revision is accepted.
+LOCAL_GOAL_OPERATIONS_REVIEWED="3a51c551b5d7a6d1501dbed5dabfb3e603eb958c5067b027f7f4035324ec09cb"
 def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
+def blob(path):
+    try:
+        return subprocess.run(["git","show",LOCAL_GOAL_BASE+":"+path],cwd=REPO,check=True,
+                              capture_output=True).stdout
+    except (OSError,subprocess.CalledProcessError) as e:
+        raise SystemExit("local Goal evidence needs git history at "+LOCAL_GOAL_BASE+": "+str(e))
+def scoped_commands(source):
+    match=re.search(r"const commands = \[([^\]]*)\]",source.decode())
+    assert match,"local Goal runner no longer declares its scoped commands"
+    return re.findall(r"'([^']+)'",match.group(1))
 
 def check_set(m,record_name,runs,results_name,grader):
     record=json.loads((HERE/record_name).read_text())
@@ -48,9 +69,28 @@ def main():
     check_set(m,"run-record.json",Path("runs"),"results.json",score)
     check_set(m,"rook-run-record.json",Path("rook-runs"),"rook-results.json",rook_score)
     local=json.loads((HERE/"local-goal-result.json").read_text())
-    assessed=("skills/chief-time/SKILL.md","skills/chief-time/references/operations.md",
-              "evals/chief-time/prompt-eval/local_goal_real.py")
-    assert local["sources"]=={p:sha(REPO/p) for p in assessed},"local Goal eval refers to different inputs"
+    assert set(local["sources"])==set(LOCAL_GOAL_SOURCES),"local Goal eval record omits an evaluated input"
+    for path,digest in local["sources"].items():
+        assert hashlib.sha256(blob(path)).hexdigest()==digest,\
+            "local Goal eval record does not describe the inputs it ran on: "+path
+    # The historical evidence covers only the bytes it read. Only operations.md
+    # may differ, and only as the single reviewed document delta.
+    for path,digest in local["sources"].items():
+        current=sha(REPO/path)
+        if path=="skills/chief-time/references/operations.md":
+            assert current in (digest,LOCAL_GOAL_OPERATIONS_REVIEWED),\
+                "unreviewed operations.md revision: "+current
+        else:
+            assert current==digest,"unevaluated change to a local Goal input: "+path
+    # The current runner and operating contract must still cover the commands it
+    # exercised; this is additive to the byte pin, not a replacement for it.
+    historical=scoped_commands(blob("evals/chief-time/prompt-eval/local_goal_real.py"))
+    current=scoped_commands((REPO/"evals/chief-time/prompt-eval/local_goal_real.py").read_bytes())
+    assert historical==current,"local Goal scoped commands changed after their evaluation: "+\
+        ", ".join(sorted(set(current)^set(historical)))
+    contract=(REPO/"skills/chief-time/references/operations.md").read_text()
+    missing=[c for c in historical if not re.search(r"(?<![\w-])"+re.escape(c)+r"(?![\w-])",contract)]
+    assert not missing,"current operating contract no longer documents the evaluated commands: "+", ".join(missing)
     assert local["scoped_native_tools"]
     assert local["dispatches"]==2 and local["human_followup_messages"]==0
     assert local["verification"]=={"failed_before_correction":True,"passed_after_correction":True}

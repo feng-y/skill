@@ -7,13 +7,15 @@ Agent and Chief addresses are fake (t-fixture-*); nothing here reaches hc or a n
 """
 from contextlib import closing, contextmanager
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import time
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from chief_time import delivery, group, handoff
+from chief_time import delivery, group, handoff, web_api
 from chief_time.store import Store, encode
 
 NAME = "chief-ui-fixture-v1"
@@ -87,6 +89,23 @@ def build(catalog):
             s.create_todo("release", "Multica 候选发布及回测", "候选回测通过", ["send"], auto=True, depends_on=["mr-report"])
             s.bind("watch-impl", {"address": "t-fixture-a", "app": "claude-code"})
             s.bind("ui-review", {"address": "t-fixture-b", "app": "claude-code"})
+            # An ended record with no stored terminal address must not gain an invented identity.
+            s.db.execute("INSERT INTO binding_history(id,member_id,todo_id,binding,native_session,joined_at,retired_at,reason)"
+                         " VALUES('legacy-no-handle','w-legacy-no-handle','ui-review','{}',NULL,?,?,'历史记录未保存终端地址')",
+                         (int(DAY + 16 * 3600), int(DAY + 16 * 3600)))
+            a = s.row("SELECT worker_id FROM workers WHERE address='t-fixture-a'")["worker_id"]
+            b = s.row("SELECT worker_id FROM workers WHERE address='t-fixture-b'")["worker_id"]
+            for key, title, ordinal, status, acceptance in (
+                    ("plan", "方案与评审", 0, "completed", "方案和评审结论已记录"),
+                    ("agents", "双 Agent 独立清单", 1, "active", "两个 Agent 的当前项、清单和下一步互不串用"),
+                    ("review", "独立复核", 2, "active", "独立复核通过并留下可打开的结论"),
+                    ("delivery", "交付与发布", 3, "pending", "候选与报告可追溯")):
+                s.upsert_phase("watch-impl", key, title, ordinal, status, acceptance, generation=g)
+            s.upsert_work_item("watch-impl", a, "agents", "双 Agent 清单与切换", 0, "active", "等待独立复核", generation=g)
+            s.upsert_work_item("watch-impl", a, "filters", "组合筛选", 1, "pending", "复核通过后继续", generation=g)
+            s.upsert_work_item("ui-review", b, "review", "管理界面独立复核", 0, "active", "补 390 截图", generation=g)
+            s.pin_artifact("watch-impl", path=str(plan), title="Watch 方案与评审报告",
+                           created_by="user", pinned_by="user", source_kind="user_attach")
         # A passed independent review with the labelled fields the delivery card reads.
         with at("16:30"):
             delivery.register_target(s, "ship-flow", "gitlab.example", "group/chief-time", 458, ["verify", "build"])
@@ -139,15 +158,21 @@ def build(catalog):
             s.change_todo("ship-flow", s.todo("ship-flow")["revision"], generation=g, status="completed",
                           evidence=["功能验证记录 (fixture)"])
         with at("17:04"):
+            plan_id = s.row("SELECT id FROM artifacts WHERE todo_id='watch-impl'")["id"]
             s.ask("watch-impl", s.todo("watch-impl")["revision"], g, "是否批准 Watch 方案进入实施？",
                   "原授权覆盖方案构建和评审，尚未覆盖实施。当前候选方案已完成评审。\n\n**Chief 建议**：批准实施。按评审后的方案推进，完成测试及交付复核。",
-                  ["批准实施", "要求修改"])
+                  ["批准实施", "要求修改"], candidate="candidate-abc1234",
+                  checklist=["测试通过", "独立复核通过"], report_ref=plan_id)
         with at("17:05"):
             s.ask("ui-review", s.todo("ui-review")["revision"], g, "复核管理界面的实际交互",
                   "确认用户批准后是否真实派发，退回是否恢复执行。", ["通过复核", "退回修复"])
         with at("17:06"):
             s.ask("watch-impl", s.todo("watch-impl")["revision"], g, "交付后是否让 watch-impl 正常退出？",
                   "实施和复核完成后会话不再需要。\n\n**Chief 建议**：正常退出，保留工作树与证据。", ["正常退出", "保留会话"])
+        # A second live Agent joins the same Todo after its Asks were owned, so ownership stays with t-fixture-b.
+        # Same Todo, same runtime, different terminal: only the HC handle tells them apart.
+        with at("17:07"):
+            s.bind("ui-review", {"address": "t-fixture-c", "app": "claude-code"})
         # A superseded Ask stays in Chat as history, never actionable. Created at 16:20, then the
         # Todo change at 16:21 cancels the open decision and publishes decision.superseded.
         with at("16:20"):
@@ -156,10 +181,65 @@ def build(catalog):
                   "旧建议：继续旧方案。", ["继续"])
         with at("16:21"):
             s.change_todo("stale-ask", 2, status="cancelled")
+        # User-facing judgments, not an event log: one supervision and one milestone.
+        with at("17:02"):
+            s.record_management_fact(
+                "watch-impl", "fx-fact-supervision", "supervision", "watch-impl 提交实施候选",
+                "自报候选已提交，但自报不等于验收。", "安排 ui-review 独立复核。",
+                "复核进行中，尚未验收。", "worker", a, next_step="等待复核结论", agent_id=a,
+                refs=[{"kind": "worker", "id": a}, {"kind": "artifact", "id": plan_id}], generation=g)
+        with at("17:07"):
+            s.record_management_fact(
+                "ui-review", "fx-fact-milestone", "milestone", "管理界面复核完成",
+                "浏览器复核证据已提交。", "记录阶段成果并保留证据。",
+                "证据已登记，等待候选验收。", "worker", b, next_step="进入交付", agent_id=b,
+                refs=[{"kind": "worker", "id": b}], generation=g)
+        # A second report version after the Ask was written. The pinned v2 is the latest entry in
+        # the list; the v1 bytes are restored so the Ask still opens the version it cited.
+        with at("17:08"):
+            first_bytes = plan.read_text()
+            plan.write_text("# Watch 方案（fixture）第二版\n\n- 补充：复核证据与版本绑定\n")
+            s.pin_artifact("watch-impl", path=str(plan), title="Watch 方案与评审报告",
+                           created_by="user", pinned_by="user", source_kind="user_attach")
+        # Only the second version gets an independent review from its own Todo, bound through the
+        # Store artifact path; v1 stays 已登记 · 待独立验收.
+        with at("17:09"):
+            delivery.register_target(s, "watch-impl", "gitlab.example", "group/chief-time", 461, ["verify"])
+            review_id, head = "e" * 32, "e" * 40
+            post(s, "watch-impl", "t-fixture-a",
+                 "Method: Chromium probe of the pinned report.\nResult: verify passed on the second version.\n"
+                 "Omissions: none.\nRisks: none.\nRecommendation: follow-up.\n"
+                 "[chief-review:%s sha=%s verdict=pass]" % (review_id, head),
+                 "17:09", "fx-review-plan", "review")
+            s.db.execute("INSERT INTO delivery_reviews(id,todo_id,target,head_sha,target_branch,base_sha,contract,"
+                         "reviewer,state,created,updated)"
+                         " VALUES(?, 'watch-impl', ?, ?, 'main', ?, ?, ?, 'open', ?, ?)",
+                         (review_id, encode(delivery.target(s, "watch-impl")), head, "b" * 40,
+                          delivery.contract(s.todo("watch-impl")), a, time.time(), time.time()))
+            delivery.collect_verdicts(s)
+            s.pin_artifact("watch-impl", path=str(plan), title="Watch 方案与评审报告",
+                           created_by="chief", pinned_by="chief", source_kind="review_report",
+                           source_id=review_id, link_kind="review", generation=g)
+            # The reviewed version that stays green is registered through the real user CLI.
+            evidence = catalog.parent / "fixture-artifacts" / "review-evidence.md"
+            evidence.write_text("# Watch 复核证据（fixture）\n\n- 同 Todo 的独立评审已通过\n")
+            subprocess.run([sys.executable, "-m", "chief_time", "--root", str(root), "artifact-pin",
+                            "watch-impl", "--path", str(evidence), "--title", "Watch 复核证据",
+                            "--category", "review", "--source-kind", "review_report",
+                            "--source-id", review_id],
+                           check=True, capture_output=True,
+                           env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")})
+            plan.write_text(first_bytes)
     m = handoff.meta(root)
     handoff.atomic_json(root / handoff.META, {**m,
         "summary": "把 Chat 变成用户与 Chief 的管理协作面，减少跨面板重建成本。",
         "artifacts": handoff.artifacts([{"path": str(plan), "title": "Watch 方案与评审报告"}])})
+    # A Thread-level citation through the normal Web write entry: several Todos make the owner
+    # ambiguous, so it stays in thread.json beside the SQLite artifacts.
+    extra = catalog.parent / "fixture-artifacts" / "thread-evidence.md"
+    extra.write_text("# Thread 级证据（fixture）\n\n- 同时存在 SQLite Artifact 时的引用\n")
+    with closing(Store(root)) as s, at("17:10"):
+        web_api.post_artifact(s, {"path": str(extra), "title": "Thread 级证据引用"})
 
     for name, project, title, todo, goal, hhmm in (
             ("parity", "Rook", "Runtime Skill Parity", "parity-run", "运行回归", "15:20"),
