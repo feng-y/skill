@@ -191,13 +191,26 @@ def build(catalog):
             plan.write_text("# Watch 方案（fixture）第二版\n\n- 补充：复核证据与版本绑定\n")
             s.pin_artifact("watch-impl", path=str(plan), title="Watch 方案与评审报告",
                            created_by="user", pinned_by="user", source_kind="user_attach")
-            plan.write_text(first_bytes)
-        # Only the second version has a passed independent review; v1 stays 已登记 · 待独立验收.
+        # Only the second version gets an independent review from its own Todo, bound through the
+        # Store artifact path; v1 stays 已登记 · 待独立验收.
         with at("17:09"):
-            v2 = s.row("SELECT id FROM artifact_versions WHERE artifact_id=? ORDER BY created DESC,id DESC LIMIT 1",
-                       (plan_id,))["id"]
-            s.db.execute("INSERT INTO artifact_links(artifact_id,version_id,link_kind,link_id,created)"
-                         " VALUES(?,?,'review',?,?)", (plan_id, v2, rid, time.time()))
+            delivery.register_target(s, "watch-impl", "gitlab.example", "group/chief-time", 461, ["verify"])
+            review_id, head = "e" * 32, "e" * 40
+            post(s, "watch-impl", "t-fixture-a",
+                 "Method: Chromium probe of the pinned report.\nResult: verify passed on the second version.\n"
+                 "Omissions: none.\nRisks: none.\nRecommendation: follow-up.\n"
+                 "[chief-review:%s sha=%s verdict=pass]" % (review_id, head),
+                 "17:09", "fx-review-plan", "review")
+            s.db.execute("INSERT INTO delivery_reviews(id,todo_id,target,head_sha,target_branch,base_sha,contract,"
+                         "reviewer,state,created,updated)"
+                         " VALUES(?, 'watch-impl', ?, ?, 'main', ?, ?, ?, 'open', ?, ?)",
+                         (review_id, encode(delivery.target(s, "watch-impl")), head, "b" * 40,
+                          delivery.contract(s.todo("watch-impl")), a, time.time(), time.time()))
+            delivery.collect_verdicts(s)
+            s.pin_artifact("watch-impl", path=str(plan), title="Watch 方案与评审报告",
+                           created_by="chief", pinned_by="chief", source_kind="review_report",
+                           source_id=review_id, link_kind="review", generation=g)
+            plan.write_text(first_bytes)
     m = handoff.meta(root)
     handoff.atomic_json(root / handoff.META, {**m,
         "summary": "把 Chat 变成用户与 Chief 的管理协作面，减少跨面板重建成本。",

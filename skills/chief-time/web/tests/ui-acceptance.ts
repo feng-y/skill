@@ -368,14 +368,15 @@ try {
   await shot('V05l-merge-checklist', ['merge Ask is history in Chat, checklist states and links rendered', 'non-Rook deployment gate is N/A']);
 
   // H13/H14: the Chat delivery summary reads the real review fields; missing fields stay 未记录.
-  const delivery = page.locator('.ct-delivery');
+  const delivery = page.locator('.ct-delivery', { hasText: '交付决定 · ship-flow' });
   await delivery.waitFor();
   await delivery.scrollIntoViewIfNeeded();
   assert.match(await text(delivery), /交付决定 · ship-flow/);
   const deliveryWake = page.locator('.ct-msg[aria-label="Chief 的消息"]', { hasText: 'ship-flow 已通过独立复核' });
   assert.equal(await deliveryWake.locator('.ct-delivery').count(), 1, 'the digest sits at the Chief wake that settled the review');
   const settledLater = page.locator('.ct-msg[aria-label="Chief 的消息"]', { hasText: '已收到你的答复，按答复继续推进。' });
-  assert.equal(await settledLater.locator('.ct-delivery').count(), 0, 'a later settle message does not inherit the digest');
+  assert.equal(await settledLater.locator('.ct-delivery', { hasText: '交付决定 · ship-flow' }).count(), 0,
+    'a later settle message does not inherit the ship-flow digest');
   assert.match(await text(delivery), /已通过 · 当前目标/);
   const labels = await delivery.locator('dt').allInnerTexts();
   assert.deepEqual(labels, ['改动', '理由', '测试人 / 方法', '结果', '遗漏', '风险', '建议', '后续']);
@@ -500,7 +501,7 @@ try {
 
   // V07c: the canonical delivery card and an artifact without a proven acceptance link.
   await page.getByRole('button', { name: '关键产出', exact: true }).click();
-  const deliveryCard = page.locator('.ct-delivery-card').first();
+  const deliveryCard = page.locator('.ct-delivery-card', { hasText: '交付决定 · ship-flow' });
   await deliveryCard.waitFor();
   assert.match(await text(deliveryCard), /交付决定 · ship-flow[\s\S]*已通过 · 当前目标/);
   assert.match(await text(deliveryCard), /测试人 \/ 方法[\s\S]*ui-review · browser regression plus unit tests\./);
@@ -514,6 +515,8 @@ try {
   await latestReport.locator('.ct-warn-text').waitFor();
   assert.match(await text(latestReport.locator('.ct-warn-text')), /文件已改变或不存在/,
     'the latest version no longer matches its pinned bytes; the Ask and the record still open their own version');
+  assert.match(await text(latestReport.locator('.ct-chip').first()), /内容已失效/,
+    'a changed file is never shown as passed, even when a review is linked to that version');
   await shot('V07c-artifacts', ['canonical delivery card has all eight required fields', 'artifact without an exact evidence+passed-review link is 未关联验收', 'a changed latest version is invalid, not accepted']);
   // V07f: a Thread-level citation from the Web write entry opens by its own reference, next to SQLite artifacts.
   const threadCard = page.locator('.ct-card', { hasText: 'Thread 级证据引用' });
@@ -526,6 +529,19 @@ try {
   await threadBody.waitFor();
   assert.match(await text(threadBody), /Thread 级证据（fixture）/);
   await shot('V07f-thread-artifact', ['a Thread-only citation opens its own content', 'SQLite artifact and thread-only citation coexist']);
+  await threadButton.click();
+  // V07g: a late response for the card just left must never paint the newly opened card.
+  await page.route('**/artifacts/thread:*', async r => {
+    await new Promise(f => setTimeout(f, 800));
+    try { await r.continue(); } catch { /* the client already switched away */ }
+  }, { times: 1 });
+  await threadButton.click();
+  await page.getByRole('button', { name: 'Watch 方案与评审报告' }).click();
+  const rapid = page.locator('.ct-card', { hasText: 'Watch 方案与评审报告' });
+  await rapid.locator('.ct-warn-text').waitFor();
+  await page.waitForTimeout(1000);
+  assert.doesNotMatch(await text(rapid), /Thread 级证据（fixture）/, 'a late read never paints the card opened next');
+  await shot('V07g-rapid-switch', ['a slow read for the previous artifact never appears on the card switched to']);
   await page.getByRole('button', { name: '对话', exact: true }).click();
 
   // V08: narrow layout drawers, restore and keyboard.

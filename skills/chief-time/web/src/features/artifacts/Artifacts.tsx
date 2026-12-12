@@ -5,6 +5,7 @@ import { Markdown } from '../../components/Markdown.tsx';
 import { ERROR_TEXT } from '../../components/ui.tsx';
 import { useChief } from '../../module/context.ts';
 import { DeliveryFields, reviewState } from '../delivery/Delivery.tsx';
+import { readFor, type KeyedRead } from './readGuard.ts';
 
 const CATEGORY: Record<string, string> = {
   design: '方案', code: '代码', review: '评审', backtest: '回测',
@@ -15,7 +16,7 @@ const CATEGORY: Record<string, string> = {
 export function Artifacts() {
   const { api, state, go, route } = useChief();
   const [open, setOpen] = useState<{ id: string; versionId: string } | null>(() => route.artifact ?? null);
-  const [read, setRead] = useState<ArtifactReadDto | { error: ApiErrorCode } | null>(null);
+  const [keyedRead, setKeyedRead] = useState<KeyedRead<ArtifactReadDto | { error: ApiErrorCode }> | null>(null);
   const [task, setTask] = useState('all');
   const [category, setCategory] = useState('all');
   // The Ask or management record names the exact version; open it rather than the latest.
@@ -24,11 +25,17 @@ export function Artifacts() {
     if (!open) return;
     document.getElementById('artifact-' + open.id)?.scrollIntoView({ block: 'nearest' });
   }, [open]);
+  const openKey = open ? open.id + ':' + open.versionId : '';
+  // Keyed by the requested version, so a late response cannot paint a newer card.
+  const read = readFor(keyedRead, openKey);
   useEffect(() => {
     if (!open) return;
     const abort = new AbortController();
-    setRead(null);
-    api.getArtifact(open.id, open.versionId, abort.signal).then(setRead, e => { if (!abort.signal.aborted) setRead({ error: errorCode(e) }); });
+    const key = open.id + ':' + open.versionId;
+    setKeyedRead(null);
+    api.getArtifact(open.id, open.versionId, abort.signal).then(
+      value => { if (!abort.signal.aborted) setKeyedRead({ key, value }); },
+      e => { if (!abort.signal.aborted) setKeyedRead({ key, value: { error: errorCode(e) } }); });
     return () => abort.abort();
   }, [api, open]);
   const all = state.thread.artifacts;

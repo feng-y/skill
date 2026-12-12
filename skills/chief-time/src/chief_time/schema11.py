@@ -537,10 +537,12 @@ def _requests(conn, artifact_id, version_id):
 def _state(conn, artifact, version):
     if artifact["invalidated_at"] is not None or version["invalidated_at"] is not None:
         return "invalid"
+    # A review only vouches for an artifact of its own Todo; a cross-Todo or
+    # missing review stays a diagnosable link but never turns the version green.
     passed = conn.execute(
         "SELECT 1 FROM artifact_links l JOIN delivery_reviews r ON r.id=l.link_id"
-        " WHERE l.artifact_id=? AND l.version_id=? AND l.link_kind='review' AND r.state='passed'",
-        (artifact["id"], version["id"])).fetchone()
+        " WHERE l.artifact_id=? AND l.version_id=? AND l.link_kind='review' AND r.state='passed'"
+        " AND r.todo_id=?", (artifact["id"], version["id"], artifact["todo_id"])).fetchone()
     if passed:
         return "verified"
     linked = conn.execute("SELECT 1 FROM artifact_links WHERE artifact_id=? AND version_id=? LIMIT 1",

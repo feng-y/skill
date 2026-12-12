@@ -275,6 +275,38 @@ class WebApiTest(unittest.TestCase):
         self.assertEqual("# v1", self.request(
             "goals/main/artifacts/%s?version=%s" % (pinned["id"], pinned["versionId"]))[1]["content"])
 
+    def test_a_review_verifies_only_its_own_todo_version(self):
+        self.login()
+        root = self.create("main")
+        plan = self.base / "plan.md"
+        plan.write_text("# v1")
+        with closing(Store(root)) as s:
+            s.create_todo("other", "other goal", "ok", ["send"], auto=True)
+            g = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
+            s.bind("work", {"address": "t-a", "app": "claude-code"})
+            a = s.row("SELECT worker_id FROM workers WHERE address='t-a'")["worker_id"]
+            first = s.pin_artifact("work", path=str(plan), title="报告", created_by="user", pinned_by="user")
+            s.db.execute("INSERT INTO delivery_reviews(id,todo_id,target,head_sha,target_branch,base_sha,contract,"
+                         "reviewer,state,created,updated) VALUES('r-work','work','{}',?,'main',?,'v',?,'passed',1000,1000)",
+                         ("a" * 40, "b" * 40, a))
+            s.pin_artifact("work", path=str(plan), title="报告", created_by="chief", pinned_by="chief",
+                           source_kind="review_report", source_id="r-work", link_kind="review", generation=g)
+            plan.write_text("# v2")
+            second = s.pin_artifact("work", path=str(plan), title="报告", created_by="user", pinned_by="user")
+            # A historical cross-Todo link stays readable but never turns the version green.
+            s.db.execute("INSERT INTO delivery_reviews(id,todo_id,target,head_sha,target_branch,base_sha,contract,"
+                         "reviewer,state,created,updated) VALUES('r-other','other','{}',?,'main',?,'v',?,'passed',1000,1000)",
+                         ("c" * 40, "d" * 40, a))
+            s.db.execute("INSERT INTO artifact_links(artifact_id,version_id,link_kind,link_id,created)"
+                         " VALUES(?,?,'review','r-other',1000)", (first["id"], second["versionId"]))
+            plan.write_text("# v1")  # v1 bytes are back, so the verified old version stays readable
+        state = self.request("goals/main/state")[1]["thread"]
+        read = self.request("goals/main/artifacts/%s?version=%s" % (first["id"], first["versionId"]))[1]
+        self.assertEqual(("verified", "# v1"), (read["state"], read["content"]))
+        new = self.request("goals/main/artifacts/%s?version=%s" % (first["id"], second["versionId"]))[1]
+        self.assertEqual("pending", new["state"])
+        self.assertNotEqual(read["versionId"], new["versionId"])
+
     def test_state_exposes_real_phases_work_items_and_management_facts(self):
         self.login()
         root = self.create("main")

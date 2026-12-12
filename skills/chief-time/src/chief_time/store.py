@@ -798,6 +798,12 @@ class Store:
         with self.tx():
             if generation is not None:self.check_generation(generation)
             owner=self._artifact_todo(todo_id)
+            if link_kind=="review" and source_id:
+                # The write path refuses a review that is missing or belongs to
+                # another Todo; historical links stay readable but not verified.
+                review=self.row("SELECT todo_id FROM delivery_reviews WHERE id=?",(source_id,))
+                if not review or review["todo_id"]!=owner:
+                    raise Conflict("review does not belong to this Todo")
             t=self.todo(owner)
             if expected_revision is not None and t["revision"]!=expected_revision:
                 raise Conflict("todo revision changed")

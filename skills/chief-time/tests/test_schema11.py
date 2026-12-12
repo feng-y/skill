@@ -309,6 +309,40 @@ class Schema11Test(unittest.TestCase):
             self.assertNotEqual(old["sha256"], new["sha256"])
             self.assertEqual(first["versionId"], old["versionId"])
 
+    def test_only_a_same_todo_passed_review_marks_its_bound_version(self):
+        self.profile(("work", "other"))
+        plan = self.root / "plan.md"
+        plan.write_text("# v1")
+        with closing(Store(self.root)) as s:
+            g = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
+            s.bind("work", {"address": "t-a", "app": "claude-code"})
+            a = s.row("SELECT worker_id FROM workers WHERE address='t-a'")["worker_id"]
+            review_sql = ("INSERT INTO delivery_reviews(id,todo_id,target,head_sha,target_branch,base_sha,contract,"
+                          "reviewer,state,created,updated) VALUES(?,?,'{}',?,'main',?,'v',?,'passed',1000,1000)")
+            first = s.pin_artifact("work", path=str(plan), title="plan", created_by="user", pinned_by="user")
+            s.db.execute(review_sql, ("r-work", "work", "a" * 40, "b" * 40, a))
+            s.pin_artifact("work", path=str(plan), title="plan", created_by="chief", pinned_by="chief",
+                           source_kind="review_report", source_id="r-work", link_kind="review", generation=g)
+            self.assertEqual("verified", s.artifact(first["id"], first["versionId"])["state"])
+            plan.write_text("# v2")
+            second = s.pin_artifact("work", path=str(plan), title="plan", created_by="user", pinned_by="user")
+            # The new version does not inherit the review linked to v1.
+            self.assertEqual("current", s.artifact(first["id"], second["versionId"])["state"])
+            # A review from another Todo, or one that does not exist, cannot be bound.
+            s.db.execute(review_sql, ("r-other", "other", "c" * 40, "d" * 40, a))
+            for review_id in ("r-other", "missing"):
+                with self.assertRaisesRegex(Conflict, "does not belong"):
+                    s.pin_artifact("work", path=str(plan), title="plan", created_by="chief", pinned_by="chief",
+                                   source_kind="review_report", source_id=review_id, link_kind="review",
+                                   generation=g)
+            # A historical cross-Todo link stays readable and diagnosable, never verified.
+            s.db.execute("INSERT INTO artifact_links(artifact_id,version_id,link_kind,link_id,created)"
+                         " VALUES(?,?,'review','r-other',1000)", (first["id"], second["versionId"]))
+            self.assertEqual("pending", s.artifact(first["id"], second["versionId"])["state"])
+            # An invalidated artifact reports invalid, not passed.
+            s.db.execute("UPDATE artifact_versions SET invalidated_at=1001 WHERE id=?", (first["versionId"],))
+            self.assertEqual("invalid", s.artifact(first["id"], first["versionId"])["state"])
+
     def test_ask_key_is_idempotent_and_report_ref_must_belong_to_the_todo(self):
         self.profile()
         with closing(Store(self.root)) as s:
