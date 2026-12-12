@@ -139,27 +139,24 @@
 
 非目标（RDC 也未承诺，不纳入当前 P0 架构目标）：Runtime 重启后的自动恢复、无中断自动
 更新、HA、多 gateway。RDR 仍为默认；RDC 仅在必要 fallback，复用历史数据和少量成对样本。
-版本/启动/休眠恢复由 fleet worker t250 负责；本 Taskbook 不重复部署。
+版本、启动与休眠恢复的最新验收见下一节。
 
-### Fleet 版本/启动/恢复对齐（fleet worker，2026-12-12）
+### Fleet 稳定性收敛（2026-12-12）
 
-RDC 契约对照、A/B 与空闲阶梯见上一节；本节只记录五机制品指纹、监督进程、启动/重连
-契约和版本漂移。详细证据见 [`rdr-fleet-fingerprint-results.md`](rdr-fleet-fingerprint-results.md)。
+用户在真实 ChatGPT 完成五台设备的 `doctor`、`start_process`、`read_process_output` 和
+`get_process`。五台均返回完整双标记、`cursor=26`、EOF 和退出码 `0`。本轮沿用该验收。
+四台 Linux 的当前制品仍按实际运行进程的 source digest 验收。详细证据见
+[`rdr-fleet-fingerprint-results.md`](rdr-fleet-fingerprint-results.md)。
 
 | ID | 任务 | 状态 | 说明 |
 |---|---|---|---|
-| F1 | 五机 source-digest、监督进程、启动/重连契约指纹 | in-progress | D1/D2 已确认 #208 digest `152a5e20…`、systemd enabled、`Restart=on-failure`；D3/D4/D5 被 SSH/Account 通路阻塞，不能用 `1.1.0rc3` 字符串判断 |
-| F2 | 三台旧 runtime 升级到 #208，可回滚、先查活动任务 | blocked | 需设备访问与 wheel 传输；有任务时协调，不杀进程；升级前备份 unit/launchd |
-| F3 | Relay 退出 supervisor 契约 | evidence done, pending review | transient systemd 实验：`Restart=on-failure` + exit 3 会重启循环；待审最小改动为 `Restart=always` + `RestartPreventExitStatus=3` drop-in |
-| F4 | Mac 自动启动/sleep/网络切换/keep-awake | pending | 需 Mac 指纹；不改系统电源策略，keep-awake 仅在有证据且获批后可选 |
-| F5 | 生产 Gateway 级 idle/disconnect 真实客户端验收 | pending | 需已认证 MCP 客户端；canary 已覆盖同一代码路径 |
+| F1 | 四台 Linux 的 Relay、Runtime source digest 与 supervisor | blocked（1/4 核验） | D2 两个运行进程均匹配 #208。D1、D3、D4 待授权只读通路。#210 的 D1 部署指纹保留为历史证据 |
+| F2 | 按指纹判断设备版本漂移 | blocked | D1、D3、D4 的当前制品待核对。设备升级另行授权 |
+| F3 | Linux Relay 退出 3 后的 supervisor 策略 | blocked（1/4 核验） | D2 的 Relay 已生效 `Restart=always` 和 `RestartPreventExitStatus=3`。#210 已隔离复现旧策略的重启循环。D1、D3、D4 的当前策略待核对 |
+| F4 | Mac 指纹、自动启动、休眠与网络切换 | deferred | 本轮沿用 Mac 的用户 ChatGPT 验收。Mac 专项、账号与性能优化延期 |
+| F5 | 生产 Gateway 级 idle/disconnect 与 `tools/list=48` | pending | #208 已通过隔离 idle、断连和恢复回归。五设备用户验收证明正常调用路径。生产 idle/disconnect 和 `tools/list=48` 仍待实际观测 |
 
-五台设备的 start/read marker/hostname/exit 0/EOF 目前是 **用户 ChatGPT 报告**；独立
-tool-level 结果与 `tools/list=48` 仍待验收，HTTP 200 不作为结果证据。确认缺陷：被撤销设备
-的 relay 会在当前 unit 下重启循环；三台设备存在 RDR runtime 版本漂移（用户报告，
-source-digest 指纹待取）。最小改动：relay unit drop-in、三台设备安装 #208 wheel、Mac 缺
-supervisor 时补 launchd；不新增 Runtime 重启持久化、HA 或第二控制平面。所有 unit/部署
-改动先测试审核，再部署/合入。
+本轮交付只读证据与文档候选。Chief 按项目门禁处理合入。生产 unit、设备升级、Gateway 切换及发布另行授权。
 
 ### P2 非阻塞：ChatGPT 插件图标（低于 #208，不阻塞 P0）
 
@@ -236,7 +233,7 @@ ChatGPT `initialize`/`tools/list`；真实 E2E 仍未验收，根因未定。等
 |---|---|---|---|
 | T1.1 | 增加 token 拒绝诊断 | done | T0.7；仅记录固定原因和布尔值 |
 | T1.2 | 核对现有 OAuth 配置能否完成 P0 | done | rc3 以现有授权完成真实工具发现和调用 |
-| T1.3 | 真实 ChatGPT `list_devices`、`doctor`、异步 `start_process` 与 `read_process_output` | done | 3/3 设备，进程 `exited`、`exit_code=0` |
+| T1.3 | 真实 ChatGPT `list_devices`、`doctor`、异步 `start_process` 与 `read_process_output` | done | 初次验收 3/3。最新用户验收扩展到五台，含 `get_process`，见 Fleet 稳定性收敛 |
 | T1.4 | 真实 ChatGPT 文件读写 | pending | #205 提供本地回归；仍需真实客户端证据 |
 
 ### P0-2 MCP 原生图片返回
@@ -251,10 +248,10 @@ ChatGPT `initialize`/`tools/list`；真实 E2E 仍未验收，根因未定。等
 
 | ID | 任务 | 状态 | 依赖 / 说明 |
 |---|---|---|---|
-| T3.1 | 核对 host-A/host-B 的真实设备、Runtime 版本、relay 部署规范 | in-progress | host-A 旧版、host-B 无 Runtime |
-| T3.2 | 在 host-A 上用临时/隔离 Runtime 做安装、relay、配对、命令与文件回测；不绑定生产 | pending | 不修改现网 |
-| T3.3 | host-B 拓扑决策：Gateway 主机不得形成恢复路径上的循环依赖 | pending | 需要用户确认：direct/local 还是接受 relay 自依赖 |
-| T3.4 | 生产 enroll + owner 绑定 + online/ready 验收 | blocked | 需要批准 |
+| T3.1 | 核对 host-A/host-B 的真实设备、Runtime 版本、relay 部署规范 | in-progress | 两台均有 #208 部署期证据。当前运行指纹见 F1 |
+| T3.2 | 核对两台设备的 Runtime、Relay、命令与文件回测 | done | 沿用 #208 两台设备本地 100/100、文件和断连恢复证据 |
+| T3.3 | host-B 拓扑决策：Gateway 主机不得形成恢复路径上的循环依赖 | pending | 恢复路径的拓扑验证另行处理 |
+| T3.4 | 生产 enroll + owner 绑定 + online/ready 验收 | done | #208 部署后五台 online/ready。用户的五设备 ChatGPT 工具结果见 Fleet 稳定性收敛 |
 
 ### P1-4 RDR First / RDC Fallback
 
