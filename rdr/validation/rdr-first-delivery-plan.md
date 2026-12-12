@@ -65,6 +65,45 @@
 
 状态：`pending` / `in-progress` / `blocked` / `done`。每一项在 results 文件中有对应证据。
 
+### P0 稳定性：数据通道空闲失效与启动确认（2026-12-12，最高优先级）
+
+先修真实连接稳定性；暂停非阻塞的新接口扩展。RDR 优先，RDC 仅在必要 fallback。
+
+真实数据（脱敏）：
+
+- 主设备 `list_devices` 为 online/ready 时，两次真实 `start_process` 返回
+  `[offline] RDR connection closed / may have happened`；随后按原 `execution_id` + epoch
+  查询均为 `[not_found]`。Gateway 未重启；另一台设备同时正常。
+- `get_recent_tool_calls limit=100` 的空闲间隔代理（不是 TCP 抓包）：
+  `<30s 34/34` 成功、`30–90s 6/6` 成功、`>=90s 0/4` 成功（4/4 offline）；失败间隔约
+  95.7/98.5/180.5/369.9s；失败耗时 147–300ms；随后同 execution_id 查询 not_found。
+  累计 181 次 `start_process`、22 次 offline；主设备 18 次 reconnect（含调试，非生产 SLO）。
+  空闲间隔只是代理，不能直接断定 NAT 或固定 90s 门限。
+- 机制缺口（rc3）：control heartbeat 是独立 `probe()` 新建 client，不代表 Gateway 缓存的
+  data client 仍可用；`RelayDevices.client` 的 `connected` 只看 reader task；`_reader_loop`
+  把 EOF/reset 汇总为 `connection.closed`；`relay.splice` 任一 pump 完成即关闭双方；缺少
+  data channel 活跃度、关闭端和原因证据。
+
+本 PR 的修复（见 [`rdr-start-confirmation-results.md`](rdr-start-confirmation-results.md)）：
+
+- Gateway 缓存的 data client 加空闲 liveness：idle 超过阈值（默认 60s）时，在同一 data
+  channel 做轻量 `get_identity` probe；超时或失败则 drop/redial，再发工具请求；不对业务
+  命令重放。
+- `start_process` 在 `connection_closed`/`timeout` 后做有界 fresh-channel `get_process`
+  恢复：找到记录 → 返回已提交结果（`recovered: true`，需另行读取输出）；未找到 → 明确
+  报告 no runtime record / not confirmed dispatched；不自动重发 `process.start`；保留
+  `execution_id`、epoch fencing 和 at-most-once。
+- TCP keepalive 的实际参数：Linux `TCP_KEEPIDLE=60`，Darwin `TCP_KEEPALIVE=60`；同时设置
+  `SO_KEEPALIVE` 和可用的 `TCP_KEEPINTVL`/`TCP_KEEPCNT`。不假设默认 TCP keepalive 能解决
+  90s 级空闲问题；liveness 与 keepalive 同时验证。
+
+新增验收（真实主设备，由 fleet worker 执行；本轮不切生产）：
+
+- 无副作用短命令连续 100 次：无未知执行结果；记录实际失败数与样本量。
+- 断连注入前后：相同 `execution_id` + epoch 不重复启动；已提交结果可恢复；未提交有确定
+  语义。100/100 只作为本轮样本，不作为 99.9% 统计证明。
+- 部署由独立 fleet worker 负责；本交付只提供代码、故障注入和连接机制证据。
+
 ### P0-0 ChatGPT 工具注册为 0（先于 33/33）
 
 2026-12-11 用户确认：ChatGPT RDR 插件详情显示 0 个已发现接口，不是模型不选择工具。
@@ -153,7 +192,7 @@ ChatGPT `initialize`/`tools/list`；真实 E2E 仍未验收，根因未定。等
 |---|---|---|---|
 | T4.1 | 写清可路由执行入口、能力边界、fallback 判据 | done（判据） | 见「目标与边界」；恢复查询用 `execution_id`、epoch 和 cursor |
 | T4.2 | 对照 RDC 真实 workflow，确认 RDR 已覆盖 / 缺口 | in-progress | 独立 hc core 上通过 RDR MCP/Runtime 完成普通进程 fixture 的 `hc run/ls/get/label/send/wait/read`；Relay 重连 fixture 通过；真实 ChatGPT hc 调度待验收 |
-| T4.3 | 验证执行不确定时按原 `execution_id` 与 epoch 查询 | in-progress | 隔离验证覆盖登记前断连和登记后回执丢失；真实 ChatGPT 到 RDC 的 fallback 演练待验收 |
+| T4.3 | 验证执行不确定时按原 `execution_id` 与 epoch 查询 | in-progress：连接失败后自动 fresh-channel 恢复已实现并有本地故障注入 | 已提交记录返回 `recovered`；no record 明确为 not confirmed dispatched；真实 ChatGPT 到 RDC 的 fallback 演练待 fleet 验收 |
 
 ### P1-5 通用工具调用恢复
 
@@ -161,7 +200,7 @@ ChatGPT `initialize`/`tools/list`；真实 E2E 仍未验收，根因未定。等
 |---|---|---|---|
 | T5.1 | 隔离复现 `start_process` 请求写入前、写入后、Runtime 登记后，以及确认启动后读取首段输出时的断连 | done（本地窗口）：`tests/test_start_registration.py` 5 passed | 登记前断连 → 当前查询 `not_found`；完整请求但回复丢失 → 记录可查；同 id+epoch 重试只在记录仍保留时 marker 只写一次 |
 | T5.2 | 确认 start / read / cursor / epoch 的已有覆盖，补齐使用原 `execution_id` 和 epoch 的回归 | done（本地） | `get_tool_result` 接受原 epoch 并拒绝旧 epoch。`start_process` 明确记录裁剪、epoch 变化和 `not_found` 的恢复边界 |
-| T5.3 | 定位两次真实中断发生层级 | in-progress：已定位到启动确认前的 Gateway 设备通道 | 需要同一调用的 `gateway.http` 请求时间和 ID、Gateway 与 Relay 的设备会话/通道事件以及 Runtime 登记阶段，才能定位最先断开的链路 |
+| T5.3 | 定位两次真实中断发生层级 | in-progress：已用真实空闲间隔代理定位到启动确认前的 data channel；机制与证据见 P0 稳定性小节 | 需要同一调用的 Gateway/Relay data channel 活跃度、关闭端和 Runtime 登记 trace；#207 的 keepalive 实际参数与本 PR 的 liveness/recovery 已加入本地验证 |
 
 现场证据：同一 ChatGPT 会话在两台设备上分别遇到一次 `start_process` 返回
 `[offline]` 与 `connection closed`，并提示启动结果不确定。按原 `execution_id` 与 epoch
