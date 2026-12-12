@@ -141,6 +141,12 @@ try {
   assert.match(await text(page.locator('.ct-summary').first()), /6 个活跃 Agent · 2 个待处理 Agent/);
   await noOverflow();
   await shot('V01-overview', ['overview lists live Threads under Chief Time/Rook/DaVinci', 'no raw worktree paths', 'no decision controls']);
+  // The product brand is Hoopoe; Chief stays a role and the project name stays Chief Time.
+  assert.equal(await page.title(), 'Hoopoe');
+  if (mobile) await page.getByRole('button', { name: '打开项目列表' }).first().click();
+  assert.equal((await text(page.locator('.host-brand-name'))).trim(), 'Hoopoe');
+  await shot('V01a-brand', ['the rail brand and page title read Hoopoe; the project group still reads Chief Time']);
+  if (mobile) await page.getByRole('button', { name: '关闭项目列表' }).click();
 
   // V02: a new Thread is a blank conversation; the first message creates it; the Chief start blocker is shown, not hidden.
   await railOpen(() => page.getByRole('button', { name: '在 Chief Time 新建 Thread' }).click());
