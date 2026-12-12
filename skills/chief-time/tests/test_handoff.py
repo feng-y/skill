@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from chief_time import handoff
+from chief_time import handoff, web_api
 from chief_time.store import Conflict, Store
 
 
@@ -166,14 +166,58 @@ class HandoffTest(unittest.TestCase):
                          " VALUES('r1','m','chief','t9','native_reply','收到','codex','chief-wake:'||?,1,1)", (wake,))
             self.assertEqual(("replied", "native:r1"), (state()["state"], state()["reply"]))
 
-    def test_blocked_chief_is_reported_and_nothing_is_queued(self):
+    def test_a_blocked_handoff_is_readable_and_recovered_by_the_next_start(self):
+        def blocked(*a):
+            raise Conflict("native runtime not installed")
+        body = self.body(delegate={"id": "gap", "goal": "补齐能力缺口", "acceptance": "有回归证据"})
+        with patch.object(handoff, "start", blocked):
+            r = handoff.handoff(self.catalog, HC(), body)
+        root = self.catalog / r["thread"]
+        # The unbound Thread is a real read, not a permanent loading state.
+        with closing(web_api.open_store(root)) as s:
+            s.db.execute("BEGIN")
+            state = web_api.get_state(s, "")
+        self.assertEqual(["gap"], [t["id"] for t in state["todos"]])
+        self.assertEqual("queued", state["messages"][0]["state"])
+        self.assertIn("补齐能力缺口", state["messages"][0]["body"])
+        self.assertEqual("blocked", state["thread"]["chiefStart"]["state"])
+        self.assertEqual("blocked", web_api.thread_summary(root)["chiefStart"]["state"])
+        # A later start wakes the Chief with the handoff that was queued before it existed.
+        with closing(Store(root)) as s:
+            generation = s.activate({"address": "t9"}, auto=True)["generation"]
+            wake = s.prepare_wake(generation)
+            events = [row["id"] for row in s.rows("SELECT id FROM inbox WHERE wake_id=?", (wake,))]
+            s.delivery(wake, "awaiting", {"started": True})
+            s.claim(wake, generation)
+            s.settle(wake, generation, "已读取交办")
+        self.assertIn("group:" + r["message"]["id"], events)
+        self.assertEqual("processed", handoff.status(self.catalog, r["thread"], "req-1")["message"]["state"])
+
+    def test_blocked_chief_is_reported_and_the_handoff_stays_queued(self):
         def blocked(*a):
             raise Conflict("native runtime not installed")
         with patch.object(handoff, "start", blocked):
-            r = handoff.handoff(self.catalog, HC(), self.body())
-        self.assertEqual(("blocked", "not_queued"), (r["chief"]["state"], r["message"]["state"]))
-        again = handoff.handoff(self.catalog, HC(), self.body())
-        self.assertEqual(("started", "queued"), (again["chief"]["state"], again["message"]["state"]))
+            r = handoff.handoff(self.catalog, HC(), self.body(
+                delegate={"id": "gap", "goal": "补齐能力缺口", "acceptance": "有回归证据"}))
+        self.assertEqual(("blocked", "queued"), (r["chief"]["state"], r["message"]["state"]))
+        root = self.catalog / r["thread"]
+        self.assertEqual({"state": "blocked", "reason": "native runtime not installed"},
+                         handoff.meta(root)["chiefStart"])
+        self.assertEqual(handoff.meta(root)["chiefStart"], handoff.status(self.catalog, r["thread"])["chiefStart"])
+        with closing(Store(root)) as s:
+            self.assertEqual(1, s.row("SELECT COUNT(*) n FROM group_inputs")["n"])
+            event = s.row("SELECT wake_id,settled FROM inbox WHERE id=?", ("group:" + r["message"]["id"],))
+            self.assertEqual((None, 0), (event["wake_id"], event["settled"]))
+            self.assertEqual("gap", s.row("SELECT id FROM todos")["id"])
+        # The same request after a later successful start reuses the queued input and Todo.
+        again = handoff.handoff(self.catalog, HC(), self.body(
+            delegate={"id": "gap", "goal": "补齐能力缺口", "acceptance": "有回归证据"}))
+        self.assertEqual(("started", "queued", r["message"]["id"]),
+                         (again["chief"]["state"], again["message"]["state"], again["message"]["id"]))
+        self.assertNotIn("chiefStart", handoff.meta(root))
+        with closing(Store(root)) as s:
+            self.assertEqual(1, s.row("SELECT COUNT(*) n FROM group_inputs")["n"])
+            self.assertEqual(1, s.row("SELECT COUNT(*) n FROM todos")["n"])
 
     def test_herdr_labels_are_applied_to_the_chief_on_every_request(self):
         h = HC()
@@ -194,7 +238,7 @@ class HandoffTest(unittest.TestCase):
         with patch.object(handoff, "start", lambda *a: {"state": "waiting_for_native_readiness", "address": "t8"}), \
                 patch.object(handoff.time, "sleep", lambda _: None):
             r = handoff.handoff(self.catalog, h, self.body())
-        self.assertEqual(("waiting_for_native_readiness", "hooks_review", "labelled", "not_queued"),
+        self.assertEqual(("waiting_for_native_readiness", "hooks_review", "labelled", "queued"),
                          (r["chief"]["state"], r["chief"]["prompt"], r["chief"]["herdr"]["state"], r["message"]["state"]))
         self.assertIn(("keep", "t8", "--json"), h.calls)
         self.assertFalse([c for c in h.calls if c[0] in ("send", "keys")], "the dialog is left to the user")

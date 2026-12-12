@@ -130,10 +130,12 @@ chief-time thread-status <thread> --request <requestId>
   等待原生就绪时，`chief.prompt` 标出终端停在的已知对话框：`hooks_review`、`update`
   或 `directory_trust`。
 - `chief.herdr`：Chief 终端的 keep 和 Herdr 标签结果。
-- `message.state`：为 `not_queued`、`queued`、`delivered`、`processed` 或 `replied`。
+- `message.state`：为 `queued`、`delivered`、`processed` 或 `replied`。
 
-Chief 未就绪时消息不入队。Chief Time 不代替用户回答原生对话框，hooks 信任由
-用户在终端里决定。处理掉对话框后，用同一请求重试。
+Chief 未就绪时交办消息仍持久入队并出现在 Thread，只是不会送达；`chief.state`
+单独说明启动阻塞。之后从 Web 或 CLI 恢复同一个 Chief 时，这同一条消息进入首个
+wake，不会因一次启动失败而丢失，也不会因重复交办而重复登记。Chief Time 不代替
+用户回答原生对话框，hooks 信任由用户在终端里决定。处理掉对话框后，用同一请求重试。
 
 交办和 Web 用同一套 Chief 启动：Chief 终端执行 `hc keep`，并打上
 `herdr.space`/`herdr.tab` 标签，默认都是 `chief-<thread>`。`--herdr-space/--herdr-tab`

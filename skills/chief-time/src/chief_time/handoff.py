@@ -13,7 +13,7 @@ from urllib.request import urlopen
 from . import group
 from .bridge import HCError
 from .deployment import atomic_json, sha, start
-from .store import Conflict, Store, decode, now
+from .store import AUTHORITY, Conflict, Store, decode, now
 from .views import goal_roots, valid_goal_name
 
 META = "thread.json"
@@ -156,8 +156,8 @@ def validate(b):
         if not isinstance(d, dict) or set(d) - {"id", "goal", "acceptance", "allow"}:
             raise Conflict("delegate must be {id?, goal, acceptance, allow?}")
         allow = d.get("allow", [])
-        if not isinstance(allow, list) or set(allow) - {"send", "launch", "worktree", "retire"}:
-            raise Conflict("delegate.allow may contain send, launch, worktree, retire")
+        if not isinstance(allow, list) or set(allow) - AUTHORITY:
+            raise Conflict("delegate.allow may contain " + ", ".join(sorted(AUTHORITY)))
         d = {"id": d.get("id") or "work", "goal": text(d, "goal", True), "acceptance": text(d, "acceptance", True),
              "allow": sorted(set(allow))}
         if not valid_goal_name(d["id"]):
@@ -247,7 +247,26 @@ def ensure_chief(s, h, attempts=4, herdr=None):
     r = start_chief(s, h, attempts)
     if r.get("address") and r["state"] in ("started", "running", "waiting_for_native_readiness"):
         r["herdr"] = show_in_herdr(h, r["address"], *herdr_target(s.root, herdr))
+    record_chief_start(s.root, r)
     return r
+
+
+def record_chief_start(root, r):
+    """Keep the last real start blocker on the Thread, so reopening it still names the reason."""
+    m = meta(root)
+    if r.get("state") in ("started", "running"):
+        if "chiefStart" not in m:
+            return
+        m.pop("chiefStart")
+    else:
+        last = {k: r[k] for k in ("state", "reason", "address", "prompt") if r.get(k)}
+        if m.get("chiefStart") == last:
+            return
+        m["chiefStart"] = last
+    try:
+        atomic_json(Path(root) / META, m)
+    except OSError:
+        pass
 
 
 def start_chief(s, h, attempts):
@@ -350,7 +369,7 @@ def summary(root, s, rid=None, mid=None, chief=None):
     out = {"thread": root.name, "profileId": p["id"], "project": m.get("project", ""), "title": m.get("title", ""),
            "source": m.get("source"), "chief": chief or {"state": p["health"], "mode": p["mode"],
                                                        "address": (p["binding"] or {}).get("address")},
-           **web_access(root.parent, root.name)}
+           "chiefStart": m.get("chiefStart"), **web_access(root.parent, root.name)}
     if rid:
         out.update(request=rid, message=receipt(s, mid))
     return out
@@ -382,15 +401,16 @@ def handoff(catalog, h, body, chief_argv=None, herdr=None):
         if old and old["body"] != body_text:
             raise Conflict("requestId %s was already used with different content" % r["requestId"])
         d = r["delegate"]
-        if d and not old:
+        if d:
             t = s.row("SELECT goal,acceptance,authority FROM todos WHERE id=?", (d["id"],))
             if not t:
                 s.create_todo(d["id"], d["goal"], d["acceptance"], d["allow"], auto=True, project=r["project"])
             elif (t["goal"], t["acceptance"], sorted(decode(t["authority"]))) != (d["goal"], d["acceptance"], d["allow"]):
                 raise Conflict("Todo %s exists with different scope; change it with update" % d["id"])
+        # Durable before the Chief exists: a start failure must not drop the takeover,
+        # and the next start reads the same queued input.
+        s.group_input(body_text, mid, require_binding=False)
         chief = ensure_chief(s, h, herdr=herdr)
-        if s.profile()["binding"]:
-            group.say(s, None, "@chief", body_text, mid)
         cache = cite_artifacts(root, r["artifacts"], r["requestId"], todo_id=d["id"] if d else None, store=s)
         return {**summary(root, s, r["requestId"], mid, chief), "created": created, "artifactCache": cache}
 

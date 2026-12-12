@@ -1556,7 +1556,7 @@ class Store:
             self.db.execute("UPDATE actions SET state='unknown',updated=? WHERE id=?",(now(),action_id))
         return {**a,"target":decode(a["target"]),"intent":decode(a["intent"])}
 
-    def group_input(self,body,message_id=None):
+    def group_input(self,body,message_id=None,require_binding=True):
         if not body.strip():raise Conflict("message is empty")
         mid=message_id or uuid.uuid4().hex
         with self.tx():
@@ -1566,7 +1566,9 @@ class Store:
             if old:
                 if old["body"]!=body:raise Conflict("message id belongs to different content")
                 return mid
-            if not self.profile()["binding"]:raise Conflict("activate Chief before sending a group message")
+            # A handoff is durable before its Chief exists, so a later start reads it;
+            # the interactive composer still waits for a bound Chief.
+            if require_binding and not self.profile()["binding"]:raise Conflict("activate Chief before sending a group message")
             self.db.execute("INSERT INTO group_inputs(id,body,created) VALUES(?,?,?)",(mid,body,now()))
             self._event("group:"+mid,None,"human.message",{"message_id":mid,"body":body,"source":"explicit local group input"})
         return mid

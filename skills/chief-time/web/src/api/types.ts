@@ -267,6 +267,7 @@ export interface ThreadDto {
   title: string | null;
   source: string | null;
   goal: string;
+  chiefStart?: ChiefStart | null; // the last real start blocker, kept across reopen
   progress: ProgressDto;
   phases: PhaseDto[]; // the recorded plan; empty means none was recorded
   planState: 'recorded' | 'none' | string;
@@ -416,6 +417,7 @@ export type ThreadSummary = { thread: string; unavailable: true } | {
   source: string | null;
   goal: string;
   chief: { mode: ChiefMode; health: string; bound: boolean };
+  chiefStart?: ChiefStart | null;
   counts: ThreadCounts;
   progress: ProgressDto;
   decision: DecisionPreviewDto;

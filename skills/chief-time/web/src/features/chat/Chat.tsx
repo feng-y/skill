@@ -271,7 +271,7 @@ function Composer({ onSent }: { onSent: () => void }) {
   const frozen = state.profile.frozen;
   const bound = state.members.some(member => member.role === 'chief');
   const sKey = startKey(profileId);
-  const [start, setStart] = useState<ChiefStart | null>(() => readStart(draftStore, sKey));
+  const [start, setStart] = useState<ChiefStart | null>(() => readStart(draftStore, sKey) ?? state.thread.chiefStart ?? null);
   const [starting, setStarting] = useState(false);
 
   // The core accepts input only once a Chief is bound, so an unbound Thread starts it first and keeps the draft otherwise.
