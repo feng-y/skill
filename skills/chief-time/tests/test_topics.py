@@ -139,7 +139,7 @@ class TopicTests(unittest.TestCase):
         self.assertEqual("ok", made.stdout.strip(), made.stderr)
         old = Store(profile)
         try:
-            self.assertEqual(10, old.db.execute("PRAGMA user_version").fetchone()[0])
+            self.assertEqual(11, old.db.execute("PRAGMA user_version").fetchone()[0])
             self.assertEqual(("one", None), (old.todo("a")["goal"], old.todo("a")["topic_id"]))
             old.create_topic("T1", "direction")
             self.assertEqual("T1", old.change_todo("a", 1, topic="T1")["topic_id"])

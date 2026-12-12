@@ -1,5 +1,15 @@
 # Semantic Changelog
 
+## 2026-12-11 — chief-time schema 11: artifacts, per-Agent work and explicit Ask ownership
+
+Change: `chief/hoopoe-v2-product-alignment`.
+
+- **Old surface → new owner:** `thread.json` array index was the artifact identity; artifacts now live in SQLite (`artifacts`/`artifact_versions`/`artifact_links`/`artifact_aliases`) with a stable ID, and `thread.json` is only a cache. Legacy `index:<n>` stays a read alias.
+- **Preserved:** the single write path through `Store`, CAS/ask-key idempotency, delivery-review acceptance, and the rule that a new version does not inherit an old passed review.
+- **Extended:** `phases`, per-Agent `work_items` (one current item per Agent), Chief-written `management_facts` that emit no Inbox/Outbox, and Ask fields `kind`/`agent_id`/`candidate`/`checklist`/`report_ref`/`ask_key`.
+- **Retired:** inferring a historical Ask's owner from the current Worker set. Schema 10 rows have no original provenance, so migration leaves `agent_id` null and the UI projects them as Thread-level. New Asks must name an owner bound to the same Todo.
+- **Evidence boundary:** isolated SQLite migration/rollback, 84 contract checks, backend tests and Chromium acceptance pass. TS schema-11 read compatibility, backup/manifest recovery, real Profile migration and deployment remain with their owners.
+
 ## 2026-12-10 — Manage weekly-report in the skill repository
 
 Change: `feat/weekly-report-20261210`.

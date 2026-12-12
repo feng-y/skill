@@ -154,6 +154,21 @@
 [data-chief-time] .ct-step[data-status="completed"] .ct-step-dot { color: var(--ct-success); }
 [data-chief-time] .ct-step:is([data-status="active"], [data-status="reviewing"]) .ct-step-dot { color: var(--ct-accent); }
 [data-chief-time] .ct-step[data-status="blocked"] .ct-step-dot { color: var(--ct-warn); }
+[data-chief-time] .ct-phases { display: grid; gap: 6px; margin: 4px 0 18px; }
+[data-chief-time] .ct-phase { display: grid; grid-template-columns: 22px minmax(0, 1fr) 64px; gap: 10px; padding: 9px 10px; border: 1px solid var(--ct-border); border-radius: 8px; overflow-wrap: anywhere; }
+[data-chief-time] .ct-phase[data-status="completed"] .ct-step-dot { color: var(--ct-success); }
+[data-chief-time] .ct-phase:is([data-status="active"], [data-status="reviewing"]) .ct-step-dot { color: var(--ct-accent); }
+[data-chief-time] .ct-phase[data-status="blocked"] .ct-step-dot { color: var(--ct-warn); }
+[data-chief-time] .ct-checklist { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 3px; }
+[data-chief-time] .ct-checklist li { display: flex; align-items: baseline; gap: 6px; font-size: 11.5px; }
+[data-chief-time] .ct-mgmt-filters { flex-wrap: wrap; gap: 4px; margin: 8px 0 6px; border: 0; overflow: visible; }
+[data-chief-time] .ct-mgmt-filters select, [data-chief-time] .ct-artifact-filters select { border: 1px solid var(--ct-border); border-radius: 6px; padding: 3px 6px; font-size: 11px; background: var(--ct-surface); color: var(--ct-text); }
+[data-chief-time] .ct-mgmt-filters button { border: 1px solid var(--ct-border); border-radius: 6px; }
+[data-chief-time] .ct-artifact-filters { flex-wrap: wrap; gap: 4px; margin: 6px 0 10px; border: 0; overflow: visible; }
+[data-chief-time] .ct-artifact-filters button { border: 1px solid var(--ct-border); border-radius: 6px; }
+[data-chief-time] .ct-fact-facts { margin: 0; padding: 4px 10px 6px; display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 3px 8px; font-size: 12px; overflow-wrap: anywhere; }
+[data-chief-time] .ct-fact-facts dt { color: var(--ct-text-3); }
+[data-chief-time] .ct-fact-facts dd { margin: 0; }
 [data-chief-time] .ct-artifact { max-height: 60dvh; overflow: auto; margin-top: 8px; padding: 10px 12px; border-top: 1px solid var(--ct-border); }
 [data-chief-time] .ct-overview .ct-h2 { margin: 6px 0 4px; }
 [data-chief-time] .ct-overview .ct-h2 ~ .ct-h2 { margin-top: 30px; }

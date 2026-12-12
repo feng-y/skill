@@ -87,6 +87,19 @@ def build(catalog):
             s.create_todo("release", "Multica 候选发布及回测", "候选回测通过", ["send"], auto=True, depends_on=["mr-report"])
             s.bind("watch-impl", {"address": "t-fixture-a", "app": "claude-code"})
             s.bind("ui-review", {"address": "t-fixture-b", "app": "claude-code"})
+            a = s.row("SELECT worker_id FROM workers WHERE address='t-fixture-a'")["worker_id"]
+            b = s.row("SELECT worker_id FROM workers WHERE address='t-fixture-b'")["worker_id"]
+            for key, title, ordinal, status, acceptance in (
+                    ("plan", "方案与评审", 0, "completed", "方案和评审结论已记录"),
+                    ("agents", "双 Agent 独立清单", 1, "active", "两个 Agent 的当前项、清单和下一步互不串用"),
+                    ("review", "独立复核", 2, "active", "独立复核通过并留下可打开的结论"),
+                    ("delivery", "交付与发布", 3, "pending", "候选与报告可追溯")):
+                s.upsert_phase("watch-impl", key, title, ordinal, status, acceptance, generation=g)
+            s.upsert_work_item("watch-impl", a, "agents", "双 Agent 清单与切换", 0, "active", "等待独立复核", generation=g)
+            s.upsert_work_item("watch-impl", a, "filters", "组合筛选", 1, "pending", "复核通过后继续", generation=g)
+            s.upsert_work_item("ui-review", b, "review", "管理界面独立复核", 0, "active", "补 390 截图", generation=g)
+            s.pin_artifact("watch-impl", path=str(plan), title="Watch 方案与评审报告",
+                           created_by="user", pinned_by="user", source_kind="user_attach")
         # A passed independent review with the labelled fields the delivery card reads.
         with at("16:30"):
             delivery.register_target(s, "ship-flow", "gitlab.example", "group/chief-time", 458, ["verify", "build"])
@@ -139,9 +152,11 @@ def build(catalog):
             s.change_todo("ship-flow", s.todo("ship-flow")["revision"], generation=g, status="completed",
                           evidence=["功能验证记录 (fixture)"])
         with at("17:04"):
+            plan_id = s.row("SELECT id FROM artifacts WHERE todo_id='watch-impl'")["id"]
             s.ask("watch-impl", s.todo("watch-impl")["revision"], g, "是否批准 Watch 方案进入实施？",
                   "原授权覆盖方案构建和评审，尚未覆盖实施。当前候选方案已完成评审。\n\n**Chief 建议**：批准实施。按评审后的方案推进，完成测试及交付复核。",
-                  ["批准实施", "要求修改"])
+                  ["批准实施", "要求修改"], candidate="candidate-abc1234",
+                  checklist=["测试通过", "独立复核通过"], report_ref=plan_id)
         with at("17:05"):
             s.ask("ui-review", s.todo("ui-review")["revision"], g, "复核管理界面的实际交互",
                   "确认用户批准后是否真实派发，退回是否恢复执行。", ["通过复核", "退回修复"])
@@ -156,6 +171,19 @@ def build(catalog):
                   "旧建议：继续旧方案。", ["继续"])
         with at("16:21"):
             s.change_todo("stale-ask", 2, status="cancelled")
+        # User-facing judgments, not an event log: one supervision and one milestone.
+        with at("17:02"):
+            s.record_management_fact(
+                "watch-impl", "fx-fact-supervision", "supervision", "watch-impl 提交实施候选",
+                "自报候选已提交，但自报不等于验收。", "安排 ui-review 独立复核。",
+                "复核进行中，尚未验收。", "worker", a, next_step="等待复核结论", agent_id=a,
+                refs=[{"kind": "worker", "id": a}], generation=g)
+        with at("17:07"):
+            s.record_management_fact(
+                "ui-review", "fx-fact-milestone", "milestone", "管理界面复核完成",
+                "浏览器复核证据已提交。", "记录阶段成果并保留证据。",
+                "证据已登记，等待候选验收。", "worker", b, next_step="进入交付", agent_id=b,
+                refs=[{"kind": "worker", "id": b}], generation=g)
     m = handoff.meta(root)
     handoff.atomic_json(root / handoff.META, {**m,
         "summary": "把 Chat 变成用户与 Chief 的管理协作面，减少跨面板重建成本。",

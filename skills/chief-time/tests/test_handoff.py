@@ -103,6 +103,25 @@ class HandoffTest(unittest.TestCase):
         self.assertEqual([dict(a, requests=["req-1", "req-2"]), {"title": "x", "url": "https://x.test/a", "version": "1", "requests": ["req-1"]},
                           {"title": "x", "url": "https://x.test/a", "version": "2", "requests": ["req-2"]}], handoff.merge_artifacts(legacy))
 
+    def test_delegated_handoff_pins_the_artifact_in_sqlite(self):
+        delegate = {"id": "work", "goal": "检查方案", "acceptance": "有真实报告"}
+        first = handoff.handoff(self.catalog, HC(), self.body(delegate=delegate))
+        root = self.catalog / first["thread"]
+        with closing(Store(root)) as s:
+            rows = s.rows("SELECT id,todo_id,source_key FROM artifacts")
+            self.assertEqual(1, len(rows))
+            self.assertEqual(("work", "file:" + str(self.plan.resolve())), (rows[0]["todo_id"], rows[0]["source_key"]))
+            self.assertIn(first["artifactCache"]["state"], ("written", "unchanged"))
+            self.assertEqual([["req-1"]], [a["requests"] for a in s.artifact_list()])
+        cache = handoff.meta(root)["artifacts"]
+        self.assertTrue(cache[0]["artifact_id"])
+        self.assertTrue(cache[0]["version_id"])
+        again = handoff.handoff(self.catalog, HC(), self.body(delegate=delegate))
+        self.assertFalse(again["created"])
+        with closing(Store(root)) as s:
+            self.assertEqual(1, s.row("SELECT COUNT(*) n FROM artifacts")["n"])
+            self.assertEqual(1, s.row("SELECT COUNT(*) n FROM artifact_versions")["n"])
+
     def test_thread_link_uses_the_configured_entry_or_says_it_has_none(self):
         os.environ.pop("CHIEF_TIME_WEB_URL")
         first = handoff.handoff(self.catalog, HC(), self.body())

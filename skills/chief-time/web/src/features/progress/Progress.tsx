@@ -1,4 +1,4 @@
-import type { TodoDto } from '../../api/types.ts';
+import type { PhaseDto, TodoDto } from '../../api/types.ts';
 import { formatTime } from '../../components/ui.tsx';
 import { useChief } from '../../module/context.ts';
 import { nextActionText } from '../../components/coreText.ts';
@@ -7,6 +7,10 @@ const RANK: Record<TodoDto['status'], number> = { completed: 0, cancelled: 0, re
 const STATUS: Record<TodoDto['status'], [string, string]> = {
   completed: ['●', '完成'], cancelled: ['×', '已取消'], reviewing: ['◉', '验收中'], active: ['◉', '进行中'],
   blocked: ['◉', '等待决定'], pending: ['○', '待执行'],
+};
+const PHASE_STATUS: Record<string, [string, string]> = {
+  completed: ['●', '完成'], reviewing: ['◉', '待验收'], active: ['◉', '推进中'],
+  blocked: ['◉', '受阻'], pending: ['○', '待开始'],
 };
 
 // Steps are the Thread's own Todos: done first, then by dependency depth, so parallel work shares a level. No percentage.
@@ -25,9 +29,24 @@ export function order(todos: TodoDto[]): TodoDto[] {
   return [...todos].sort((a, b) => level(a) - level(b) || (level(a) === 0 ? a.updated - b.updated : b.priority - a.priority));
 }
 
+// The recorded phases, in plan order; an empty list means no plan was recorded (never invented).
+export function orderedPhases(phases: PhaseDto[]): PhaseDto[] {
+  return [...phases].sort((a, b) => a.ordinal - b.ordinal);
+}
+export function planSummary(phases: PhaseDto[]): { done: number; total: number; blocked: number; current: PhaseDto | null } {
+  const list = orderedPhases(phases);
+  return {
+    done: list.filter(p => p.status === 'completed').length,
+    total: list.length,
+    blocked: list.filter(p => p.status === 'blocked').length,
+    current: list.find(p => p.status === 'active' || p.status === 'reviewing' || p.status === 'blocked') ?? null,
+  };
+}
+
 export function Progress() {
   const { state, go } = useChief();
   const steps = order(state.todos);
+  const phases = orderedPhases(state.thread.phases);
   const current = steps.filter(t => t.status === 'active' || t.status === 'reviewing');
   const blocked = steps.filter(t => t.status === 'blocked');
   const pending = steps.filter(t => t.status === 'pending');
@@ -71,6 +90,23 @@ export function Progress() {
         <b>{state.thread.goal || '未记录目标'}</b>
         <small>{state.thread.goal ? '来源：Thread 交接摘要' : '没有目标时不推断计划'}</small>
       </div>
+      <h2 className="ct-h2">整体规划</h2>
+      {phases.length ? (
+        <div className="ct-phases">
+          {phases.map(p => (
+            <div key={p.id} className="ct-phase" data-status={p.status}>
+              <span className="ct-step-dot" aria-hidden>{PHASE_STATUS[p.status]?.[0] ?? '○'}</span>
+              <div>
+                <b>{p.title}</b>
+                <p className="ct-meta">验收：{p.acceptance || '未记录'}</p>
+                {p.evidence.length ? <p className="ct-meta">证据：{p.evidence.join('；')}</p> : null}
+              </div>
+              <span className="ct-meta">{PHASE_STATUS[p.status]?.[1] ?? p.status}</span>
+            </div>
+          ))}
+        </div>
+      ) : <p className="ct-meta">尚未记录计划。Chief 记录阶段后才会显示；没有虚构阶段。</p>}
+      <h2 className="ct-h2">工作项（Todo）</h2>
       {steps.length ? (
         <>
           {section('当前里程碑', current, '没有进行中的步骤')}

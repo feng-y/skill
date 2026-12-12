@@ -72,31 +72,80 @@ def has_table(s, name):
 
 def open_asks(s, todos_by_id):
     """Every unresolved user-facing decision, including one asked by an older Chief that has no decisions row."""
-    rows = [{**r, "options": decode(r["options"])} for r in s.rows(
-        "SELECT * FROM decisions WHERE state='open' ORDER BY created,id")] if has_table(s, "decisions") else []
+    rows = [{**r, "options": decode(r["options"]), "checklist": decode(r.get("checklist")) or []}
+            for r in s.rows("SELECT * FROM decisions WHERE state='open' ORDER BY created,id")] if has_table(s, "decisions") else []
     known = {r["id"] for r in rows}
     for t in todos_by_id.values():
         if t["decision"] and t["decision_id"] not in known:
             rows.append({"id": t["decision_id"], "todo_id": t["id"], "question": t["decision"],
-                         "basis": t["decision_basis"] or "", "options": [], "created": t["updated"]})
+                         "basis": t["decision_basis"] or "", "options": [], "created": t["updated"],
+                         "kind": "merge" if "merge" in (t["decision"] or "").lower() else "product",
+                         "agent_id": None, "candidate": None, "checklist": [], "report_ref": None})
     return rows
+
+
+def work_item_dto(r):
+    return {"id": r["id"], "title": r["title"], "status": r["status"], "ordinal": r["ordinal"],
+            "nextStep": r["next_step"], "evidence": decode(r["evidence"]) or []}
+
+
+def phase_dto(r):
+    return {"id": r["id"], "title": r["title"], "status": r["status"], "ordinal": r["ordinal"],
+            "acceptance": r["acceptance"], "evidence": decode(r["evidence"]) or []}
+
+
+def phase_list(s):
+    if not has_table(s, "phases"):
+        return []
+    return [phase_dto(r) for r in s.rows("SELECT * FROM phases ORDER BY todo_id,ordinal,id")]
+
+
+def management_fact_list(s):
+    if not has_table(s, "management_facts"):
+        return []
+    out = []
+    for r in s.rows("SELECT * FROM management_facts ORDER BY created DESC,id DESC LIMIT 120"):
+        refs = [{"kind": x["ref_kind"], "id": x["ref_id"], "label": x["ref_id"]} for x in s.rows(
+            "SELECT ref_kind,ref_id FROM management_fact_refs WHERE fact_id=? ORDER BY ordinal,ref_kind,ref_id", (r["id"],))]
+        out.append({"id": r["id"], "at": r["created"], "agentId": r["agent_id"], "kind": r["kind"],
+                    "title": r["title"], "reason": r["reason"], "action": r["action"], "result": r["result"],
+                    "nextStep": r["next_step"], "refs": refs})
+    return out
+
+
+def state_artifacts(s, m):
+    """SQLite is the artifact owner; thread-only legacy entries remain visible."""
+    legacy = handoff.merge_artifacts(m.get("artifacts", []))
+    if not has_table(s, "artifacts"):
+        return legacy
+    entries = s.artifact_list()
+    present = {("path", a["path"]) if "path" in a else ("url", a["url"]) for a in entries}
+    for a in legacy:
+        identity = ("path", a.get("path")) if "path" in a else ("url", a.get("url"))
+        if identity not in present:
+            entries.append(a)
+    return entries
 
 
 def projection(s):
     """The one count model behind the tree, overview, header and Agents panel: pending = distinct Agents with an open Ask."""
     todos_by_id = {r["id"]: s.todo(r["id"]) for r in s.rows("SELECT id FROM todos")}
     workers = s.workers(active_only=False)
-    by_todo = {}
-    for w in workers:
-        if w["route_state"] != "detached":
-            by_todo.setdefault(w["todo_id"], []).append(w["worker_id"])
     asks = []
     for d in open_asks(s, todos_by_id):
-        owners = by_todo.get(d["todo_id"], [])
-        # shortcut: a Todo with several Workers has no single owner, so its Ask stays Thread-level.
+        kind = d.get("kind")
+        if not kind:
+            # Pre-v11 rows have no kind column; the marker is the same fallback
+            # the migration used.
+            basis = d.get("basis") or ""
+            kind = ("merge" if "chief:decision=merge" in basis or "merge" in (d.get("question") or "").lower()
+                    or "合入" in (d.get("question") or "") or "合并" in (d.get("question") or "") else "product")
+        # A missing agent_id is Thread-level, never re-projected from the
+        # current bindings: those may have changed since the Ask was written.
         asks.append({"id": d["id"], "todoId": d["todo_id"], "question": d["question"], "basis": d["basis"],
                      "options": d["options"], "created": d["created"], "revision": todos_by_id[d["todo_id"]]["revision"],
-                     "agentId": owners[0] if len(owners) == 1 else None})
+                     "agentId": d.get("agent_id"), "kind": kind, "candidate": d.get("candidate"),
+                     "checklist": d.get("checklist") or [], "reportRef": d.get("report_ref")})
     retiring = {r["todo_id"] for r in s.rows("SELECT todo_id FROM actions WHERE kind='retire' AND state IN ('prepared','unknown')")}
     agents = []
     for w in workers:
@@ -105,20 +154,27 @@ def projection(s):
         last = s.row("SELECT id,kind,state,updated FROM actions WHERE todo_id=? ORDER BY updated DESC,id DESC LIMIT 1", (t["id"],))
         group_name = ("pending" if mine else "active" if t["status"] not in TERMINAL
                       else "retiring" if t["id"] in retiring else "ended")
+        items = [work_item_dto(r) for r in s.rows(
+            "SELECT * FROM work_items WHERE todo_id=? AND agent_id=? ORDER BY ordinal,id",
+            (t["id"], w["worker_id"]))] if has_table(s, "work_items") else []
+        current = next((r for r in items if r["status"] in ("active", "reviewing", "blocked")), None)
         agents.append({"id": w["worker_id"], "handle": t["id"], "address": w["address"],
                        "runtime": (w["binding"] or {}).get("app") or "unknown",
                        "nativeStatus": (w["observed"] or {}).get("status") or "unobserved",
                        "group": group_name, "asks": mine, "todoId": t["id"], "goal": t["goal"],
                        "conclusion": label_status(t), "nextAction": t["next_action"], "evidence": t["evidence"],
                        "lastReceipt": last, "worktree": w["worktree"], "nativeSession": w["native_session"],
-                       "routeState": w["route_state"], "updated": t["updated"]})
+                       "routeState": w["route_state"], "updated": t["updated"],
+                       "currentWorkItem": current, "checklist": items,
+                       "nextStep": current["nextStep"] if current else ""})
     for r in s.rows("SELECT * FROM binding_history ORDER BY retired_at DESC LIMIT 50"):
         b = decode(r["binding"]) or {}
         agents.append({"id": r["member_id"], "handle": r["todo_id"] or "", "address": b.get("address", ""),
                        "runtime": b.get("app") or "unknown", "nativeStatus": "ended", "group": "ended", "asks": [],
                        "todoId": r["todo_id"], "goal": todos_by_id.get(r["todo_id"], {}).get("goal", ""),
                        "conclusion": r["reason"], "nextAction": "", "evidence": [], "lastReceipt": None,
-                       "worktree": "", "nativeSession": r["native_session"], "routeState": "retired", "updated": r["retired_at"]})
+                       "worktree": "", "nativeSession": r["native_session"], "routeState": "retired", "updated": r["retired_at"],
+                       "currentWorkItem": None, "checklist": [], "nextStep": ""})
     active = [a for a in agents if a["group"] in ("pending", "active")]
     # The latest user-facing record (wake or Ask) and the latest actual Chief settlement.
     record = s.row("SELECT body,created FROM outbox WHERE kind IN ('wake','decision') ORDER BY created DESC LIMIT 1")
@@ -387,6 +443,7 @@ def get_state(s, q):
     m = handoff.meta(s.root)
     items = todos(s, [r["id"] for r in s.rows("SELECT id FROM todos ORDER BY priority DESC,updated DESC,id")])
     wake = s.open_wake()
+    phases = phase_list(s)
     return {"served": served(s),
             "profile": {"id": p["id"], "mode": p["mode"], "health": p["health"], "generation": p["generation"],
                         "observedAt": p["observed_at"], "frozen": bool(p["transfer_id"])},
@@ -396,7 +453,9 @@ def get_state(s, q):
             "management": management(s),
             "unreadOutbox": s.row("SELECT COUNT(*) AS n FROM outbox WHERE seen=0")["n"],
             "thread": {**{k: m.get(k) for k in ("project", "title", "source")}, "goal": thread_goal(m),
-                       "progress": progress(s), "artifacts": handoff.merge_artifacts(m.get("artifacts", [])),
+                       "progress": progress(s), "artifacts": state_artifacts(s, m),
+                       "phases": phases, "planState": "recorded" if phases else "none",
+                       "managementFacts": management_fact_list(s),
                        **projection(s)},
             "wake": {"id": wake["id"], "state": wake["state"]} if wake else None,
             "rookConfigured": bool(s.row("SELECT 1 FROM rook_account WHERE slot=1"))}
@@ -466,23 +525,41 @@ def get_agent(s, member_id):
     return {"agent": agent, "events": events}
 
 
-def get_artifact(s, index):
-    """Show a registered artifact only while its bytes still match the digest the handoff pinned."""
-    items = handoff.merge_artifacts(handoff.meta(s.root).get("artifacts", []))
-    if not index.isdigit() or int(index) >= len(items):
-        raise ApiError(404, "not_found", "unknown artifact")
-    a = items[int(index)]
-    if "url" in a:
-        return {**a, "current": None, "content": None}
-    p = Path(a["path"])
-    current = p.is_file() and handoff.sha(p) == a["sha256"]
+def get_artifact(s, ref, q=""):
+    """Resolve a stable id or legacy index alias; never guess from a stable id."""
+    params = query(q, {"version"})
+    dto = s.artifact(ref, params.get("version"))
+    if not dto:
+        # Old tabs used a bare array index. Keep that spelling, but a new
+        # index:<n> or stable id that does not resolve is a real 404.
+        if not ref.isdigit():
+            raise ApiError(404, "not_found", "unknown artifact")
+        items = handoff.merge_artifacts(handoff.meta(s.root).get("artifacts", []))
+        if int(ref) >= len(items):
+            raise ApiError(404, "not_found", "unknown artifact")
+        a = items[int(ref)]
+        if "url" in a:
+            return {**a, "current": None, "content": None}
+        p = Path(a["path"])
+        current = p.is_file() and handoff.sha(p) == a["sha256"]
+        content = None
+        if current and a["size"] <= 512 * 1024:
+            try:
+                content = p.read_text()
+            except UnicodeDecodeError:
+                pass
+        return {**a, "current": current, "content": content}
+    if "url" in dto:
+        return {**dto, "current": None, "content": None}
+    p = Path(dto["path"])
+    current = p.is_file() and handoff.sha(p) == dto["sha256"]
     content = None
-    if current and a["size"] <= 512 * 1024:
+    if current and dto["size"] <= 512 * 1024:
         try:
             content = p.read_text()
         except UnicodeDecodeError:
             pass
-    return {**a, "current": current, "content": content}
+    return {**dto, "current": current, "content": content}
 
 
 GET = {"state": get_state, "memory": get_memory}
@@ -553,13 +630,22 @@ def management(s, limit=120):
                       "body": "Agent 绑定", "state": "bound", "effect": "", "created": w["joined_at"]})
     return sorted(items, key=lambda r: (r["created"] or 0, r["id"]), reverse=True)[:limit]
 def post_artifact(s, b):
-    """Attach an existing local file or link as a reference; the file itself stays where it is."""
+    """Attach an existing local file or link; SQLite pins first, thread.json is the cache."""
     try:
         a = handoff.artifacts([{k: v for k, v in b.items() if v}])[0]
     except Conflict as e:
         raise ApiError(400, "invalid", str(e))
-    handoff.cite_artifacts(s.root, [a], "web")
-    return a
+    try:
+        dto = s.pin_artifact(None, path=a.get("path"), url=a.get("url"), version=a.get("version"),
+                             title=a["title"], created_by="user", pinned_by="user",
+                             source_kind="user_attach", source_id="web")
+        cache = s.sync_artifact_cache()
+        return {**dto, "cache": cache}
+    except Conflict as e:
+        if "artifact requires a Todo owner" not in str(e) and "artifact owner is ambiguous" not in str(e):
+            raise ApiError(400, "invalid", str(e))
+        cache = handoff.cite_artifacts(s.root, [a], "web", store=s)
+        return {**a, "cache": cache}
 
 
 POST = {"messages": ({"recipient": str, "body": str, "messageId": str}, post_message),
@@ -634,7 +720,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(404, "not_found", "no such route")
             with closing(open_store(root)) as s:
                 s.db.execute("BEGIN")
-                value = handler(s, item[0] if item else url.query)
+                if resource == "artifacts" and item:
+                    value = handler(s, item[0], url.query)
+                else:
+                    value = handler(s, item[0] if item else url.query)
             return self.reply(200, value)
         if item or resource not in POST or url.query:
             raise ApiError(404, "not_found", "no such route")

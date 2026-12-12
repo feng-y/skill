@@ -6,19 +6,28 @@ import { ERROR_TEXT } from '../../components/ui.tsx';
 import { useChief } from '../../module/context.ts';
 import { DeliveryFields, reviewState } from '../delivery/Delivery.tsx';
 
-// References only: a file is shown while its bytes still match the digest recorded when it was linked.
+const CATEGORY: Record<string, string> = {
+  design: '方案', code: '代码', review: '评审', backtest: '回测',
+  report: '报告', screenshot: '截图', other: '其他',
+};
+
+// References only: SQLite owns the artifact and its pinned versions; thread.json is only a cache.
 export function Artifacts() {
   const { api, state, go } = useChief();
-  const [open, setOpen] = useState<number | null>(null);
+  const [open, setOpen] = useState<{ id: string; versionId: string } | null>(null);
   const [read, setRead] = useState<ArtifactReadDto | { error: ApiErrorCode } | null>(null);
+  const [task, setTask] = useState('all');
+  const [category, setCategory] = useState('all');
   useEffect(() => {
-    if (open === null) return;
+    if (!open) return;
     const abort = new AbortController();
     setRead(null);
-    api.getArtifact(open, abort.signal).then(setRead, e => { if (!abort.signal.aborted) setRead({ error: errorCode(e) }); });
+    api.getArtifact(open.id, open.versionId, abort.signal).then(setRead, e => { if (!abort.signal.aborted) setRead({ error: errorCode(e) }); });
     return () => abort.abort();
   }, [api, open]);
-  const items = state.thread.artifacts;
+  const all = state.thread.artifacts;
+  const items = all.filter(a => (task === 'all' || a.taskId === task) && (category === 'all' || (a.category ?? 'other') === category));
+  const tasks = [...new Set(all.map(a => a.taskId).filter((x): x is string => !!x))];
   const reviewed = state.todos.filter(t => t.latestReview)
     .sort((a, b) => b.latestReview!.updated - a.latestReview!.updated);
   return (
@@ -27,17 +36,38 @@ export function Artifacts() {
       {reviewed.length ? reviewed.map(t => <DeliveryCard key={t.id} todo={t} todos={state.todos} onChat={() => go({ tab: 'chat' })} />)
         : <p className="ct-meta">还没有交付决定。独立评审记录会以完整卡片出现在这里。</p>}
       <h2 className="ct-h2">交付产物与验收证据</h2>
-      {!items.length ? <p className="ct-meta">还没有关联的方案或产出。可在对话输入框用 ＋ 关联本机文件或链接。</p> : null}
-      {items.map((a, i) => {
-        const link = acceptanceLink(a, state.todos);
+      {!all.length ? <p className="ct-meta">还没有关联的方案或产出。可在对话输入框用 ＋ 关联本机文件或链接。</p> : null}
+      {all.length ? (
+        <div className="ct-filter ct-artifact-filters" role="group" aria-label="产物筛选">
+          <select aria-label="按任务筛选" value={task} onChange={e => setTask(e.target.value)}>
+            <option value="all">全部任务</option>
+            {tasks.map(id => <option key={id} value={id}>{id}</option>)}
+          </select>
+          <button type="button" aria-pressed={category === 'all'} onClick={() => setCategory('all')}>全部类别</button>
+          {Object.entries(CATEGORY).map(([key, name]) => (
+            <button key={key} type="button" aria-pressed={category === key} onClick={() => setCategory(key)}>{name}</button>
+          ))}
+        </div>
+      ) : null}
+      {all.length && !items.length ? <p className="ct-meta">当前组合没有产物。</p> : null}
+      {items.map(a => {
+        const id = a.id ?? '';
+        const versionId = a.versionId ?? '';
+        const expanded = !!id && open?.id === id && open.versionId === versionId;
+        // A thread-only citation has no SQLite row; the legacy bare index is its read address.
+        const target = id ? { id, versionId } : { id: String(all.indexOf(a)), versionId: '' };
         return (
-          <div key={i} className="ct-card">
-            <button type="button" className="ct-link" aria-expanded={open === i} onClick={() => setOpen(open === i ? null : i)}><b>{a.title}</b></button>
+          <div key={(a.versionId ?? ('path' in a ? a.path : a.url)) + a.title} className="ct-card" data-artifact-state={a.state ?? 'current'}>
+            <button type="button" className="ct-link" aria-expanded={expanded}
+              onClick={() => setOpen(expanded ? null : target)}><b>{a.title}</b></button>
             <p className="ct-meta">
-              <span className="ct-chip" data-tone={link.tone}>{link.text}</span>
-              {' '}{'url' in a ? `${a.url}${a.version ? ' · ' + a.version : ''}` : `${a.path} · sha256 ${a.sha256.slice(0, 12)}… · ${a.size} B`}{a.requests.length ? ' · 来源 ' + a.requests.join('、') : ''}
+              <span className="ct-chip" data-tone={stateTone(a.state)}>{stateText(a.state)}</span>
+              <span className="ct-chip">{CATEGORY[a.category ?? 'other'] ?? a.category}</span>
+              {' '}{'url' in a ? `${a.url}${a.version ? ' · ' + a.version : ''}` : `${a.path} · sha256 ${a.sha256.slice(0, 12)}… · ${a.size} B`}
+              {a.requests.length ? ' · 来源 ' + a.requests.join('、') : ''}
+              {a.taskId ? ` · ${a.taskId}` : ''}{versionId ? ` · 版本 ${versionId.slice(0, 8)}` : ''}
             </p>
-            {open === i ? !read ? <p className="ct-meta">正在读取…</p>
+            {expanded ? !read ? <p className="ct-meta">正在读取…</p>
               : 'error' in read ? <p className="ct-error">{ERROR_TEXT[read.error]}</p>
               : read.current === false ? <p className="ct-warn-text">文件已改变或不存在，与关联时的内容不一致；此前记录的验收不能再用于这份内容。</p>
               : read.content !== null ? <div className="ct-artifact"><Markdown text={read.content} /></div>
@@ -50,15 +80,12 @@ export function Artifacts() {
   );
 }
 
-// Acceptance is linked only by exact path in recorded evidence plus a current passed review; proximity is never acceptance.
-function acceptanceLink(a: ArtifactDto, todos: TodoDto[]): { text: string; tone: string } {
-  if (!('path' in a)) return { text: '未关联验收', tone: 'muted' };
-  const evidence = todos.filter(t => t.evidence.some(e => e.trim() === a.path));
-  if (!evidence.length) return { text: '未关联验收', tone: 'muted' };
-  const accepted = evidence.find(t => t.latestReview?.state === 'passed' && t.latestReview.current);
-  return accepted
-    ? { text: `关联证据 · 独立复审通过 · ${accepted.id}`, tone: 'ok' }
-    : { text: '记录证据 · 未独立验收', tone: 'warn' };
+// Green only when a passed review is linked to this exact version. A new version does not inherit it.
+function stateText(state?: string): string {
+  return ({ verified: '独立复审通过', invalid: '内容已失效', pending: '已登记 · 待独立验收' } as Record<string, string>)[state ?? ''] ?? '未关联验收';
+}
+function stateTone(state?: string): string {
+  return ({ verified: 'ok', invalid: 'warn', pending: 'warn' } as Record<string, string>)[state ?? ''] ?? 'muted';
 }
 
 function DeliveryCard({ todo, todos, onChat }: { todo: TodoDto; todos: TodoDto[]; onChat: () => void }) {

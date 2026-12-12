@@ -148,7 +148,8 @@ class WebApiTest(unittest.TestCase):
             current = {a["id"]: a for a in self.request("goals/main/state")[1]["thread"]["asks"]}[ask["id"]]
             body = {"todoId": ask["todoId"], "decisionId": ask["id"], "expectedRevision": current["revision"], "answer": "ok"}
             self.assertEqual(200, self.request("goals/main/decisions", body)[0])
-            self.assertEqual(409, self.request("goals/main/decisions", body)[0])
+            self.assertEqual(200, self.request("goals/main/decisions", body)[0])
+            self.assertEqual(409, self.request("goals/main/decisions", {**body, "answer": "different"})[0])
         answer(asks[0])
         self.assertEqual((2, 2, 2), counts()[1])
         answer(asks[1])
@@ -168,9 +169,21 @@ class WebApiTest(unittest.TestCase):
         with closing(Store(root)) as s:
             g = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
             asked = s.ask("work", 1, g, "Ship it?", "Recommend ship")
-        # What a schema 9 Driver leaves behind: the Ask only in the todos columns, no decisions table.
+        # What a schema 9 Driver leaves behind: the Ask only in the todos columns,
+        # no decisions table and no v11-only tables.
         with closing(sqlite3.connect(root / "chief.db")) as db:
-            db.executescript("DROP TABLE decisions; PRAGMA user_version=9;")
+            db.executescript("""
+                DROP TABLE IF EXISTS artifact_aliases;
+                DROP TABLE IF EXISTS artifact_links;
+                DROP TABLE IF EXISTS artifact_versions;
+                DROP TABLE IF EXISTS artifacts;
+                DROP TABLE IF EXISTS management_fact_refs;
+                DROP TABLE IF EXISTS management_facts;
+                DROP TABLE IF EXISTS work_items;
+                DROP TABLE IF EXISTS phases;
+                DROP TABLE decisions;
+                PRAGMA user_version=9;
+            """)
         self.assertEqual(503, self.request("goals/old/state")[0])
         self.assertEqual([{"thread": "old", "unavailable": True}], self.request("goals")[1])
         with open(root / "driver.lock", "a") as running:
@@ -197,14 +210,55 @@ class WebApiTest(unittest.TestCase):
         plan.write_text("# plan")
         self.create("main")
         self.assertEqual(400, self.request("goals/main/artifacts", {"path": "relative.md", "url": "", "title": ""})[0])
-        self.assertEqual(200, self.request("goals/main/artifacts", {"path": str(plan), "url": "", "title": "方案"})[0])
-        self.assertEqual(200, self.request("goals/main/artifacts", {"path": str(plan), "url": "", "title": "方案"})[0])
-        self.assertEqual([["web"]], [a["requests"] for a in self.request("goals/main/state")[1]["thread"]["artifacts"]])
+        first = self.request("goals/main/artifacts", {"path": str(plan), "url": "", "title": "方案"})[1]
+        again = self.request("goals/main/artifacts", {"path": str(plan), "url": "", "title": "方案"})[1]
+        self.assertEqual((first["id"], first["versionId"]), (again["id"], again["versionId"]))
+        state = self.request("goals/main/state")[1]
+        self.assertEqual([["web"]], [a["requests"] for a in state["thread"]["artifacts"]])
+        self.assertEqual(first["id"], state["thread"]["artifacts"][0]["id"])
         self.assertEqual((True, "# plan"), tuple(self.request("goals/main/artifacts/0")[1][k] for k in ("current", "content")))
+        self.assertEqual((True, "# plan"), tuple(self.request("goals/main/artifacts/index:0")[1][k] for k in ("current", "content")))
+        self.assertEqual((True, "# plan"), tuple(self.request("goals/main/artifacts/" + first["id"])[1][k]
+                                                   for k in ("current", "content")))
+        # SQLite owns the artifact; losing the handoff cache does not lose the read.
+        (self.catalog / "main" / "thread.json").unlink()
+        self.assertEqual(first["id"], self.request("goals/main/state")[1]["thread"]["artifacts"][0]["id"])
+        self.assertEqual((True, "# plan"), tuple(self.request("goals/main/artifacts/" + first["id"])[1][k]
+                                                   for k in ("current", "content")))
+        self.assertEqual(404, self.request("goals/main/artifacts/index:9")[0])
+        self.assertEqual(404, self.request("goals/main/artifacts/not-an-artifact")[0])
         plan.write_text("# changed")
         self.assertEqual((False, None), tuple(self.request("goals/main/artifacts/0")[1][k] for k in ("current", "content")))
 
-    def test_messages_and_revision_guarded_decisions_stay_in_profile(self):
+    def test_state_exposes_real_phases_work_items_and_management_facts(self):
+        self.login()
+        root = self.create("main")
+        with closing(Store(root)) as s:
+            g = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
+            s.bind("work", {"address": "t-a", "app": "claude-code"})
+            s.bind("work", {"address": "t-b", "app": "claude-code"})
+            a = s.row("SELECT worker_id FROM workers WHERE address='t-a'")["worker_id"]
+            b = s.row("SELECT worker_id FROM workers WHERE address='t-b'")["worker_id"]
+            s.upsert_phase("work", "delivery", "交付", 0, "active", "验收通过", ["phase evidence"], generation=g)
+            s.upsert_work_item("work", a, "one", "A one", 0, "active", "next A", generation=g)
+            s.upsert_work_item("work", b, "one", "B one", 0, "active", "next B", generation=g)
+            fact = s.record_management_fact("work", "review:a:passed", "milestone", "A 完成",
+                                            "真实复核通过", "记录", "已发送", "worker", a, agent_id=a,
+                                            next_step="B 继续", refs=[{"kind": "worker", "id": a}],
+                                            generation=g)
+        state = self.request("goals/main/state")[1]
+        self.assertEqual([("交付", "active")],
+                         [(x["title"], x["status"]) for x in state["thread"]["phases"]])
+        self.assertEqual("recorded", state["thread"]["planState"])
+        agents = {x["id"]: x for x in state["thread"]["agents"]}
+        self.assertEqual("A one", agents[a]["currentWorkItem"]["title"])
+        self.assertEqual("next A", agents[a]["nextStep"])
+        self.assertEqual([("A one", "active")], [(x["title"], x["status"]) for x in agents[a]["checklist"]])
+        self.assertEqual("B one", agents[b]["currentWorkItem"]["title"])
+        self.assertEqual([fact["id"]], [x["id"] for x in state["thread"]["managementFacts"]])
+        self.assertEqual([{"kind": "worker", "id": a, "label": a}], state["thread"]["managementFacts"][0]["refs"])
+        detail = self.request("goals/main/agents/" + a)[1]
+        self.assertEqual("A one", detail["agent"]["currentWorkItem"]["title"])
         self.login()
         for name in ("first", "other"):
             self.create(name)
@@ -225,7 +279,8 @@ class WebApiTest(unittest.TestCase):
         self.assertEqual(self.request("goals/other/decisions", decision)[0], 409)
         self.assertEqual(self.request("goals/first/decisions", {**decision, "expectedRevision": 1})[0], 409)
         self.assertEqual(self.request("goals/first/decisions", decision)[0], 200)
-        self.assertEqual(self.request("goals/first/decisions", decision)[0], 409)
+        self.assertEqual(self.request("goals/first/decisions", decision)[0], 200)
+        self.assertEqual(self.request("goals/first/decisions", {**decision, "answer": "csv"})[0], 409)
         with closing(web_api.open_store(root)) as s:
             self.assertEqual(s.todo("work")["decision_answer"]["answer"], "JSON")
             self.assertEqual(s.row("SELECT count(*) n FROM inbox WHERE kind='decision.answered'")["n"], 1)

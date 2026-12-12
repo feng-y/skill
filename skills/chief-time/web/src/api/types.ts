@@ -130,6 +130,41 @@ export interface AskDto {
   created: Epoch;
   revision: number; // the Todo revision an answer must carry
   agentId: string | null; // null: a Thread-level Ask, never counted as an Agent
+  kind: 'product' | 'merge' | 'scope' | 'retire' | string;
+  candidate: string | null; // the exact candidate this Ask was written against
+  checklist: string[]; // structured gate items; absent on legacy rows
+  reportRef: string | null; // artifact id of the report the Ask rests on
+}
+
+export interface WorkItemDto {
+  id: string;
+  title: string;
+  status: 'pending' | 'active' | 'reviewing' | 'accepted' | 'blocked' | string;
+  ordinal: number;
+  nextStep: string;
+  evidence: string[];
+}
+
+export interface PhaseDto {
+  id: string;
+  title: string;
+  status: 'pending' | 'active' | 'reviewing' | 'completed' | 'blocked' | string;
+  ordinal: number;
+  acceptance: string;
+  evidence: string[];
+}
+
+export interface ManagementFactDto {
+  id: string;
+  at: Epoch;
+  agentId: string | null; // null: a Thread-level judgment
+  kind: 'supervision' | 'milestone' | string;
+  title: string;
+  reason: string;
+  action: string;
+  result: string;
+  nextStep: string;
+  refs: { kind: string; id: string; label: string }[];
 }
 
 export type AgentGroup = 'pending' | 'active' | 'retiring' | 'ended';
@@ -152,6 +187,9 @@ export interface AgentDto {
   nativeSession: string | null;
   routeState: string;
   updated: Epoch;
+  currentWorkItem: WorkItemDto | null; // the Agent's own current item, never another Agent's
+  checklist: WorkItemDto[];
+  nextStep: string; // the current item's next step, or empty when none is recorded
 }
 
 export interface ThreadCounts {
@@ -162,11 +200,24 @@ export interface ThreadCounts {
   retiring: number;
 }
 
+export interface ArtifactBase {
+  id?: string; // stable artifact id; absent on a thread-only citation with no Todo owner
+  versionId?: string; // the exact pinned version this entry reports
+  title: string;
+  category?: 'design' | 'code' | 'review' | 'backtest' | 'report' | 'screenshot' | 'other' | string;
+  taskId?: string; // owning Todo
+  state?: 'current' | 'pending' | 'verified' | 'invalid' | string; // projected from links, not stored
+  provenance?: { sourceKind: string; sourceId: string | null; pinnedBy: string };
+  requests: string[];
+}
 export type ArtifactDto =
-  | { title: string; path: string; sha256: string; size: number; requests: string[] } // one entry per path+sha256
-  | { title: string; url: string; version: string; requests: string[] }; // one entry per url+version
+  | (ArtifactBase & { path: string; sha256: string; size: number; current: boolean | null })
+  | (ArtifactBase & { url: string; version: string; current: boolean | null });
 
 export interface ArtifactReadDto {
+  id?: string;
+  versionId?: string;
+  state?: string;
   title: string;
   path?: string;
   url?: string;
@@ -209,6 +260,9 @@ export interface ThreadDto {
   source: string | null;
   goal: string;
   progress: ProgressDto;
+  phases: PhaseDto[]; // the recorded plan; empty means none was recorded
+  planState: 'recorded' | 'none' | string;
+  managementFacts: ManagementFactDto[];
   artifacts: ArtifactDto[];
   agents: AgentDto[];
   asks: AskDto[];
@@ -331,7 +385,7 @@ export interface ChiefApi {
   answerDecision(input: AnswerDecisionInput): Promise<TodoDto>;
   getAgent(id: string, signal?: AbortSignal): Promise<AgentDetailDto>;
   getNative(id: string, signal?: AbortSignal): Promise<NativeSnapshotDto>;
-  getArtifact(index: number, signal?: AbortSignal): Promise<ArtifactReadDto>;
+  getArtifact(ref: string, version?: string | null, signal?: AbortSignal): Promise<ArtifactReadDto>;
   addArtifact(input: { path: string; url: string; title: string }): Promise<ArtifactDto>;
   startChief(): Promise<ChiefStart>;
 }

@@ -11,7 +11,7 @@ const RECEIPT: Record<string, string> = {
 
 // The one actionable surface for an Ask. After an answer the card stays as history: resolved or superseded, never clickable.
 export function AskCard({ message, decisionId }: { message: MessageDto; decisionId: string }) {
-  const { api, state, route, refresh } = useChief();
+  const { api, state, route, go, refresh } = useChief();
   const ask = state.thread.asks.find(a => a.id === decisionId);
   const answer = state.messages.find(m => m.id === 'outbox:answer:' + decisionId);
   const agent = state.thread.agents.find(a => a.id === ask?.agentId);
@@ -49,6 +49,21 @@ export function AskCard({ message, decisionId }: { message: MessageDto; decision
       </div>
       <h3>{question}</h3>
       <div className="ct-ask-basis"><span>Chief 说明</span>{basis.join('\n').trim() ? <Markdown text={basis.join('\n')} /> : '未记录建议'}</div>
+      {ask?.candidate ? <p className="ct-meta">候选：<b>{ask.candidate}</b></p> : null}
+      {ask?.checklist.length ? (
+        <div className="ct-ask-basis">
+          <span>交付检查</span>
+          <ul className="ct-checklist">{ask.checklist.map((item, i) => <li key={i}>{item}</li>)}</ul>
+        </div>
+      ) : null}
+      {ask?.reportRef ? (
+        <p className="ct-meta">
+          依据报告：
+          <button type="button" className="ct-link" onClick={() => go({ tab: 'artifacts' })}>
+            {state.thread.artifacts.find(a => a.id === ask.reportRef)?.title ?? ask.reportRef}
+          </button>
+        </p>
+      ) : null}
       {todo ? (
         <dl className="ct-ask-facts">
           <dt>授权范围</dt>

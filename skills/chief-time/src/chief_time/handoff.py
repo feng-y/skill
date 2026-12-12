@@ -89,12 +89,43 @@ def merge_artifacts(items):
     return out
 
 
-def cite_artifacts(root, items, request):
+def cite_artifacts(root, items, request, todo_id=None, store=None, source_kind="user_attach",
+                   created_by="user", pinned_by="user"):
+    """Pin artifacts in SQLite first, then refresh the handoff cache.
+
+    A Profile with no Todo (or several equally current Todos) cannot own a v11
+    artifact. That thread-only citation stays in thread.json; it is not a
+    second artifact owner.
+    """
+    s = store
+    owned = s is None
+    if owned:
+        s = Store(root)
+    try:
+        for a in items:
+            try:
+                s.pin_artifact(todo_id, path=a.get("path"), url=a.get("url"), version=a.get("version"),
+                               title=a["title"], created_by=created_by, pinned_by=pinned_by,
+                               source_kind=source_kind, source_id=request)
+            except Conflict as e:
+                if "artifact requires a Todo owner" not in str(e) and "artifact owner is ambiguous" not in str(e):
+                    raise
+        try:
+            cache = s.sync_artifact_cache()
+        except (OSError, ValueError) as e:
+            cache = {"state": "failed", "error": str(e)[:300]}
+    finally:
+        if owned:
+            s.close()
     m = meta(root)
     old = m.get("artifacts", [])
     merged = merge_artifacts(old + [dict(a, requests=[request]) for a in items])
     if merged != old:
-        atomic_json(Path(root) / META, {**m, "artifacts": merged})
+        try:
+            atomic_json(Path(root) / META, {**m, "artifacts": merged})
+        except OSError as e:
+            cache = {"state": "failed", "error": str(e)[:300]}
+    return cache
 
 
 def validate(b):
@@ -360,8 +391,8 @@ def handoff(catalog, h, body, chief_argv=None, herdr=None):
         chief = ensure_chief(s, h, herdr=herdr)
         if s.profile()["binding"]:
             group.say(s, None, "@chief", body_text, mid)
-        cite_artifacts(root, r["artifacts"], r["requestId"])
-        return {**summary(root, s, r["requestId"], mid, chief), "created": created}
+        cache = cite_artifacts(root, r["artifacts"], r["requestId"], todo_id=d["id"] if d else None, store=s)
+        return {**summary(root, s, r["requestId"], mid, chief), "created": created, "artifactCache": cache}
 
 
 def status(catalog, name, request_id=None):

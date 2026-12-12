@@ -175,18 +175,18 @@ try {
   const baseline = page.locator('.ct-baseline');
   if (!(await baseline.evaluate(e => (e as HTMLDetailsElement).open))) await baseline.locator('summary').click();
   assert.match(await text(baseline), /分工[\s\S]*watch-impl → Watch 方案实施[\s\S]*ui-review → 管理界面复核/);
-  assert.match(await text(baseline), /计划[\s\S]*功能实现与浏览器回测[\s\S]*Watch 方案实施[\s\S]*1\/5 已完成[\s\S]*4 个阻塞/);
+  assert.match(await text(baseline), /计划[\s\S]*方案与评审[\s\S]*双 Agent 独立清单[\s\S]*独立复核[\s\S]*交付与发布[\s\S]*1\/4 已完成[\s\S]*0 个阻塞/);
   assert.match(await text(baseline), /当前与阻塞[\s\S]*Watch 方案实施[\s\S]*3 个待决策/);
   assert.doesNotMatch(await text(baseline), /授权/, 'authority is per Todo, not a Thread union');
   if (await baseline.evaluate(e => (e as HTMLDetailsElement).open)) await baseline.locator('summary').click();
   const recent = page.locator('.ct-stat-when');
   assert.match(await text(recent), /刚刚|分钟前|小时前|天前|\d{2}\/\d{2}/);
   assert.match((await recent.getAttribute('title')) ?? '', /\d{2}\/\d{2}/);
-  assert.equal(await page.locator('.ct-strip-node').count(), 5, 'one node per persisted Todo');
-  assert.equal(await page.locator('.ct-strip-connector').count(), 4, 'one connector between adjacent Todos');
+  assert.equal(await page.locator('.ct-strip-node').count(), 4, 'one node per recorded phase');
+  assert.equal(await page.locator('.ct-strip-connector').count(), 3, 'one connector between adjacent phases');
   assert.equal(await page.locator('.ct-strip-step[data-status="completed"] .ct-strip-node svg').count(), 1);
   assert.deepEqual((await page.locator('.ct-tabs button').allInnerTexts()), ['对话', '进度时间轴', '关键产出', '管理记录']);
-  assert.match(await text(page.locator('.ct-progress-strip')), /本 Thread 进度[\s\S]*当前：Watch 方案实施[\s\S]*1\/5 已完成[\s\S]*查看完整时间轴/);
+  assert.match(await text(page.locator('.ct-progress-strip')), /本 Thread 进度[\s\S]*当前：双 Agent 独立清单[\s\S]*1\/4 已完成[\s\S]*查看完整时间轴/);
   assert.equal(await openCards(), 3);
   if (!mobile) {
     assert.equal(await text(railRow('Chief 管理能力建设').locator('.host-badge')), '2');
@@ -215,7 +215,7 @@ try {
   assert.ok(await page.getByLabel('发给 Chief 的消息').isVisible());
   assert.equal(await page.getByLabel('提到 Chief').count(), 1);
   await noOverflow();
-  await shot('V03-main-thread', ['four equal status cards from one snapshot', 'four tabs', 'Thread progress strip from Todos',
+  await shot('V03-main-thread', ['four equal status cards from one snapshot', 'four tabs', 'Thread progress strip from the recorded phases',
     'timeline Chat with time column', 'right rail has four collapsible blocks', 'composer pinned']);
 
   // V04: pending Agent -> its canonical inline card.
@@ -235,6 +235,9 @@ try {
   assert.match(await text(firstCard), /Chief 说明/);
   assert.match(await text(firstCard), /授权范围[\s\S]*send[\s\S]*worktree[\s\S]*accept/);
   assert.match(await text(firstCard), /验收条件[\s\S]*测试、Check、Build、E2E 通过/);
+  assert.match(await text(firstCard), /候选：\s*candidate-abc1234/);
+  assert.match(await text(firstCard), /交付检查[\s\S]*测试通过[\s\S]*独立复核通过/);
+  assert.match(await text(firstCard), /依据报告：[\s\S]*Watch 方案与评审报告/);
   assert.equal(await firstCard.locator('.ct-suggest').count(), 0, 'no recommendation inferred from option order');
   await shot('V05a-pre-answer', ['watch-impl has 2 open Asks, ui-review 1', 'Ask shows its own authority scopes, acceptance, and the Chief basis verbatim']);
   await page.route('**/decisions', r => r.abort('connectionreset'), { times: 1 });
@@ -354,6 +357,9 @@ try {
 
   // V06: progress and two different Agent timelines.
   await page.getByRole('button', { name: '进度时间轴', exact: true }).click();
+  const phaseSteps = await page.locator('.ct-phase b').allInnerTexts();
+  assert.deepEqual(phaseSteps, ['方案与评审', '双 Agent 独立清单', '独立复核', '交付与发布']);
+  assert.equal(await page.locator('.ct-phase[data-status="completed"]').count(), 1);
   const steps = await page.locator('.ct-step b').allInnerTexts();
   assert.equal(steps.length, 6);
   assert.deepEqual([...steps].sort(), ['Multica 候选发布及回测', 'Watch 方案实施', '功能实现与浏览器回测', '更新 MR 与报告', '管理界面复核', '旧决策：是否继续旧方案？'].sort());
@@ -419,7 +425,7 @@ try {
   assert.doesNotMatch(await text(page.locator('.ct-management')), /w-[0-9a-f]{12}/, 'management names handles, not raw worker ids');
   await page.locator('.ct-record > summary').first().click();
   await page.locator('.ct-record .ct-raw').first().waitFor();
-  assert.ok(await page.getByRole('button', { name: /复制(管理动作|原始记录)/ }).count() >= 1);
+  assert.ok(await page.getByRole('button', { name: /复制(管理动作|原始记录|管理记录)/ }).count() >= 1);
   await shot('V07-management', ['default view lists structured management actions with receipt/effect', 'action body expanded and copyable']);
   await page.getByRole('button', { name: '原始证据', exact: true }).click();
   assert.ok(await page.locator('.ct-record').count() >= 2);
@@ -473,7 +479,7 @@ try {
   const mainDb = join(catalog, 'main', 'chief.db');
   await exec(args.python!, ['-c', `import sqlite3,sys,time
 c=sqlite3.connect(sys.argv[1]); n=time.time()
-c.execute("INSERT OR REPLACE INTO decisions(id,todo_id,question,basis,options,created,state,updated) VALUES(?,?,?,?,?,?,'open',?)",
+c.execute("INSERT OR REPLACE INTO decisions(id,todo_id,question,basis,options,created,state,updated,agent_id) VALUES(?,?,?,?,?,?,'open',?,(SELECT worker_id FROM workers WHERE todo_id='watch-impl' LIMIT 1))",
           ('d'*32,'watch-impl','离开 Thread 后的新问题','过期快照回归','[]',n,n))
 c.commit()`, mainDb]);
   const freshRow = page.locator('.ct-workrow', { hasText: 'Chief 管理能力建设' });
