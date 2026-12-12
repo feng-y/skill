@@ -90,9 +90,9 @@
   channel 做轻量 `get_identity` probe；超时或失败则 drop/redial，再发工具请求；不对业务
   命令重放。
 - `start_process` 在 `connection_closed`/`timeout` 后做有界 fresh-channel `get_process`
-  恢复：找到记录 → 返回已提交结果（`recovered: true`，需另行读取输出）；未找到 → 明确
-  报告 no runtime record / not confirmed dispatched；不自动重发 `process.start`；保留
-  `execution_id`、epoch fencing 和 at-most-once。
+  恢复：找到记录 → 返回已提交结果（`recovered: true`，需另行读取输出）；未找到 → 报告
+  查询时刻无 runtime record；later dispatch 仍可能出现，不能判定未执行；不自动重发
+  `process.start`；保留 `execution_id`、epoch fencing 和 at-most-once。
 - TCP keepalive 的实际参数：Linux `TCP_KEEPIDLE=60`，Darwin `TCP_KEEPALIVE=60`；同时设置
   `SO_KEEPALIVE` 和可用的 `TCP_KEEPINTVL`/`TCP_KEEPCNT`。不假设默认 TCP keepalive 能解决
   90s 级空闲问题；liveness 与 keepalive 同时验证。
@@ -103,6 +103,19 @@
 - 断连注入前后：相同 `execution_id` + epoch 不重复启动；已提交结果可恢复；未提交有确定
   语义。100/100 只作为本轮样本，不作为 99.9% 统计证明。
 - 部署由独立 fleet worker 负责；本交付只提供代码、故障注入和连接机制证据。
+
+### P2 非阻塞：ChatGPT 插件图标（低于 #208，不阻塞 P0）
+
+状态：pending。仅记录，不中断 P0 稳定性，不为此重启生产、重连或卸载插件。
+
+- 现状：`main` 的 `rdr` 目录无图标/manifest 资产；实际 ChatGPT 插件使用
+  `.codex-plugin/plugin.json`。官方 OpenAI 文档（plugins/deploy/submission#icons）要求
+  `interface.logo` / `composerIcon`，可选 dark variants，图片方形且 >=48px。
+- 目标：保留既有 app ID、OAuth 与 MCP URL；在已有插件的编辑/发布路径补齐本地图标资源；
+  验证列表、输入框与真实工具调用标识。若工具调用区仍为空，再核实 MCP `serverInfo`/
+  tool icons 与 ChatGPT 实际支持，不假设二者等价。
+- 约束：Mac 当前 RDR/RDC 均离线，不能声称已发布；不在 repo 提交凭证；图标工作完成前
+  不影响 #208 合入、部署或 P0 验收。
 
 ### P0-0 ChatGPT 工具注册为 0（先于 33/33）
 
@@ -192,7 +205,7 @@ ChatGPT `initialize`/`tools/list`；真实 E2E 仍未验收，根因未定。等
 |---|---|---|---|
 | T4.1 | 写清可路由执行入口、能力边界、fallback 判据 | done（判据） | 见「目标与边界」；恢复查询用 `execution_id`、epoch 和 cursor |
 | T4.2 | 对照 RDC 真实 workflow，确认 RDR 已覆盖 / 缺口 | in-progress | 独立 hc core 上通过 RDR MCP/Runtime 完成普通进程 fixture 的 `hc run/ls/get/label/send/wait/read`；Relay 重连 fixture 通过；真实 ChatGPT hc 调度待验收 |
-| T4.3 | 验证执行不确定时按原 `execution_id` 与 epoch 查询 | in-progress：连接失败后自动 fresh-channel 恢复已实现并有本地故障注入 | 已提交记录返回 `recovered`；no record 明确为 not confirmed dispatched；真实 ChatGPT 到 RDC 的 fallback 演练待 fleet 验收 |
+| T4.3 | 验证执行不确定时按原 `execution_id` 与 epoch 查询 | in-progress：连接失败后自动 fresh-channel 恢复已实现并有本地故障注入 | 已提交记录返回 `recovered`；no record 只表示查询时刻无记录，不判定未执行；真实 ChatGPT 到 RDC 的 fallback 演练待 fleet 验收 |
 
 ### P1-5 通用工具调用恢复
 

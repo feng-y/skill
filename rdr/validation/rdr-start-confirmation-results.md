@@ -50,7 +50,8 @@ Runtime 时，start 没有登记，查询为 not_found，且不会有副作用�
   - 在有界窗口内通过**新的 data channel** 做只读 `get_process(execution_id, epoch)`；
   - 找到 → 返回 `start_confirmed: true, recovered: true`，附 runtime record；输出需用
     `read_process_output` 另行读取；
-  - not_found → 明确报告 “no runtime record / not confirmed as dispatched”；
+  - not_found → 报告查询时刻无 runtime record；later dispatch 仍可能出现，不能据此判定
+    未执行；不自动重发；
   - stale/epoch change → 明确 stale；不重放；
   - 任何结果都不自动重发 `process.start`，保留 at-most-once 与 epoch fencing。
 - Gateway 缓存的 data client 增加空闲 liveness：idle 超过阈值（默认 60s，可用
@@ -72,13 +73,19 @@ Runtime 时，start 没有登记，查询为 not_found，且不会有副作用�
 - `tests/test_start_recovery.py` 新增：
   - `test_connection_closed_recovers_committed_start`：fresh-channel recovery 返回 record，
     `recovered=true`，原 start 只调用一次，probe 不重发 start；
-  - `test_connection_closed_not_found_is_definite`：not_found 错误明确包含
-    “not confirmed as dispatched”，不重发；
+  - `test_connection_closed_not_found_is_query_time_only`：错误明确包含
+    “query time” 与 “does not prove the start was not executed”，不重发；
   - `test_connection_closed_epoch_change_is_stale`：epoch 变化返回 `[stale]`，不重放。
+- `tests/test_data_channel_fault.py::StartFaultTest`：Gateway 级 start 前置/后置断连；
+  前置断连返回 query-time no record 且显式不判定未执行，随后显式同 id+epoch 重试只执行一次；
+  后置断连返回 `recovered: true`，marker 只写一次。
+- `tests/test_gateway.py::RegistryTest::test_idle_liveness_skips_borrowed_client` 与
+  `test_idle_liveness_failure_closes_failed_client_once`：借出中的 client 不被 probe；
+  probe 失败只 close 一次。
 - 既有 `test_data_channel_fault` 的 FIN/blackhole/并发 in-flight/大文件写入测试继续通过。
 - 全量测试：Python 3.10 与 3.12（source 与安装 wheel，`RDR_EXPECT_INSTALLED=1`）均
-  188 passed / 7 skipped / 9 subtests；core-only wheel venv（无 `[mcp]`）144 passed /
-  51 skipped。CI 四平台结果为准。
+  192 passed / 7 skipped / 9 subtests；core-only wheel venv（无 `[mcp]`）144 passed /
+  55 skipped。CI 四平台结果为准。
 - 构建门禁：`test_start_recovery.py` 对 `rdr.mcp_tools` 的导入改为 optional-extra 保护；
   core-only wheel venv（无 `[mcp]`）可收集并跳过 MCP 测试，完整 `[mcp,system]` 环境
   仍全量运行。
@@ -88,7 +95,7 @@ Runtime 时，start 没有登记，查询为 not_found，且不会有副作用�
 - 本地已证实：control presence 与 data channel 健康分离；未送达的 start 为 not_found 且无
   side effect；已送达但回复丢失的 start 可恢复；有界 liveness/recovery 不重放。
 - 真实主设备验收（fleet worker）：连续 100 次无副作用短命令无未知执行结果；断连注入
-  前后同 `execution_id`+epoch 不重复启动、已提交可恢复、未提交有确定语义；记录实际失败数/
-  样本量。100/100 不作为 99.9% 统计证明。
+  前后同 `execution_id`+epoch 不重复启动、已提交可恢复、未提交有确定语义（查询时刻无记录，
+  不判定未执行，later dispatch 仍可能）；记录实际失败数/样本量。100/100 不作为 99.9% 统计证明。
 - 未验证：真实空闲阶梯的 TCP 抓包/关闭端和固定 90s 假设；生产部署/切换；RDC fallback 的
   真实演练。部署由独立 fleet worker 负责；本 PR 不切现网。
