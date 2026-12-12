@@ -145,14 +145,15 @@
 
 用户在真实 ChatGPT 完成五台设备的 `doctor`、`start_process`、`read_process_output` 和
 `get_process`。五台均返回完整双标记、`cursor=26`、EOF 和退出码 `0`。本轮沿用该验收。
-四台 Linux 的当前制品仍按实际运行进程的 source digest 验收。详细证据见
+用户另通过现有 RDR 只读核对四台 Linux 的实际运行 Relay、执行 Runtime 和进程祖先链。
+八个进程的解释器及 source digest 均匹配 #208。详细证据见
 [`rdr-fleet-fingerprint-results.md`](rdr-fleet-fingerprint-results.md)。
 
 | ID | 任务 | 状态 | 说明 |
 |---|---|---|---|
-| F1 | 四台 Linux 的 Relay、Runtime source digest 与 supervisor | blocked（1/4 核验） | D2 两个运行进程均匹配 #208。D1、D3、D4 待授权只读通路。#210 的 D1 部署指纹保留为历史证据 |
-| F2 | 按指纹判断设备版本漂移 | blocked | D1、D3、D4 的当前制品待核对。设备升级另行授权 |
-| F3 | Linux Relay 退出 3 后的 supervisor 策略 | blocked（1/4 核验） | D2 的 Relay 已生效 `Restart=always` 和 `RestartPreventExitStatus=3`。#210 已隔离复现旧策略的重启循环。D1、D3、D4 的当前策略待核对 |
+| F1 | 四台 Linux 的 Relay、Runtime source digest | done（4/4） | 用户通过现有 RDR 读取运行进程。Chief 从 #208 和 main 重算同一摘要。D2 另有此前的独立 SSH 读回 |
+| F2 | 按指纹判断设备版本漂移 | done | D1–D4 的 Relay、Runtime 均匹配 `10ab85e`，这批 Linux 无版本漂移 |
+| F3 | Linux Relay 退出 3 后的 supervisor 策略 | in-progress（2/4 核验） | 用户读取 D1/D2 systemd，Relay 已生效 `Restart=always` 与 `RestartPreventExitStatus=3`。D2 另有此前的独立 SSH 读回。D3/D4 的 supervisor 未复核 |
 | F4 | Mac 指纹、自动启动、休眠与网络切换 | deferred | 本轮沿用 Mac 的用户 ChatGPT 验收。Mac 专项、账号与性能优化延期 |
 | F5 | 生产 Gateway 级 idle/disconnect 与 `tools/list=48` | pending | #208 已通过隔离 idle、断连和恢复回归。五设备用户验收证明正常调用路径。生产 idle/disconnect 和 `tools/list=48` 仍待实际观测 |
 

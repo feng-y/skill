@@ -114,22 +114,28 @@ systemd 结论替代。若 Mac 没有 launchd/supervisor，最小改动是 `RunA
 和 `get_process`。五台均读到完整双标记，`cursor=26`、EOF、退出码 `0`。本轮沿用 Chief
 记录的验收。该验收覆盖当前交付的正常调用路径，制品指纹仍以运行进程取证为准。
 
-### 四台 Linux 当前独立指纹
+### 四台 Linux 当前运行制品
 
-取证以 GitHub `refs/heads/main` 的 `24340e9` 为基线。它与 #208 的 `10ab85e` 在
-`rdr/src/` 和 `rdr/tests/` 一致。按 §2 算法计算，25 个源码文件的 SHA-256 为
+用户通过现有 RDR 读取 D1–D4 的运行中 Relay 和实际执行命令的 Runtime，并核对执行进程的
+祖先链。四台的 Relay 和 Runtime 均使用 `10ab85e` 的版本化解释器，源码 SHA-256 均为
 `152a5e202a38efcb10540572784d160c7e3a1fc16d1511568358957d2a803d37`。
+Chief 按 §2 算法从 `10ab85e` 和远端 main `24340e9` 各自重算 25 个 Git 源文件，得到
+同一摘要。四台均匹配 #208 制品。此次读回确认这批 Linux 无版本漂移。
 
-| 设备 | Relay | Runtime | 取证时间（UTC）与证据 |
+2026-12-12 09:36 UTC，我另通过授权 SSH 读取了 D2 两个 active unit 的 `MainPID`，用
+argv 中的解释器路径与 `/proc/<pid>/exe` 核对后计算摘要。两个进程均匹配 #208，取证前后
+`MainPID` 和启动时间一致。此独立读回作为补充证据保留。
+
+### Linux supervisor 读回
+
+| 设备 | Relay | Runtime | 证据 |
 |---|---|---|---|
-| D1 | 待核验 | 待核验 | 2026-12-12 09:36，SSH 别名无法解析。缺现有授权设备通路。§3 保留历史指纹 |
-| D2 | `1.1.0rc3`，`152a5e202a38efcb`。systemd active/enabled，`Restart=always`，`RestartPreventExitStatus=3`，`NRestarts=0` | `1.1.0rc3`，`152a5e202a38efcb`。systemd active/enabled，`Restart=on-failure`，`NRestarts=0` | 2026-12-12 09:36，已授权 SSH。两个 unit 的进程均自 03:22:23 UTC 运行，hash 前后 `MainPID` 和启动时间一致 |
-| D3 | 待核验 | 待核验 | 2026-12-12 09:36，SSH 别名无法解析。缺现有授权设备通路 |
-| D4 | 待核验 | 待核验 | 2026-12-12 09:36，SSH 别名无法解析。缺现有授权设备通路 |
+| D1 | systemd active，`Restart=always`，`RestartPreventExitStatus=3` | systemd active，`Restart=on-failure` | 用户通过现有 RDR 读取 systemd 属性 |
+| D2 | systemd active，`Restart=always`，`RestartPreventExitStatus=3` | systemd active，`Restart=on-failure` | 用户通过现有 RDR 读取 systemd 属性。此前独立 SSH 读回同一策略，两个 unit 当时均 `NRestarts=0` |
+| D3 | 未复核 | 未复核 | 目前缺可由本任务使用的授权只读通路 |
+| D4 | 未复核 | 未复核 | 目前缺可由本任务使用的授权只读通路 |
 
-我从两个 active unit 的 `MainPID` 读取 argv 的解释器路径，并与 `/proc/<pid>/exe`
-核对。我用这两个解释器分别读取已安装的 RDR 源码。两者均匹配 #208。完整 SHA-256、
-解释器路径和取证原件留在私有证据。D2 已应用退出 3 的停止重启策略，本轮无需修改。
+D1/D2 已应用退出 3 的停止重启策略。进程解释器路径、原始回执和设备映射留在私有证据。
 
 ### 已发布的隔离回归
 
@@ -138,12 +144,11 @@ systemd 结论替代。若 Mac 没有 launchd/supervisor，最小改动是 `RunA
   复用 [start-confirmation 结果](rdr-start-confirmation-results.md) 的 canary 和安装
   wheel 证据。#208 与 #210 的 Linux/macOS installed-wheel CI 各四项通过。
 - [#210](https://github.com/feng-y/skill/pull/210) 的隔离结果显示旧策略在 1.2 秒内启动
-  5 次。`Restart=always` 与 `RestartPreventExitStatus=3` 同时设置时启动 1 次。D2
-  现场核对确认该策略已生效。D1、D3、D4 的当前策略仍待取证。本轮交付为文档候选。
+  5 次。`Restart=always` 与 `RestartPreventExitStatus=3` 同时设置时启动 1 次。
+  D1/D2 的现场策略与隔离实验一致。本轮交付为文档候选。
 
 ### 剩余真实验证
 
-先恢复 D1、D3、D4 的授权只读通路，再分别取得运行中 Relay 与 Runtime 的 source digest
-和 supervisor。按指纹判断是否有版本漂移或旧的退出 3 策略。生产 Gateway idle/disconnect
+D3/D4 的 supervisor 与退出 3 后的策略仍需授权只读通路。生产 Gateway idle/disconnect
 和 `tools/list=48` 仍需真实客户端证据。Mac 专项、账号与性能优化延期。生产 unit、设备
 升级、Gateway 切换和发布另行授权。
