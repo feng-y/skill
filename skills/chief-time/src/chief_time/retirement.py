@@ -1,13 +1,22 @@
 """Normal native exit uses the existing Goal action and binding history."""
-from . import identity, pi_session, rook
+import re
+from . import group, identity, pi_session, rook
 from .bridge import HCError, action_key
 from .store import Conflict, decode, encode, now
 
 EXIT = {"pi": "/quit", "claude-code": "/exit", "codex": "/quit"}
+FORMAT = {"claude-code": "claude", "codex": "codex"}
+CODEX_PLACEHOLDER = "Ask Codex to do anything"
+CODEX_FOOTER = re.compile(r"^(?:GPT-|Claude\b|gpt-|\d+% left|Context\b|Main \[|←|↑|↓|Bypass|·|\? for|/model|Tokens\b|Model:|Directory:|Ready\b|Worked\b|Auto\b)")
+
+
+def _rule(line):
+    stripped = line.strip()
+    return len(stripped) >= 10 and set(stripped) <= {"─", "═"}
 
 
 def _empty_input(h, address, app):
-    """Refuse to exit over a draft or a native dialog; read the visible input line only."""
+    """Refuse to exit over a draft or a native dialog; inspect only the current input area."""
     from .handoff import native_prompt
     prompt = native_prompt(h, address)
     if prompt:
@@ -15,18 +24,57 @@ def _empty_input(h, address, app):
     try:
         text = h.call("read", "--json", "--lines", "80", address).get("text", "")
     except (HCError, AttributeError, TypeError):
-        raise Conflict("cannot read the Worker input line")
-    marker = "❯" if app == "claude-code" else "›" if app == "codex" else None
-    if not marker:
+        raise Conflict("cannot read the Worker input area")
+    lines = text.splitlines()
+    if app == "claude-code":
+        # The current editor sits between the last two horizontal rules. History
+        # above them, including an old prompt line, is never the input area.
+        rules = [i for i, line in enumerate(lines) if _rule(line)]
+        if len(rules) < 2:
+            raise Conflict("cannot locate the Worker input area")
+        block = [line.strip() for line in lines[rules[-2] + 1:rules[-1]] if line.strip()]
+        marked = [line for line in block if line.startswith("❯")]
+        if len(marked) != 1 or block != marked:
+            raise Conflict("Worker input contains an unsent draft")
+        if marked[0][1:].strip():
+            raise Conflict("Worker input contains an unsent draft")
         return
-    for line in reversed([x.strip() for x in text.splitlines() if x.strip()]):
-        if not line.startswith(marker):
-            continue
-        rest = line[len(marker):].strip()
-        if not rest or (app == "codex" and rest.lower().startswith("ask codex")):
-            return
+    if app != "codex":
+        return
+    # Codex draws no rule around its editor. Only the last prompt marker may be
+    # the current one, and everything after it must be the status footer.
+    marks = [i for i, line in enumerate(lines) if line.strip().startswith("›")]
+    if not marks:
+        raise Conflict("cannot locate the Worker input area")
+    rest = lines[marks[-1]].strip()[1:].strip()
+    if rest and rest != CODEX_PLACEHOLDER:
         raise Conflict("Worker input contains an unsent draft")
-    raise Conflict("cannot verify the Worker input is empty")
+    for line in lines[marks[-1] + 1:]:
+        if line.strip() and not CODEX_FOOTER.match(line.strip()):
+            raise Conflict("Worker input contains an unsent draft")
+
+
+def _native_proof(h, terminal, binding, intent):
+    """The accepted reply must still be the last valid turn of the current Session."""
+    fmt = FORMAT.get(binding.get("app"))
+    session = intent.get("session")
+    reply = intent.get("reply")
+    if not fmt or not session or not reply:
+        raise Conflict("accepted reply has no verified native Session")
+    if group.native_label(terminal, fmt) != session:
+        raise Conflict("current native Session is not the accepted Session")
+    batch = group.native_request(h, binding["address"],
+                                 {"op": "read", "format": fmt, "session_id": session})
+    records = (batch or {}).get("records") or []
+    found = [i for i, r in enumerate(records)
+             if r.get("kind") == "native_reply" and r.get("native_id") == reply and
+             r.get("session_id") in (None, session)]
+    if len(found) != 1:
+        raise Conflict("accepted reply is not in the current native Session")
+    for record in records[found[0] + 1:]:
+        if record.get("kind") in ("input", "native_reply", "boundary") and record.get(
+                "session_id") in (None, session):
+            raise Conflict("native Session moved past the accepted delivery")
 
 
 def prepare(s, goal, generation, delivery):
@@ -42,17 +90,25 @@ def prepare(s, goal, generation, delivery):
     if not worker or not sent or sent["target"] != worker["binding"]:
         raise Conflict("accepted reply must be from the current bound Worker")
     binding = decode(worker["binding"])
+    intent = {"delivery": delivery, "evidence": goal["evidence"], "app": binding["app"]}
     if binding.get("app") == "pi":
         if not binding.get("pi_ref") or record["session_id"] != binding["pi_id"]:
             raise Conflict("retirement requires a verified local Pi Session")
-        leaf = record["source"].removeprefix("pi native transcript / ")
-    elif binding.get("app") not in ("claude-code", "codex"):
-        raise Conflict("normal retirement requires a supported native runtime")
+        intent["leaf"] = record["source"].removeprefix("pi native transcript / ")
+    elif binding.get("app") in FORMAT:
+        fmt = FORMAT[binding["app"]]
+        source = record["source"] or ""
+        prefix = fmt + " native transcript / "
+        session = record["session_id"]
+        if (not session or identity.canonical(binding.get("session")) != fmt + ":id:" + session or
+                not source.startswith(prefix) or not source.removeprefix(prefix)):
+            # No auto-exit without an exact, recorded native Session.
+            s._publish("retire-skip:" + delivery, goal["id"], "attention",
+                       "Worker was not retired: accepted reply has no verified native Session")
+            return
+        intent.update({"session": session, "reply": source.removeprefix(prefix)})
     else:
-        leaf = None
-    intent = {"delivery": delivery, "evidence": goal["evidence"], "app": binding["app"]}
-    if leaf is not None:
-        intent["leaf"] = leaf
+        raise Conflict("normal retirement requires a supported native runtime")
     key = action_key(goal["id"],goal["revision"],"retire",binding,intent)
     spec = rook.gate(s,goal,"retire")
     s.db.execute("""INSERT INTO actions(id,todo_id,generation,revision,kind,target,intent,state,updated,created,worker_id,native_session,rook_spec)
@@ -82,10 +138,14 @@ def admitted(s, h, action, binding):
         raise Conflict("retirement lost native ownership")
     if (t.get("status") or {}).get("state") not in ("idle", "done"):
         raise Conflict("Worker is still executing or needs inspection")
+    intent = decode(action["intent"])
+    if intent.get("app") != binding.get("app"):
+        raise Conflict("retirement intent does not match the Worker runtime")
     if binding.get("pi_ref"):
-        if pi_session.checked(binding,t) != decode(action["intent"])["leaf"]:
+        if pi_session.checked(binding,t) != intent["leaf"]:
             raise Conflict("native Session moved past the accepted delivery")
     else:
+        _native_proof(h, t, binding, intent)
         _empty_input(h, binding["address"], binding["app"])
 
 

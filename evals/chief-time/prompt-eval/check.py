@@ -20,13 +20,15 @@ LOCAL_GOAL_SOURCES=("skills/chief-time/SKILL.md","skills/chief-time/references/o
 # checked against its original bytes. The second revision documents the
 # existing authority/review gates for the GitHub transport and the authorized
 # start-intent recovery path; the third documents transfer-todo; the fourth
-# documents native retirement for Claude Code and Codex. None claims a new
-# native behavioral eval.
+# documents native retirement for Claude Code and Codex; the fifth requires a
+# current verified Session and last-turn proof. None claims a new native
+# behavioral eval.
 LOCAL_GOAL_OPERATIONS_REVIEWED=(
     "3a51c551b5d7a6d1501dbed5dabfb3e603eb958c5067b027f7f4035324ec09cb",
     "3dd6b14b1bb0a14d95fa84385d36f9a9a28ea3718a188d3293bacefc4a1dd2a4",
     "62cd6f0bd627cfcab21c3730b1e5698e7888d6b5f22990f99c2a7393b6487646",
     "39500257c523a8cf1fee30b053dd0c52d29b9c9f50d0f167caacbc8094ba9301",
+    "fd129807a502f70d36cfe44c18e8f62111090367bac20855a23d58b366f5fcc7",
 )
 def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def blob(path):

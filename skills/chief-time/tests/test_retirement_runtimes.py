@@ -1,18 +1,23 @@
 """Claude Code and Codex normal exit: readiness first, then the HC exit receipt."""
-import json
 import sys
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from chief_time import retirement
 from chief_time.store import Conflict, Store, decode, encode
 
+SID = "11111111-1111-4111-8111-111111111111"
+OTHER = "22222222-2222-4222-8222-222222222222"
+RULE = "─" * 40
 
-def binding(address, app, pid=10, session=None):
+
+def binding(address, app, pid=10, session=SID):
+    fmt = "claude" if app == "claude-code" else "codex"
     return {"address": address, "app": app, "core": "core", "created_ms": 42, "pid": pid,
-            "foreground_pid": pid, "session": session}
+            "foreground_pid": pid, "session": fmt + ":id:" + session if session else None}
 
 
 class ExitHC:
@@ -48,67 +53,125 @@ class RetirementRuntimeTests(unittest.TestCase):
         self.addCleanup(self.s.close)
         self.g = self.s.activate({"address": "chief", "app": "codex"}, auto=True)["generation"]
         self.s.create_todo("work", "goal", "proof", ["send", "retire"], auto=True)
+        self.records = [{"kind": "native_reply", "native_id": "reply-1", "session_id": SID,
+                         "created": 1, "body": "done"}]
 
-    def completed(self, app="claude-code", session=None):
+    def completed(self, app="claude-code", session=SID, label=SID):
         b = binding("w1", app, session=session)
         self.s.bind("work", b)
         worker = self.s.rows("SELECT * FROM workers WHERE todo_id='work'")[0]
+        fmt = "claude" if app == "claude-code" else "codex"
         self.s.db.execute(
             "INSERT INTO actions(id,todo_id,generation,revision,kind,target,intent,state,updated,created,sender,worker_id)"
             " VALUES('send1','work',?,1,'send',?,?,'confirmed',1,1,'chief',?)",
             (self.g, encode(b), encode({"message": "finish"}), worker["worker_id"]))
         self.s.db.execute(
             "INSERT INTO group_native(id,member,todo_id,role,address,kind,body,source,relation,session_id,created,captured,worker_id)"
-            " VALUES('r1',?, 'work','worker','w1','native_reply','done','test','chief-msg:send1',?,1,1,?)",
-            (worker["worker_id"], session, worker["worker_id"]))
+            " VALUES('r1',?, 'work','worker','w1','native_reply','done',?, 'chief-msg:send1',?,1,1,?)",
+            (worker["worker_id"], fmt + " native transcript / reply-1", session, worker["worker_id"]))
         self.s.change_todo("work", 1, generation=self.g, status="completed",
                            evidence=["accepted delivery"], delivery="r1")
         self.retire = self.s.row("SELECT * FROM actions WHERE kind='retire'")
         self.terminal = {"address": "w1", "state": "live", "status": {"state": "idle"},
-                         "pid": 10, "created_ms": 42,
+                         "pid": 10, "created_ms": 42, "foreground": {"pid": 10},
                          "labels": {"chief.profile": self.s.profile()["id"], "chief.role": "worker",
-                                    "chief.member": worker["worker_id"], "chief.todo": "work"}}
+                                    "chief.member": worker["worker_id"], "chief.todo": "work",
+                                    "alma.session": fmt + ":id:" + label, "alma.session.fg": "10"}}
         return b
+
+    def advance(self, text, records=None):
+        h = ExitHC(self.terminal, text)
+        with mock.patch.object(retirement.group, "native_request",
+                               return_value={"records": self.records if records is None else records}):
+            retirement.advance(self.s, h)
+        return h
 
     def finish(self):
         self.terminal.update(state="finished", exit_code=0, finished_ms=100)
 
     def test_claude_exits_with_exit_and_keeps_its_native_session(self):
-        b = self.completed("claude-code", "claude:id:session-1")
-        h = ExitHC(self.terminal, "❯ ")
-        retirement.advance(self.s, h)
+        self.completed("claude-code")
+        self.assertEqual({"session": SID, "reply": "reply-1"},
+                         {k: decode(self.retire["intent"])[k] for k in ("session", "reply")})
+        h = self.advance(RULE + "\n❯ \n" + RULE + "\n  ➜ [Opus]")
         self.assertEqual(["/exit"], h.sent)
         self.assertEqual("unknown", self.s.row("SELECT state FROM actions WHERE kind='retire'")["state"])
         self.finish()
-        retirement.advance(self.s, h)
+        self.advance(RULE + "\n❯ \n" + RULE)
         receipt = decode(self.s.row("SELECT receipt FROM actions WHERE kind='retire'")["receipt"])
-        self.assertEqual(("claude-code", "claude:id:session-1"), (receipt["app"], receipt["session_id"]))
+        self.assertEqual(("claude-code", "claude:id:" + SID), (receipt["app"], receipt["session_id"]))
         self.assertEqual("normal exit", self.s.row("SELECT reason FROM binding_history")["reason"])
-        self.assertEqual("claude:id:session-1", self.s.row("SELECT native_session FROM binding_history")["native_session"])
+        self.assertEqual("claude:id:" + SID,
+                         self.s.row("SELECT native_session FROM binding_history")["native_session"])
         self.assertEqual([], self.s.workers(active_only=False))
 
     def test_codex_exits_with_quit(self):
         self.completed("codex")
-        h = ExitHC(self.terminal, "› Ask Codex to do anything")
-        retirement.advance(self.s, h)
+        h = self.advance("› Ask Codex to do anything\n\n  GPT-6.2-Sol high · Ready\n  Main [default]\n  ← for agents")
         self.assertEqual(["/quit"], h.sent)
         self.finish()
-        retirement.advance(self.s, h)
+        self.advance("› Ask Codex to do anything")
         receipt = decode(self.s.row("SELECT receipt FROM actions WHERE kind='retire'")["receipt"])
-        self.assertEqual("codex", receipt["app"])
-        self.assertNotIn("session_id", receipt)
+        self.assertEqual(("codex", "codex:id:" + SID), (receipt["app"], receipt["session_id"]))
 
-    def test_an_unsent_draft_blocks_the_exit(self):
+    def test_codex_without_a_native_session_is_not_retired(self):
+        self.completed("codex", session=None)
+        self.assertIsNone(self.s.row("SELECT * FROM actions WHERE kind='retire'"))
+        self.assertIn("no verified native Session",
+                      self.s.row("SELECT body FROM outbox WHERE id='retire-skip:r1'")["body"])
+        h = self.advance("› Ask Codex to do anything")
+        self.assertEqual([], h.sent)
+        self.assertEqual(1, len(self.s.workers(active_only=False)))
+
+    def test_accepted_reply_must_be_the_last_native_turn(self):
         self.completed()
-        h = ExitHC(self.terminal, "❯ 合入 !456")
-        retirement.advance(self.s, h)
+        h = self.advance(RULE + "\n❯ \n" + RULE, records=self.records + [
+            {"kind": "input", "native_id": "later", "session_id": SID, "created": 2, "body": "more work"}])
         self.assertEqual([], h.sent)
         self.assertEqual("prepared", self.s.row("SELECT state FROM actions WHERE kind='retire'")["state"])
 
+    def test_current_session_must_match_the_accepted_reply(self):
+        self.completed()
+        # A verified reply in a different Session is not the Worker's current turn.
+        self.terminal["labels"]["alma.session"] = "claude:id:" + OTHER
+        h = self.advance(RULE + "\n❯ \n" + RULE)
+        self.assertEqual([], h.sent)
+        self.assertEqual("prepared", self.s.row("SELECT state FROM actions WHERE kind='retire'")["state"])
+
+    def test_accepted_reply_must_be_present_in_the_transcript(self):
+        self.completed()
+        h = self.advance(RULE + "\n❯ \n" + RULE, records=[])
+        self.assertEqual([], h.sent)
+
+    def test_an_unsent_draft_blocks_the_exit(self):
+        self.completed()
+        h = self.advance(RULE + "\n❯ 合入 !456\n" + RULE)
+        self.assertEqual([], h.sent)
+        self.assertEqual("prepared", self.s.row("SELECT state FROM actions WHERE kind='retire'")["state"])
+
+    def test_a_multiline_draft_blocks_the_exit(self):
+        self.completed()
+        h = self.advance(RULE + "\n❯ first line\n  second line\n" + RULE)
+        self.assertEqual([], h.sent)
+
+    def test_a_history_prompt_outside_the_input_area_is_ignored(self):
+        self.completed()
+        h = self.advance("❯ /exit\nold answer\n" + RULE + "\n❯ \n" + RULE)
+        self.assertEqual(["/exit"], h.sent)
+
+    def test_a_stale_codex_prompt_is_not_the_current_input(self):
+        self.completed("codex")
+        h = self.advance("› Ask Codex to do anything\n  • previous answer\n  GPT-6.2-Sol high")
+        self.assertEqual([], h.sent)
+
+    def test_a_near_codex_placeholder_is_not_empty_input(self):
+        self.completed("codex")
+        h = self.advance("› Ask Codex to do something")
+        self.assertEqual([], h.sent)
+
     def test_a_native_dialog_blocks_the_exit(self):
         self.completed()
-        h = ExitHC(self.terminal, "Hooks need review\n2 hooks need review before they can run.")
-        retirement.advance(self.s, h)
+        h = self.advance("Hooks need review\n2 hooks need review before they can run.")
         self.assertEqual([], h.sent)
         self.assertEqual("prepared", self.s.row("SELECT state FROM actions WHERE kind='retire'")["state"])
 
@@ -117,8 +180,7 @@ class RetirementRuntimeTests(unittest.TestCase):
         self.s.db.execute(
             "INSERT INTO actions(id,todo_id,generation,revision,kind,target,intent,state,updated,created,sender)"
             " VALUES('other','work',?,2,'send','{}','{}','prepared',2,2,'chief')", (self.g,))
-        h = ExitHC(self.terminal, "❯ ")
-        retirement.advance(self.s, h)
+        h = self.advance(RULE + "\n❯ \n" + RULE)
         self.assertEqual([], h.sent)
         self.assertEqual("prepared", self.s.row("SELECT state FROM actions WHERE kind='retire'")["state"])
 

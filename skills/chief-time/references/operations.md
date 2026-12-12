@@ -36,7 +36,7 @@ The Worker already runs local Pi with the bundled `pi-extension-path` resource
 and a private absolute CHIEF_PI_SESSION_REF. A Worker can keep its existing
 Session file and working directory. The extension reports live Session identity
 and its active leaf. A plain bind allows observation and authorized dispatch;
-normal retirement requires verified native ownership (Pi, Claude Code or Codex), explicit retire scope, an empty input line, no native dialog and no other unresolved action; it sends the runtime's normal exit command and requires an HC exit_code 0 receipt.
+normal retirement requires verified native ownership (Pi, Claude Code or Codex), explicit retire scope, an accepted reply that is still the last valid turn of the current native Session, an empty current input area, no native dialog and no other unresolved action; a Worker with no verified Session is never auto-exited, it sends the runtime's normal exit command and requires an HC exit_code 0 receipt.
 
 When real verification passes, use update TODO --status completed --generation G
 --revision N --evidence ACTUAL_RESULT --delivery REPLY_ID. REPLY_ID comes from
