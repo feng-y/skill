@@ -142,9 +142,9 @@ def tick(s,h):
         return {"state":"unavailable"}
     status=(t.get("status") or {}).get("state")
     w=s.open_wake()
-    # Check the live screen when a notification was not actually claimed.
-    # Do not treat idle in a native modal as permission to send again.
-    if status in ("idle","done") and w and not w["claimed"]:
+    # Native readiness is checked before any wake work, even with no open wake.
+    # An idle status in a native modal is not permission to type into it.
+    if status in ("idle","done"):
         prompt=handoff.native_prompt(h,p["binding"]["address"])
         if prompt:
             s.set_health("chief native dialog: "+prompt)
