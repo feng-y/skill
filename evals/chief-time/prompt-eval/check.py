@@ -19,10 +19,12 @@ LOCAL_GOAL_SOURCES=("skills/chief-time/SKILL.md","skills/chief-time/references/o
 # Exact reviewed documentation deltas. Historical native evidence is still
 # checked against its original bytes. The second revision documents the
 # existing authority/review gates for the GitHub transport and the authorized
-# start-intent recovery path; it does not claim a new native behavioral eval.
+# start-intent recovery path; the third documents transfer-todo. Neither
+# claims a new native behavioral eval.
 LOCAL_GOAL_OPERATIONS_REVIEWED=(
     "3a51c551b5d7a6d1501dbed5dabfb3e603eb958c5067b027f7f4035324ec09cb",
     "3dd6b14b1bb0a14d95fa84385d36f9a9a28ea3718a188d3293bacefc4a1dd2a4",
+    "62cd6f0bd627cfcab21c3730b1e5698e7888d6b5f22990f99c2a7393b6487646",
 )
 def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def blob(path):

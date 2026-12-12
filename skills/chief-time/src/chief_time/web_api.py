@@ -232,6 +232,7 @@ def label_status(t):
 def progress(s):
     """One projection behind every progress surface. Paused work is outside the current delivery, while completed records always count."""
     todos = [s.todo(r["id"]) for r in s.rows("SELECT id FROM todos ORDER BY priority DESC,updated DESC,id")]
+    todos = [t for t in todos if not s.transferred_out(t["id"])]  # history does not advance this Thread
     delivery = [t for t in todos if t["status"] == "completed"
                 or (t["status"] != "cancelled" and t["mode"] != "paused")]
     total = len(delivery)
@@ -285,6 +286,7 @@ def stalled_todos(s, unfinished, workers, now_ts):
 def work_state(s, todos, asks, now_ts=None):
     """One Thread work status from the existing Todo ledger, real HC observation and open Thread Asks."""
     now_ts = now() if now_ts is None else now_ts
+    todos = [t for t in todos if not s.transferred_out(t["id"])]  # owned by the target Profile, not this Thread
     unfinished = [t for t in todos if t["status"] not in TERMINAL]
     completed = [t for t in todos if t["status"] == "completed"]
     thread_asks = [a for a in asks if a["agentId"] is None]
@@ -427,7 +429,7 @@ def thread_summary(root):
         v = projection(s)
         prog = progress(s)
         project = m.get("project") or next((r["project"] for r in s.rows("SELECT project FROM todos WHERE project<>'' LIMIT 1")), "")
-        statuses = [r["status"] for r in s.rows("SELECT status FROM todos")]
+        statuses = [r["status"] for r in s.rows("SELECT id,status FROM todos") if not s.transferred_out(r["id"])]
         todos = [s.todo(r["id"]) for r in s.rows("SELECT id FROM todos")]
         work = work_state(s, todos, v["asks"])
     # A blank Thread whose Chief has not started yet is new, not ended.

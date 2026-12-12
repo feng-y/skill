@@ -75,6 +75,31 @@ class TransferTests(unittest.TestCase):
         cli.reconcile_once(self.target, self.h)
         self.assertEqual("working", self.target.workers()[0]["observed"]["status"])
 
+    def test_the_source_keeps_the_record_but_not_the_thread_progress(self):
+        self.transfer()
+        from chief_time import web_api
+        self.assertEqual({"done": 0, "total": 0, "blocked": 0, "currentGoal": "", "currentStatus": ""},
+                         web_api.progress(self.source))
+        self.assertEqual("not_started", web_api.work_state(self.source, [self.source.todo("t")], [])["status"])
+        self.assertEqual("t", self.source.todo("t")["id"])
+        # The target still owns live work; the source record was not rewritten as completed.
+        self.assertNotEqual("completed", self.target.todo("t")["status"])
+        self.assertEqual(1, web_api.progress(self.target)["total"])
+
+    def test_the_fenced_source_refuses_new_bindings_and_launch_association(self):
+        self.source.db.execute(
+            "INSERT INTO actions(id,todo_id,generation,revision,kind,target,intent,state,updated,created,sender)"
+            " VALUES('l1','t',?,1,'launch','{}','{}','confirmed',1,1,'chief')", (self.source_generation,))
+        self.transfer()
+        with self.assertRaisesRegex(Conflict, "transferred to another Profile"):
+            self.source.bind("t", binding("t8", 8), "/work")
+        self.assertEqual([], self.source.rows("SELECT * FROM workers WHERE todo_id='t'"))
+        self.assertFalse(self.source.associate_launch("l1", binding("t8", 8), "/work"))
+        self.assertEqual("ignored", self.source.row("SELECT association FROM actions WHERE id='l1'")["association"])
+        self.assertEqual([], self.source.rows("SELECT * FROM workers WHERE todo_id='t'"))
+        self.source.event("post-after-transfer", "t", "worker.post", {"message": "stale"})
+        self.assertIsNone(self.source.prepare_wake(self.source_generation))
+
     def test_a_finished_worker_moves_with_its_history_and_original_identity(self):
         self.h.terminals["t9"]["state"] = "finished"
         self.h.terminals["t9"]["status"] = None

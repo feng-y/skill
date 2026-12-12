@@ -399,10 +399,15 @@ class Store:
         r["rook"]=summary(self.row("SELECT * FROM rook_tasks WHERE todo_id=?",(todo_id,)))
         return r
 
+    def transferred_out(self,todo_id):
+        """The source kept this Todo as history; another Profile owns its execution."""
+        return bool(self.row("SELECT 1 FROM transfers WHERE todo_id=? AND direction='out'"
+                             " AND state IN ('fenced','delivered')",(todo_id,)))
+
     def ready(self,t):
         return (t["mode"]=="auto" and t["status"] not in ("completed","cancelled")
                 and not t["decision"] and not t["unmet_dependencies"]
-                and not self.row("SELECT 1 FROM transfers WHERE todo_id=? AND direction='out' AND state IN ('fenced','delivered')",(t["id"],)))
+                and not self.transferred_out(t["id"]))
 
     def _dependencies(self,todo_id,items):
         if not isinstance(items,list) or any(not isinstance(d,str) or not d for d in items):
@@ -1228,6 +1233,7 @@ class Store:
     def _bind(self,todo_id,binding,worktree=""):
         t=self.todo(todo_id)
         if t["status"] in ("completed","cancelled"):raise Conflict("cannot bind to terminal todo")
+        if self.transferred_out(todo_id):raise Conflict("Todo ownership was transferred to another Profile; bind it there")
         p=self.profile()
         if p["binding"] and p["binding"]["address"]==binding["address"]:raise Conflict("Chief cannot bind itself as worker")
         current=self.row("SELECT * FROM workers WHERE address=?",(binding["address"],))
@@ -1264,7 +1270,7 @@ class Store:
             a=self.row("SELECT * FROM actions WHERE id=? AND kind='launch' AND state='confirmed' AND association IS NULL",(action_id,))
             if not a:return False
             t=self.todo(a["todo_id"])
-            if t["status"] in ("completed","cancelled"):
+            if t["status"] in ("completed","cancelled") or self.transferred_out(a["todo_id"]):
                 self.db.execute("UPDATE actions SET association='ignored' WHERE id=?",(action_id,))
                 return False
             if binding is not None:
@@ -1388,7 +1394,9 @@ class Store:
             events=[e for e in self.rows("SELECT i.id,i.todo_id,i.kind FROM inbox i LEFT JOIN todos t ON t.id=i.todo_id"
                              " WHERE i.settled=0 AND i.wake_id IS NULL ORDER BY COALESCE(t.priority,0) DESC,i.created,i.id")
                     if e["todo_id"] is None or self.ready(self.todo(e["todo_id"])) or
-                       (e["kind"]=="worker.post" and self.todo(e["todo_id"])["mode"]=="auto" and self.todo(e["todo_id"])["status"] not in ("completed","cancelled"))]
+                       (e["kind"]=="worker.post" and self.todo(e["todo_id"])["mode"]=="auto"
+                        and self.todo(e["todo_id"])["status"] not in ("completed","cancelled")
+                        and not self.transferred_out(e["todo_id"]))]
             if not events:
                 return None
             wake_id=uuid.uuid4().hex
