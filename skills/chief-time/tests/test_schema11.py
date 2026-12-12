@@ -345,6 +345,39 @@ class Schema11Test(unittest.TestCase):
             s.db.execute("UPDATE artifact_versions SET invalidated_at=1001 WHERE id=?", (first["versionId"],))
             self.assertEqual("invalid", s.artifact(first["id"], first["versionId"])["state"])
 
+    def test_a_stale_phase_write_is_rejected_after_the_revision_moves(self):
+        self.profile()
+        with closing(Store(self.root)) as s:
+            g = s.activate({"address": "t-chief", "app": "codex"}, auto=True)["generation"]
+            s.db.execute("INSERT INTO actions(id,todo_id,generation,revision,kind,target,intent,state,updated,sender,created)"
+                         " VALUES('confirmed-one','work',1,1,'send','{}','{}','confirmed',1,'chief',1)")
+            self.assertEqual(1, s.todo("work")["revision"])
+            first = s.upsert_phase("work", "delivery", "交付", 0, "active", "验收通过", ["one"],
+                                   generation=g, expected_revision=1)
+            self.assertEqual(2, s.todo("work")["revision"])
+            self.assertEqual("active", first["status"])
+            counts = lambda: (s.row("SELECT COUNT(*) n FROM phases")["n"],
+                              s.row("SELECT COUNT(*) n FROM outbox")["n"],
+                              s.row("SELECT COUNT(*) n FROM management_facts")["n"])
+            before = counts()
+            with self.assertRaisesRegex(Conflict, "todo revision changed"):
+                s.upsert_phase("work", "delivery", "交付", 0, "blocked", "验收通过", ["one"],
+                               generation=g, expected_revision=1)
+            self.assertEqual("active", s.row(
+                "SELECT status FROM phases WHERE todo_id='work' AND phase_key='delivery'")["status"])
+            self.assertEqual(before, counts())
+            self.assertEqual("confirmed", s.row("SELECT state FROM actions WHERE id='confirmed-one'")["state"])
+            # An identical retry is a read: no second write, no revision bump.
+            again = s.upsert_phase("work", "delivery", "交付", 0, "active", "验收通过", ["one"],
+                                   generation=g, expected_revision=1)
+            self.assertEqual(first["id"], again["id"])
+            self.assertEqual(2, s.todo("work")["revision"])
+            # A write carrying the current revision still lands.
+            moved = s.upsert_phase("work", "delivery", "交付", 0, "completed", "验收通过", ["one", "two"],
+                                   generation=g, expected_revision=2)
+            self.assertEqual(("completed", ["one", "two"]), (moved["status"], moved["evidence"]))
+            self.assertEqual(3, s.todo("work")["revision"])
+
     def test_cli_artifact_pin_binds_a_review_report_to_the_reviewed_version(self):
         self.profile(("work", "other"))
         plan = self.root / "plan.md"

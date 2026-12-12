@@ -601,6 +601,24 @@ GET = {"state": get_state, "memory": get_memory}
 GET_ITEM = {"memory": get_memory_item, "todos": get_todo, "agents": get_agent, "artifacts": get_artifact}
 
 
+def _checked_native(h, address, binding):
+    """Read only while this binding still names the terminal; no input, no client address."""
+    try:
+        t = h.read(address)
+        if t.get("state") == "finished":
+            raise ApiError(409, "ended", "Agent terminal has ended")
+        if not same_identity(binding, h.identify(address, t)):
+            raise ApiError(409, "identity_changed", "terminal identity changed; rebind before observing")
+    except ApiError:
+        raise
+    except Conflict:
+        raise ApiError(409, "identity_changed", "terminal identity changed; rebind before observing")
+    except HCError as e:
+        if e.kind == "not_found":
+            raise ApiError(404, "not_found", "Agent terminal is not available")
+        raise ApiError(503, "unavailable", "native terminal unavailable")
+
+
 def native_snapshot(s, member_id):
     """Read one bound Agent's screen. This surface never accepts input or a client address."""
     w = s.row("SELECT * FROM workers WHERE worker_id=?", (member_id,))
@@ -611,22 +629,31 @@ def native_snapshot(s, member_id):
         raise ApiError(409, "unavailable", "Agent has no bound native terminal")
     address = binding["address"]
     h = HC()
+    _checked_native(h, address, binding)
     try:
-        t = h.read(address)
-        if t.get("state") == "finished":
-            raise ApiError(409, "ended", "Agent terminal has ended")
-        ident = h.identify(address, t)
-        if not same_identity(binding, ident):
-            raise ApiError(409, "identity_changed", "terminal identity changed; rebind before observing")
         snap = h.screen(address)
-    except ApiError:
-        raise
     except Conflict:
         raise ApiError(409, "identity_changed", "terminal identity changed; rebind before observing")
     except HCError as e:
         if e.kind == "not_found":
             raise ApiError(404, "not_found", "Agent terminal is not available")
         raise ApiError(503, "unavailable", "native terminal unavailable")
+    # Re-confirm after the read: a rebind, detach or identity change while the
+    # screen was captured means the text belongs to a terminal this member no longer owns.
+    # The GET route pins a read snapshot; end it so this check sees a concurrent change.
+    if s.db.in_transaction:
+        s.db.execute("COMMIT")
+        s.db.execute("BEGIN")
+    w = s.row("SELECT * FROM workers WHERE worker_id=?", (member_id,))
+    current = decode(w["binding"]) if w and w["binding"] else None
+    if not w or not current or not current.get("address"):
+        raise ApiError(404, "not_found", "unknown Agent")
+    if w["route_state"] == "detached":
+        raise ApiError(409, "unavailable", "Agent has no bound native terminal")
+    if (current.get("address") != address or current.get("route_epoch") != binding.get("route_epoch")
+            or not same_identity(binding, current)):
+        raise ApiError(409, "identity_changed", "terminal identity changed; rebind before observing")
+    _checked_native(h, address, current)
     return {"memberId": member_id, "address": address, "observedAt": now(),
             "nativeStatus": (decode(w["observed"]) or {}).get("status") or "unobserved",
             "routeState": w["route_state"], **snap}

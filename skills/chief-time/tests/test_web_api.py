@@ -524,3 +524,65 @@ class WebApiTest(unittest.TestCase):
         self.assertEqual(worker, body["memberId"])
         self.assertEqual(404, self.request("goals/first/agents/%s/native" % worker, {})[0])
         self.assertEqual(400, self.request(path + "?address=other")[0])
+
+    def _native_worker(self, binding):
+        self.login()
+        root = self.create()
+        with closing(Store(root)) as s:
+            s.bind("work", binding)
+            worker = s.row("SELECT worker_id FROM workers WHERE address='t-worker'")["worker_id"]
+        return root, worker, "goals/first/agents/%s/native" % worker
+
+    def test_native_snapshot_discards_a_screen_when_identity_changes_before_return(self):
+        binding = {"address": "t-worker", "app": "claude-code", "core": "c-worker",
+                   "created_ms": 1, "pid": 2, "foreground_pid": 2, "session": None}
+        _, worker, path = self._native_worker(binding)
+        seen = {"identify": 0}
+        class ChangingHC:
+            def read(self, address):
+                return {"state": "live"}
+            def identify(self, address, terminal=None):
+                seen["identify"] += 1
+                return {**binding, "pid": 2 if seen["identify"] == 1 else 99}
+            def screen(self, address):
+                return {"text": "stale screen", "complete": True, "truncated": False}
+        with patch.object(web_api, "HC", ChangingHC):
+            status, body, _ = self.request(path)
+        self.assertEqual((409, "identity_changed"), (status, body["error"]["code"]))
+        self.assertNotIn("text", body)
+
+    def test_native_snapshot_discards_a_screen_when_the_binding_detaches(self):
+        binding = {"address": "t-worker", "app": "claude-code", "core": "c-worker",
+                   "created_ms": 1, "pid": 2, "foreground_pid": 2, "session": None}
+        root, worker, path = self._native_worker(binding)
+        class DetachingHC:
+            def read(self, address):
+                return {"state": "live"}
+            def identify(self, address, terminal=None):
+                return {**binding}
+            def screen(self, address):
+                with closing(Store(root)) as s:
+                    s.db.execute("UPDATE workers SET route_state='detached' WHERE worker_id=?", (worker,))
+                return {"text": "stale screen", "complete": True, "truncated": False}
+        with patch.object(web_api, "HC", DetachingHC):
+            status, body, _ = self.request(path)
+        self.assertEqual((409, "unavailable"), (status, body["error"]["code"]))
+        self.assertNotIn("text", body)
+
+    def test_native_snapshot_discards_a_screen_when_the_binding_moves(self):
+        binding = {"address": "t-worker", "app": "claude-code", "core": "c-worker",
+                   "created_ms": 1, "pid": 2, "foreground_pid": 2, "session": None}
+        root, worker, path = self._native_worker(binding)
+        class RebindingHC:
+            def read(self, address):
+                return {"state": "live"}
+            def identify(self, address, terminal=None):
+                return {**binding}
+            def screen(self, address):
+                with closing(Store(root)) as s:
+                    s.rebind_worker(worker, binding, {**binding, "address": "t-next"}, None, "test rebind")
+                return {"text": "stale screen", "complete": True, "truncated": False}
+        with patch.object(web_api, "HC", RebindingHC):
+            status, body, _ = self.request(path)
+        self.assertEqual((409, "identity_changed"), (status, body["error"]["code"]))
+        self.assertNotIn("text", body)
