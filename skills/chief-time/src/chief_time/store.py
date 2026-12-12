@@ -401,7 +401,8 @@ class Store:
 
     def ready(self,t):
         return (t["mode"]=="auto" and t["status"] not in ("completed","cancelled")
-                and not t["decision"] and not t["unmet_dependencies"])
+                and not t["decision"] and not t["unmet_dependencies"]
+                and not self.row("SELECT 1 FROM transfers WHERE todo_id=? AND direction='out' AND state IN ('fenced','delivered')",(t["id"],)))
 
     def _dependencies(self,todo_id,items):
         if not isinstance(items,list) or any(not isinstance(d,str) or not d for d in items):

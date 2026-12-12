@@ -3,6 +3,7 @@
 hc owns execution facts, Git owns checkout facts, Store owns transitions.
 Nothing here launches, kills, force-removes or retries.
 """
+import json
 import os
 from pathlib import Path
 import re
@@ -20,6 +21,15 @@ CREATE TABLE IF NOT EXISTS worktrees (
   state TEXT NOT NULL CHECK(state IN ('creating','owned','removing','removed','detached')),
   action_id TEXT NOT NULL, evidence TEXT, updated REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS transfers (
+  request TEXT PRIMARY KEY, todo_id TEXT NOT NULL,
+  direction TEXT NOT NULL CHECK(direction IN ('out','in')),
+  peer_profile TEXT NOT NULL, peer_root TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('fenced','delivered')),
+  revision INTEGER NOT NULL, authorization TEXT NOT NULL,
+  payload TEXT, evidence TEXT, created REAL NOT NULL, updated REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS transfers_todo ON transfers(todo_id,direction,state);
 """
 PLAN_FIELDS = ("id","goal","acceptance","authority","priority","project","spec_ref","depends_on","addresses")
 TERMINAL = ("completed","cancelled")
@@ -372,3 +382,248 @@ def recovery_plan(s,h,worker_id,profile):
     plan["previous_binding"]=b
     plan["steps"]+=["Use recover-worker with the current Todo revision and claimed wake; keep the logical Worker binding."]
     return plan
+
+
+# ---------------------------------------------------------------- ownership transfer
+
+TRANSFER_REQUEST = re.compile(r"[A-Za-z0-9._:-]{1,200}")
+# Copy order respects foreign keys and the work-item binding trigger.
+TRANSFER_TABLES = ("topics", "todos", "workers", "decisions", "artifacts", "artifact_versions",
+                   "artifact_links", "artifact_aliases", "actions", "group_native", "phases", "work_items")
+TRANSFER_ROWS = {
+    "todos": "id=?", "workers": "todo_id=?", "decisions": "todo_id=?", "artifacts": "todo_id=?",
+    "actions": "todo_id=?", "group_native": "todo_id=?", "phases": "todo_id=?", "work_items": "todo_id=?",
+}
+
+
+def _transfer_snapshot(s, todo_id, revision):
+    """Everything a target Taskbook needs to continue this Todo without a second ledger."""
+    t = s.row("SELECT * FROM todos WHERE id=?", (todo_id,))
+    worker = s.row("SELECT * FROM workers WHERE todo_id=?", (todo_id,))
+    artifact_ids = [r["id"] for r in s.rows("SELECT id FROM artifacts WHERE todo_id=?", (todo_id,))]
+    payload = {"source_profile": s.profile()["id"], "source_root": str(s.root),
+               "todo_revision": revision, "rows": {}}
+    for table, where in TRANSFER_ROWS.items():
+        payload["rows"][table] = [dict(r) for r in s.rows("SELECT * FROM " + table + " WHERE " + where, (todo_id,))]
+    topic = t.get("topic_id")
+    payload["rows"]["topics"] = [dict(r) for r in s.rows("SELECT * FROM topics WHERE id=?", (topic,))] if topic else []
+    marks = ",".join("?" for _ in artifact_ids) or "NULL"
+    payload["rows"]["artifact_versions"] = [dict(r) for r in s.rows(
+        "SELECT * FROM artifact_versions WHERE artifact_id IN (" + marks + ")", tuple(artifact_ids))]
+    payload["rows"]["artifact_links"] = [dict(r) for r in s.rows(
+        "SELECT * FROM artifact_links WHERE artifact_id IN (" + marks + ")", tuple(artifact_ids))]
+    payload["rows"]["artifact_aliases"] = [dict(r) for r in s.rows(
+        "SELECT * FROM artifact_aliases WHERE artifact_id IN (" + marks + ")", tuple(artifact_ids))]
+    payload["worker"] = dict(worker) if worker else None
+    return payload
+
+
+def _transfer_blockers(s, todo_id):
+    pending = s.row("SELECT id FROM actions WHERE todo_id=? AND state IN ('prepared','unknown') LIMIT 1", (todo_id,))
+    if pending:
+        return "reconcile action " + pending["id"] + " before transfer"
+    wake = s.row("SELECT i.id FROM inbox i JOIN wakes w ON w.id=i.wake_id WHERE i.todo_id=? AND i.settled=0"
+                 " AND w.state IN ('sending','awaiting','uncertain','running') LIMIT 1", (todo_id,))
+    if wake:
+        return "claim and settle the open wake containing " + wake["id"] + " before transfer"
+    return None
+
+
+def _target_conflicts(target, payload):
+    rows = payload["rows"]
+    checks = (
+        ("todos", "id"), ("workers", "address"), ("workers", "worker_id"), ("decisions", "id"),
+        ("artifacts", "id"), ("artifact_versions", "id"), ("group_native", "id"),
+        ("phases", "id"), ("work_items", "id"), ("actions", "id"),
+    )
+    for table, column in checks:
+        for row in rows.get(table, []):
+            if row.get(column) and target.row("SELECT 1 FROM " + table + " WHERE " + column + "=?", (row[column],)):
+                raise Conflict("target already has " + table + "." + column + " " + str(row[column]))
+    for row in rows.get("topics", []):
+        existing = target.row("SELECT goal,brief FROM topics WHERE id=?", (row["id"],))
+        if existing and (existing["goal"], existing["brief"]) != (row["goal"], row["brief"]):
+            raise Conflict("target topic " + row["id"] + " has a different direction")
+    for row in rows.get("artifact_links", []):
+        if target.row("SELECT 1 FROM artifact_links WHERE artifact_id=? AND version_id=? AND link_kind=? AND link_id=?",
+                      (row["artifact_id"], row["version_id"], row["link_kind"], row["link_id"])):
+            raise Conflict("target already has artifact link " + row["link_id"])
+    for row in rows.get("artifact_aliases", []):
+        if target.row("SELECT 1 FROM artifact_aliases WHERE alias=?", (row["alias"],)):
+            raise Conflict("target already has artifact alias " + row["alias"])
+    deps = decode(rows["todos"][0]["depends_on"]) if rows.get("todos") else []
+    missing = [d for d in deps if not target.row("SELECT 1 FROM todos WHERE id=?", (d,))]
+    if missing:
+        raise Conflict("target lacks Todo dependencies: " + ", ".join(missing))
+
+
+def _insert_rows(target, payload):
+    for table in TRANSFER_TABLES:
+        for row in payload["rows"].get(table, []):
+            row = {k: v for k, v in row.items() if not (table == "actions" and k == "wake_id")}
+            columns = list(row)
+            target.db.execute("INSERT INTO " + table + "(" + ",".join(columns) + ") VALUES("
+                              + ",".join("?" for _ in columns) + ")", [row[c] for c in columns])
+
+
+def _label_owner(h, source, target, worker, todo_id):
+    """Read-only ownership check; the exact same check gates the label write after fencing.
+
+    A finished terminal still carries its ownership labels and history, so it can move too;
+    its process identity must match the recorded binding even though no status is reported.
+    """
+    binding = decode(worker["binding"])
+    terminal = h.read(binding["address"])
+    if terminal.get("state") == "finished":
+        if (terminal.get("created_ms"), terminal.get("pid"), h.core(binding["address"])) != (
+                binding.get("created_ms"), binding.get("pid"), binding.get("core")):
+            raise Conflict("finished Worker terminal identity changed; inspect " + binding["address"])
+    else:
+        terminal = h.checked(binding)
+    labels = terminal.get("labels") or {}
+    dst = {"member_id": worker["worker_id"], "role": "worker", "todo_id": todo_id}
+    if identity.labels_match(labels, target.profile()["id"], dst):
+        return binding, "target"
+    if identity.labels_match(labels, source.profile()["id"], dst):
+        return binding, "source"
+    raise Conflict("Worker labels changed before transfer; inspect " + binding["address"])
+
+
+def _retag(h, source, target, worker, todo_id):
+    binding, owner = _label_owner(h, source, target, worker, todo_id)
+    if owner == "target":
+        return "unchanged"
+    h.call("label", binding["address"], "chief.profile=" + target.profile()["id"], "chief.role=worker",
+           "chief.member=" + worker["worker_id"], "chief.todo=" + todo_id)
+    terminal = h.read(binding["address"])
+    if not identity.labels_match(terminal.get("labels") or {}, target.profile()["id"],
+                                 {"member_id": worker["worker_id"], "role": "worker", "todo_id": todo_id}):
+        raise Conflict("Worker labels did not move to " + target.root.name + "; inspect " + binding["address"])
+    return "applied"
+
+
+def _copy_to_target(target, payload, request, source, revision, authorization, todo_id):
+    existing = target.row("SELECT * FROM transfers WHERE request=?", (request,))
+    if existing:
+        if (existing["direction"], existing["todo_id"], existing["peer_profile"]) != (
+                "in", todo_id, source.profile()["id"]):
+            raise Conflict("target request id belongs to another transfer")
+        if existing["state"] != "delivered":
+            raise Conflict("target transfer is " + existing["state"])
+    else:
+        _target_conflicts(target, payload)
+    with target.tx():
+        if existing:
+            if not target.row("SELECT 1 FROM todos WHERE id=?", (todo_id,)):
+                raise Conflict("target transfer record has no Todo; inspect before retrying")
+            worker = payload.get("worker")
+            if worker and not target.row("SELECT 1 FROM workers WHERE todo_id=? AND worker_id=? AND address=?",
+                                         (todo_id, worker["worker_id"], worker["address"])):
+                raise Conflict("target transfer record has no Worker; inspect before retrying")
+        else:
+            _insert_rows(target, payload)
+            evidence = {"request": request, "source_profile": source.profile()["id"], "source_root": str(source.root)}
+            target.db.execute("INSERT INTO transfers(request,todo_id,direction,peer_profile,peer_root,state,revision,"
+                              "authorization,payload,evidence,created,updated) VALUES(?,?,'in',?,?,'delivered',?,?,NULL,?,?,?)",
+                              (request, todo_id, source.profile()["id"], str(source.root), revision,
+                               authorization, encode(evidence), now(), now()))
+            target._event("transfer:" + request, todo_id, "todo.transferred",
+                          {"request": request, "from": source.profile()["id"], "from_thread": source.root.name,
+                           "worker": (payload.get("worker") or {}).get("address")})
+    try:
+        cache = target.sync_artifact_cache()
+    except (OSError, ValueError) as e:
+        cache = {"state": "failed", "error": str(e)[:300]}
+    return cache
+
+
+def transfer_todo(source, target, todo_id, revision, request, authorization, h):
+    """Move one Todo and its original Worker to an existing Profile; the source is fenced first.
+
+    hc identity and labels are checked before and after. The source records the exact payload, so a
+    retry after a target failure resumes from the same snapshot instead of re-reading a fenced Todo.
+    """
+    if source.root == target.root:
+        raise Conflict("source and target Profiles must differ")
+    if not isinstance(request, str) or not TRANSFER_REQUEST.fullmatch(request):
+        raise Conflict("request must be a stable id of letters, digits, . _ : -")
+    if not isinstance(authorization, str) or not authorization.strip():
+        raise Conflict("ownership transfer needs explicit user authorization")
+    if not isinstance(revision, int) or revision < 1:
+        raise Conflict("transfer needs the current Todo revision")
+    p_src, p_dst = source.profile(), target.profile()
+    if p_src["transfer_id"] or p_dst["transfer_id"]:
+        raise Conflict("an exported Profile cannot transfer ownership")
+    existing = source.row("SELECT * FROM transfers WHERE request=?", (request,))
+    if existing:
+        if (existing["direction"], existing["todo_id"], existing["peer_profile"]) != (
+                "out", todo_id, p_dst["id"]):
+            raise Conflict("request id belongs to another transfer")
+        payload = decode(existing["payload"]) or {}
+        if payload.get("worker"):
+            _retag(h, source, target, payload["worker"], todo_id)
+        result = _copy_to_target(target, payload, request, source, revision, authorization, todo_id)
+        source.db.execute("UPDATE transfers SET state='delivered',updated=? WHERE request=?", (now(), request))
+        return {"state": "unchanged", "request": request, "todo": todo_id, "from": p_src["id"], "to": p_dst["id"],
+                "worker": (payload.get("worker") or {}).get("address"), "artifactCache": result}
+    t = source.todo(todo_id)
+    if t["revision"] != revision:
+        raise Conflict("Todo revision changed; read the current Todo before transfer")
+    if t["status"] in TERMINAL:
+        raise Conflict("a finished Todo is not transferred")
+    other = source.row("SELECT request FROM transfers WHERE todo_id=? AND direction='out'", (todo_id,))
+    if other:
+        raise Conflict("Todo is already transferred by request " + other["request"])
+    blocker = _transfer_blockers(source, todo_id)
+    if blocker:
+        raise Conflict(blocker)
+    if source.row("SELECT 1 FROM rook_tasks WHERE todo_id=?", (todo_id,)):
+        raise Conflict("Rook-linked Todo transfer is not implemented; keep this Todo in its Profile")
+    if source.row("SELECT 1 FROM delivery_targets WHERE todo_id=?", (todo_id,)):
+        raise Conflict("delivery-linked Todo transfer is not implemented; keep this Todo in its Profile")
+    all_workers = source.rows("SELECT * FROM workers WHERE todo_id=?", (todo_id,))
+    workers = [w for w in all_workers if w["route_state"] == "bound"]
+    if len(workers) > 1 or len(all_workers) != len(workers):
+        raise Conflict("transfer one bound Worker per Todo; release or migrate the additional rows first")
+    if workers:
+        _label_owner(h, source, target, workers[0], todo_id)
+    payload = _transfer_snapshot(source, todo_id, revision)
+    if not payload["rows"].get("todos"):
+        raise Conflict("unknown Todo")
+    if payload["rows"].get("work_items") and not workers:
+        raise Conflict("Todo has checklist items but no bound Worker to carry them")
+    _target_conflicts(target, payload)
+    with source.tx():
+        current = source.row("SELECT revision,status FROM todos WHERE id=?", (todo_id,))
+        if not current or current["revision"] != revision or current["status"] in TERMINAL:
+            raise Conflict("Todo changed while the transfer was being prepared")
+        blocker = _transfer_blockers(source, todo_id)
+        if blocker:
+            raise Conflict(blocker)
+        if workers:
+            worker = source.row("SELECT * FROM workers WHERE todo_id=? AND address=?", (todo_id, workers[0]["address"]))
+            if not worker or worker["binding"] != workers[0]["binding"]:
+                raise Conflict("Worker binding changed while the transfer was being prepared")
+            # Keep the source history address but remove native capture: a second owner must not read it.
+            source._archive_binding(worker["worker_id"], todo_id, decode(worker["binding"]), None,
+                                    worker["joined_at"], "ownership transfer to " + target.root.name)
+            source.db.execute("DELETE FROM workers WHERE todo_id=? AND address=?", (todo_id, worker["address"]))
+        source.db.execute("UPDATE inbox SET settled=1,disposition=? WHERE todo_id=? AND settled=0",
+                          ("ownership transfer to " + target.root.name, todo_id))
+        source.db.execute("UPDATE timers SET cancelled=1 WHERE todo_id=? AND fired=0", (todo_id,))
+        source.db.execute("INSERT INTO transfers(request,todo_id,direction,peer_profile,peer_root,state,revision,"
+                          "authorization,payload,evidence,created,updated) VALUES(?,?,'out',?,?,'fenced',?,?,?,?,?,?)",
+                          (request, todo_id, p_dst["id"], str(target.root), revision, authorization.strip(),
+                           encode(payload), encode({"action": "source fenced at " + str(now())}), now(), now()))
+    # Source no longer owns the Worker before its labels move to the target.
+    if workers:
+        _retag(h, source, target, workers[0], todo_id)
+    try:
+        cache = _copy_to_target(target, payload, request, source, revision, authorization, todo_id)
+    except (Conflict, KeyError, ValueError, OSError):
+        # The source stays fenced with the snapshot; the same request resumes.
+        raise
+    source.db.execute("UPDATE transfers SET state='delivered',updated=? WHERE request=?", (now(), request))
+    return {"state": "transferred", "request": request, "todo": todo_id, "from": p_src["id"], "to": p_dst["id"],
+            "worker": (payload.get("worker") or {}).get("address"),
+            "counts": {k: len(v) for k, v in payload["rows"].items() if v}, "artifactCache": cache}

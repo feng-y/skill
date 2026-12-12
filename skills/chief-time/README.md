@@ -58,6 +58,18 @@ chief-time goals
 chief-time --goal package-fix inspect work
 ```
 
+把一个已存在的 Todo 连同原 Worker 移交给另一个 Thread：
+
+```sh
+chief-time --goal old-thread transfer-todo work --to new-thread \
+  --revision 7 --request move-work-20261212 \
+  --authorization '用户指定 new-thread 接管'
+```
+
+源 Thread 先被 fence，Worker 标签随后切到目标 Profile；目标提交 Todo、已确认
+Action、原生回报、方案、Artifact 引用后，源 Thread 不再派发。重复 `--request`
+读取同一条移交记录，不重复复制；源 Thread 的原始记录仍可查询。
+
 已知当前目标、报告和证据可从 `inspect`、`history`、`group` 读回。需要用户
 决定时，Chief 开一条带影响和建议的 `ask`，由用户执行 `answer`，其余进展
 从事件继续。用户可随时把 Todo 切到 manual 或 paused。

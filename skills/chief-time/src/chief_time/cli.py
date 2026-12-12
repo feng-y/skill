@@ -342,6 +342,8 @@ def parser():
     p=cmd("serve");p.add_argument("--port",type=int,default=8765)
     p.add_argument("--host",default="127.0.0.1")
     p=cmd("handoff","file");p.add_argument("--chief-argv-json");p.add_argument("--herdr-space");p.add_argument("--herdr-tab")
+    p=cmd("transfer-todo","todo");p.add_argument("--to",required=True);p.add_argument("--request",required=True)
+    p.add_argument("--revision",type=int,required=True);p.add_argument("--authorization",required=True)
     p=cmd("thread-status","thread");p.add_argument("--request")
     p=cmd("history");p.add_argument("--todo");p.add_argument("--limit",type=int,default=20)
     p=cmd("discover");p.add_argument("--project")
@@ -524,10 +526,10 @@ def main():
     h=HC()
     try:
         automatic_add = c=="add" and a.generation is not None
-        if os.environ.get("HC_TERMINAL_ID") and a.goal_profile and (c in ("start","bind","unbind","answer") or (c=="add" and not automatic_add)):
+        if os.environ.get("HC_TERMINAL_ID") and a.goal_profile and (c in ("start","bind","unbind","answer","transfer-todo") or (c=="add" and not automatic_add)):
             # Setup/handoff must come from a user's local CLI or Herdr.
             raise Conflict("set up local Goal ownership from a user shell outside hc")
-        if c in ("start","answer","bind","unbind") or (c in ("add","update") and a.generation is None):
+        if c in ("start","answer","bind","unbind","transfer-todo") or (c in ("add","update") and a.generation is None):
             group_chat.human_only(s)
         if s.profile()["transfer_id"] and c not in deployment.READONLY_AFTER_EXPORT:
             raise Conflict("profile exported; source is fenced")
@@ -542,6 +544,19 @@ def main():
         if c=="stop":
             from . import handoff
             group_chat.human_only(s);out(s.set_mode("stopped"));handoff.clear_start(s.root);page(s);return 0
+        if c=="transfer-todo":
+            from . import handoff, lifecycle
+            if not valid_goal_name(a.to) or not (CATALOG / a.to / "chief.db").is_file():
+                raise Conflict("target must be an existing goal name")
+            group_chat.human_only(s)
+            target = Store(CATALOG / a.to)
+            try:
+                with handoff.catalog_lock(CATALOG):
+                    out(lifecycle.transfer_todo(s, target, a.todo, a.revision, a.request, a.authorization, h))
+                page(s);page(target)
+            finally:
+                target.close()
+            return 0
         if c=="service-spec":
             out(deployment.service_spec(s,a.platform,a.out));return 0
         if c=="mention":
