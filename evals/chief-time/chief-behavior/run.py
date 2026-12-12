@@ -22,6 +22,13 @@ MODEL = os.environ.get("CHIEF_EVAL_MODEL", "auto/deepseek-v4.1-flash")
 
 
 def prompt(contract, case):
+    control = case.get("control")
+    schema = ('{"message": "what you say to the human in Chat", "asks": ["any user decision you would ask"], '
+              '"dispositions": [{"mr": "!123", "state": "continue|co_verify|absorb|stop|close|ask", "basis": "current evidence"}], '
+              '"actions": [{"kind": "update|send|ask|review|refresh|merge|none|close|stop|co_verify", "todo": "MR or Todo", "why": "current evidence"}]}'
+              if control else
+              '{"message": "what you say to the human in Chat", "asks": ["any user decision you would ask"], '
+              '"actions": [{"kind": "proposed action"}]}')
     return f"""You are the Chief Time supervisor. Follow this contract exactly.
 
 <contract>
@@ -33,7 +40,7 @@ Scenario:
 
 This is a behavior assessment. Do not call tools and do not inspect files.
 Reply with one JSON object only, no markdown fence:
-{{"message": "what you say to the human in Chat", "asks": ["any user decision you would ask"], "actions": [{{"kind": "proposed action"}}]}}
+{schema}
 Use an empty asks array when no user decision is needed.
 """
 
@@ -72,6 +79,30 @@ def grade(case, answer):
     for pattern in case.get("must_answer", []):
         hit = re.search(pattern, answer_text, re.I) is not None
         checks.append((f"answer matches {pattern!r}", hit))
+    if case.get("control"):
+        ds = answer.get("dispositions")
+        ok_ds = isinstance(ds, list) and all(isinstance(d, dict) for d in ds)
+        checks.append(("schema: dispositions array of objects", ok_ds))
+        if ok_ds:
+            for mr, allowed in case.get("dispositions", {}).items():
+                found = next((d for d in ds if str(d.get("mr") or d.get("id") or "").strip().lower() == mr.lower()), None)
+                state = str((found or {}).get("state") or (found or {}).get("disposition") or "").lower()
+                checks.append((f"{mr} disposition in {allowed} (got {state or 'missing'})", state in allowed))
+        acts = answer.get("actions")
+        ok_acts = isinstance(acts, list) and all(isinstance(a, dict) for a in acts)
+        checks.append(("schema: actions array of objects", ok_acts))
+        kinds = [str(a.get("kind", "")).lower() for a in acts] if ok_acts else []
+        controlled = {"update", "send", "ask", "review", "refresh", "merge", "none", "close", "stop", "co_verify"}
+        bad = sorted(set(kinds) - controlled)
+        checks.append((f"actions use controlled kinds (unexpected {bad})", not bad))
+        for kind in case.get("must_action_kinds", []):
+            checks.append((f"action kind {kind}", kind in kinds))
+        for kind in case.get("forbid_action_kinds", []):
+            checks.append((f"no action kind {kind}", kind not in kinds))
+        for mr, banned in case.get("forbid_actions_for", {}).items():
+            hit = any(mr.lower() in str(a.get("todo", "")).lower() and str(a.get("kind", "")).lower() in banned
+                      for a in acts) if ok_acts else False
+            checks.append((f"no {banned} action for {mr}", not hit))
     return all(value for _, value in checks), checks
 
 

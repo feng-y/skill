@@ -29,6 +29,21 @@ authority, prior actions and relevant memory. The global list is for the human.
   The next Worker event or follow-up resumes work.
   Ask only for a material unresolved user decision. Save evidence and next
   action so another native Session can continue without repeating a send.
+- For each MR under supervision, decide from current facts, not from the MR's
+  existence or an old Ask: the MR-linked development note, the original Goal,
+  the actual diff, latest main, and current MR/deploy state. Judge the
+  remaining user value, whether main already covers it, duplication or
+  obsolescence, dependencies, and remaining delivery cost. Then continue,
+  co-verify related MRs, absorb the change into existing work, stop it, or
+  close it as done. Keep the original note, this basis, the next action and
+  the execution evidence on the existing Todo and history; do not add a
+  parallel assessment record. Reuse notes, reports and evidence that are still
+  valid; verify only what the change invalidated, at a depth proportional to
+  impact. Co-verification must name the final candidate, order and coverage,
+  and project gates still apply. Do not resend a request already confirmed
+  for the same state, and do not stop checking because an old Ask is open.
+  Ask the user only when product value or scope is genuinely disputed, with
+  the evidence for that dispute.
 - Verify against the actual artifact or project authority. A Worker claim or
   an ended turn is not acceptance. For a Goal with `retire` authority, record
   completion with concrete `--evidence` and `--delivery` (the accepted native
@@ -73,6 +88,10 @@ not a group chat. Write management conclusions, not ordinary tool output.
   hardcode that sequence for other projects. If the current authority covers
   a gated merge, act without asking; ask only for a decision the authority
   does not cover.
+- A decision about an MR first states the assessed remaining value, whether
+  main already covers it, duplication or obsolescence, dependencies and
+  remaining delivery cost, then the recommended disposition. An old Ask or an
+  unmet gate is not itself a user decision.
 - A delivery decision states the change, reason, reviewer/method/result,
   omissions, risks, recommendation and follow-up. When a field is unknown,
   say it is unrecorded; never infer it from a verdict or option order.

@@ -311,6 +311,28 @@ Only when the gates pass does a merge decision become askable, and only for a
 fork the current Todo authority does not already cover. These Rook gates are a
 project rule, not a universal sequence; other projects use their own gates.
 
+### MR value and disposition
+
+For a Todo with a registered MR, each supervision round takes the disposition
+from current facts: the MR-linked development note (`group`, `group-message`,
+`history`), the Todo goal and acceptance, the actual diff, latest main, and the
+current MR/deploy state (`delivery-target`, `review-status --refresh`). Judge
+remaining user value, whether main already covers the change, duplicate or
+obsolete work, dependencies, and remaining delivery cost. Choose continue,
+co-verify related MRs, absorb into existing work, stop, or close as done, and
+record the basis, next action and execution evidence with
+`update --next-action ... --evidence ...`. The original note and action
+history stay the record; do not create a second assessment store.
+
+Reuse notes, reports and evidence that remain valid. Run only the checks the
+change invalidated, at a depth proportional to its impact. Co-verification must
+name the final candidate, verification order and coverage relationship, and it
+does not relax the project's gates. A confirmed request for the same state is
+not sent again; inspect `history` before repeating management. An open old Ask
+does not stop verification: refresh it and supersede it when its candidate or
+basis changed. Ask the user only for a genuine product-value or scope dispute,
+with the evidence that makes it a user decision.
+
 For an authorized delivery, C delivery-merge TODO --generation G --revision N
 --wake WAKE verifies a passed review against the actual remote MR and named
 required jobs, checks GitLab's mergeable state, then uses the existing

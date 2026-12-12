@@ -1,35 +1,35 @@
 {
-  "accepted_reply": "3463fd2acbbc7241aa9ebefb86e2ffb9888ced1cda179c3b6db0177b483dd6ee",
-  "chief_native_session_preserved": true,
-  "cross_goal_adoption": "rejected",
-  "dispatches": 2,
-  "elapsed_seconds": 55.0,
-  "first_reply": "native:359faa7c23e7daf4e363299ebbd9c8430dcb17314ba8870bff59b396bd84ceda",
-  "human_followup_messages": 0,
   "model": "chief-eval/deepseek-v4.1-flash",
-  "scoped_native_tools": true,
-  "sources": {
-    "skills/chief-time/SKILL.md": "0bcef8c330cf6b838efc660c1da1e6255c270b2485322bab6f7f690fd9584881",
-    "skills/chief-time/references/operations.md": "c2eafd3ef58523628381252c92cf62d7e518cbbdbf106877bdcfa04014c9792d",
-    "evals/chief-time/prompt-eval/local_goal_real.py": "479a08e303cc846532f52680e0eeeb76592a406617dca6b8e685e59d94e2437e"
+  "worker_native_session_preserved": true,
+  "chief_native_session_preserved": true,
+  "verified_digest": "720c0cfcc90abc7a27524e9a36a8f318edbefe079a243ba7b8bf7f17af891602",
+  "dispatches": 2,
+  "cross_goal_adoption": "rejected",
+  "worker_retirement": {
+    "address": "t1b",
+    "core": "512b88b28b586bb59b1cfa258e7709d6",
+    "created_ms": 1797034640456,
+    "exit_code": 0,
+    "finished_ms": 1797034724526,
+    "pid": 28564,
+    "session_file": "/tmp/chief-local-eval-mr-zvSJ9z/work/worker.jsonl",
+    "session_id": "01a2679c-85a5-72ea-af44-02985cb21531",
+    "state": "finished"
   },
-  "test_injected_restart": true,
+  "human_followup_messages": 0,
   "verification": {
     "failed_before_correction": true,
     "passed_after_correction": true
   },
-  "verified_digest": "c2eafd3ef58523628381252c92cf62d7e518cbbdbf106877bdcfa04014c9792d",
-  "wheel_sha256": "615a3a86bcc01977bff38762b714a683ab9db2e80d727ee3a6c91c5db5527e8e",
-  "worker_native_session_preserved": true,
-  "worker_retirement": {
-    "address": "t2",
-    "core": "512b88b28b586bb59b1cfa258e7709d6",
-    "created_ms": 1797032123520,
-    "exit_code": 0,
-    "finished_ms": 1797032173661,
-    "pid": 5446,
-    "session_file": "/tmp/chief-local-eval-rfrTXP/work2/worker.jsonl",
-    "session_id": "01a26776-1de2-7070-a230-d23a99a04a0c",
-    "state": "finished"
-  }
+  "first_reply": "native:ef075cc15bfdb8c1ab5d78ae1d3286f870bc18f5de395e5d92efda43f2d9e2fa",
+  "accepted_reply": "be513f215441929a4f54104cceae37f1cb556f26c50e268368f789016491efef",
+  "test_injected_restart": true,
+  "scoped_native_tools": true,
+  "elapsed_seconds": 89.9,
+  "sources": {
+    "skills/chief-time/SKILL.md": "d2100136ad31eb2d30dde5165f177db970355d2709469823e5adb903cf99fa65",
+    "skills/chief-time/references/operations.md": "720c0cfcc90abc7a27524e9a36a8f318edbefe079a243ba7b8bf7f17af891602",
+    "evals/chief-time/prompt-eval/local_goal_real.py": "479a08e303cc846532f52680e0eeeb76592a406617dca6b8e685e59d94e2437e"
+  },
+  "wheel_sha256": "9df430cc642f8f1c44f1889adbdd0f6e42b57f8823510c8535d6ef99dcc1c644"
 }

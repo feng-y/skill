@@ -209,6 +209,25 @@ class DeliveryTests(unittest.TestCase):
         self.assertIsNone(self.s.todo("impl")["decision"])
         self.assertTrue(self.s.row("SELECT 1 FROM outbox WHERE id LIKE 'superseded:%'"))
 
+    def test_dependent_mr_cannot_merge_before_its_prerequisite(self):
+        # Real !463/!466 shape: green local checks do not excuse an open prerequisite.
+        self.s.create_todo("prereq", "schema prerequisite", "merged", ["send"], auto=True)
+        self.s.db.execute("UPDATE todos SET depends_on=? WHERE id='impl'", (encode(["prereq"]),))
+        self.passed()
+        with self.assertRaises(Conflict):
+            d.merge(self.s, self.gl, self.g, "impl")
+        self.assertEqual([], self.gl.merges())
+        self.assertEqual("pending", self.s.todo("impl")["status"])
+
+    def test_covered_mr_closes_without_a_new_ask_or_merge(self):
+        # Real !448/!462 shape: the value is already in main; close the Todo, do not re-ask.
+        self.s.create_todo("covered", "covered by main", "no remaining diff", ["send"], auto=True)
+        self.s.change_todo("covered", self.s.todo("covered")["revision"], generation=self.g,
+                           status="completed", evidence=["already merged in main; no remaining diff"])
+        self.assertEqual("completed", self.s.todo("covered")["status"])
+        self.assertEqual([], self.s.open_decisions("covered"))
+        self.assertEqual([], self.s.rows("SELECT * FROM actions WHERE todo_id='covered' AND kind='merge'"))
+
     def test_merge_needs_separate_authority(self):
         self.passed()
         self.grant_merge(("send", "launch"))
