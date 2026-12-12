@@ -89,6 +89,10 @@ def build(catalog):
             s.create_todo("release", "Multica 候选发布及回测", "候选回测通过", ["send"], auto=True, depends_on=["mr-report"])
             s.bind("watch-impl", {"address": "t-fixture-a", "app": "claude-code"})
             s.bind("ui-review", {"address": "t-fixture-b", "app": "claude-code"})
+            # An ended record with no stored terminal address must not gain an invented identity.
+            s.db.execute("INSERT INTO binding_history(id,member_id,todo_id,binding,native_session,joined_at,retired_at,reason)"
+                         " VALUES('legacy-no-handle','w-legacy-no-handle','ui-review','{}',NULL,?,?,'历史记录未保存终端地址')",
+                         (int(DAY + 16 * 3600), int(DAY + 16 * 3600)))
             a = s.row("SELECT worker_id FROM workers WHERE address='t-fixture-a'")["worker_id"]
             b = s.row("SELECT worker_id FROM workers WHERE address='t-fixture-b'")["worker_id"]
             for key, title, ordinal, status, acceptance in (
@@ -165,6 +169,10 @@ def build(catalog):
         with at("17:06"):
             s.ask("watch-impl", s.todo("watch-impl")["revision"], g, "交付后是否让 watch-impl 正常退出？",
                   "实施和复核完成后会话不再需要。\n\n**Chief 建议**：正常退出，保留工作树与证据。", ["正常退出", "保留会话"])
+        # A second live Agent joins the same Todo after its Asks were owned, so ownership stays with t-fixture-b.
+        # Same Todo, same runtime, different terminal: only the HC handle tells them apart.
+        with at("17:07"):
+            s.bind("ui-review", {"address": "t-fixture-c", "app": "claude-code"})
         # A superseded Ask stays in Chat as history, never actionable. Created at 16:20, then the
         # Todo change at 16:21 cancels the open decision and publishes decision.superseded.
         with at("16:20"):

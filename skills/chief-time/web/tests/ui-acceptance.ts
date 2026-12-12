@@ -135,10 +135,10 @@ try {
   assert.deepEqual(folders.map(s => s.replace(/\s+/g, ' ').replace(/^▱\s*/, '').replace(/\d+$/, '').trim()), ['Chief Time', 'Rook', 'DaVinci']);
   assert.equal(await page.locator('.host-rail').getByText(/\/tmp\/|\/code\/b\//).count(), 0);
   const mainRow = page.locator('.ct-workrow', { hasText: 'Chief 管理能力建设' });
-  assert.match(await text(mainRow), /2 活跃[\s\S]*2 待处理/);
+  assert.match(await text(mainRow), /3 活跃[\s\S]*2 待处理/);
   assert.match(await text(mainRow), /进度[\s\S]*1\/5[\s\S]*Watch 方案实施/);
   assert.match(await text(mainRow), /决策[\s\S]*3 个待决策[\s\S]*是否批准 Watch 方案进入实施/);
-  assert.match(await text(page.locator('.ct-summary').first()), /5 个活跃 Agent · 2 个待处理 Agent/);
+  assert.match(await text(page.locator('.ct-summary').first()), /6 个活跃 Agent · 2 个待处理 Agent/);
   await noOverflow();
   await shot('V01-overview', ['overview lists live Threads under Chief Time/Rook/DaVinci', 'no raw worktree paths', 'no decision controls']);
 
@@ -171,7 +171,7 @@ try {
   await page.locator('.ct-skeleton').waitFor({ state: 'detached' });
   await page.unroute('**/api/chief/v1/goals/main/state?*');
   await page.getByTestId('thread-counts').waitFor();
-  assert.match(await counts(), /活跃 Agent[\s\S]*2[\s\S]*待处理 Agent[\s\S]*2/);
+  assert.match(await counts(), /活跃 Agent[\s\S]*3[\s\S]*待处理 Agent[\s\S]*2/);
   assert.deepEqual(await page.locator('.ct-stat span').allInnerTexts(), ['活跃 Agent', '待处理 Agent', '待退出', '最近更新']);
   assert.equal(await page.locator('.ct-stat').count(), 4);
   const baseline = page.locator('.ct-baseline');
@@ -196,7 +196,7 @@ try {
     const panels = await page.locator('.ct-panel > summary').allInnerTexts();
     assert.equal(panels.length, 4);
     assert.match(panels[0]!, /待处理 Agent\s*2/);
-    assert.match(panels[1]!, /活跃 Agent\s*2/);
+    assert.match(panels[1]!, /活跃 Agent\s*3/);
     assert.match(panels[2]!, /选中 Agent/);
     assert.match(panels[3]!, /待退出\s*0/);
     assert.equal(await page.locator('#ct-pending .ct-pending-agent').count(), 2);
@@ -405,7 +405,7 @@ try {
   await page.getByRole('button', { name: '对话', exact: true }).click();
   await agentsOpen();
   const select = page.getByLabel('选择 Agent');
-  const value = await select.locator('option', { hasText: 'ui-review' }).getAttribute('value');
+  const value = await select.locator('option', { hasText: 't-fixture-b' }).getAttribute('value');
   await select.selectOption(value!);
   await page.locator('.ct-timeline').waitFor();
   const facts = page.locator('.ct-agent-facts');
@@ -451,6 +451,35 @@ try {
   await page.locator('[aria-label="Agents"]').scrollIntoViewIfNeeded();
   await shot('V06b-agent-timelines', ['Agent dropdown switches between ui-review and watch-impl timelines',
     'different event counts per Agent', 'each event expands to its raw evidence']);
+
+  // V06e: two Agents on one Todo with one runtime are told apart by their HC handle before switching.
+  const activeList = page.locator('#ct-agents details.ct-panel').nth(1);
+  const pairRows = activeList.locator('.ct-agent-row').filter({ hasText: 'ui-review' });
+  assert.equal(await pairRows.count(), 2);
+  const pairTexts = await pairRows.allInnerTexts();
+  assert.ok(pairTexts.some(t => /ui-review[\s\S]*claude-code[\s\S]*t-fixture-b/.test(t)));
+  assert.ok(pairTexts.some(t => /ui-review[\s\S]*claude-code[\s\S]*t-fixture-c/.test(t)));
+  const optionTexts = await select.locator('option').allInnerTexts();
+  assert.ok(optionTexts.some(t => /^ui-review · claude-code · t-fixture-b · (活跃|待处理)$/.test(t)), JSON.stringify(optionTexts));
+  assert.ok(optionTexts.some(t => /^ui-review · claude-code · t-fixture-c · (活跃|待处理)$/.test(t)), JSON.stringify(optionTexts));
+  assert.ok(optionTexts.includes('ui-review · unknown · 已结束'),
+    'a historical record without a stored address gets no invented handle');
+  const selectByHandle = async (address: string) => {
+    const option = select.locator('option', { hasText: address });
+    assert.equal(await option.count(), 1);
+    const id = (await option.getAttribute('value'))!;
+    await select.selectOption(id);
+    await page.waitForTimeout(300);
+    return id;
+  };
+  const handleB = await selectByHandle('t-fixture-b');
+  assert.equal(await activeList.locator('.ct-agent-row[data-selected]').filter({ hasText: 't-fixture-b' }).count(), 1);
+  const handleC = await selectByHandle('t-fixture-c');
+  assert.notEqual(handleB, handleC, 'the Worker ID routes the choice, not the handle');
+  assert.equal(await activeList.locator('.ct-agent-row[data-selected]').filter({ hasText: 't-fixture-c' }).count(), 1);
+  assert.equal(await select.inputValue(), handleC);
+  await shot('V06e-agent-handles', ['same-Todo same-runtime Agents show distinct HC handles in the active list and selector',
+    'a record without a stored address shows no invented handle']);
   if (mobile && await page.getByRole('button', { name: '关闭 Agents' }).isVisible()) await page.getByRole('button', { name: '关闭 Agents' }).click();
 
   // V07: management records default to Chief -> Agent actions; raw evidence is a separate view.

@@ -85,7 +85,8 @@ export function Agents({ wide = true }: { wide?: boolean }) {
           <button key={a.id} type="button" className="ct-agent-row" data-selected={a.id === selected?.id || undefined} onClick={() => go({ agent: a.id })}>
             <span className="ct-avatar" aria-hidden>{initials(a.handle)}</span>
             <span className="ct-grow">
-              <span className="ct-agent-id"><b>{a.handle}</b><span className="ct-runtime">{a.runtime}</span></span>
+              <span className="ct-agent-id"><b>{a.handle}</b><span className="ct-runtime">{a.runtime}</span>
+                {a.address ? <span className="ct-handle">{a.address}</span> : null}</span>
               <span className="ct-agent-brief">{a.conclusion || nextActionText(a.nextAction)}</span>
             </span>
             <span className="ct-tag" data-tone={a.group === 'pending' ? 'warn' : 'neutral'}>{a.group === 'pending' ? '待处理' : '活跃'}</span>
@@ -99,7 +100,7 @@ export function Agents({ wide = true }: { wide?: boolean }) {
         </summary>
         {agents.length ? (
           <select className="ct-agent-select" aria-label="选择 Agent" value={selected?.id ?? ''} onChange={e => go({ agent: e.target.value })}>
-            {agents.map(a => <option key={a.id} value={a.id}>{a.handle} · {a.runtime} · {a.group === 'pending' ? '待处理' : a.group === 'active' ? '活跃' : a.group === 'retiring' ? '待退出' : '已结束'}</option>)}
+            {agents.map(a => <option key={a.id} value={a.id}>{a.handle} · {a.runtime}{a.address ? ` · ${a.address}` : ''} · {a.group === 'pending' ? '待处理' : a.group === 'active' ? '活跃' : a.group === 'retiring' ? '待退出' : '已结束'}</option>)}
           </select>
         ) : <p className="ct-meta ct-panel-empty">暂无 Agent。</p>}
         {selected ? (
