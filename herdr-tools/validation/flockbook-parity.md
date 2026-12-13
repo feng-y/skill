@@ -73,3 +73,7 @@ Pi question/approval prompts (Pi 1.7.0 has no such tool and no installed extensi
 - `npm test` in `herdr-tools`: 21 passed (12 contract + 9 interaction), including all live fixtures above and the claim/stale/lost cases.
 - RDR focused suite (`test_mcp.py`, `test_rdc_compat.py`): 20 passed, 1 skipped. The three new MCP tools keep their read-only/execute annotations.
 - Remaining: cross-machine interaction (`hc machine ls` is empty on this host), native readback of the exact picked labels inside the receipt (currently presence/error of the result; labels are verified in the end-to-end checks), and the unsupported variants above. The implemented but not live-verified combinations are Claude multi-question where a question is multi-select, and Codex notes on a non-last question. The global Viewer remains read-only.
+
+### CI note
+
+On `97223ab` (docs-only) the rdr platform matrix failed one macOS 3.10 job at `tests/test_account.py::test_unauthenticated_request_still_logs_rpc_method` (`StopIteration`: the `initialize` event was not yet in `gateway.log` when the test read it). The same matrix passed on the parent commit, and the test reads the log immediately after the response while the gateway writes it asynchronously, so this is a timing flake in the rdr account suite, not a herdr-tools regression. The other three platform jobs and both Herdr Tools jobs passed.
