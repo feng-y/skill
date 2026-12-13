@@ -18,6 +18,14 @@
     `fs.v1`、`process.v1`、`terminal.control.v1`、`terminal.query.v1`；
   - `/opt/rdr-fleet/venv-main-10ab85e` 和 `venv-main-24f64ec` 存在，当前 unit 使用
     `10ab85e`。
+- 主控已完成首台 `yhn2` 的 Relay-only 生产切换（2026-12-13）：
+  - wheel SHA256 `ca9ef80576268aaf557b31a696710450ddeac90f3ee14cedcab948fa02bbca86`；
+  - 25 个源码文件匹配，`pip check` 通过；
+  - Relay PID `458239`，Runtime PID `425300`、epoch
+    `1124d9f8e1ca440a9c0e9bda4865b849` 未变；
+  - 5/5 Ready，真实 RDR `start_process` 退出码 0，`tool_total_ms` 96；
+  - 回滚备份 `/var/backups/rdr-fleet/before-relay-main-334e96b/rdr-fleet-relay.service`。
+  - 这只证明首台切换、连接和控制路径成功，不代表业务完成或长期 SLO。
 - Gateway 已有含 #214/#215/#218 的 `334e96b` 制品（用户核实）。本会话没有 Gateway 的
   直接 SSH，需主控用当前实际 PID 再确认：
 
@@ -60,10 +68,11 @@ Gateway 的 `gateway.py` / `mcp_tools.py` 改动只影响 Gateway 侧，不随�
 - 新 venv 创建后先执行 `venv/bin/python -c "import rdr"` 和
   `venv/bin/rdr-relay --help`，确认服务账号可导入、入口可用，再改 unit。
 
-## 4. 逐台步骤（先 yhn，再其余三台）
+## 4. 逐台步骤（yhn2 已完成，其余三台继续）
 
-推荐 `yhn` 作为 canary，因为当前基线已只读核对。每台重复以下步骤，不等上一台的等待
-窗口完成再开下一台。
+`yhn2` 已由主控完成 canary 切换并通过上述验收。剩余顺序建议 `lemon_32t`、
+`lemon_hnsw`、`yhn`；主控可按实际维护窗口调整。每台重复以下步骤，一台验收通过后再开
+下一台。不要与本会话并发修改生产服务。
 
 ### 4.1 部署前只读记录
 
@@ -112,13 +121,24 @@ bash deploy_relay_only.sh <wheel> ca9ef80576268aaf557b31a696710450ddeac90f3ee14c
 5. 记录升级前后 `get_recent_tool_calls`/`get_usage_stats` 的请求数，不把工具成功当作
    业务完成。
 
+`yhn2` 实测：5/5 Ready、`start_process` 退出码 0、`tool_total_ms` 96，Runtime PID
+`425300` 和 epoch 未变。其余三台按同一口径记录数值，不把 96 ms 当作端到端 SLO。
+
 任何一项失败：立即用 4.4 回滚该台，停止其余三台。
 
 ### 4.4 回滚
 
+主控本次实际使用的备份路径：
+
 ```bash
-bash rollback_relay_only.sh /var/backups/rdr-fleet/relay-before-main-334e96b
+cp -f /var/backups/rdr-fleet/before-relay-main-334e96b/rdr-fleet-relay.service \
+  /etc/systemd/system/rdr-fleet-relay.service
+systemctl daemon-reload
+systemctl restart rdr-fleet-relay.service
 ```
+
+`rollback_relay_only.sh` 的默认备份目录是 `relay-before-main-334e96b`；执行时以实际
+备份路径为准，不重新部署、不改 Runtime。
 
 回滚只恢复 Relay unit 并重启 Relay；旧 venv `venv-main-10ab85e` 未删除，Runtime unit、
 PID、启动时间和 epoch 不变。若 RDR 控制链本身不可用，主控可用独立 RDC 恢复通路执行同一
@@ -126,9 +146,13 @@ unit 恢复命令；不依赖新 Relay。
 
 ## 5. 结果与边界
 
-- 本会话完成：兼容性核实、制品、脚本、`yhn` 只读基线、focused tests（12 passed）。
-- 本会话未执行：四台设备的实际 Relay 重启、Gateway 部署确认、MCP 级 start/read。
-  这些由主控通过现有授权通路执行；不把本会话 SSH 缺失当作全局阻塞。
+- 主控完成：`yhn2` Relay-only 切换（1/4），5/5 Ready，Runtime PID `425300` 和 epoch
+  未变，真实 RDR `start_process` 退出码 0，`tool_total_ms` 96；回滚备份已保留。
+- 本会话完成：兼容性核实、制品、Relay-only 脚本、`yhn` 只读基线、focused tests
+  （12 passed）。
+- 本会话未执行：其余三台的实际 Relay 重启、Gateway 部署确认、逐台 MCP 级 start/read。
+  这些由主控通过现有授权通路执行；不把本会话 SSH 缺失当作全局阻塞，也不与主控并发
+  修改生产服务。
 - 不重启 Runtime，不修改 Runtime epoch，不覆盖旧 venv，不修改设备 token、access
   config、CA 或 Gateway 地址。
 - 不新增 MCP 工具、协议或部署系统；`deploy_relay_only.sh` / `rollback_relay_only.sh`
