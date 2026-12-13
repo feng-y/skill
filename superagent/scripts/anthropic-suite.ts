@@ -529,6 +529,14 @@ add('I01', 'fault', async ctx => {
     instruction: 'Write WEBHOOK to webhook.txt and reply WEBHOOK' })], { SUPERAGENT_SOURCE: 'webhook' });
   assert.equal(await ctx.starts(canonical('webhook', 'shared-1')), 1, 'same-source redelivery stayed one Run');
 
+  const job = ctx.callAsync(['ingress', 'shared-1', 'message', JSON.stringify({
+    instruction: 'Write JOB to job.txt and reply JOB' })], { SUPERAGENT_SOURCE: 'job' });
+  const jobAck = await ackOf('job', 'shared-1');
+  assert.equal(jobAck.canonicalId, canonical('job', 'shared-1'));
+  await job;
+  assert.equal((await readFile(join(ctx.workspace, 'job.txt'), 'utf8')).trim(), 'JOB');
+  assert.equal((await ctx.status(canonical('job', 'shared-1'))).event?.state, 'done');
+
   // The same source-local id with a different payload is still a real conflict inside that source.
   const conflict = ctx.failed(['ingress', 'shared-1', 'message', JSON.stringify({
     instruction: 'overwrite' })], { SUPERAGENT_SOURCE: 'user' });
@@ -702,7 +710,7 @@ add('M01', 'runtime', async ctx => {
     'This is a new session with a fresh transcript. Using only your stored preferences, answer which ' +
     'preference you will apply and send its exact text.')], env);
   await ctx.call(['run', '--once'], { ...env, SUPERAGENT_APPROVE: 'allow' });
-  const answer = (await ctx.status(undefined, env)).outbox.at(-1)?.body ?? '';
+  const answer = ((await ctx.status(undefined, env)).outbox.at(-1)?.body ?? '').toLowerCase();
   assert(answer.includes('impact before action'), 'the updated preference was used: ' + answer);
   assert(!answer.includes('conclusions before evidence'), 'the old preference was not replayed');
   for (const id of ['learn', 'correct', 'new-session']) {

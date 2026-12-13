@@ -29,6 +29,13 @@
     },
     {
       "date": "2026-12-13",
+      "source": "suite review before runtime execution",
+      "defect": "M01's preference oracle compared case-sensitively, and I01 exercised only two of the three manifest sources.",
+      "fix": "M01 lowercases both sides; I01 submits the job source through ingress with the same local id as user and webhook.",
+      "oracle": "M01 answer text match is case-insensitive; I01 has three canonical source records and three per-source ACK files."
+    },
+    {
+      "date": "2026-12-13",
       "source": "independent temporary-SQLite reproduction against 886aa6c",
       "defect": "Two ingress sources using the same source-local eventId collided in EventLog (event_id_conflict).",
       "fix": "The ingress adapter normalizes source+eventId to a stable canonical id ('src:<encoded source>:<local id>'). Direct submit keeps the raw eventId, so the EventLog contract is unchanged.",
