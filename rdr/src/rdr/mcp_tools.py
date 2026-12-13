@@ -1512,6 +1512,110 @@ def build_server(
 
         return await tools.call(name, device, work)
 
+    async def _read_path(
+        client: RDRClient, path: str, *, offset: int, length: int | None,
+        max_bytes: int, cursor: int | None, revision: str | None,
+    ) -> dict[str, Any]:
+        if "fs.v1" in client.capabilities:
+            return await client.filesystem(
+                "read", path=path, offset=offset, length=length, max_bytes=max_bytes,
+                cursor=cursor, revision=revision,
+            )
+        if cursor is not None or revision is not None or max_bytes != MAX_READ_BYTES:
+            raise RDRClientError("file pagination and custom budgets require fs.v1", "unsupported")
+        return await tools.helper(client, "read", path=path, offset=offset, length=length)
+
+    async def _image_payload(client: RDRClient, path: str) -> dict[str, Any]:
+        info = await tools.file_info(client, path)
+        if info.get("type") != "file":
+            raise RDRClientError("read_image requires a regular file", "invalid")
+        size = info.get("size")
+        if type(size) is not int or size <= 0:
+            raise RDRClientError("empty or unreadable image", "invalid")
+        if size > MAX_IMAGE_BYTES:
+            raise RDRClientError(f"image is {size} bytes; the limit is {MAX_IMAGE_BYTES}", "limit")
+        target = info["path"]
+        with tempfile.TemporaryDirectory(prefix="rdr-image-") as tmp:
+            local = os.path.join(tmp, "image")
+            await client.download(target, local, max_bytes=MAX_IMAGE_BYTES)
+            data = Path(local).read_bytes()
+        if len(data) > MAX_IMAGE_BYTES:
+            raise RDRClientError(
+                f"image grew to {len(data)} bytes; the limit is {MAX_IMAGE_BYTES}", "limit"
+            )
+        detected = image_format(data)
+        if detected is None:
+            raise RDRClientError("not a PNG, JPEG, GIF, or WebP image", "unsupported")
+        mime, name = detected
+        return {"data": data, "mime": mime, "format": name, "path": target, "size": len(data)}
+
+    def _image_result(
+        payload: dict[str, Any], device: str, *, source: str = "file",
+        content_type: str | None = None, extra: dict[str, Any] | None = None,
+    ) -> CallToolResult:
+        meta: dict[str, Any] = {
+            "device": device, "bytes": payload["size"], "format": payload["format"],
+            "source": source,
+        }
+        if source == "file":
+            meta["path"] = payload["path"]
+        if content_type:
+            meta["content_type"] = content_type
+        if extra:
+            meta.update(extra)
+        return CallToolResult(content=[
+            ImageContent(
+                type="image", data=base64.b64encode(payload["data"]).decode("ascii"),
+                mimeType=payload["mime"],
+            ),
+            TextContent(type="text", text=json.dumps(meta)),
+        ])
+
+    def _text_result(result: dict[str, Any]) -> CallToolResult:
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(result))],
+            structuredContent=result,
+        )
+
+    def _maybe_image(result: dict[str, Any], device: str) -> dict[str, Any] | CallToolResult:
+        payload = result.pop("_image", None)
+        if payload is None:
+            return result
+        source = result.pop("source", "file")
+        content_type = result.pop("content_type", None)
+        extra = {key: result[key] for key in ("status", "response_bytes") if key in result}
+        return _image_result(payload, device, source=source, content_type=content_type, extra=extra)
+
+    async def _url_fetch(client: RDRClient, url: str) -> dict[str, Any]:
+        try:
+            return await tools.helper(
+                client, "url", url=url, max_bytes=MAX_IMAGE_BYTES, timeout_seconds=30.0,
+            )
+        except HelperExit as exc:
+            message = str(exc)
+            if "limit" in message:
+                raise RDRClientError("URL response exceeds the byte limit", "limit") from None
+            if "unsupported_scheme" in message or "invalid_url" in message:
+                raise RDRClientError("only http(s) URLs are supported", "invalid") from None
+            if "http_status" in message:
+                raise RDRClientError("URL request returned an HTTP error", "unavailable") from None
+            raise RDRClientError("URL fetch failed on the device", "unavailable") from None
+
+    async def _unlink(client: RDRClient, path: str) -> None:
+        with contextlib.suppress(Exception):
+            await client.exec(f"rm -f -- {shlex.quote(path)}", timeout=10)
+
+    def _is_text_type(value: str) -> bool:
+        content_type = value.split(";", 1)[0].strip().lower()
+        return (content_type.startswith("text/")
+                or content_type in ("application/json", "application/xml",
+                                    "application/javascript", "application/xhtml+xml")
+                or content_type.endswith(("+json", "+xml")))
+
+    def _is_image_type(value: str) -> bool:
+        content_type = value.split(";", 1)[0].strip().lower()
+        return content_type in ("image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp")
+
     @tool()
     async def read_file(
         path: str,
@@ -1521,26 +1625,87 @@ def build_server(
         max_bytes: int = MAX_READ_BYTES, cursor: int | None = None, revision: str | None = None,
         isUrl: bool = False, range: str | None = None, sheet: str | None = None,
         options: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        """Read UTF-8 text by line range; offset<0 reads the tail.
+    ) -> CallToolResult:
+        """Read text by line range, a supported image, or an HTTP(S) URL.
 
-        RDC compatibility: isUrl/range/sheet/options are accepted by the schema
-        but return [unsupported] in this build; use text reads or file transfer.
-        Resume at next_cursor with the same revision and no offset.
-        A revision does not freeze changing virtual files such as procfs.
-        Binary files report metadata only; use read_image for PNG/JPEG/GIF/WebP
-        and file transfer for other exact bytes.
+        Text reads keep the byte cursor/revision contract; offset<0 reads the
+        tail. A local PNG/JPEG/GIF/WebP returns MCP image content; other binary
+        files keep the metadata-only result. With `isUrl`, the selected device
+        performs one HTTP(S) GET (text/HTML/JSON or a supported image). URL
+        reads are a snapshot, so cursor/revision are rejected and offset/length
+        apply to the fetched body. The response is capped at 8 MiB on the
+        device; the URL and query are not echoed.
         """
-        if isUrl or range is not None or sheet is not None or options:
+        if range is not None or sheet is not None or options:
             raise ToolError(
-                "[unsupported] URL/Excel/PDF/DOCX reading is not available in this build; "
-                "use text read_file or file transfer"
+                "[unsupported] Excel/PDF/DOCX options are not available; use text, image or URL reads"
             )
         device = device_id(device, deviceId)
-        return await file_op(
-            "read_file", device, "read", path=path, offset=offset, length=length,
-            max_bytes=max_bytes, cursor=cursor, revision=revision,
-        )
+        if isUrl:
+            if cursor is not None or revision is not None:
+                raise ToolError("[invalid] URL reads are a snapshot; use offset/length")
+
+            async def work(client: RDRClient | None) -> dict[str, Any]:
+                assert client is not None
+                fetched = await _url_fetch(client, path)
+                temp = fetched["path"]
+                try:
+                    content_type = str(fetched.get("content_type") or "")
+                    if _is_image_type(content_type):
+                        payload = await _image_payload(client, temp)
+                        return {
+                            "_image": payload, "_bytes": payload["size"],
+                            "source": "url", "content_type": content_type,
+                            "status": fetched.get("status"),
+                            "response_bytes": fetched.get("size"),
+                        }
+                    if not _is_text_type(content_type):
+                        raise RDRClientError(
+                            f"unsupported URL content type: {content_type.split(';', 1)[0][:80]}",
+                            "unsupported",
+                        )
+                    result = await _read_path(
+                        client, temp, offset=offset, length=length, max_bytes=max_bytes,
+                        cursor=None, revision=None,
+                    )
+                    if result.get("binary"):
+                        raise RDRClientError("URL response is binary, not text", "unsupported")
+                    result.pop("path", None)
+                    result.pop("revision", None)
+                    result.update({
+                        "source": "url", "content_type": content_type,
+                        "status": fetched.get("status"),
+                        "response_bytes": fetched.get("size"),
+                        "next_cursor": None,
+                    })
+                    result["_bytes"] = result.get("bytes", len(result.get("text", "").encode("utf-8")))
+                    return result
+                finally:
+                    await _unlink(client, temp)
+
+            result = await tools.call("read_file", device, work)
+            payload = _maybe_image(result, device)
+            return payload if isinstance(payload, CallToolResult) else _text_result(payload)
+
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            result = await _read_path(
+                client, path, offset=offset, length=length, max_bytes=max_bytes,
+                cursor=cursor, revision=revision,
+            )
+            if result.get("binary"):
+                try:
+                    payload = await _image_payload(client, path)
+                except RDRClientError:
+                    result["_bytes"] = result.get("bytes", 0)
+                    return result
+                return {"_image": payload, "_bytes": payload["size"]}
+            result["_bytes"] = result.get("bytes", len(result.get("text", "").encode("utf-8")))
+            return result
+
+        result = await tools.call("read_file", device, work)
+        payload = _maybe_image(result, device)
+        return payload if isinstance(payload, CallToolResult) else _text_result(payload)
 
     @tool()
     async def read_image(
@@ -1555,44 +1720,11 @@ def build_server(
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
-            info = await tools.file_info(client, path)
-            if info.get("type") != "file":
-                raise RDRClientError("read_image requires a regular file", "invalid")
-            size = info.get("size")
-            if type(size) is not int or size <= 0:
-                raise RDRClientError("empty or unreadable image", "invalid")
-            if size > MAX_IMAGE_BYTES:
-                raise RDRClientError(f"image is {size} bytes; the limit is {MAX_IMAGE_BYTES}", "limit")
-            target = info["path"]
-            with tempfile.TemporaryDirectory(prefix="rdr-image-") as tmp:
-                local = os.path.join(tmp, "image")
-                await client.download(target, local, max_bytes=MAX_IMAGE_BYTES)
-                data = Path(local).read_bytes()
-            if len(data) > MAX_IMAGE_BYTES:
-                raise RDRClientError(
-                    f"image grew to {len(data)} bytes; the limit is {MAX_IMAGE_BYTES}", "limit"
-                )
-            detected = image_format(data)
-            if detected is None:
-                raise RDRClientError("not a PNG, JPEG, GIF, or WebP image", "unsupported")
-            mime, name = detected
-            return {
-                "data": data, "mime": mime, "format": name, "path": target,
-                "size": len(data), "_bytes": len(data),
-            }
+            payload = await _image_payload(client, path)
+            return {**payload, "_bytes": payload["size"]}
 
-        result = await tools.call("read_image", device, work)
-        return CallToolResult(content=[
-            ImageContent(
-                type="image",
-                data=base64.b64encode(result["data"]).decode("ascii"),
-                mimeType=result["mime"],
-            ),
-            TextContent(type="text", text=json.dumps({
-                "device": device, "path": result["path"], "bytes": result["size"],
-                "format": result["format"],
-            })),
-        ])
+        payload = await tools.call("read_image", device, work)
+        return _image_result(payload, device)
 
     @tool()
     async def get_file_info(

@@ -10,6 +10,7 @@ from rdr.contract_lint import lint_process, lint_sources
 ROOT = Path(__file__).resolve().parents[1]
 GOOD_MCP = (ROOT / "src" / "rdr" / "mcp_tools.py").read_text(encoding="utf-8")
 GOOD_PROCESS = (ROOT / "src" / "rdr" / "process.py").read_text(encoding="utf-8")
+GOOD_FS = (ROOT / "src" / "rdr" / "fs_helper.py").read_text(encoding="utf-8")
 
 GOOD_POLICY = """
 def login_shell_cache_enabled():
@@ -22,7 +23,15 @@ async def spawn_shell(command, **kwargs):
 
 class ContractLintTest(unittest.TestCase):
     def test_current_sources_pass(self) -> None:
-        self.assertEqual(lint_sources(GOOD_MCP, GOOD_PROCESS), [])
+        self.assertEqual(lint_sources(GOOD_MCP, GOOD_PROCESS, GOOD_FS), [])
+
+    def test_gateway_http_client_for_url_reads_is_rejected(self) -> None:
+        errors = lint_sources("import httpx\n", GOOD_PROCESS, GOOD_FS)
+        self.assertTrue(any("Gateway HTTP client" in error for error in errors), errors)
+
+    def test_missing_device_url_helper_is_rejected(self) -> None:
+        errors = lint_sources(GOOD_MCP, GOOD_PROCESS, "OPS = {}\n")
+        self.assertTrue(any("OPS must map 'url'" in error for error in errors), errors)
 
     def test_decoded_line_offsets_and_whole_window_eof_are_rejected(self) -> None:
         bad = """
