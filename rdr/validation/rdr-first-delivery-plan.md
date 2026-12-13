@@ -122,6 +122,10 @@ Runtime epoch 未变化；另外三台约各 2 次。Gateway 只能证明 15 s �
 | L6 | 修复后真实主设备 100 次短命令与断连注入 | pending | 需部署后由 fleet/用户验收，本轮不切生产 |
 | L7 | 本地 token 刷新边界：1/8/24 h、并发过期 | done（可控时钟） | `AccountRefreshWindowTest` 2 passed；真实长期 ChatGPT 会话仍未验证 |
 | L8 | ChatGPT OAuth 过期/刷新边界 | partial | Gateway 无状态校验并返回 401；ChatGPT 侧刷新与 `offline_access` 不在 RDR 内，未真实验证 |
+| L9 | Mac relay 日志缺口核实 | done（代码级） | Gateway 正常关闭时 Relay 不写会话结束事件；缺心跳数、最后心跳时间、最大间隔、probe 耗时；控制方 `pmset -g log` 窄筛选无匹配，休眠成因仍未确认 |
+| L10 | 补低成本诊断事件 | done（代码+测试） | `relay.probe_slow`、`relay.heartbeat_gap`、`relay.session_closed`；不含命令/输出/凭据，不改变心跳与电源策略 |
+| L11 | 通过 RDR 只读采集 Mac 日志并关联 | blocked | 本会话无 Mac 凭据；需要持有 RDR 控制连接的一方执行 L9 证据文件中的只读命令 |
+| L12 | 按现有契约部署新制品 | blocked | Gateway/publickey 拒绝；未部署、未重启；候选 wheel 与 SHA 在 `.scratch` |
 
 ### RDC 行为对照与稳定性优先级（2026-12-12）
 
