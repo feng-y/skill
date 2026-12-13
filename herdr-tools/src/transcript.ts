@@ -94,7 +94,7 @@ function recentWindow(rows: NativeEvent[], limit: number): {rows: NativeEvent[];
   }
   return {rows: rows.slice(i), truncated: i > 0};
 }
-export function piRows(data: Buffer, ref: SessionRef): NativeEvent[] {
+export function piBranchRecords(data: Buffer, ref: SessionRef): RecordValue[] {
   const entries = new Map<string, RecordValue>();
   let start = 0, header = false;
   for (;;) {
@@ -130,7 +130,10 @@ export function piRows(data: Buffer, ref: SessionRef): NativeEvent[] {
     if (!r || seen.has(leaf)) throw new HerdrError('unresolved', 'Pi active branch is incomplete');
     seen.add(leaf); chain.push(r); leaf = str(r.parentId) ?? null;
   }
-  return chain.reverse().flatMap(r => parseRecord('pi', r).map((e, i) => ({...e, event_id: String(r.id) + ':' + i})));
+  return chain.reverse();
+}
+export function piRows(data: Buffer, ref: SessionRef): NativeEvent[] {
+  return piBranchRecords(data,ref).flatMap(r => parseRecord('pi', r).map((e,i)=>({...e,event_id:String(r.id)+':'+i})));
 }
 
 export async function readEvents(ref: SessionRef, binding: unknown, cursor?: unknown, limit = 80): Promise<EventPage> {

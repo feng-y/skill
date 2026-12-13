@@ -9,9 +9,9 @@ import type { Identity, RecordValue, Runtime, SessionRef } from './types.js';
 const exec = promisify(execFile);
 const APPS: Readonly<Record<string, Runtime>> = {'claude-code': 'claude', claude: 'claude', codex: 'codex', pi: 'pi'};
 const ENV_KEYS = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'PI_CODING_AGENT_DIR', 'CHIEF_PI_SESSION_REF'] as const;
-type RuntimeEnv = Partial<Record<typeof ENV_KEYS[number], string>>;
+export type RuntimeEnv = Partial<Record<typeof ENV_KEYS[number], string>>;
 
-async function processEnv(pid: number): Promise<RuntimeEnv> {
+export async function processEnv(pid: number): Promise<RuntimeEnv> {
   const env: RuntimeEnv = {};
   try {
     const data = await readFile('/proc/' + pid + '/environ');
