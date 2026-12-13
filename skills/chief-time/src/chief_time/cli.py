@@ -114,11 +114,11 @@ def observe_workers(s,h,stall_seconds=900):
     survey.poll_watch(s,h)
     if s.row("SELECT 1 FROM rook_account WHERE slot=1"):
         rook.poll(s,rook.transport(s,h))
-    s.fire_timers()
     s.ensure_followups()
 
 
-def tick(s,h):
+def tick(s,h,*,timers_fired=False):
+    if not timers_fired:s.fire_timers()
     from .retirement import advance
     advance(s,h)
     observe_workers(s,h)
@@ -216,13 +216,16 @@ def tick(s,h):
 
 def reconcile_once(s,h):
     """One fact pass. A reconnect, a dropped event and a due timer all land here."""
+    # Durable time-based events do not depend on the availability of HC,
+    # native Sessions or other external Sources.
+    s.fire_timers()
     identity.reconcile(s,h)
     group_chat.sync(s,h)
     from .delivery import collect_verdicts
     collect_verdicts(s)
     group_chat.deliver_queued(s,h)
     group_chat.deliver_replies(s,h)
-    return tick(s,h)
+    return tick(s,h,timers_fired=True)
 
 
 def recover_start(s,h):
