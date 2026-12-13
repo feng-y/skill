@@ -146,3 +146,22 @@ Tests at this head: `npm test` 55 passed (including the placeholder-only queue, 
 ## Background Web Push (Hoopoe application owner)
 
 User confirmed background push is required. Implemented TypeScript `HoopoePush`, same-host compatibility bridge, opt-in per-device subscription, test notification, service worker and Thread deep link. Triggers are canonical user-facing decisions and accepted Todo completion, not each HC Agent done/blocked transition. Reuses existing Hoopoe Web host and exact configured HTTPS origin; retires the foreground raw-Agent notification. Private persistent subscription state, provider allowlist, event deduplication, completion grouping, retry and expired subscription cleanup; partial Profile reads do not block healthy Threads. Uses pinned Web Push package included in the same coordinated release. See [Core deployment and acceptance](../../skills/chief-time/core/README.md#background-web-push). Actual closed-page iPhone/Android delivery, HTTPS proxy and notification deep-link need real device verification. No production install yet.
+
+## Web Push candidate verification (2026-12-13)
+
+Source: `490e0cb` (PR #236), built with `scripts/build-agent-release.sh`. The coordinated release manifest records all four artifacts and source commit; the installed candidate Node prefix reported `hoopoe-push` enabled with VAPID keys. No production service, profile, or mobile configuration was changed.
+
+Completion grouping (`HoopoePush`, focused tests):
+
+- Two or more accepted Todos in one tick are one completion notice. A same-Thread batch keeps `thread` and its deep link; a mixed-Thread batch sets `thread: null` (workbench overview). One decision or one completion remains a direct Thread notice.
+- Focused tests cover two same-Thread completions, two cross-Thread completions, and a decision sharing a snapshot with completions; `npm test` in the installed Core package passed 11 tests. No configuration option was added.
+
+Candidate host (loopback, isolated catalog):
+
+- Authenticated session over HTTP set `HttpOnly; SameSite=Strict; Path=/api/chief/v1/` (no `Secure` on HTTP). Unauthenticated push status returned 401; wrong Host and missing Origin returned 403.
+- `/push/status` returned the VAPID public key; a validated P-256 subscription was stored; private state was mode `0700`/`0600`. A synthetic Apple endpoint was rejected by the external provider (`accepted: false`), which proves the transport attempted delivery but not provider acceptance.
+- Desktop Chrome loaded the authenticated page, registered `hoopoe-sw.js` with scope `/`, and stayed a secure context on localhost. `PushManager.subscribe()` against a real external push provider did not complete in this headless persistent Chrome environment (no endpoint, no subscribe POST); real subscription/provider delivery is not verified.
+- Chrome DevTools Protocol `ServiceWorker.deliverPushMessage` delivered a synthetic push to the registered worker. The worker displayed the notification with title `Hoopoe · 任务已验收`, thread `thread-a`, and `data.thread: thread-a`. This is simulated push input, not an external provider delivery.
+- Navigating to `/?thread=thread-a` rendered the exact Thread. The OS notification-click handler itself was not executed in headless Chrome; only its target route and payload were verified.
+
+Deferred / not verified: iPhone Home Screen install and lock-screen delivery, mobile permission interaction, a real external push-provider acceptance, an actual notification click, and HTTPS Secure-cookie/Host through a reverse proxy. These are not claimed as passed and do not block the non-mobile code review.
