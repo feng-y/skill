@@ -104,6 +104,25 @@
   语义。100/100 只作为本轮样本，不作为 99.9% 统计证明。
 - 部署由独立 fleet worker 负责；本交付只提供代码、故障注入和连接机制证据。
 
+### P0 长连接恢复（2026-12-13）
+
+生产控制链观测：主设备 48 次 offline（45 次心跳 `TimeoutError`）、49 次 relay sessions，
+Runtime epoch 未变化；另外三台约各 2 次。Gateway 只能证明 15 s 内没有控制帧，无法单侧
+区分主机休眠与网络中断。已复现并修复一个协议侧误判：Relay 的 readiness `probe()` 会阻塞
+心跳发送，probe 慢于静默窗口时健康控制连接被判离线。详见
+[`rdr-long-connection-recovery-results.md`](rdr-long-connection-recovery-results.md)。
+
+| ID | 任务 | 状态 | 说明 |
+|---|---|---|---|
+| L1 | 复现“probe 慢于静默窗口导致 offline” | done | 本地 Gateway+Relay+Runtime，2 s probe 对 1.5 s 窗口，修复前 `online=false, sessions=2` |
+| L2 | 心跳与 readiness probe 解耦 | done（代码+测试） | `relay.status` 按 interval 发送最近状态；probe 只读，不重放业务命令 |
+| L3 | offline 事件区分冻结与从未上报 | done（代码+测试） | 增加 `session_seconds`、`last_seen_seconds`、`beats`，不含命令/输出/凭据 |
+| L4 | 断连后的首次调用 | done（沿用 #208） | 控制重连后旧 data client 不复用，next call 重新 dial；既有回归覆盖 |
+| L5 | Mac 侧 sleep/wake 与网络切换证据 | blocked | 无设备侧日志；不据此宣称根因，不修改全局电源策略 |
+| L6 | 修复后真实主设备 100 次短命令与断连注入 | pending | 需部署后由 fleet/用户验收，本轮不切生产 |
+| L7 | 本地 token 刷新边界：1/8/24 h、并发过期 | done（可控时钟） | `AccountRefreshWindowTest` 2 passed；真实长期 ChatGPT 会话仍未验证 |
+| L8 | ChatGPT OAuth 过期/刷新边界 | partial | Gateway 无状态校验并返回 401；ChatGPT 侧刷新与 `offline_access` 不在 RDR 内，未真实验证 |
+
 ### RDC 行为对照与稳定性优先级（2026-12-12）
 
 真实基线（脱敏）：
