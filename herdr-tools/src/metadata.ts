@@ -1,7 +1,7 @@
 import { open, readdir, stat, realpath } from 'node:fs/promises';
 import { join, dirname, basename, extname, isAbsolute } from 'node:path';
 import { homedir } from 'node:os';
-import { arr, obj, str, int, HerdrError, MAX_READ, MAX_LINE } from './types.js';
+import { arr, obj, str, int, HerdrError, MAX_READ, MAX_LINE, isTreeRuntime } from './types.js';
 import type { AgentInfo, Identity, SessionRef, RecordValue } from './types.js';
 import { readSlice, piBranchRecords } from './transcript.js';
 import { processEnv } from './session.js';
@@ -33,7 +33,7 @@ function readUsage(u:RecordValue,format:SessionRef['format'],scope:UsageFact['sc
   const input=n(u.input_tokens??u.input),output=n(u.output_tokens??u.output),
     cached=n(u.cached_input_tokens??u.cache_read_input_tokens??u.cacheRead),
     cacheWrite=n(u.cache_creation_input_tokens??u.cacheWrite),total=n(u.total_tokens??u.totalTokens);
-  const cost=format==='pi'?nonnegative(obj(u.cost).total):null;
+  const cost=isTreeRuntime(format)?nonnegative(obj(u.cost).total):null;
   if([input,output,cached,cacheWrite,total,cost].every(x=>x===null))return null;
   return {scope,input_tokens:input,output_tokens:output,cached_input_tokens:cached,cache_write_tokens:cacheWrite,
     total_tokens:total,cost,currency:cost===null?null:'USD'};
@@ -57,8 +57,9 @@ export function metadataFacts(format:SessionRef['format'],records:RecordValue[])
         usage=readUsage(obj(info.total_token_usage),format,'session_total')??
           readUsage(obj(info.last_token_usage),format,'last_response')??usage;
       }
-    }else if(format==='pi'){
-      if(r.type==='model_change'){model=str(r.modelId)??model;provider=str(r.provider)??provider;}
+    }else if(isTreeRuntime(format)){
+      if(r.type==='model_change'){model=str(r.modelId)??str(r.model)??model;provider=str(r.provider)??provider;}
+      if(r.type==='model_usage'&&format==='omp'){model=str(r.model)??model;provider=str(r.provider)??provider;usage=readUsage(obj(r.usage),format,'last_response')??usage;}
       if(r.type==='thinking_level_change')effort=str(r.thinkingLevel)??effort;
       if(r.type==='message'&&m.role==='assistant'){
         model=str(m.model)??model;provider=str(m.provider)??provider;
@@ -73,12 +74,12 @@ export async function readNativeMetadata(ref:SessionRef,agent:AgentInfo):Promise
   try{
     const st=await f.stat({bigint:true}),size=Number(st.size);
     if(!Number.isSafeInteger(size))throw new HerdrError('limit','native log too large');
-    if(ref.format==='pi'&&size>MAX_READ)throw new HerdrError('limit','Pi branch exceeds bounded metadata read');
+    if(isTreeRuntime(ref.format)&&size>MAX_READ)throw new HerdrError('limit','Pi branch exceeds bounded metadata read');
     const start=Math.max(0,size-MAX_READ),data=await readSlice(f,start,size-start);
     if(data.length!==size-start)throw new HerdrError('changed','native log changed');
     let records:RecordValue[]=[];
     let gaps=false;
-    if(ref.format==='pi')records=piBranchRecords(data,ref);
+    if(isTreeRuntime(ref.format))records=piBranchRecords(data,ref);
     else{
       let pos=start>0&&(await readSlice(f,start-1,1))[0]!==10?data.indexOf(10)+1:0;
       if(start>0&&pos===0&&(await readSlice(f,start-1,1))[0]!==10)gaps=true;
@@ -206,17 +207,18 @@ export async function discoverCapabilities(agent:AgentInfo,id:Identity,options:{
     await scan(join(codex,'skills'),'skill','user','',3,'skill');
     await scan(join(home,'.agents/skills'),'skill','user','',3,'skill');
     for(const m of arr((await readJson(join(codex,'models_cache.json'))).models).map(obj))model(m.slug,m.display_name,'native_cache');
-  }else if(kind==='pi'){
-    await scan(join(pi,'prompts'),'prompt','user','',0,'slash');
-    const settings=await readJson(join(pi,'settings.json'));
+  }else if(kind==='pi'||kind==='omp'){
+    const agentHome=kind==='omp'?(env.PI_CODING_AGENT_DIR||join(home,'.omp/agent')):pi;
+    await scan(join(agentHome,'prompts'),'prompt','user','',0,'slash');
+    const settings=await readJson(join(agentHome,'settings.json'));
     const inv=settings.enableSkillCommands===false?'skill':'slash';
     for(const p of roots){
       await scan(join(p,'.pi/skills'),'skill','project',inv==='slash'?'skill:':'',3,inv);
       await scan(join(p,'.agents/skills'),'skill','project',inv==='slash'?'skill:':'',3,inv);
     }
-    await scan(join(pi,'skills'),'skill','user',inv==='slash'?'skill:':'',3,inv);
+    await scan(join(agentHome,'skills'),'skill','user',inv==='slash'?'skill:':'',3,inv);
     await scan(join(home,'.agents/skills'),'skill','user',inv==='slash'?'skill:':'',3,inv);
-    for(const [provider,p] of Object.entries(obj((await readJson(join(pi,'models.json'))).providers))){
+    for(const [provider,p] of Object.entries(obj((await readJson(join(agentHome,'models.json'))).providers))){
       for(const m of arr(obj(p).models).map(obj))if(str(m.id))model(provider+'/'+str(m.id),m.name,'native_config');
     }
     for(const name of arr(settings.enabledModels))model(name,undefined,'native_config');

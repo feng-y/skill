@@ -433,6 +433,7 @@ export class HerdrClient implements HerdrReader {
     }
     const check = async () => {
       const t = await this.hc.terminal(local), id = await this.hc.identity(t, local), ref = await this.resolve(t, id);
+      if(!['claude','codex','pi'].includes(ref.format))throw new HerdrError('unsupported','native send not yet verified for this runtime');
       if (ref.source === 'pid_bound_label' || (ref.format === 'pi' && ref.source !== 'pi_live_ref'))
         throw new HerdrError('unresolved', 'native send requires live session evidence');
       if (sendToken(await bound(id, ref), ref) !== expected)

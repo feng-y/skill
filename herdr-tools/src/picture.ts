@@ -1,5 +1,5 @@
 import { open } from 'node:fs/promises';
-import { HerdrError,MAX_LINE,MAX_READ } from './types.js';
+import { HerdrError,MAX_LINE,MAX_READ,isTreeRuntime } from './types.js';
 import type { SessionRef,MediaRef,RecordValue } from './types.js';
 import { readSlice,parseRecord,piBranchRecords } from './transcript.js';
 import { imagesInRecord } from './media.js';
@@ -18,7 +18,7 @@ export async function readPicture(ref:SessionRef,query:PictureQuery,inode:string
     const st=await f.stat({bigint:true}),size=Number(st.size);
     if(st.dev+':'+st.ino!==inode||!Number.isSafeInteger(size))throw new HerdrError('changed','native log changed');
     let record:RecordValue|undefined,offset=0,data:Buffer,index:number;
-    if(ref.format==='pi'){
+    if(isTreeRuntime(ref.format)){
       if(size>MAX_READ)throw new HerdrError('limit','Pi log exceeds bounded picture read');
       data=await readSlice(f,0,size);
       const split=query.event_id.lastIndexOf(':');
