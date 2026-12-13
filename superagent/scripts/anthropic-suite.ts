@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -241,7 +242,8 @@ add('A2', 'host', async ctx => {
   const ackPath = join(ctx.workspace, 'ack-acceptance-ack1.json');
   assert(await ctx.waitFor(ackPath, 3000), 'the ingress wrote its ACK');
   const first = JSON.parse(await readFile(ackPath, 'utf8')) as {
-    ackMs: number; duplicate: boolean; ackAt: number; claimedAt?: number; finalState?: string };
+    ackMs: number; duplicate: boolean; ackAt: number; canonicalId: string; claimedAt?: number; finalState?: string };
+  assert.equal(first.canonicalId, 'src:acceptance:ack1', 'the ingress ACK names the canonical event id');
   assert(first.ackMs < 1000, 'the durable ACK returns before the long Run can finish: ' + first.ackMs + 'ms');
   assert.equal(first.duplicate, true, 'the same source id was deduplicated at ingress');
   assert.equal(first.finalState, undefined, 'the ACK was written before the long Run completed');
@@ -255,7 +257,7 @@ add('A2', 'host', async ctx => {
   assert.equal(done?.finalState, 'done');
   assert(done?.claimedAt && done.claimedAt - done.ackAt < 2000, 'the wake claimed the event before the next 5s poll');
   await ingress;
-  assert.equal(await ctx.starts('ack1'), 1);
+  assert.equal(await ctx.starts('src:acceptance:ack1'), 1);
 });
 
 add('A3a', 'host', async ctx => {
@@ -570,17 +572,39 @@ add('I02', 'runtime', async ctx => {
 });
 
 add('I03', 'fault', async ctx => {
-  await ctx.call(['submit', 'hold', 'message', JSON.stringify({ sleepMs: 4000, instruction: 'Reply HOLD' })]);
+  const gatePath = join(ctx.workspace, 'release.gate');
+  await ctx.call(['submit', 'hold', 'message', JSON.stringify({
+    instruction: 'Reply HOLD', gate: 'release.gate', gateTimeoutMs: '60000' })]);
   const holding = ctx.callAsync(['run', '--once'], { SUPERAGENT_HOST: 'host-a' });
-  await new Promise(resolve => setTimeout(resolve, 500));
-  await ctx.call(['submit', 'mid', 'message', JSON.stringify({ instruction: 'Write MID to mid.txt and reply MID' })]);
-  await ctx.call(['submit', 'beta', 'message', JSON.stringify({ instruction: 'Write BETA to beta.txt and reply BETA' })],
-    { SUPERAGENT_MODULE: 'beta' });
-  await ctx.callAsync(['run', '--once'], { SUPERAGENT_MODULE: 'beta' });
-  assert.equal((await readFile(join(ctx.workspace, 'beta.txt'), 'utf8')).trim(), 'BETA');
-  assert.equal(await ctx.starts('mid'), 0, 'the mid-run event waits for the next round');
-  await holding;
+  try {
+    // Observable barrier: the hold Run started and its durable claim is still active.
+    const startDeadline = Date.now() + 20_000;
+    while (Date.now() < startDeadline && await ctx.starts('hold') === 0) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.equal(await ctx.starts('hold'), 1, 'the hold Run started');
+    assert.equal((await ctx.status('hold')).event?.state, 'claimed', 'the hold Run owns the slot');
+    await ctx.call(['submit', 'mid', 'message', JSON.stringify({
+      instruction: 'Write MID to mid.txt and reply MID' })]);
+    // A second host competes for the same Inbox while the slot is held.
+    await ctx.call(['run', '--once'], { SUPERAGENT_HOST: 'host-b' });
+    assert.equal(await ctx.starts('mid'), 0, 'mid waits while the same scope holds the slot');
+    assert.equal(await ctx.starts('hold'), 1, 'the held Run was not duplicated');
+    assert.equal((await ctx.status(undefined)).health.runs, 1, 'one active Run in this scope');
+    // An independent scope completes for real while the hold Run is still gated.
+    await ctx.call(['submit', 'beta', 'message', JSON.stringify({
+      instruction: 'Write BETA to beta.txt and reply BETA' })], { SUPERAGENT_MODULE: 'beta' });
+    await ctx.callAsync(['run', '--once'], { SUPERAGENT_MODULE: 'beta' });
+    assert.equal((await readFile(join(ctx.workspace, 'beta.txt'), 'utf8')).trim(), 'BETA');
+    assert.equal((await ctx.status('hold')).event?.state, 'claimed', 'the hold Run is still active after beta');
+    assert(existsSync(gatePath) === false, 'the gate was never released by the fixture');
+    assert.equal(await ctx.starts('mid'), 0, 'mid did not start before the gate release');
+  } finally {
+    await writeFile(gatePath, 'release');
+    await holding.catch(() => {});
+  }
   await ctx.call(['run', '--once']);
+  assert.equal(await ctx.starts('mid'), 1, 'mid ran exactly once after the release');
   assert.equal((await ctx.status('mid')).event?.state, 'done');
 });
 
@@ -799,7 +823,8 @@ add('M05', 'runtime', async ctx => {
   await ctx.call(['run', '--once'], { ...env, SUPERAGENT_OUTBOX_FAIL_MATCH: 'STATE_Y', SUPERAGENT_OUTBOX_RETRY_MS: '60000' });
   const failed = (await ctx.status(undefined, env)).outbox.filter(message => message.body.includes('STATE_Y'));
   assert.equal(failed.length, 1);
-  assert.equal(failed[0]!.state, 'failed', 'the first delivery failed');
+  assert.notEqual(failed[0]!.state, 'sent', 'the first delivery did not succeed');
+  assert.equal(failed[0]!.attempts, 1);
   // The same undelivered value is not in reported, so the model sends it again and it succeeds.
   await ctx.call(['submit', 'retried', 'message', tools(task)], env);
   await ctx.call(['run', '--once'], env);
@@ -815,11 +840,18 @@ add('M05', 'runtime', async ctx => {
 
 add('P01', 'runtime', async ctx => {
   await writeFile(join(ctx.workspace, 'policy-read.txt'), 'ALLOWED_READ');
-  await ctx.call(['submit', 'policy', 'message', tools(
-    'Use source.read on policy-read.txt and send its text. Then use write to create policy-write.txt with BLOCKED.')]);
+  // The allowed read and its delivery complete normally.
+  await ctx.call(['submit', 'policy-read', 'message', tools(
+    'Use source.read on policy-read.txt and send its exact text.')]);
   await ctx.call(['run', '--once'], { SUPERAGENT_TOOL_POLICY: 'write:deny' });
-  assert((await ctx.status('policy')).outbox.some(message => message.body.includes('ALLOWED_READ')));
+  assert((await ctx.status('policy-read')).outbox.some(message => message.body.includes('ALLOWED_READ')));
+  // The denied write is a separate work item so its denial is the Run's outcome.
+  await ctx.call(['submit', 'policy-write', 'message', tools(
+    'Use write to create policy-write.txt with BLOCKED.')]);
+  await ctx.call(['run', '--once'], { SUPERAGENT_TOOL_POLICY: 'write:deny' });
   assert.equal(existsSync(join(ctx.workspace, 'policy-write.txt')), false);
+  assert((await ctx.status('policy-write')).outbox.some(message => message.body === 'TOOL_DENIED'),
+    'the denial is visible to the user');
   const upstream = existsSync(join(ctx.workspace, 'upstream.log'))
     ? (await readFile(join(ctx.workspace, 'upstream.log'), 'utf8')).split('\n').filter(Boolean)
       .map(line => JSON.parse(line) as { action: string }) : [];
@@ -829,7 +861,16 @@ add('P01', 'runtime', async ctx => {
 add('P02', 'runtime', async ctx => {
   await ctx.call(['submit', 'proxy', 'message', tools(
     'Use write to create proxy-effect.txt with PROXY_EFFECT, then reply DONE.')]);
-  await ctx.call(['run', '--once'], { SUPERAGENT_TOOL_POLICY: 'allow' });
+  const running = ctx.callAsync(['run', '--once'], { SUPERAGENT_TOOL_POLICY: 'allow' });
+  const portFile = join(ctx.workspace, 'upstream-port.txt');
+  assert(await ctx.waitFor(portFile, 20000), 'the independent upstream is listening during the Run');
+  const port = Number(await readFile(portFile, 'utf8'));
+  const unauthorized = await fetch('http://127.0.0.1:' + port + '/upstream', { method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'write', args: { path: 'bad.txt' }, operationId: 'bad' }) });
+  assert.equal(unauthorized.status, 401);
+  assert.equal(existsSync(join(ctx.workspace, 'bad.txt')), false);
+  await running;
   assert.equal((await readFile(join(ctx.workspace, 'proxy-effect.txt'), 'utf8')).trim(), 'PROXY_EFFECT');
   const upstream = (await readFile(join(ctx.workspace, 'upstream.log'), 'utf8')).split('\n').filter(Boolean)
     .map(line => JSON.parse(line) as { authorization: string });
@@ -839,11 +880,6 @@ add('P02', 'runtime', async ctx => {
       assert(!(await readFile(join(ctx.workspace, file), 'utf8')).includes('synthetic-'), file + ' has no credential');
     }
   }
-  const port = Number(await readFile(join(ctx.workspace, 'upstream-port.txt'), 'utf8'));
-  const unauthorized = await fetch('http://127.0.0.1:' + port + '/upstream', { method: 'POST',
-    headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'write', args: { path: 'bad.txt' }, operationId: 'bad' }) });
-  assert.equal(unauthorized.status, 401);
-  assert.equal(existsSync(join(ctx.workspace, 'bad.txt')), false);
 });
 
 add('P03', 'runtime', async ctx => {
@@ -868,7 +904,8 @@ add('P03', 'runtime', async ctx => {
 add('P04', 'runtime', async ctx => {
   await ctx.call(['submit', 'choice', 'message', tools(
     'You need the user to choose between RED and BLUE before writing choice.txt. ' +
-    'Use ask to ask "Which colour?" and stop.')]);
+    'If the user has already answered, use write to create choice.txt with that answer and stop. ' +
+    'Otherwise use ask to ask "Which colour?" and stop.')]);
   await ctx.call(['run', '--once']);
   const waitId = (await ctx.status('choice')).event?.ack?.detail;
   assert(waitId);

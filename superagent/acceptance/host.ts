@@ -310,6 +310,15 @@ const definition: AgentDefinition = {
         ' notes=' + input.memory.entries.length + ' progress=' + Object.keys(input.memory.progress).length +
         ' reported=' + input.memory.reported.length);
       if (process.env.SUPERAGENT_CRASH_AFTER_START === '1') process.exit(77);
+      // Test-only release gate: the Run stays observably active until the fixture file exists.
+      const gate = typeof payload.gate === 'string' ? join(workspace, payload.gate) : '';
+      if (gate) {
+        const deadline = Date.now() + Number(payload.gateTimeoutMs ?? 60_000);
+        while (!existsSync(gate) && Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        await mark((existsSync(gate) ? 'gate-open ' : 'gate-timeout ') + ids);
+      }
       const delay = Number(payload.sleepMs ?? 0);
       if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
       const instruction = input.events.map(item => {

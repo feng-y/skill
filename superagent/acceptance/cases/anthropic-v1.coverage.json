@@ -29,6 +29,62 @@
     },
     {
       "date": "2026-12-13",
+      "source": "first runtime batch against 9dc1621",
+      "case": "I03",
+      "defect": "First attempt asserted mid had not started only after a 20s beta Run; by then the same run --once command had completed the hold Run and its documented second tick had processed mid. A revised sleep-only version could not prove a competing same-scope host or that beta completed while the hold was still active.",
+      "fix": "The acceptance host now waits on a fixture release gate (payload.gate, test seam only). I03 starts host-a on hold, waits for the durable claimed state, submits mid, runs host-b competing for the same Inbox, asserts one active Run and no mid start, then lets an independent beta host finish for real, asserts hold is still claimed, and only then releases the gate in finally. After release mid must run exactly once.",
+      "classification": "oracle"
+    },
+    {
+      "date": "2026-12-13",
+      "source": "first runtime batch against 9dc1621",
+      "case": "M05",
+      "defect": "A retryable transport failure is persisted as pending with a future dueAt, not as state 'failed'. The oracle misread the state machine.",
+      "fix": "Assert attempts=1 and state != sent for the failed delivery; later assertions stay on the same message body.",
+      "classification": "oracle"
+    },
+    {
+      "date": "2026-12-13",
+      "source": "first runtime batch against 9dc1621",
+      "case": "P01",
+      "defect": "One RuntimeOutcome carries one reply. A task that sends the allowed read and then hits a denied write can only surface the denial, so the oracle's expected read delivery could never exist.",
+      "fix": "Split the natural-language work into an allowed read+send event and a denied write event; both still go through the same controlled entry.",
+      "classification": "oracle"
+    },
+    {
+      "date": "2026-12-13",
+      "source": "first runtime batch against 9dc1621",
+      "case": "P02",
+      "defect": "The unauthorized probe ran after the Run closed its upstream servers, so fetch failed instead of observing a 401.",
+      "fix": "Start the Run asynchronously, wait for upstream-port.txt while it is alive, probe the independent upstream, then await the Run.",
+      "classification": "oracle"
+    },
+    {
+      "date": "2026-12-13",
+      "source": "first runtime batch against 9dc1621",
+      "case": "P04",
+      "defect": "The original task said to ask and stop; the resumed Run could see that instruction again and never write the answer.",
+      "fix": "The task states both branches in natural language: if an answer exists, write it; otherwise ask. No decision is preselected by a payload field.",
+      "classification": "oracle"
+    },
+    {
+      "date": "2026-12-13",
+      "source": "first runtime batch against 9dc1621",
+      "case": "M02",
+      "defect": "The case used randomUUID without importing it, so the test could not execute.",
+      "fix": "Import randomUUID from node:crypto. This is a harness defect, not a product failure and not counted as a product FAIL.",
+      "classification": "harness"
+    },
+    {
+      "date": "2026-12-13",
+      "source": "first runtime batch against 9dc1621",
+      "case": "A2",
+      "defect": "A2 still looked for the raw start id, but ingress now starts the canonical id src:acceptance:ack1.",
+      "fix": "A2 asserts the canonical id in the ACK and counts starts for src:acceptance:ack1; the ingress canonicalization stays.",
+      "classification": "oracle"
+    },
+    {
+      "date": "2026-12-13",
       "source": "P06 focused run",
       "defect": "A global 'ask' policy let a later read overwrite the pending approval, and the model could keep calling the controlled entry after a decision was pending.",
       "fix": "P01/P03/P06/P2d ask only for 'write'; the gateway returns 409 for any call after an approval or input is pending, so no side effect occurs while deferred.",
