@@ -6,3 +6,4 @@ export type { Choice, Question, Prompt, InteractionCard, Answer, InteractionActi
 export type { HistoryCursor, HistoryOptions, HistoryDirection, HistoryPage, SearchPage } from './history.js';
 export type { ResourceRef, ResourceKind, TurnFacts } from './facts.js';
 export type { ResourcePage } from './client.js';
+export type { RuntimeStatus, UsageFact, CapabilityInventory, CommandInfo, ModelInfo } from './metadata.js';

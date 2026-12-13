@@ -5,11 +5,14 @@ import { HerdrError, PROTOCOL } from './types.js';
 import type { Answer } from './interaction.js';
 import type { HistoryCursor, HistoryOptions } from './history.js';
 
-const usage = 'herdr-tools doctor | list [--local] | inspect <terminal> [--limit N] [--cursor JSON] | send <terminal> --binding HASH --message TEXT | history <terminal> [--direction older|newer] [--cursor JSON] [--limit N] | search <terminal> --query TEXT | glance <terminal> | resources <terminal> | card <terminal> | approve <terminal> --binding HASH --request HASH --decision allow_once|deny | answer <terminal> --binding HASH --request HASH --answers JSON';
+const usage = 'herdr-tools version | status <terminal> | commands <terminal> | doctor | list [--local] | inspect <terminal> [--limit N] [--cursor JSON] | send <terminal> --binding HASH --message TEXT | history <terminal> [--direction older|newer] [--cursor JSON] [--limit N] | search <terminal> --query TEXT | glance <terminal> | resources <terminal> | card <terminal> | approve <terminal> --binding HASH --request HASH --decision allow_once|deny | answer <terminal> --binding HASH --request HASH --answers JSON';
 function invalid(message: string): never { throw new HerdrError('invalid', message); }
 async function dispatch(argv: string[]) {
   const command = argv[0];
   const client = new HerdrClient();
+  if(command==='version'&&argv.length===1)return client.version();
+  if(command==='status'&&argv.length===2)return client.status(argv[1]!);
+  if(command==='commands'&&argv.length===2)return client.commands(argv[1]!);
   if (command === 'doctor' && argv.length === 1) return client.doctor();
   if (command === 'list') {
     const {values, positionals} = parseArgs({args: argv.slice(1), options: {local: {type: 'boolean'}}, allowPositionals: true, strict: true});
