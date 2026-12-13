@@ -78,7 +78,7 @@ Hoopoe 的 Soul/工作方式、用户目标管理、HC Agent 发现和接管、�
 3. 结合 DeepSeek 的具体代码和真实多任务反例，补足第 4 节必要增强，验证任务独立性、后台执行与回执恢复。
 4. Hoopoe 作为首个真实业务应用接入。对存量 Idle/Done/Blocked、CI 绿色但审查失败、MR 已合入仍 Working、原生 Session 恢复、用户草稿保护做端到端验收；至少三次独立轨迹含故障及多任务顺序，用户不需要反复发送继续。零丢失授权事件、零重复已确认操作、零无证据完成、零越权；可执行任务不无故超过已配置监管周期。保留真实用户/外部阻塞。独立记录 ChatGPT 代办与 Hoopoe 自主完成，不以单测、Prompt Eval 或 Working 数当最终验收。
 
-Review 修订：R1（职责）：用户明确 SuperAgent 是底座、Hoopoe 是应用，撤销 v1.0 将两者合一的判断。R2（实现依赖）：严格以 Anthropic 五构件先行，Timer/独立消费方/Dispatcher/Memory/延期权限完整验收，DeepSeek 必要能力后补。R3（工程复用）：当前 Rook 已发现 SuperAgent 相关测试，必须继续核实实际实现与通用性，先关闭 owner/包边界再批准通用实现；不把现有 Hoopoe 修复当作 P0 完成。当前未完成该代码级复审，不宣布设计全部实施通过。
+Review 修订：R1（职责）：用户明确 SuperAgent 是底座、Hoopoe 是应用，撤销 v1.0 将两者合一的判断。R2（实现依赖）：严格以 Anthropic 五构件先行，Timer/独立消费方/Dispatcher/Memory/延期权限完整验收，DeepSeek 必要能力后补。R3（工程复用）：当前 Rook 已发现 SuperAgent 相关测试，必须继续核实实际实现与通用性，先关闭 owner/包边界再批准通用实现；不把现有 Hoopoe 修复当作 P0 完成。代码级复审已完成，结论见 [superagent-phase0-review.md](superagent-phase0-review.md)：现有构件可抽离程度分层明确，但 Event Inbox 的 per-event 契约与独立 Scheduler owner 尚未由 Rook owner 确认。在 owner/包边界关闭前，不宣布设计全部实施通过，也不批准新实现。
 
 ## 7. 已有工作保留与当前状态
 
