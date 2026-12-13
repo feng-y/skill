@@ -296,3 +296,24 @@ profile。现有登录环境缓存改为默认开启，并在 Runtime 启动时�
 - 这是 Runtime 侧变更；需要分步发布，当前生产 Runtime/epoch 不变，由主控协调。
 - 真实 HC 的 1.09 s/tool 还包含网络、Relay、MCP 和命令本身；本次只证明 shell 固定成本
   的下降，不把本地比例外推到生产端到端。
+
+### 8.4 制品与分步发布
+
+- 从合入后的 `main` 构建：`rdr_runtime-1.1.0rc3-py3-none-any.whl`，SHA256
+  `bddd8fe33cf895f13849e7c1945b3fc9ed8fd509ff81812781d4bc0084d93622`。
+- 安装后的 wheel 上 `test_login_shell_cache.py` 9 passed；`first` benchmark
+  start p50 6.59 ms、tool_total p50 2 ms。
+- 变更只在 Runtime。Gateway 保持当前 R8 制品，Relay 保持 `334e96b`；不需要为 shell
+  缓存重启 Gateway 或 Relay。
+- 分步步骤（主控执行）：
+  1. 每台先记录 Runtime PID、启动时间、epoch、活动进程/terminal；提醒 Runtime 重启会
+     终止它们并改变 epoch。
+  2. 创建新 venv，安装 wheel，确认 `rdr-server --help` 和 `import rdr`。
+  3. 备份 Runtime unit，只把 Runtime unit 的 venv 路径改为新 venv；只重启 Runtime，
+     Relay 不动。
+  4. 验收：online/ready、新 epoch、短命令和只读 HC `ls/get/read` 的 start/tool 对比；
+     首段输出、cursor、EOF 不丢。
+  5. 先一台，通过后再其余三台。
+- 回滚：恢复 Runtime unit 到 `venv-main-10ab85e`，只重启 Runtime；epoch 会再次改变，
+  活动进程/terminal 按设计终止。Relay 和 Gateway 不受影响。
+- 本会话不部署；真实 HC 端到端收益由主控在分步发布后按同口径复测。
