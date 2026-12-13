@@ -152,6 +152,8 @@
 | R6 | 失败恢复 | done（沿用 #208） | 原 `execution_id` + epoch 查询；`not_found` 只表示查询时刻无记录；不跨 provider 盲重放 |
 | R7 | HC ls/get/read/send 端到端 | in-progress（opt-in 缓存已修正，待分步发布） | 真实样本：本地 4.48/2.23/2.21 ms；三次 RDR `tool_total` 1092/1088/1157，批量三操作 1197 ms。登录环境缓存改为 **opt-in**：默认 fresh `bash -lc`，保留 profile 函数（`iscc`/`pro_cc`）、alias、动态环境；显式 `RDR_LOGIN_SHELL_CACHE=1` 时短命令 start p50 416.8→6.7 ms、tool_total 411→2 ms。新增 profile function/dynamic env/default-vs-opt-in 回归；11 项 cache 测试通过。Runtime 分步发布由主控协调，默认制品不改变语义；真实 HC 复测待发布 |
 | R8 | 调用历史持久化与统计 | done（生产已验收） | Gateway `66c087d` / wheel `53e199fb…` / 26/26 源码匹配；历史路径 `usage.jsonl`，目录 0700/文件 0600/owner `rdr-gateway`；两次 PID 460108→460189，5/5 Ready、epoch 不变，4 条历史保留、`since` 不变、实际 5 条且字段 allowlist。重启期间一次并发 `yhn start_process` 为 `cancelled`、未重放；无 execution ID 关联，不认定与同窗口 exited-0 记录是同一调用。原 #223 制品不得投产。详见 [`rdr-usage-history-results.md`](rdr-usage-history-results.md) |
+| R9 | RDC 输出行为兼容 | done（Gateway-only 代码） | `read_process_output` 行 offset/length（含负尾部）与字节 cursor 共存；`interact_with_process` `wait_for_prompt` + `prompt_found`；`get_more_search_results` 结果 offset/length + `next_offset`。PDF/Office/URL、搜索 context/hidden 仍 external。6 项新测试；矩阵 16/22/23 已更新 |
+| R10 | 批次制品与发布清单 | done（准备） | 最终 wheel `8c592a03…` 从 `main` `3693c55` 构建；安装后 RDC/usage/login 27 passed；分层、验收和回滚见 [`rdr-batch-20261213-results.md`](rdr-batch-20261213-results.md) |
 
 已提供基线：`lemon_32t` 51 次 `start_process` p50 1202 ms、p95 1778 ms、p99 4351 ms，
 48 次读取 p50 361 ms、p95 1830 ms；>5 分钟空闲 6/6 成功，>30 分钟 2/2 成功；#208
