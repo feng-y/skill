@@ -150,7 +150,7 @@
 | R4 | 长空闲首次请求 | partial（单样本） | `lemon_hnsw` 距最近 100 条历史中上次调用约 123 分钟（调用间隔代理，不是 TCP idle）；`rdr-r4-idle-hnsw-20261213` epoch 不变、exit 0、eof；connect 1526/start_ack 1088/first_output_total 3105/tool_total 3106 ms。5/30 分钟阶梯与长期结论仍待样本 |
 | R5 | 登录 / Token 续期 | partial | 本地 1/8/24 h 与并发过期已用可控时钟覆盖；真实 ChatGPT 侧未验证，不改 Auth0 |
 | R6 | 失败恢复 | done（沿用 #208） | 原 `execution_id` + epoch 查询；`not_found` 只表示查询时刻无记录；不跨 provider 盲重放 |
-| R7 | HC ls/get/read/send 端到端 | partial（单样本） | 本地 ls/get/read 4.48/2.23/2.21 ms；三次独立 RDR `tool_total` 1092/1088/1157，墙钟 3535/3324/3830 ms；单次批量三操作 `tool_total` 1197、墙钟 4086 ms。固定成本主要在连接/往返/shell；先减少已有调用成本，不凭单样本声称长期收益，不滥增工具 |
+| R7 | HC ls/get/read/send 端到端 | in-progress（优化已实现，待分步发布） | 真实单样本：本地 4.48/2.23/2.21 ms；三次 RDR `tool_total` 1092/1088/1157，批量三操作 1197 ms。已实现登录环境缓存默认开启 + Runtime 启动预热：短命令 start p50 416.8→6.7 ms、tool_total 411→2 ms；`=0` 可回到旧语义。隔离 59 passed；长命令 5/5 读满 1 MiB、首段/cursor/EOF 不变。Runtime 分步发布由主控协调，真实 HC 复测待发布 |
 | R8 | 调用历史持久化与统计 | done（代码+测试+制品）；Gateway 部署待主控 | retained-window 统计：淘汰同步扣减，重启前后 `calls`/`failures`/`since` 一致；回载严格校验并跳过坏行/scoped denied。6 项测试含真实 Gateway 重启；修复合入后 wheel SHA `53e199fb…`。原 #223 制品 `52dff999…` 有累计计数缺陷，不得投产。部署与回滚见 [`rdr-usage-history-results.md`](rdr-usage-history-results.md) |
 
 已提供基线：`lemon_32t` 51 次 `start_process` p50 1202 ms、p95 1778 ms、p99 4351 ms，

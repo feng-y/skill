@@ -257,3 +257,42 @@ TCP idle，也不是长空闲首次请求的证明。
   长期收益；批量仍包含 shell/启动。
 - 这是单个真实样本，不是稳态或长期 SLO。优化目标应先减少已有调用的网络往返与 shell
   启动成本，不新增工具、不改变 HC 事实源。
+
+## 8. 2026-12-13 登录环境复用（Runtime 执行优化）
+
+短命令的固定开销主要不是 MCP/Relay，而是每条命令都启动一次 `bash -lc` 并重新执行
+profile。现有登录环境缓存改为默认开启，并在 Runtime 启动时预热；`RDR_LOGIN_SHELL_CACHE=0`
+可恢复每条命令的全新登录 shell。
+
+### 8.1 同口径前后对照
+
+`rdr_perf.py --scenario first --samples 10`，本机真实 RDRServer + stdio MCP：
+
+| 配置 | start p50 | tool_total p50 | stdout p50 |
+|---|---:|---:|---:|
+| 默认（缓存开启） | 6.74 ms | 2 ms | 0 ms |
+| `RDR_LOGIN_SHELL_CACHE=0`（旧登录 shell） | 416.83 ms | 411 ms | 409 ms |
+
+缓存把短命令的 shell 固定成本从约 417 ms 降到约 7 ms。表中默认是预热后的稳态；benchmark
+进程直接构造 `RDRServer`，没有走 `run_server` 的启动预热，所以 `short`/`long` 的第一次
+样本仍有约 407–440 ms 的 probe，p95 会包含它。生产 `run_server` 已在启动时预热。
+`warm_login_env` 只探测一次，`RDR_LOGIN_SHELL_CACHE=0` 时不探测。
+
+### 8.2 长命令与首段输出
+
+- `short`：start p50 6.5 ms，total p50 11.4 ms；首次冷样本约 407–426 ms（probe）。
+- `long`（`seq 1 200000`，约 1 MiB）：5/5 读满 1,048,576 字节，read p50 108.7 ms，
+  start p50 8.9 ms（预热后）。首段输出、cursor 和 EOF 契约不变。
+- 隔离 fixture：`test_login_shell_cache`、`test_process`、`test_start_recovery`、
+  `test_start_registration`、`test_runtime` 共 59 passed，覆盖短命令、长命令、取消、
+  重复提交、恢复和 epoch/游标。
+
+### 8.3 语义边界
+
+- 保留 `/bin/bash`、登录 shell 的导出环境/PATH、调用方 `cwd` 和每次调用的 `env` 覆盖。
+- 不重放 profile 的非导出局部变量、alias 和非导出函数；依赖这些的命令应设置
+  `RDR_LOGIN_SHELL_CACHE=0`，回到每条命令的全新登录 shell。
+- probe 失败时回退到 `bash -lc`，不阻断命令。
+- 这是 Runtime 侧变更；需要分步发布，当前生产 Runtime/epoch 不变，由主控协调。
+- 真实 HC 的 1.09 s/tool 还包含网络、Relay、MCP 和命令本身；本次只证明 shell 固定成本
+  的下降，不把本地比例外推到生产端到端。

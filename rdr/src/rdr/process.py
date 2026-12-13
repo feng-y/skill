@@ -55,17 +55,30 @@ async def _login_shell_env() -> dict[str, str] | None:
     return _LOGIN_ENV
 
 
+def login_shell_cache_enabled() -> bool:
+    """The cache is on by default; set RDR_LOGIN_SHELL_CACHE=0 for per-command login shells."""
+    return os.environ.get("RDR_LOGIN_SHELL_CACHE", "1") != "0"
+
+
+async def warm_login_env() -> None:
+    """Capture the login environment before the first command, off the request path."""
+    if login_shell_cache_enabled():
+        await _login_shell_env()
+
+
 async def spawn_shell(command: str, **kwargs: Any) -> asyncio.subprocess.Process:
     """Run ``command`` in the platform shell as the leader of a new process group.
 
-    POSIX: ``/bin/bash -lc`` in a new session. Windows: ``%COMSPEC% /c`` (via
-    create_subprocess_shell, which applies cmd.exe quoting) in a new process
-    group, killed as a tree by ``taskkill /T``.
+    POSIX: ``/bin/bash -lc`` in a new session when the login cache is disabled,
+    or ``/bin/bash -c`` with the cached login environment when enabled. Windows:
+    ``%COMSPEC% /c`` (via create_subprocess_shell, which applies cmd.exe
+    quoting) in a new process group, killed as a tree by ``taskkill /T``.
 
-    ``RDR_LOGIN_SHELL_CACHE=1`` opts into caching the login shell's exported
-    environment once and running later commands with ``bash -c``. Exported
-    variables are preserved; profile-defined aliases and functions are not.
-    ``env`` supplies per-command overrides on top of that base environment.
+    The login environment is cached once by default; set
+    ``RDR_LOGIN_SHELL_CACHE=0`` to run a fresh ``bash -lc`` per command. The
+    cache preserves exported variables, PATH and the call ``cwd``; profile
+    side effects that are not exported (local variables, aliases, functions)
+    are not replayed. ``env`` supplies per-command overrides.
     """
     overrides = kwargs.pop("env", None) or {}
     if WINDOWS:
@@ -73,7 +86,7 @@ async def spawn_shell(command: str, **kwargs: Any) -> asyncio.subprocess.Process
         return await asyncio.create_subprocess_shell(
             command, env=environment, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP, **kwargs
         )
-    if os.environ.get("RDR_LOGIN_SHELL_CACHE") == "1":
+    if login_shell_cache_enabled():
         cached = await _login_shell_env()
         if cached is not None:
             return await spawn_argv(["/bin/bash", "-c", command], env={**cached, **overrides}, **kwargs)
