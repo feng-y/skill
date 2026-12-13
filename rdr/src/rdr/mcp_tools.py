@@ -1112,26 +1112,32 @@ def build_server(
                     wait=max(0.0, min(effective_wait, 30.0)),
                     epoch=tools.epoch_for(device, execution_id, epoch),
                 )
-                page = _text(meta, data)
-                lines = page["text"].splitlines(keepends=True)
+                # Split raw bytes so invalid UTF-8 never shifts the byte offsets.
+                # Keep an incomplete trailing character for the next read unless
+                # the process has ended.
+                cut = 0 if meta["eof"] else _partial_tail(data)
+                window = data[: len(data) - cut]
+                lines = window.splitlines(keepends=True)
                 total = len(lines)
                 start_line = max(0, total + offset) if offset < 0 else min(offset, total)
                 end_line = total if length is None else min(total, start_line + length)
                 selected = lines[start_line:end_line]
-                before = "".join(lines[:start_line]).encode("utf-8")
-                body = "".join(selected).encode("utf-8")
-                start_byte = meta["start"] + len(before)
-                next_byte = start_byte + len(body)
+                start_byte = meta["start"] + sum(len(line) for line in lines[:start_line])
+                next_byte = start_byte + sum(len(line) for line in selected)
                 return {
-                    "text": "".join(selected),
-                    "start": meta["start"], "next": next_byte,
+                    "text": b"".join(selected).decode("utf-8", "replace"),
+                    "start": start_byte, "next": next_byte,
                     "earliest": meta["earliest"], "latest": meta["latest"],
-                    "truncated": meta["truncated"], "eof": meta["eof"],
+                    "truncated": meta["truncated"],
+                    "eof": bool(meta["eof"] and next_byte >= meta["latest"]),
+                    "epoch": meta.get("epoch"), "state": meta.get("state"),
+                    "exit_code": meta.get("exit_code"), "signal": meta.get("signal"),
+                    "execution_id": execution_id,
                     "offset": offset, "length": length,
                     "start_line": start_line, "total_lines": total,
                     "lines_complete": (not meta["truncated"]) and next_byte >= meta["latest"],
                     "mode": "lines",
-                    "_bytes": len(body),
+                    "_bytes": next_byte - start_byte,
                 }
             meta, data = await client.read_process(
                 execution_id,
@@ -1185,16 +1191,23 @@ def build_server(
                 return {**_text(meta, data), "_bytes": len(data)}
             deadline = time.monotonic() + max(0.0, min(effective_wait, 30.0))
             text, position, total_bytes, prompt_found, truncated = [], cursor, 0, False, False
+            state = epoch_value = exit_code = signal = None
             for _ in range(100):
+                if total_bytes >= MAX_READ_BYTES:
+                    break
                 remaining = max(0.0, deadline - time.monotonic())
                 meta, data = await client.read_process(
-                    execution_id, cursor=position, wait=remaining, epoch=bound
+                    execution_id, cursor=position,
+                    max_bytes=min(65536, MAX_READ_BYTES - total_bytes),
+                    wait=remaining, epoch=bound,
                 )
                 page = _text(meta, data)
                 text.append(page["text"])
                 position = page["next"]
                 total_bytes += len(data)
                 truncated = truncated or meta["truncated"]
+                state, epoch_value = meta.get("state"), meta.get("epoch")
+                exit_code, signal = meta.get("exit_code"), meta.get("signal")
                 if _prompt_at_end("".join(text)):
                     prompt_found = True
                     break
@@ -1204,6 +1217,8 @@ def build_server(
                 "text": "".join(text), "start": cursor, "next": position,
                 "earliest": meta["earliest"], "latest": meta["latest"],
                 "truncated": truncated, "eof": meta["eof"],
+                "epoch": epoch_value, "state": state, "exit_code": exit_code,
+                "signal": signal, "execution_id": execution_id,
                 "prompt_found": prompt_found, "_bytes": total_bytes,
             }
 
@@ -1837,8 +1852,12 @@ def build_server(
 
         RDC compatibility: sessionId aliases search_id. With `offset`/`length`,
         page through result objects from the retained stream; `next_offset`
-        continues the result walk. `cursor` and `offset`/`length` are mutually
-        exclusive; the byte cursor remains available for stream-style callers.
+        continues the result walk. In this mode `offset=0` is the first result
+        of the retained stream, including results already returned by
+        `start_search`; it is not a delta from the current page. `cursor` and
+        `offset`/`length` are mutually exclusive. Result mode returns
+        `next_cursor=None` because a whole-page byte cursor would skip
+        unreturned results; use `next_offset`.
         """
         search_id = search_id or sessionId
         if not search_id:
@@ -1863,7 +1882,7 @@ def build_server(
             position, collected, total_bytes = 0, [], 0
             summary = None
             truncated = finished = False
-            state = None
+            state = epoch_value = exit_code = signal = None
             for _ in range(100):
                 previous = position
                 page = await _page(client, search_id, position, wait_seconds, bound)
@@ -1872,7 +1891,8 @@ def build_server(
                 truncated = truncated or page["truncated"]
                 summary = page["summary"] or summary
                 finished = page["finished"]
-                state = page["state"]
+                state, epoch_value = page["state"], page["epoch"]
+                exit_code, signal = page["exit_code"], page["signal"]
                 position = page["next_cursor"]
                 if finished or (length is not None and len(collected) >= offset + length):
                     break
@@ -1880,14 +1900,17 @@ def build_server(
                     break
             end = None if length is None else offset + length
             selected = collected[offset:end]
-            tools.remember(device, {"execution_id": search_id, "epoch": page["epoch"]})
+            more = offset + len(selected) < len(collected)
+            tools.remember(device, {"execution_id": search_id, "epoch": epoch_value})
             return {
                 "search_id": search_id, "results": selected,
                 "offset": offset, "length": length,
                 "next_offset": offset + len(selected),
                 "total_results": len(collected),
-                "next_cursor": position, "truncated": truncated,
-                "finished": finished, "summary": summary, "state": state,
+                "next_cursor": None, "truncated": truncated,
+                "finished": bool(finished and not more),
+                "summary": summary, "state": state,
+                "epoch": epoch_value, "exit_code": exit_code, "signal": signal,
                 "_bytes": total_bytes,
             }
 
