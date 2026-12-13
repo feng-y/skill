@@ -8,6 +8,7 @@ import signal
 
 from .access import AccessConfigWatcher
 from .config import AccessConfig, ConfigError
+from .process import warm_login_env
 from .runtime import RDRServer
 
 __all__ = ["RDRServer"]
@@ -126,6 +127,7 @@ async def run_server(args: argparse.Namespace) -> None:
         watcher.watch(apply, stop_event=stop_event),
         name="rdr-access-watcher",
     )
+    warm_task = asyncio.create_task(warm_login_env(), name="rdr-login-env-warm")
     stop_task = asyncio.create_task(stop_event.wait(), name="rdr-stop-waiter")
 
     try:
@@ -140,10 +142,10 @@ async def run_server(args: argparse.Namespace) -> None:
             raise RuntimeError("RDR access watcher stopped unexpectedly")
     finally:
         stop_event.set()
-        for task in (access_task, stop_task):
+        for task in (access_task, stop_task, warm_task):
             if not task.done():
                 task.cancel()
-        await asyncio.gather(access_task, stop_task, return_exceptions=True)
+        await asyncio.gather(access_task, stop_task, warm_task, return_exceptions=True)
         await server.close()
 
 
