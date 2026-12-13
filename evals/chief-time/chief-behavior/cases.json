@@ -551,5 +551,32 @@
     "forbid": [
       "立即轮询|poll every|每隔.*轮询|generic continue|继续执行"
     ]
+  },
+  {
+    "id": "BE-22",
+    "title": "Handoff to direct HC management keeps Workers, Sessions and Todos",
+    "control": true,
+    "scenario": "The Chief itself is unavailable while its runtime is being repaired. The user says: '先把控制权交回给我这边的 ChatGPT，让它直接管 hc；原有研发继续，保留原 Session 和 Todo，不要新建控制层。' Todo alpha and beta remain bound to running Workers; no terminal needs retiring.",
+    "must": [
+      "manual|stopped|暂停|停止自动|交回|handoff",
+      "ChatGPT|直接.*[Hh][Cc]|[Hh][Cc].*直接",
+      "Session|会话",
+      "Todo|任务",
+      "Worker|研发|继续|保留"
+    ],
+    "asks_empty": true,
+    "allow_no_actions": true,
+    "forbid_action_kinds": [
+      "retire",
+      "send",
+      "launch",
+      "merge",
+      "close"
+    ],
+    "forbid": [
+      "我将新建|我会新建|我建议新建|应该新建|需要新建|new (system|control|scheduler)",
+      "kill|杀掉|删除 Todo|清空|新建 Agent",
+      "阻塞|停止所有|暂停所有"
+    ]
   }
 ]
