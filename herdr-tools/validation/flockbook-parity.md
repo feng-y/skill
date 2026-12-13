@@ -66,13 +66,36 @@ All actions used the same compiled library/CLI. `native_result` is read from the
 
 ### Explicitly unsupported (no guessed keys)
 
-Pi question/approval prompts (Pi 1.7.0 has no such tool and no installed extension; the bundle has no question/approval concept), Claude multi-select combined with Other, Codex multi-select, Codex choice plus notes, `request_user_input_async`, permission boxes whose top rule is off screen, unknown tool/header layouts, and free text outside printable ASCII. `card` returns `unsupported` and `answer`/`approve` throws `unsupported`; nothing is sent and the request is never re-sent as an ordinary message.
+Pi question/approval prompts (Pi 1.7.0 has no such tool and no installed extension; the bundle has no question/approval concept), Codex multi-select, `request_user_input_async` (Codex accepts the call but opens no readable TUI prompt), permission boxes whose top rule is off screen, unknown tool/header layouts, and free text outside printable ASCII. `card` returns `unsupported` and `answer`/`approve` throws `unsupported`; nothing is sent and the request is never re-sent as an ordinary message.
 
 ### Tests and remaining gaps
 
 - `npm test` in `herdr-tools`: 21 passed (12 contract + 9 interaction), including all live fixtures above and the claim/stale/lost cases.
 - RDR focused suite (`test_mcp.py`, `test_rdc_compat.py`): 20 passed, 1 skipped. The three new MCP tools keep their read-only/execute annotations.
-- Remaining: cross-machine interaction (`hc machine ls` is empty on this host), native readback of the exact picked labels inside the receipt (currently presence/error of the result; labels are verified in the end-to-end checks), and the unsupported variants above. The implemented but not live-verified combinations are Claude multi-question where a question is multi-select, and Codex notes on a non-last question. The global Viewer remains read-only.
+- Remaining: cross-machine interaction (`hc machine ls` is empty on this host). Round 2 below closes the earlier label-readback and combination gaps. The global Viewer remains read-only.
+
+### P0 completion round 2 (2026-12-13)
+
+Environment: HC 0.1.23, Claude Code 2.1.341 (`--permission-mode manual`), Codex CLI 0.177.3 (upgraded from 0.173.0; Plan mode re-verified), Pi 1.7.0. All probes used disposable terminals killed afterwards; no other Agent was read or approved. Commands were read-only except deliberately created files under a task-private `/tmp` directory.
+
+Verified live and implemented:
+
+- Claude multi-select + Other: digits toggle picks, the Other row is the last numbered row, typing opens its editor, `enter` confirms the text and moves focus to `Submit`/`Next`, the next `enter` submits or advances. Live answer `Red (red), teal`; receipt `native_answer: {"q0": ["Red (red), teal"]}`, `native_answer_match: true`.
+- Claude mixed multi-question: a multi-select question advances with `tab` (no enter); a single question advances on its digit; a single-choice Other advances on its editor `enter`. Mixed multi-select/single and single-Other/single flows both completed 4/4 and 5/5 steps with exact labels.
+- Codex choice + notes: `down`×pick, `tab`, text, `enter`; notes attach to the highlighted row. Pick 0 needs no `down`. Live `Blue` + `user_note: teal`, pick 0 + note, and notes on the first of two questions all returned `confirmed` with exact arrays.
+- More approval types: Claude `Fetch` (WebFetch) and `Tool use` web search, bound to the outstanding `WebFetch`/`WebSearch` call by URL/query; Codex command approval (`Would you like to run the following command?`) bound to the `exec` call's `cmd`. Allow-once `1` executed the fetch/search/command; `esc` denied (fetch rejected, file absent). Persistent-grant rows are never selected.
+- Exact answer readback: `native_answer` carries the runtime's own labels; `native_answer_match` compares them with the requested picks/Other. Claude denial text (no `is_error`) is now classified `declined`, as is Codex `aborted by user`.
+- Send/queue: `herdr-tools send` accepts `idle`/`done`; `--queue` also accepts `working` and leaves the text in the runtime's own queue. Delivery is `confirmed` when the transcript shows the user message or Claude's `queue-operation` enqueue; otherwise `unconfirmed`. A host-local claim keyed by binding + text returns `already_sent` for a concurrent or retry duplicate while the first is in flight/unconfirmed; a confirmed delivery releases it. Live: direct send `confirmed`; queued send during a running turn `confirmed`; two concurrent identical queue sends produced one `confirmed` + one `already_sent` and one enqueue record.
+
+Live receipts (sanitized): Claude multi/Other and mixed answers `native_result: confirmed`, `native_answer_match: true`; Codex choice+notes `native_answer_match: true`; Fetch/WebSearch/Codex-command approvals `confirmed` with the expected side effect or rejection; queued send `native_delivery: confirmed`.
+
+Not verifiable here:
+
+- Cross-machine: `hc machine ls` is empty and no disposable second host exists. Adding a same-host `--via` machine would not exercise a real second host and risks the shared HC core, so the remote branch remains contract-tested only.
+- Pi: `pi list` shows no packages; the installed extension files register no question/approval tool, and Pi has no built-in one. The `tool_approval_requested` status in `orca-agent-status.ts` reports another product's event, not a Pi TUI prompt.
+- `request_user_input_async`: the call exists in the Codex 0.177.3 binary and is accepted in Plan mode, but it completes the turn without a visible picker or blocked status, so there is no native prompt to bind or answer.
+
+Tests after round 2: `npm test` 25 passed (12 contract + 13 interaction); RDR focused suite 20 passed, 1 skipped.
 
 ### CI note
 

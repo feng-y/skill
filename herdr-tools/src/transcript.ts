@@ -43,6 +43,12 @@ const CODEX_SYSTEM = ['<environment_context', '<user_instructions', '<permission
 function parseTextRecord(fmt: Runtime, value: unknown): NativeEvent[] {
   const r = obj(value), stamp = r.timestamp;
   if (fmt === 'claude') {
+    // Claude logs a message typed while it works as a queue enqueue; the
+    // same message becomes a user record only when the runtime takes it.
+    if (r.type === 'queue-operation') {
+      if (r.operation !== 'enqueue' || typeof r.content !== 'string') return [];
+      return [event('queued', r.content, stamp, null)];
+    }
     if (r.isSidechain || r.isMeta || r.promptSource === 'system' || (r.type !== 'user' && r.type !== 'assistant')) return [];
     const m = obj(r.message);
     if (m.role === 'user' && CLAUDE_SYSTEM.some(p => textOf(m.content).startsWith(p))) return [];

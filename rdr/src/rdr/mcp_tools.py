@@ -876,8 +876,9 @@ def build_server(
 
     @tool()
     async def send_agent_message(device: str, terminal: str, binding: str, message: str) -> dict[str, Any]:
-        """Submit a message to an inspected idle Agent. Use the exact native.binding.
-        No permission approval or force. Native delivery remains unconfirmed; inspect before retrying.
+        """Submit a message to an inspected idle or done Agent. Use the exact native.binding.
+        No permission approval or force. Delivery is confirmed only when the runtime log
+        shows the message; otherwise it stays unconfirmed, so inspect before retrying.
         """
         terminal = local_herdr_address(terminal)
         if not re.fullmatch(r"[0-9a-f]{64}", binding) or not message.strip() or len(message.encode()) > 24000:

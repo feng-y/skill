@@ -38,10 +38,11 @@ The target Hoopoe TypeScript Core imports this API directly. The legacy Python b
     herdr-tools inspect t123 --limit 80
     herdr-tools inspect t123 --cursor '<cursor JSON>'
     herdr-tools send t123 --binding '<native.binding>' --message '...'
+    herdr-tools send t123 --binding '<native.binding>' --message '...' --queue
 
 JSON protocol v1: {protocol, ok, result | error}. List normalizes HC ls/get shapes, includes unmanaged Agents and reports partial discovery. Inspect returns bounded events, cursor, reset/history_truncated/more, native identity and observational facts. Unresolved/ambiguous sessions remain visible, without guessed history. Cursors reset on log/branch replacement. Existing Python cursors reset once when upgrading; clients must consume reset. Remote addresses use HC exec on the owning host and the same installed helper; RDR scopes to the selected device. The library is asynchronous; it does not poll or retain a service of its own.
 
-Native tool result success is not work completion or independent verification. Pending screen and native question candidates are evidence, not authority to approve. Guarded send requires explicit binding, live native session evidence, idle state and HC idle guard. The receipt does not prove native delivery. HC has no atomic compare-and-send for native session identity. Never blind-retry an unconfirmed send. Request-scoped answer/approval and done-state send remain separate gaps pending real evidence.
+Native tool result success is not work completion or independent verification. Pending screen and native question candidates are evidence, not authority to approve. Guarded send requires an explicit binding and live native session evidence, and accepts `idle` or `done`; `--queue` also accepts `working` and leaves the message in the runtime's own queue. Delivery is `confirmed` only when the runtime transcript or queue log then shows the text; otherwise it stays `unconfirmed`. A host-local send claim refuses a retry with the same binding and text while an earlier send is in flight or unconfirmed. HC has no atomic compare-and-send for native session identity. Never blind-retry an unconfirmed send.
 
 ## Acceptance
 
@@ -60,12 +61,13 @@ Use [`scripts/build-agent-release.sh`](../scripts/README.md) for one committed r
 
 See [the full capability and acceptance plan](validation/flockbook-parity.md) and the [P0 real-environment verification](validation/flockbook-parity.md#p0-real-environment-verification). The same library/CLI and the device-scoped RDR MCP tools expose `card`, `approve`, and `answer`.
 
-Cards are read-only. A response is bound to the exact terminal, native session, blocked episode and native request; every key is preceded by a fresh screen check, and a host-local claim allows one writer across processes. Receipts report `submission`, `steps_sent`/`steps_total`, `stopped`, `prompt_state`, and a `native_result` readback (`confirmed`, `declined`, `pending`, `unknown`).
+Cards are read-only. A response is bound to the exact terminal, native session, blocked episode and native request; every key is preceded by a fresh screen check, and a host-local claim allows one writer across processes. Receipts report `submission`, `steps_sent`/`steps_total`, `stopped`, `prompt_state`, a `native_result` readback (`confirmed`, `declined`, `pending`, `unknown`), and the runtime's exact `native_answer` labels with `native_answer_match`.
 
-Verified live on Claude Code 2.1.341 and Codex 0.173.0:
+Verified live on Claude Code 2.1.341 and Codex 0.177.3:
 
-- Claude: single/multi-question pickers, multi-select, Other free text, review/submit, and one-time `Bash command` / `Create file` / `Edit file` permission prompts (`1` allow once, `esc` deny).
-- Codex: Plan-mode `request_user_input` single/multi-question pickers and the notes row (free text).
-- Explicit unsupported: Pi native prompts (Pi has no question/approval UI and no installed extension), Claude multi-select with Other, Codex multi-select, Codex pick+notes, `request_user_input_async`, clipped permission boxes, unknown layouts, and non-printable free text. Unsupported requests never receive guessed keys and are never converted into ordinary messages.
+- Claude: single/multi-question pickers, multi-select with Other free text, mixed multi-select/single questions, review/submit, and one-time `Bash command` / `Create file` / `Edit file` / `Fetch` / web-search permission prompts (`1` allow once, `esc` deny; persistent-grant options are never used).
+- Codex: Plan-mode `request_user_input` single/multi-question pickers, notes free text, and a pick together with notes (notes attach to the highlighted row); command-approval prompts allow once with `1`, deny with `esc`.
+- Explicit unsupported: Pi native prompts (Pi has no question/approval UI and no installed extension), Codex multi-select, `request_user_input_async` (Codex accepts the call but opens no readable TUI prompt), clipped permission boxes, unknown layouts, and non-printable free text. Unsupported requests never receive guessed keys and are never converted into ordinary messages.
+- Cross-machine interaction is not live-verified: this host has no second machine configured (`hc machine ls` is empty). The remote branch is covered by contract tests only.
 
 No automatic or persistent grants. The global read-only Viewer has no interaction controls.

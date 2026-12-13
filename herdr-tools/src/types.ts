@@ -59,7 +59,7 @@ export interface SessionRef {
 }
 export interface MediaRef { index: number; sha256: string; mime: 'image/png'|'image/jpeg'|'image/gif'|'image/webp'; bytes: number }
 export interface NativeEvent {
-  kind: 'user' | 'assistant' | 'tool_call' | 'tool_result' | 'boundary' | 'turn_end' | 'gap' | 'media';
+  kind: 'user' | 'queued' | 'assistant' | 'tool_call' | 'tool_result' | 'boundary' | 'turn_end' | 'gap' | 'media';
   text: string; timestamp: string | null; native_id: string; truncated: boolean;
   event_id?: string; call_id?: string | null; tool?: string | null; is_error?: boolean | null; media?: MediaRef;
 }

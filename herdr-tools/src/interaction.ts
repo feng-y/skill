@@ -1,7 +1,7 @@
 import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { arr, digest, obj, str, HerdrError } from './types.js';
+import { arr, digest, int, obj, str, HerdrError } from './types.js';
 import type { NativeEvent, RecordValue } from './types.js';
 
 export interface Choice {
@@ -43,6 +43,9 @@ export interface InteractionReceipt {
   steps_sent: number; steps_total: number;
   stopped: 'changed' | 'stuck' | 'unconfirmed' | null;
   native_result: NativeResult;
+  /** Exact labels the runtime recorded for the bound call, keyed by question id. */
+  native_answer: Record<string, string[]> | null;
+  native_answer_match: boolean | null;
 }
 export type Parsed = {prompt: Prompt; stable: unknown};
 
@@ -76,12 +79,83 @@ function inputOf(text: string): RecordValue | null {
 
 const PERMISSION_TOOLS: Record<string, string> = {'Bash command': 'Bash', 'Create file': 'Write', 'Edit file': 'Edit'};
 
+function approvalRows(ls: string[], ask: number, foot: number): {mark: string | null; label: string}[] | null {
+  const rows: {mark: string | null; label: string}[] = [];
+  for (const raw of ls.slice(ask + 1, foot)) {
+    if (!raw.trim()) continue;
+    const m = /^\s*(?:(❯|›)\s*)?(\d+)\.\s+(.+)$/.exec(raw);
+    if (m) {
+      if (Number(m[2]) !== rows.length + 1) return null;
+      rows.push({mark: m[1] ?? null, label: m[3]!.trim()});
+    } else {
+      const row = rows.at(-1);
+      if (!row || !/^\s{2,}\S/.test(raw)) return null;
+      row.label = flat(row.label + ' ' + raw.trim());
+    }
+  }
+  return rows.length >= 2 && rows.length <= 6 && rows.filter(x => x.mark).length === 1 ? rows : null;
+}
+
+function claudeOptions(rows: {label: string}[]): boolean {
+  const labels = rows.map(x => x.label);
+  return labels[0] === 'Yes' && /^No(?:,.*)?(?: \(esc\))?$/.test(labels.at(-1)!) &&
+    labels.slice(1, -1).every(x => x.startsWith('Yes, and '));
+}
+
+function claudeFetch(ls: string[], ask: number, events: NativeEvent[]): Parsed | null {
+  const header = ls.findLastIndex((x, i) => i < ask && /^\s*Fetch(?:\s{2,}.+)?\s*$/.test(x));
+  if (header < 0) return null;
+  const body = ls.slice(header + 1, ask);
+  const rules = body.map((x, i) => dashed(x) ? i : -1).filter(i => i >= 0);
+  if (rules.length !== 2) return null;
+  const inner = body.slice(rules[0]! + 1, rules[1]!).map(x => x.trim()).filter(Boolean);
+  const urlLine = /^url:\s*(\S+)$/.exec(inner[0] ?? '');
+  const promptLine = /^prompt:\s*(.+)$/.exec(inner[1] ?? '');
+  if (!urlLine || !promptLine || inner.length !== 2) return null;
+  const url = urlLine[1]!, prompt = promptLine[1]!.trim();
+  const candidates = outstanding(events, ['WebFetch']).filter(c => {
+    const input = inputOf(c.text);
+    return !!input && str(input.url)?.replace(/\/$/, '') === url.replace(/\/$/, '') &&
+      flat(str(input.prompt) ?? '') === flat(prompt);
+  });
+  return {prompt: {kind: 'approval', title: 'Fetch', tool: 'WebFetch', command: `url: ${url}\nprompt: ${prompt}`,
+    display: ls.slice(header, last(ls) + 1).join('\n'), actions: ['allow_once', 'deny'],
+    native_call_id: candidates.length === 1 ? candidates[0]!.call_id : null},
+  stable: {kind: 'approval', title: 'Fetch', url, prompt}};
+}
+
+function claudeWebSearch(ls: string[], ask: number, events: NativeEvent[]): Parsed | null {
+  const header = ls.findLastIndex((x, i) => i < ask && /^\s*Tool use\s*$/.test(x));
+  if (header < 0) return null;
+  const body = ls.slice(header + 1, ask);
+  const wanted = body.map(x => /^\s*│\s*Claude wants to search the web for:\s*(.+?)\s*$/.exec(x)).find(Boolean);
+  const query = wanted?.[1]?.trim();
+  if (!query) return null;
+  const shown = body.map(x => /^\s*Web Search\("(.+)"\)\s*$/.exec(x)).find(Boolean);
+  if (!shown || flat(shown[1]!) !== flat(query)) return null;
+  const candidates = outstanding(events, ['WebSearch']).filter(c => {
+    const input = inputOf(c.text);
+    return !!input && flat(str(input.query) ?? '') === flat(query);
+  });
+  return {prompt: {kind: 'approval', title: 'Tool use', tool: 'WebSearch', command: `Web Search("${query}")`,
+    display: ls.slice(header, last(ls) + 1).join('\n'), actions: ['allow_once', 'deny'],
+    native_call_id: candidates.length === 1 ? candidates[0]!.call_id : null},
+  stable: {kind: 'approval', title: 'Tool use', query}};
+}
+
 function claudeApproval(screen: string, events: NativeEvent[]): Parsed | null {
   const ls = textLines(screen), foot = last(ls);
   if (!permissionFooter(ls[foot])) return null;
   const ask = ls.findLastIndex((x, i) => i < foot && /^Do you want to .+\?$/.test(x.trim()));
+  if (ask < 0) return null;
+  const rows = approvalRows(ls, ask, foot);
+  if (!rows || !claudeOptions(rows)) return null;
+  const fetch = claudeFetch(ls, ask, events);
+  if (fetch) return fetch;
+  const search = claudeWebSearch(ls, ask, events);
+  if (search) return search;
   const top = ls.findLastIndex((x, i) => i < ask && solid(x));
-  if (ask < 0 || top < 0) return null;
+  if (top < 0) return null;
   const body = ls.slice(top + 1, ask).map(x => x.trim()).filter(x => x && !x.startsWith('Tip:') && !x.startsWith('⚠'));
   const title = body[0];
   const tool = title ? PERMISSION_TOOLS[title] : undefined;
@@ -94,24 +168,6 @@ function claudeApproval(screen: string, events: NativeEvent[]): Parsed | null {
   // Bash shows a human description above the box; the rules hold the command.
   const command = tool === 'Bash' ? guttered.join('\n') : [target, ...guttered].join('\n');
   if (tool !== 'Bash' && !target) return null;
-  // Options: continuation lines belong to the row above.
-  const rows: {mark: string | null; number: number; label: string}[] = [];
-  for (const raw of ls.slice(ask + 1, foot)) {
-    if (!raw.trim()) continue;
-    const m = /^\s*(?:(❯|›)\s*)?(\d+)\.\s+(.+)$/.exec(raw);
-    if (m) {
-      if (Number(m[2]) !== rows.length + 1) return null;
-      rows.push({mark: m[1] ?? null, number: rows.length + 1, label: m[3]!.trim()});
-    } else {
-      const row = rows.at(-1);
-      if (!row || !/^\s{2,}\S/.test(raw)) return null;
-      row.label = flat(row.label + ' ' + raw.trim());
-    }
-  }
-  const labels = rows.map(x => x.label);
-  if (rows.length < 2 || rows.length > 6 || rows.filter(x => x.mark).length !== 1) return null;
-  if (labels[0] !== 'Yes' || !/^No(?:,.*)?(?: \(esc\))?$/.test(labels.at(-1)!) ||
-      labels.slice(1, -1).some(x => !x.startsWith('Yes, and '))) return null;
   const display = ls.slice(top, foot + 1).join('\n');
   // The one outstanding call this box shows, when the log still names it exactly.
   const candidates = outstanding(events, ['Bash', 'Write', 'Edit']).filter(c => {
@@ -125,7 +181,7 @@ function claudeApproval(screen: string, events: NativeEvent[]): Parsed | null {
   });
   return {prompt: {kind: 'approval', title, tool, command, display, actions: ['allow_once', 'deny'],
     native_call_id: candidates.length === 1 ? candidates[0]!.call_id : null},
-  stable: {kind: 'approval', title, command, body, labels}};
+  stable: {kind: 'approval', title, command, body, labels: rows.map(x => x.label)}};
 }
 
 // ---- Claude question picker -----------------------------------------------
@@ -201,7 +257,11 @@ function claudePicker(screen: string, events: NativeEvent[]): Parsed | null {
     if (!prev || !/^\s{3,}\S/.test(raw) || /^[❯›]/.test(raw.trim())) return null;
     prev.description = flat(prev.description + ' ' + raw.trim());
   }
-  if (!rows.length || rows.filter(x => x.mark).length + (submitFocus ? 1 : 0) !== 1 || mode.submit !== submitFocus) return null;
+  if (!rows.length || rows.filter(x => x.mark).length + (submitFocus ? 1 : 0) !== 1 || mode.submit !== submitFocus) {
+    // The Other editor keeps its row focused and shows Submit unfocused.
+    const editing = flat(ls[foot] ?? '').includes('ctrl+g to edit in Vim');
+    if (!(editing && submit && !submitFocus && rows.filter(x => x.mark).length === 1)) return null;
+  }
   if (submit && !rows.some(x => x.boxed)) return null; // Submit only belongs to a multi-select picker
   const display = ls.slice(bar, foot + 1).join('\n');
   const logs = claudeLog(events);
@@ -242,6 +302,35 @@ function claudePicker(screen: string, events: NativeEvent[]): Parsed | null {
   return {prompt: {kind: 'question', agent: 'claude', questions: [q], native_call_id: null, display,
     supports_other: true, current: 0, stage: 'question'},
   stable: {kind: 'question', questions: [q]}};
+}
+
+// ---- Codex command approval ------------------------------------------------
+
+function codexCommandOf(text: string): string | null {
+  const m = /(?:^|[^A-Za-z0-9_])cmd:\s*"((?:[^"\\]|\\.)*)"/.exec(text);
+  if (!m) return null;
+  try { const value = JSON.parse('"' + m[1]! + '"'); return typeof value === 'string' ? value : null; }
+  catch { return null; }
+}
+
+function codexApproval(screen: string, events: NativeEvent[]): Parsed | null {
+  const ls = textLines(screen), foot = last(ls);
+  if (flat(ls[foot] ?? '') !== 'Press enter to confirm or esc to cancel') return null;
+  const head = ls.findLastIndex(x => x.trim() === 'Would you like to run the following command?');
+  if (head < 0 || head >= foot) return null;
+  const dollar = ls.findIndex((x, i) => i > head && i < foot && /^\s*\$\s+\S/.test(x));
+  if (dollar < 0) return null;
+  const command = ls[dollar]!.replace(/^\s*\$\s+/, '').trim();
+  const rows = approvalRows(ls, dollar, foot);
+  if (!rows) return null;
+  if (!/^Yes, proceed(?: \(y\))?$/.test(rows[0]!.label) ||
+      rows.slice(1, -1).some(x => !/^Yes, and don't ask again\b/.test(x.label)) ||
+      !/^No, and tell Codex what to do differently(?: \(esc\))?$/.test(rows.at(-1)!.label)) return null;
+  const candidates = outstanding(events, ['exec']).filter(c => flat(codexCommandOf(c.text) ?? '') === flat(command));
+  return {prompt: {kind: 'approval', title: 'Command', tool: 'exec', command,
+    display: ls.slice(head, foot + 1).join('\n'), actions: ['allow_once', 'deny'],
+    native_call_id: candidates.length === 1 ? candidates[0]!.call_id : null},
+  stable: {kind: 'approval', title: 'Command', command, labels: rows.map(x => x.label)}};
 }
 
 // ---- Codex request_user_input picker ---------------------------------------
@@ -330,7 +419,7 @@ function codexLog(events: NativeEvent[]): {call_id: string; questions: Question[
 export function parsePrompt(app: string, screen: string, events: NativeEvent[], statusKind?: string): Parsed | null {
   if (!screen || Buffer.byteLength(screen) > 64 * 1024 || screen.includes('\x1b')) return null;
   if (isClaude(app)) return statusKind === 'permission' ? claudeApproval(screen, events) : claudePicker(screen, events);
-  if (app === 'codex') return statusKind === 'permission' ? null : codexPicker(screen, events);
+  if (app === 'codex') return statusKind === 'permission' ? codexApproval(screen, events) : codexPicker(screen, events);
   return null;
 }
 export function requestId(binding: string, turn: number, statusMs: number, parsed: Parsed): string {
@@ -381,10 +470,19 @@ function claudeSteps(prompt: Extract<Prompt, {kind: 'question'}>, answers: Answe
     // (or the review step) proves that this one advanced the picker.
     const here: StepExpect = {stage: 'question', current: k};
     if (q.multi_select) {
-      if (a.other) throw new HerdrError('unsupported', 'multi-select Other has no verified key sequence');
-      steps.push({kind: 'keys', keys: a.picks.map(i => String(i + 1)), expect: here});
-      steps.push({kind: 'keys', keys: ['tab'], expect: here});
-      steps.push({kind: 'keys', keys: ['enter'], expect: here});
+      // Digits toggle picks; the Other row is the last numbered row. Typing
+      // opens its editor; Enter confirms it and moves focus to Submit/Next.
+      const keys = a.picks.map(i => String(i + 1));
+      if (a.other) keys.push(String(q.options.length + 1));
+      steps.push({kind: 'keys', keys, expect: here});
+      if (a.other) {
+        steps.push({kind: 'text', text: a.other, expect: here});
+        steps.push({kind: 'keys', keys: ['enter'], expect: here});
+        steps.push({kind: 'keys', keys: ['enter'], expect: here});
+      } else {
+        steps.push({kind: 'keys', keys: ['tab'], expect: here});
+        if (k === qs.length - 1) steps.push({kind: 'keys', keys: ['enter'], expect: here});
+      }
     } else if (a.other) {
       if (a.picks.length) throw new HerdrError('unsupported', 'a pick together with Other has no verified key sequence');
       steps.push({kind: 'keys', keys: [String(q.options.length + 1)], expect: here});
@@ -407,9 +505,9 @@ function codexSteps(prompt: Extract<Prompt, {kind: 'question'}>, answers: Answer
     if (q.multi_select) throw new HerdrError('unsupported', 'Codex has no multi-select picker');
     const here: StepExpect = {stage: 'question', current: k};
     if (a.other) {
-      // Verified: notes open on Codex's own "None of the above" row.
-      if (a.picks.length) throw new HerdrError('unsupported', 'a pick together with notes has no verified key sequence');
-      const row = q.options.length;
+      // Notes open on the highlighted row: the picked option, or Codex's own
+      // "None of the above" row when there is no pick. Enter submits both.
+      const row = a.picks.length ? a.picks[0]! : q.options.length;
       if (row > 0) steps.push({kind: 'keys', keys: Array(row).fill('down') as string[], expect: here});
       steps.push({kind: 'keys', keys: ['tab'], expect: here});
       steps.push({kind: 'text', text: a.other, expect: here});
@@ -440,6 +538,53 @@ export function inputKey(prompt: Prompt, action: InteractionAction): string {
   if (steps.length !== 1 || steps[0]!.kind !== 'keys' || steps[0]!.keys.length !== 1)
     throw new HerdrError('unsupported', 'this action needs a multi-step input sequence');
   return steps[0]!.keys[0]!;
+}
+
+function jsonString(raw: string): string | null {
+  try { const v = JSON.parse('"' + raw + '"'); return typeof v === 'string' ? v : null; }
+  catch { return null; }
+}
+
+/** Exact answer labels from the runtime's own tool result, or null when the
+ * bounded text does not carry a recognizable answer map. */
+export function nativeAnswers(prompt: Prompt, text: string): Record<string, string[]> | null {
+  if (prompt.kind !== 'question') return null;
+  const out: Record<string, string[]> = {};
+  if (prompt.agent === 'codex') {
+    const body = inputOf(text), raw = obj(obj(body).answers);
+    for (const k of Object.keys(raw)) {
+      const values = arr(obj(raw[k]).answers).filter((x): x is string => typeof x === 'string');
+      if (prompt.questions.some(q => q.id === k) && values.length) out[k] = values;
+    }
+  } else {
+    // "The user answered: "Q"="A", "Q2"="B". …" and the multi-question form.
+    const pairs = /"((?:[^"\\]|\\.)*)"="((?:[^"\\]|\\.)*)"/g;
+    for (let m = pairs.exec(text); m; m = pairs.exec(text)) {
+      const question = jsonString(m[1]!), value = jsonString(m[2]!);
+      const q = question === null ? undefined : prompt.questions.find(x => flat(x.text) === flat(question));
+      if (q && value !== null) out[q.id] = [value];
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** Compare the requested labels with the runtime's recorded labels. Null when
+ * the runtime did not record an answer map. */
+export function answersMatch(prompt: Prompt, answers: Answer[], native: Record<string, string[]> | null): boolean | null {
+  if (prompt.kind !== 'question' || !native) return null;
+  const expected: Record<string, string[]> = {};
+  for (let k = 0; k < prompt.questions.length; k++) {
+    const q = prompt.questions[k]!, a = answerFor(prompt.questions, answers, k);
+    const labels = a.picks.map(i => q.options[i]!.label);
+    if (prompt.agent === 'codex') {
+      const row = a.picks.length ? labels : ['None of the above'];
+      expected[q.id] = a.other ? [...row, 'user_note: ' + a.other] : labels;
+    } else {
+      expected[q.id] = [[...labels, ...(a.other ? [a.other] : [])].join(', ')];
+    }
+  }
+  const keys = [...new Set([...Object.keys(expected), ...Object.keys(native)])].sort();
+  return keys.every(k => JSON.stringify(expected[k] ?? null) === JSON.stringify(native[k] ?? null));
 }
 
 /** A tiny host-local per-request claim, shared across Library/CLI processes.
@@ -475,4 +620,46 @@ export class InteractionClaims {
     try { return JSON.parse(await readFile(this.path(id), 'utf8')); }
     catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null; throw e; }
   }
+}
+
+/** Host-local send claims. A retry is refused while an earlier send with the
+ * same binding and text is still in flight or its delivery is unconfirmed.
+ * A confirmed delivery frees the claim, so the same text can be sent again. */
+export class SendClaims {
+  constructor(private readonly dir: string) {}
+  private path(id: string) {
+    if (!/^[0-9a-f]{64}$/.test(id)) throw new HerdrError('invalid', 'invalid send id');
+    return join(this.dir, id + '.json');
+  }
+  async claim(id: string): Promise<boolean> {
+    await mkdir(this.dir, {recursive: true, mode: 0o700});
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let f;
+      try { f = await open(this.path(id), 'wx', 0o600); }
+      catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+        let state: RecordValue = {};
+        try { state = obj(JSON.parse(await readFile(this.path(id), 'utf8'))); } catch { /* unreadable claim is stale */ }
+        const age = Date.now() - (int(state.at) ?? 0);
+        if ((state.state === 'unconfirmed' || state.state === 'sending') && age < 600_000) return false;
+        await unlink(this.path(id)).catch(() => {});
+        continue;
+      }
+      try {
+        await f.writeFile(JSON.stringify({state: 'sending', at: Date.now()}));
+        await f.sync();
+      } finally { await f.close(); }
+      return true;
+    }
+    return false;
+  }
+  async finish(id: string): Promise<void> {
+    const path = this.path(id), temp = path + '.' + randomUUID();
+    try {
+      const f = await open(temp, 'wx', 0o600);
+      try { await f.writeFile(JSON.stringify({state: 'unconfirmed', at: Date.now()})); await f.sync(); } finally { await f.close(); }
+      await rename(temp, path);
+    } finally { await unlink(temp).catch(() => {}); }
+  }
+  async release(id: string): Promise<void> { await unlink(this.path(id)).catch(() => {}); }
 }

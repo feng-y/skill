@@ -7,7 +7,7 @@ import type { HistoryCursor, HistoryOptions } from './history.js';
 import type { PictureQuery } from './picture.js';
 import type { ResourceQuery } from './open-check.js';
 
-const usage = 'herdr-tools version | open-check <terminal> --ref JSON | picture <terminal> --ref JSON | status <terminal> | commands <terminal> | doctor | list [--local] | inspect <terminal> [--limit N] [--cursor JSON] | send <terminal> --binding HASH --message TEXT | history <terminal> [--direction older|newer] [--cursor JSON] [--limit N] | search <terminal> --query TEXT | glance <terminal> | resources <terminal> | card <terminal> | approve <terminal> --binding HASH --request HASH --decision allow_once|deny | answer <terminal> --binding HASH --request HASH --answers JSON';
+const usage = 'herdr-tools version | open-check <terminal> --ref JSON | picture <terminal> --ref JSON | status <terminal> | commands <terminal> | doctor | list [--local] | inspect <terminal> [--limit N] [--cursor JSON] | send <terminal> --binding HASH --message TEXT [--queue] | history <terminal> [--direction older|newer] [--cursor JSON] [--limit N] | search <terminal> --query TEXT | glance <terminal> | resources <terminal> | card <terminal> | approve <terminal> --binding HASH --request HASH --decision allow_once|deny | answer <terminal> --binding HASH --request HASH --answers JSON';
 function invalid(message: string): never { throw new HerdrError('invalid', message); }
 async function dispatch(argv: string[]) {
   const command = argv[0];
@@ -83,9 +83,9 @@ async function dispatch(argv: string[]) {
     return client.answer(addr,values.binding!,values.request!,answers!);
   }
   if (command === 'send') {
-    const {values, positionals} = parseArgs({args: argv.slice(1), options: {binding: {type: 'string'}, message: {type: 'string'}}, allowPositionals: true, strict: true});
+    const {values, positionals} = parseArgs({args: argv.slice(1), options: {binding: {type: 'string'}, message: {type: 'string'}, queue: {type: 'boolean'}}, allowPositionals: true, strict: true});
     if (positionals.length !== 1 || !values.binding || !values.message) invalid(usage);
-    return client.send(positionals[0]!, values.binding!, values.message!);
+    return client.send(positionals[0]!, values.binding!, values.message!, {queue: values.queue});
   }
   return invalid(usage);
 }

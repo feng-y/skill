@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, appendFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { HerdrClient } from '../dist/index.js';
-import { parsePrompt, inputSteps, inputKey } from '../dist/interaction.js';
+import { parsePrompt, inputSteps, inputKey, nativeAnswers, answersMatch } from '../dist/interaction.js';
 
 // Screen text captured live from Claude Code 2.1.341 and Codex 0.173.0.
 const bar = '─'.repeat(60);
@@ -24,10 +24,40 @@ const claudeTabs = [
 const claudeReview = [
   '  Ask  Color ✔   Size ✔   Submit', '', '  Color:  Red', '  Size:   M', '', '  ❯ 1. Submit answers',
   '    2. Cancel', '', '  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel'].join('\n');
+const mixedFirst = [
+  '  Ask  Colors   Size   Submit', '', '  Pick colors?', '  ❯ 1. [ ] Red', '       red',
+  '    2. [ ] Blue', '       blue', '    3. [ ] Type something else', '       Next', '',
+  '  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel'].join('\n');
+const mixedSecond = [
+  '  Ask  Colors ✔   Size   Submit', '', '  Pick a size?', '  ❯ 1. S (small)', '       small',
+  '    2. M (medium)', '       medium', '    3. Type something else', '',
+  '  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel'].join('\n');
 const codex = [
   '  Question 1/1 (1 unanswered)', '  Pick a color?', '', '  › 1. Red                warm',
   '    2. Blue               cool', '    3. None of the above  Optionally, add details in notes (tab)',
   '', '  tab to add notes | enter to submit answer | esc to interrupt'].join('\n');
+const claudeFetch = [
+  ' Fetch               ctrl+x r to report unwanted prompt',
+  ' Claude wants to fetch content from example.com', '',
+  dash, ' url: https://example.com/', ' prompt: What is the page title?', dash, '',
+  ' Do you want to allow Claude to fetch this content?',
+  ' ❯ 1. Yes', "   2. Yes, and don't ask again for example.com",
+  '   3. No, and tell Claude what to do differently', '',
+  ' enter to confirm · esc to cancel'].join('\n');
+const claudeSearch = [
+  ' Tool use', ' │ Claude wants to search the web for: example domain', dash,
+  ' Web Search("example domain")', dash, '',
+  ' Do you want to proceed?', ' ❯ 1. Yes',
+  "   2. Yes, and don't ask again for Web Search commands in /tmp/parity",
+  '   3. No', '', ' tab to amend · esc to cancel'].join('\n');
+const codexApproval = [
+  '  Would you like to run the following command?', '', '  Environment: local', '',
+  '  Reason: May I run the exact command outside the sandbox?', '',
+  '  $ echo hi > /tmp/parity/outside.txt', '', '',
+  '› 1. Yes, proceed (y)',
+  "  2. Yes, and don't ask again for commands that start with `echo hi` (p)",
+  '  3. No, and tell Codex what to do differently (esc)', '',
+  '  Press enter to confirm or esc to cancel'].join('\n');
 
 function permission(title, target, body, ask) {
   return ['old output', bar, ' ' + title, ' ' + target, '', dash, body, dash, '', ' ' + ask, ' ❯ 1. Yes',
@@ -39,15 +69,45 @@ const write = permission('Create file', '../parity/write-check.txt', '  1 hi', '
 const edit = permission('Edit file', '../parity/write-check.txt', ' 1 -hi\n 1 +bye', 'Do you want to make this edit to write-check.txt?');
 
 const call = (tool, call_id, input) => ({kind: 'tool_call', tool, call_id, truncated: false, text: JSON.stringify(input)});
+const rawCall = (tool, call_id, text) => ({kind: 'tool_call', tool, call_id, truncated: false, text});
 const claudeQuestion = (id = 'call_q', questions = [{question: 'Pick a color?', header: 'Color',
   options: [{label: 'Red', description: 'warm'}, {label: 'Blue', description: 'cool'}], multiSelect: false}]) =>
   call('AskUserQuestion', id, {questions});
 const twoQuestions = [claudeQuestion('call_two', [
   {question: 'Pick a color?', header: 'Color', options: [{label: 'Red', description: 'red'}, {label: 'Blue', description: 'blue'}], multiSelect: false},
   {question: 'Pick a size?', header: 'Size', options: [{label: 'S', description: 'small'}, {label: 'M', description: 'medium'}, {label: 'L', description: 'large'}], multiSelect: false}])];
+const mixedQuestions = [claudeQuestion('call_mixed', [
+  {question: 'Pick colors?', header: 'Colors', options: [{label: 'Red', description: 'red'}, {label: 'Blue', description: 'blue'}], multiSelect: true},
+  {question: 'Pick a size?', header: 'Size', options: [{label: 'S (small)', description: 'small'}, {label: 'M (medium)', description: 'medium'}], multiSelect: false}])];
 const codexQuestion = call('request_user_input', 'call_x', {questions: [{id: 'color', header: 'Color',
   question: 'Pick a color?', options: [{label: 'Red', description: 'warm'}, {label: 'Blue', description: 'cool'}]}]});
 const isCode = code => e => e.code === code;
+
+test('verified Claude fetch/search and Codex command approvals bind the native call', () => {
+  const fetch = parsePrompt('claude-code', claudeFetch,
+    [call('WebFetch', 'call_f', {url: 'https://example.com/', prompt: 'What is the page title?'})], 'permission');
+  assert.equal(fetch.prompt.kind, 'approval');
+  assert.equal(fetch.prompt.tool, 'WebFetch');
+  assert.equal(fetch.prompt.native_call_id, 'call_f');
+  assert.deepEqual(inputSteps(fetch.prompt, {kind: 'approval', decision: 'allow_once'}).map(s => s.keys), [['1']]);
+
+  const search = parsePrompt('claude-code', claudeSearch,
+    [call('WebSearch', 'call_s', {query: 'example domain'})], 'permission');
+  assert.equal(search.prompt.tool, 'WebSearch');
+  assert.equal(search.prompt.native_call_id, 'call_s');
+
+  const codexCmd = parsePrompt('codex', codexApproval,
+    [rawCall('exec', 'call_c', 'text(await tools.exec_command({cmd:"echo hi > /tmp/parity/outside.txt"}))')], 'permission');
+  assert.equal(codexCmd.prompt.kind, 'approval');
+  assert.equal(codexCmd.prompt.tool, 'exec');
+  assert.equal(codexCmd.prompt.native_call_id, 'call_c');
+  assert.equal(codexCmd.prompt.command, 'echo hi > /tmp/parity/outside.txt');
+  assert.deepEqual(inputSteps(codexCmd.prompt, {kind: 'approval', decision: 'deny'}).map(s => s.keys), [['esc']]);
+
+  // A changed target or an unknown option shape stays unsupported.
+  assert.equal(parsePrompt('claude-code', claudeFetch, [], 'permission').prompt.native_call_id, null);
+  assert.equal(parsePrompt('codex', codexApproval.replace('Yes, proceed', 'Maybe'), [], 'permission'), null);
+});
 
 test('real permission boxes allow one-time allow or deny, never a persistent grant', () => {
   for (const [screen, tool] of [[bash, 'Bash'], [write, 'Write'], [edit, 'Edit']]) {
@@ -91,8 +151,11 @@ test('Claude multi-select and multi-question produce gated step sequences', () =
   assert.deepEqual(multi.prompt.questions[0].options.map(o => o.label), ['Red', 'Blue', 'Green']);
   assert.deepEqual(inputSteps(multi.prompt, {kind: 'question', answers: [{question_id: 'q0', picks: [0, 2]}]})
     .map(s => s.keys), [['1', '3'], ['tab'], ['enter']]);
-  assert.throws(() => inputSteps(multi.prompt, {kind: 'question',
-    answers: [{question_id: 'q0', picks: [0], other: 'teal'}]}), isCode('unsupported'));
+  // Live: digits toggle picks and the Other row, typing opens its editor,
+  // Enter confirms the text, the next Enter submits.
+  assert.deepEqual(inputSteps(multi.prompt, {kind: 'question',
+    answers: [{question_id: 'q0', picks: [0], other: 'teal'}]})
+    .map(s => s.kind === 'text' ? s.text : s.keys), [['1', '4'], 'teal', ['enter'], ['enter']]);
 
   const first = parsePrompt('claude-code', [bar, '  Ask  Color   Size   Submit', '', '  Pick a color?',
     '  ❯ 1. Red', '       red', '    2. Blue', '       blue', '    3. Type something else', '',
@@ -108,6 +171,18 @@ test('Claude multi-select and multi-question produce gated step sequences', () =
   const review = parsePrompt('claude-code', claudeReview, twoQuestions, 'question');
   assert.equal(review.prompt.stage, 'review');
   assert.equal(review.prompt.native_call_id, 'call_two');
+
+  // Mixed multi-question: a multi-select question advances with Tab (no pick
+  // is committed); Other advances after its editor is confirmed.
+  const mixed = parsePrompt('claude-code', mixedFirst, mixedQuestions, 'question');
+  assert.equal(mixed.prompt.current, 0);
+  assert.deepEqual(inputSteps(mixed.prompt, {kind: 'question',
+    answers: [{question_id: 'q0', picks: [0]}, {question_id: 'q1', picks: [1]}]})
+    .map(s => s.keys), [['1'], ['tab'], ['2'], ['1']]);
+  assert.deepEqual(inputSteps(mixed.prompt, {kind: 'question',
+    answers: [{question_id: 'q0', picks: [0], other: 'teal'}, {question_id: 'q1', picks: [1]}]})
+    .map(s => s.kind === 'text' ? s.text : s.keys), [['1', '3'], 'teal', ['enter'], ['enter'], ['2'], ['1']]);
+  assert.equal(parsePrompt('claude-code', mixedSecond, mixedQuestions, 'question').prompt.current, 1);
 });
 
 test('Codex picker requires the exact outstanding request; multi and notes steps are exact', () => {
@@ -118,10 +193,31 @@ test('Codex picker requires the exact outstanding request; multi and notes steps
     .map(s => s.keys), [['2']]);
   assert.deepEqual(inputSteps(p.prompt, {kind: 'question', answers: [{question_id: 'color', picks: [], other: 'teal'}]})
     .map(s => s.kind === 'text' ? s.text : s.keys), [['down', 'down'], ['tab'], 'teal', ['enter']]);
+  // Live: notes attach to the highlighted pick; no key is needed for row 0.
+  assert.deepEqual(inputSteps(p.prompt, {kind: 'question', answers: [{question_id: 'color', picks: [1], other: 'teal'}]})
+    .map(s => s.kind === 'text' ? s.text : s.keys), [['down'], ['tab'], 'teal', ['enter']]);
+  assert.deepEqual(inputSteps(p.prompt, {kind: 'question', answers: [{question_id: 'color', picks: [0], other: 'mint'}]})
+    .map(s => s.kind === 'text' ? s.text : s.keys), [['tab'], 'mint', ['enter']]);
   assert.equal(parsePrompt('codex', codex, [], 'question'), null);
   assert.equal(parsePrompt('codex', codex.replace('warm', 'changed'), [codexQuestion], 'question'), null);
   assert.equal(parsePrompt('codex', codex, [codexQuestion, {kind: 'tool_result', call_id: 'call_x'}], 'question'), null);
   assert.equal(parsePrompt('codex', codex, [codexQuestion, {...codexQuestion, call_id: 'other'}], 'question'), null);
+});
+
+test('native answer maps keep the exact runtime labels', () => {
+  const claude = parsePrompt('claude-code', claudeMulti, [], 'question').prompt;
+  const claudeText = 'The user answered: "Pick colors?"="Red, teal". Read the answers carefully.';
+  const claudeNative = nativeAnswers(claude, claudeText);
+  assert.deepEqual(claudeNative, {q0: ['Red, teal']});
+  assert.equal(answersMatch(claude, [{question_id: 'q0', picks: [0], other: 'teal'}], claudeNative), true);
+  assert.equal(answersMatch(claude, [{question_id: 'q0', picks: [1]}], claudeNative), false);
+  assert.equal(nativeAnswers(claude, 'no answer map here'), null);
+
+  const codexPrompt = parsePrompt('codex', codex, [codexQuestion], 'question').prompt;
+  const codexNative = nativeAnswers(codexPrompt, '{"answers":{"color":{"answers":["Blue","user_note: teal"]}}}');
+  assert.deepEqual(codexNative, {color: ['Blue', 'user_note: teal']});
+  assert.equal(answersMatch(codexPrompt, [{question_id: 'color', picks: [1], other: 'teal'}], codexNative), true);
+  assert.equal(answersMatch(codexPrompt, [{question_id: 'color', picks: [0]}], codexNative), false);
 });
 
 async function fixture(t, screen = bash) {
@@ -131,7 +227,7 @@ async function fixture(t, screen = bash) {
     message: {role: 'assistant', content: [{type: 'tool_use', id: 'call_p', name: 'Bash',
       input: {command: 'printf x > /tmp/parity/perm.txt'}}]}};
   await writeFile(path, JSON.stringify(entry) + '\n');
-  let shown = screen, state = 'blocked', statusMs = 2, sends = 0, lose = false, changeOnRead = 0, reads = 0;
+  let shown = screen, state = 'blocked', statusMs = 2, sends = 0, lose = false, changeOnRead = 0, reads = 0, reply = null;
   const hc = async args => {
     if (args[0] === 'server') return {core: {id: 'core'}};
     if (args[0] === 'get') return {state: 'live', reported: true, created_ms: 1, pid: 11, foreground: {pid: 12},
@@ -145,6 +241,9 @@ async function fixture(t, screen = bash) {
     if (args[0] === 'keys') {
       sends++; assert.deepEqual(args.slice(0, 3), ['keys', '--json', 't1']);
       if (lose) throw Error('lost reply');
+      if (reply !== null) await appendFile(path, JSON.stringify({type: 'user', uuid: 'r' + sends,
+        timestamp: new Date().toISOString(), message: {role: 'user', content: [{type: 'tool_result',
+          tool_use_id: 'call_p', content: reply}]}}) + '\n');
       return {ok: true};
     }
     throw Error('unexpected HC operation ' + args[0]);
@@ -152,7 +251,7 @@ async function fixture(t, screen = bash) {
   const create = () => new HerdrClient({hc, resolve: async () => ({format: 'claude', session: 's', path, source: 'open_file'}),
     claimsDir: join(dir, 'claims')});
   return {create, setScreen: x => { shown = x; }, setStatus: x => { state = x; }, lose: () => { lose = true; },
-    changeAt: n => { changeOnRead = reads + n; }, sends: () => sends};
+    reply: x => { reply = x; }, changeAt: n => { changeOnRead = reads + n; }, sends: () => sends};
 }
 
 test('card is read-only and a stale request never sends', async t => {
@@ -195,6 +294,15 @@ test('lost key receipt retains the claim and exposes partial state', async t => 
   assert.notEqual(next.request_id, card.request_id);
   assert.equal((await a.approve('t1', next.binding, next.request_id, 'allow_once')).submission, 'already_claimed');
   assert.equal(f.sends(), 1);
+});
+
+test('a runtime denial written only as text is declined, not confirmed', async t => {
+  const f = await fixture(t), c = f.create(), card = await c.card('t1');
+  f.reply("The user doesn't want to proceed with this tool use. The tool use was rejected.");
+  const receipt = await c.approve('t1', card.binding, card.request_id, 'deny');
+  assert.equal(receipt.native_result, 'declined');
+  assert.equal(receipt.native_answer, null);
+  assert.equal(receipt.native_answer_match, null);
 });
 
 test('unsupported and unblocked prompts are explicit, not guessed or sent', async t => {

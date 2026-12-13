@@ -20,13 +20,15 @@ import type { RuntimeStatus, CapabilityInventory } from './metadata.js';
 import { readPicture, validPictureQuery } from './picture.js';
 import type { PictureQuery, PictureResult } from './picture.js';
 import { readFile } from 'node:fs/promises';
-import { InteractionClaims, parsePrompt, requestId, claimKey, inputSteps, textKeys } from './interaction.js';
+import { InteractionClaims, SendClaims, parsePrompt, requestId, claimKey, inputSteps, textKeys, nativeAnswers, answersMatch } from './interaction.js';
 import type { InteractionCard, InteractionAction, InteractionReceipt, Answer, InputStep, Prompt, StepExpect, NativeResult, Parsed } from './interaction.js';
 
 export interface InspectOptions {cursor?: unknown; limit?: number}
+export interface SendOptions {queue?: boolean}
 export interface SendReceipt {
-  submission: 'hc_returned'; binding: string; receipt: RecordValue;
-  native_delivery: 'unconfirmed'; atomic_session_check: false;
+  submission: 'hc_returned' | 'unconfirmed' | 'already_sent'; binding: string; receipt: RecordValue;
+  native_delivery: 'confirmed' | 'unconfirmed'; atomic_session_check: false;
+  duplicate: boolean; queue: boolean;
 }
 export interface HerdrReader {
   listAgents(options?: {local?: boolean}): Promise<{agents: AgentInfo[]; scope: 'local' | 'hc'; partial: boolean}>;
@@ -41,7 +43,7 @@ export interface HerdrReader {
   openCheck?(addr:string,query:ResourceQuery):Promise<ResourceCheck>;
 }
 export interface ResourcePage {session: string; resources: ResourceRef[]; older_cursor: HistoryPage['older_cursor']; newer_cursor: HistoryPage['newer_cursor']; has_older: boolean; has_newer: boolean;}
-export interface HerdrOptions {hc?: HcCall; resolve?: SessionResolver; claimsDir?: string}
+export interface HerdrOptions {hc?: HcCall; resolve?: SessionResolver; claimsDir?: string; sendClaimsDir?: string}
 function split(addr: string): {machine?: string; local: string} {
   const a = address(addr), i = a.indexOf('/');
   return i < 0 ? {local: a} : {machine: a.slice(0, i), local: a.slice(i + 1)};
@@ -71,10 +73,13 @@ export class HerdrClient implements HerdrReader {
   readonly hc: HcClient;
   private readonly resolve: SessionResolver;
   private readonly claims: InteractionClaims;
+  private readonly sendClaims: SendClaims;
   constructor(options: HerdrOptions = {}) {
     this.hc = new HcClient(options.hc);
     this.resolve = options.resolve ?? resolveSession;
-    this.claims = new InteractionClaims(options.claimsDir ?? join(process.env.XDG_STATE_HOME || join(homedir(), '.local/state'), 'herdr-tools', 'interaction-claims'));
+    const state = process.env.XDG_STATE_HOME || join(homedir(), '.local/state');
+    this.claims = new InteractionClaims(options.claimsDir ?? join(state, 'herdr-tools', 'interaction-claims'));
+    this.sendClaims = new SendClaims(options.sendClaimsDir ?? join(state, 'herdr-tools', 'send-claims'));
   }
   async version(){
     const packageInfo=obj(JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')));
@@ -298,18 +303,25 @@ export class HerdrClient implements HerdrReader {
       await new Promise(r=>setTimeout(r,100));
     }
   }
-  private async nativeResult(ref: SessionRef|undefined, binding: RecordValue|undefined, callId: string|null|undefined): Promise<NativeResult> {
-    if(!callId || !ref || !binding) return 'unknown';
-    // The runtime appends its result a moment after the picker closes.
-    for(let i=0;i<6;i++){
+  private async nativeOutcome(prompt: Prompt, ref: SessionRef|undefined, binding: RecordValue|undefined, callId: string|null|undefined): Promise<{result: NativeResult; answers: Record<string, string[]>|null}> {
+    if(!callId || !ref || !binding) return {result:'unknown', answers:null};
+    // The runtime appends its result after the picker closes; a tool call may
+    // take a few seconds more. Bounded: absence is reported as pending.
+    for(let i=0;i<10;i++){
       try {
         const page=await readEvents(ref,binding,undefined,MAX_EVENTS);
         const results=page.events.filter(e=>e.kind==='tool_result' && e.call_id===callId);
-        if(results.length) return results.at(-1)!.is_error===true ? 'declined' : 'confirmed';
-      } catch { return 'unknown'; }
-      if(i<5) await new Promise(r=>setTimeout(r,200));
+        if(results.length){
+          const row=results.at(-1)!;
+          // Claude/Codex write a denial as text, not always as is_error.
+          const declined = row.is_error===true ||
+            /the user doesn't want to proceed|aborted by user|user rejected|rejected by user/i.test(row.text);
+          return {result: declined ? 'declined' : 'confirmed', answers: declined ? null : nativeAnswers(prompt, row.text)};
+        }
+      } catch { return {result:'unknown', answers:null}; }
+      if(i<9) await new Promise(r=>setTimeout(r,300));
     }
-    return 'pending';
+    return {result:'pending', answers:null};
   }
   async card(addr: string): Promise<InteractionCard> {
     const {machine,local}=split(addr);
@@ -346,7 +358,8 @@ export class HerdrClient implements HerdrReader {
     const result=(submission:InteractionReceipt['submission'], duplicate=false):InteractionReceipt=>({
       request_id:request,action:action.kind,submission,native_delivery:'unconfirmed',
       atomic_session_check:false,prompt_state:'unknown',duplicate,
-      steps_sent:0,steps_total:steps.length,stopped:null,native_result:'unknown'});
+      steps_sent:0,steps_total:steps.length,stopped:null,native_result:'unknown',
+      native_answer:null,native_answer_match:null});
     if(!await this.claims.claim(first.claim,request,binding,action))
       return result('already_claimed',true);
     let fresh:Awaited<ReturnType<typeof checked>>;
@@ -363,6 +376,13 @@ export class HerdrClient implements HerdrReader {
     let receipt=result('hc_returned');
     let ref=fresh.ref, sessionBinding=fresh.binding;
     let sent=0;
+    const recordNative=async(prompt:Prompt)=>{
+      const outcome=await this.nativeOutcome(prompt,ref,sessionBinding,nativeCallOf(prompt));
+      receipt.native_result=outcome.result;
+      receipt.native_answer=outcome.answers;
+      receipt.native_answer_match=prompt.kind==='question' && action.kind==='question'
+        ? answersMatch(prompt,action.answers,outcome.answers) : null;
+    };
     try {
       for (const step of steps) {
         // Every key is preceded by a fresh terminal/session/screen check.
@@ -387,7 +407,7 @@ export class HerdrClient implements HerdrReader {
       // No key left this process and none is known to be in flight: safe to release.
       if(sent===0 && receipt.stopped!=='unconfirmed'){ await this.claims.release(first.claim); throw e; }
       receipt.steps_sent=sent;
-      receipt.native_result=await this.nativeResult(ref,sessionBinding,nativeCallOf(first.card.prompt));
+      await recordNative(first.card.prompt);
       try {
         const after=await this.captureCard(local);
         if(after.card.state==='none' || (after.card.state==='ready' && after.card.request_id!==request))
@@ -407,7 +427,7 @@ export class HerdrClient implements HerdrReader {
         receipt.prompt_state='still_pending';
     }catch{ /* a failed read is not a confirmed prompt transition */ }
     // A prompt transition does not prove the native result or model reply.
-    receipt.native_result=await this.nativeResult(ref,sessionBinding,nativeCallOf(first.card.prompt));
+    await recordNative(first.card.prompt);
     await this.claims.finish(first.claim,receipt).catch(()=>{});
     return receipt;
   }
@@ -420,30 +440,70 @@ export class HerdrClient implements HerdrReader {
       throw new HerdrError('invalid','bounded structured answers required');
     return this.respond(addr,binding,request,{kind:'question',answers});
   }
-  async send(addr: string, expected: string, message: string): Promise<SendReceipt> {
+  private async delivered(ref: SessionRef, binding: RecordValue, message: string, started: number): Promise<boolean> {
+    const flat = (s: string) => s.trim().replace(/\s+/g, ' ');
+    const needle = flat(message.slice(0, 3500));
+    for (let i = 0; i < 5; i++) {
+      try {
+        const page = await readEvents(ref, binding, undefined, MAX_EVENTS);
+        const hit = page.events.some(e => {
+          if (e.kind !== 'user' && e.kind !== 'queued') return false;
+          if (!e.timestamp || Date.parse(e.timestamp) < started - 5000) return false;
+          return flat(e.text.replace(/^\s*<hc[^>]*>/, '').replace(/<\/hc>\s*$/, '')).includes(needle);
+        });
+        if (hit) return true;
+      } catch { return false; }
+      if (i < 4) await new Promise(r => setTimeout(r, 150));
+    }
+    return false;
+  }
+  async send(addr: string, expected: string, message: string, options: SendOptions = {}): Promise<SendReceipt> {
     const {machine, local} = split(addr);
+    const queue = options.queue === true;
     if (typeof expected !== 'string' || !/^[0-9a-f]{64}$/.test(expected) || typeof message !== 'string' ||
       !message.trim() || Buffer.byteLength(message) > 24000 || message.includes('\0') || message.startsWith('-'))
       throw new HerdrError('invalid', 'binding and bounded nonempty message required');
     if (machine) {
-      const v = await this.hc.remote(machine, ['send', local, '--binding=' + expected, '--message=' + message], true);
-      if (v.submission !== 'hc_returned' || v.binding !== expected || v.native_delivery !== 'unconfirmed')
+      const args = ['send', local, '--binding=' + expected, '--message=' + message, ...(queue ? ['--queue'] : [])];
+      const v = await this.hc.remote(machine, args, true);
+      if (!['hc_returned', 'unconfirmed', 'already_sent'].includes(String(v.submission)) || v.binding !== expected ||
+          (v.native_delivery !== 'confirmed' && v.native_delivery !== 'unconfirmed'))
         throw new HerdrError('unconfirmed', 'remote send receipt malformed; inspect before retrying');
       return v as unknown as SendReceipt;
     }
-    const check = async () => {
+    const check = async (): Promise<string> => {
       const t = await this.hc.terminal(local), id = await this.hc.identity(t, local), ref = await this.resolve(t, id);
       if (ref.source === 'pid_bound_label' || (ref.format === 'pi' && ref.source !== 'pi_live_ref'))
         throw new HerdrError('unresolved', 'native send requires live session evidence');
       if (sendToken(await bound(id, ref), ref) !== expected)
         throw new HerdrError('changed', 'agent/session no longer matches inspected binding');
-      if (statusOf(t).state !== 'idle') throw new HerdrError('not_ready', 'guarded send requires idle; inspect before another attempt');
+      const state = statusOf(t).state ?? 'unknown';
+      // A finished turn (`done`) accepts the next message like an idle one.
+      if (state !== 'idle' && state !== 'done' && !(queue && state === 'working'))
+        throw new HerdrError('not_ready', queue ? 'queued send requires idle, done or working; inspect before another attempt'
+          : 'guarded send requires idle or done; inspect before another attempt');
+      return state;
     };
     await check();
-    await check(); // Re-read identity and session immediately before the HC call.
+    const key = digest({binding: expected, message});
+    if (!await this.sendClaims.claim(key))
+      return {submission: 'already_sent', binding: expected, receipt: {}, native_delivery: 'unconfirmed',
+        atomic_session_check: false, duplicate: true, queue};
+    let state: string;
+    try { state = await check(); }
+    catch (e) { await this.sendClaims.release(key); throw e; }
     let receipt: RecordValue;
-    try { receipt = await this.hc.call(['send', '--json', '--if', 'idle', local, message], 80000); }
-    catch { throw new HerdrError('unconfirmed', 'send outcome unknown; inspect before retrying'); }
-    return {submission: 'hc_returned', binding: expected, receipt, native_delivery: 'unconfirmed', atomic_session_check: false};
+    const started = Date.now();
+    const ifArgs = state === 'working' ? ['--if', 'working'] : state === 'idle' ? ['--if', 'idle'] : [];
+    try { receipt = await this.hc.call(['send', '--json', ...ifArgs, local, message], 80000); }
+    catch { await this.sendClaims.finish(key).catch(() => {}); throw new HerdrError('unconfirmed', 'send outcome unknown; inspect before retrying'); }
+    let delivered = false;
+    try {
+      const t = await this.hc.terminal(local), id = await this.hc.identity(t, local);
+      delivered = await this.delivered(await this.resolve(t, id), {binding: expected}, message, started);
+    } catch { /* delivery stays unconfirmed and the claim is retained */ }
+    if (delivered) await this.sendClaims.release(key); else await this.sendClaims.finish(key);
+    return {submission: 'hc_returned', binding: expected, receipt, native_delivery: delivered ? 'confirmed' : 'unconfirmed',
+      atomic_session_check: false, duplicate: false, queue};
   }
 }
