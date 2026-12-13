@@ -21,9 +21,9 @@ dependency is gone:
 ## Verified on this machine
 
 - `npm run typecheck` and `npm run build` pass for the standalone package.
-- `npm test` passes 19 tests and skips the MySQL marker: core primitives, the shared store
-  contract on SQLite, and the shared snapshot contract on SQLite.
-- With `SUPERAGENT_TEST_MYSQL_URL` set, 25 tests pass: the same store and snapshot contracts also
+- `npm test` passes 27 tests and skips the MySQL marker: core primitives, the shared store
+  contract on SQLite, the shared snapshot contract on SQLite, and SQLite lifecycle cases.
+- With `SUPERAGENT_TEST_MYSQL_URL` set, 38 tests pass: the same store and snapshot contracts also
   run against MySQL. Verification uses a local isolated test database and a host-provided mysql2
   3.24.6 driver; mysql2 is not a dependency of this package.
 - `npm run acceptance` passes the standalone scenarios below with the real Codex runtime and
@@ -32,7 +32,25 @@ dependency is gone:
   loads every public entry; an import of `@superagent/core/dist/memory.js` fails with
   `ERR_PACKAGE_PATH_NOT_EXPORTED`. Transcript: `acceptance/evidence/package-20261213.log`.
 
-Acceptance transcript: `acceptance/evidence/sqlite-20261212.log`.
+Acceptance transcript: `acceptance/evidence/sqlite-20261213.log`.
+
+### Transaction contract
+
+The shared store contract now proves these behaviours on SQLite and MySQL:
+
+- A read or snapshot without a context sees committed rows only while another transaction is open.
+- An independent write runs in its own transaction and survives another transaction's rollback;
+  it never silently joins and then disappears.
+- Two independent transactions run concurrently (serialized by the adapter) instead of being
+  rejected as nested.
+- A transaction context is owned by one store instance and one transaction; a finished or foreign
+  context is rejected with `transaction_context_invalid`. Nested or no-context calls inside an
+  action are rejected with `transaction_context_required`.
+
+SQLite specifics stay inside the adapter: WAL, one writer with `BEGIN IMMEDIATE`, a per-canonical
+path in-process write queue, a separate reader connection for committed-only external reads, and a
+`busy_timeout` for writers in other processes. `close` refuses to run during an open transaction
+and rejects later calls.
 
 ### Backend migration acceptance
 
@@ -70,8 +88,9 @@ Transcript: `acceptance/evidence/migration-20261213.log`. Procedure and boundari
 - No Rook or Hoopoe integration has been attempted from this package.
 - The MySQL adapter takes a caller-created mysql2 pool. A distribution decision for the
   optional driver is still open.
-- SQLite transactions are serialized per database file inside one process; across processes the
-  adapter relies on `busy_timeout`. Long-running work stays outside the transaction.
+- SQLite transactions are serialized per canonical database file inside one process (path aliases
+  are resolved), so two instances on one file do not race in-process; across processes the adapter
+  relies on `busy_timeout`. Long-running work stays outside the transaction.
 - Offline snapshots require a quiesced source and a single writer on the target. They cover
   SuperAgent documents only; native runtime sessions, workspace files, credentials and transport
   receipts are external. Changing codec ids requires an application-level re-encryption step.

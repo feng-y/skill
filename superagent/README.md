@@ -33,7 +33,14 @@ application store.
 | `MemoryDocumentStore` (`./testing`) | Contract tests and isolated hosts only | In-process serialization |
 
 `TransactionContext` is an opaque `{ handle }` produced by one store and passed back unchanged.
-Adapters interpret their own handle; core does not.
+Adapters interpret their own handle; core does not. Each context belongs to one transaction of one
+store instance and is valid only until that transaction ends.
+
+Calls without a context never join an open transaction: `read` and `snapshot` see committed rows
+only, and an independent `write` runs in its own transaction instead of disappearing with another
+one's rollback. Reusing a transaction means passing its context; a nested transaction must pass it
+explicitly, and a context from another store or a finished transaction is rejected. Keep
+transactions short and do not await model calls, RPCs or tools inside one.
 
 ### Offline migration between backends
 

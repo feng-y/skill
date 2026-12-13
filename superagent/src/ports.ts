@@ -1,6 +1,11 @@
 /**
  * An opaque transaction handle produced by one DocumentStore and passed back unchanged.
  * Core never inspects it; only the adapter that created it may interpret it.
+ *
+ * A context belongs to the store instance and the one transaction that created it, and is valid
+ * only until that transaction commits or rolls back. The same context is the legal way to reuse
+ * the transaction; a transaction that means to nest must pass it explicitly. Calls without a
+ * context never join an open transaction and see committed state only.
  */
 export interface TransactionContext {
   readonly handle: unknown;

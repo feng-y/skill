@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { SuperAgentError } from '../errors.js';
 import type { ConfigurationDocument, DocumentCodec, DocumentReadLock, TransactionContext } from '../ports.js';
 import { jsonDocumentCodec } from '../ports.js';
@@ -27,21 +28,31 @@ export interface MysqlPool extends MysqlQueryable {
  * table. The host passes a mysql2 pool, so this package does not depend on mysql2.
  */
 export class MysqlDocumentStore implements SnapshotStore {
+  private readonly contexts = new WeakMap<TransactionContext, MysqlConnection>();
+  private readonly inAction = new AsyncLocalStorage<true>();
+
   constructor(private readonly pool: MysqlPool, private readonly codec: DocumentCodec = jsonDocumentCodec) {}
 
   async transaction<T>(action: (db: TransactionContext) => Promise<T>, connection?: TransactionContext): Promise<T> {
-    if (connection) return action(connection);
+    if (connection) {
+      this.connection(connection);
+      return action(connection);
+    }
+    if (this.inAction.getStore()) throw new Error('superagent_transaction_context_required');
     const db = await this.pool.getConnection();
+    const context: TransactionContext = { handle: db };
+    this.contexts.set(context, db);
     try {
       await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
       await db.beginTransaction();
-      const result = await action({ handle: db });
+      const result = await this.inAction.run(true, () => action(context));
       await db.commit();
       return result;
     } catch (error) {
       await db.rollback().catch(() => {});
       throw error;
     } finally {
+      this.contexts.delete(context);
       db.release();
     }
   }
@@ -49,11 +60,15 @@ export class MysqlDocumentStore implements SnapshotStore {
   async read<T>(scope: string, id: string, ownerId: string, initial: () => T, db?: TransactionContext,
     current: DocumentReadLock = false): Promise<ConfigurationDocument<T>> {
     if (current && !db) throw new Error('configuration_current_read_requires_transaction');
-    return this.readDocument(scope, id, ownerId, initial, db ? this.connection(db) : this.pool, current);
+    if (db) return this.readDocument(scope, id, ownerId, initial, this.connection(db), current);
+    if (this.inAction.getStore()) throw new Error('superagent_transaction_context_required');
+    return this.readDocument(scope, id, ownerId, initial, this.pool, current);
   }
 
   private connection(db: TransactionContext): MysqlConnection {
-    return db.handle as MysqlConnection;
+    const connection = this.contexts.get(db);
+    if (!connection) throw new Error('superagent_transaction_context_invalid');
+    return connection;
   }
 
   private async readDocument<T>(scope: string, id: string, ownerId: string, initial: () => T, db: MysqlQueryable,
@@ -80,6 +95,7 @@ export class MysqlDocumentStore implements SnapshotStore {
     connection?: TransactionContext, _options?: { clearPrevious?: boolean }): Promise<ConfigurationDocument<T>> {
     if (!Number.isSafeInteger(expected) || expected < 0) throw new Error('invalid_revision');
     if (connection) return this.writeWithin(this.connection(connection), scope, id, ownerId, expected, value);
+    if (this.inAction.getStore()) throw new Error('superagent_transaction_context_required');
     return this.transaction(db => this.writeWithin(this.connection(db), scope, id, ownerId, expected, value));
   }
 
@@ -105,6 +121,7 @@ export class MysqlDocumentStore implements SnapshotStore {
   }
 
   async snapshot(): Promise<DocumentSnapshot> {
+    if (this.inAction.getStore()) throw new Error('superagent_transaction_context_required');
     const [rows] = await this.pool.query(
       'SELECT document_key,document_scope,document_id,owner_id,revision,content,updated_at FROM superagent_document_v1 ORDER BY document_key');
     return buildSnapshot(this.codec.id, rows.map(row => ({
