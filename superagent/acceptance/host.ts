@@ -167,6 +167,13 @@ async function startToolStack(input: RuntimeInput, ids: string,
     await appendFile(join(workspace, 'gateway.log'), JSON.stringify(call) + '\n');
     stack.actions.push(call.action);
     await mark('tool-action ' + ids + ' ' + call.action);
+    // Once a decision is pending, a well-behaved runtime stops. Block later calls so a model that
+    // keeps going cannot cause side effects while the Run is deferred.
+    if (stack.pending || stack.pendingInput) {
+      await mark('tool-blocked ' + ids + ' ' + call.action);
+      response.writeHead(409).end('awaiting decision');
+      return;
+    }
     if (call.action === 'ask') {
       stack.pendingInput = { question: String(call.args.question ?? 'Please choose'),
         ...(Array.isArray(call.args.options) ? { options: call.args.options as Array<{ id?: string; label: string }> } : {}) };

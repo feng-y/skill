@@ -29,6 +29,13 @@
     },
     {
       "date": "2026-12-13",
+      "source": "P06 focused run",
+      "defect": "A global 'ask' policy let a later read overwrite the pending approval, and the model could keep calling the controlled entry after a decision was pending.",
+      "fix": "P01/P03/P06/P2d ask only for 'write'; the gateway returns 409 for any call after an approval or input is pending, so no side effect occurs while deferred.",
+      "oracle": "P03/P06 store the write operation, P06's crashed resumed process exits 79 after one non-replay effect, and P1's approved ask writes the expected file."
+    },
+    {
+      "date": "2026-12-13",
       "source": "suite review before runtime execution",
       "defect": "M01's preference oracle compared case-sensitively, and I01 exercised only two of the three manifest sources.",
       "fix": "M01 lowercases both sides; I01 submits the job source through ingress with the same local id as user and webhook.",

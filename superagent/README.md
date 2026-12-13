@@ -112,8 +112,12 @@ npm run package:check         # packs, installs into a temp consumer, checks exp
 npm run acceptance            # real Codex runtime suite, all cases
 npm run acceptance:case -- A2 # one isolated case
 node --import tsx scripts/anthropic-suite.ts --list
-npm run acceptance:migration  # SQLite -> isolated test MySQL -> SQLite, needs mysql2 and a MySQL admin URL
+npm run acceptance:migration  # SQLite -> isolated test MySQL -> SQLite; uses a unique test database
 ```
+
+`SUPERAGENT_MYSQL_ADMIN_URL` selects the MySQL admin endpoint; without it the migration tries the
+local default and the suite prints its result as BLOCKED if MySQL is unavailable. It never resets
+or writes a non-test database: the database name is generated per run and dropped afterwards.
 
 `npm run acceptance` needs the Codex CLI on `PATH` (or `SUPERAGENT_CODEX_BIN`). Each case creates
 its own temporary workspace and SQLite file, drives the real runtime, and prints one PASS line.

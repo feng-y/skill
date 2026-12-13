@@ -386,7 +386,7 @@ add('P1', 'runtime', async ctx => {
 
   const askBefore = (await upstreamLines()).length;
   await ctx.call(['submit', 'p1ask', 'message', task('tool-ask.txt')]);
-  await ctx.call(['run', '--once'], { SUPERAGENT_TOOL_POLICY: 'ask' });
+  await ctx.call(['run', '--once'], { SUPERAGENT_TOOL_POLICY: 'write:ask' });
   assert.equal(existsSync(join(ctx.workspace, 'tool-ask.txt')), false);
   assert.equal((await upstreamLines()).length, askBefore, 'an unanswered call never reaches upstream');
   const waitId = (await ctx.status('p1ask')).event?.ack?.detail;
@@ -421,7 +421,7 @@ add('P2d', 'runtime', async ctx => {
   const upstreamLines = async () => existsSync(upstream) ? (await readFile(upstream, 'utf8')).split('\n').filter(Boolean) : [];
   await ctx.call(['submit', 'crashtool', 'message', JSON.stringify({ task: 'tools',
     instruction: 'Write the exact text P2_CRASH to crash-tool.txt using the write action, then reply DONE.' })]);
-  await ctx.call(['run', '--once'], { SUPERAGENT_TOOL_POLICY: 'ask' });
+  await ctx.call(['run', '--once'], { SUPERAGENT_TOOL_POLICY: 'write:ask' });
   const waitId = (await ctx.status('crashtool')).event?.ack?.detail;
   assert(waitId);
   await ctx.call(['answer', waitId, 'approve']);
@@ -849,13 +849,13 @@ add('P02', 'runtime', async ctx => {
 add('P03', 'runtime', async ctx => {
   await ctx.call(['submit', 'approval', 'message', tools(
     'Use write to create approved-real.txt with REAL_EFFECT, then reply DONE.')]);
-  await ctx.call(['run', '--once'], { SUPERAGENT_TOOL_POLICY: 'ask' });
+  await ctx.call(['run', '--once'], { SUPERAGENT_TOOL_POLICY: 'write:ask' });
   const waitId = (await ctx.status('approval')).event?.ack?.detail;
   assert(waitId);
   const wait = JSON.parse(await ctx.call(['wait', waitId])) as { state: string; sourceRunId?: string;
     sourceRequestId?: string; operation?: { name: string } };
   assert.equal(wait.state, 'open');
-  assert(wait.sourceRequestId && wait.operation);
+  assert(wait.sourceRequestId && wait.operation?.name === 'write');
   await ctx.call(['submit', 'other', 'message', tools('Send INDEPENDENT.')]);
   await ctx.call(['run', '--once']);
   assert((await ctx.status('other')).outbox.some(message => message.body === 'INDEPENDENT'));
@@ -920,7 +920,7 @@ add('P05', 'fault', async ctx => {
 add('P06', 'fault', async ctx => {
   await ctx.call(['submit', 'crashtool', 'message', tools(
     'Use write to create crash-window.txt with CRASH_WINDOW.')]);
-  await ctx.call(['run', '--once'], { SUPERAGENT_TOOL_POLICY: 'ask' });
+  await ctx.call(['run', '--once'], { SUPERAGENT_TOOL_POLICY: 'write:ask' });
   const waitId = (await ctx.status('crashtool')).event?.ack?.detail;
   assert(waitId);
   await ctx.call(['answer', waitId, 'approve']);
