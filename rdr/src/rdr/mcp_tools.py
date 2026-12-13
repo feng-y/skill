@@ -25,8 +25,10 @@ import time
 import uuid
 from collections import Counter, deque
 from collections.abc import Awaitable, Callable
+from importlib import resources
 from pathlib import Path
 from typing import Any, Literal, Protocol
+from urllib.parse import urlsplit
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
@@ -37,6 +39,40 @@ from .client import RDRClient, RDRClientError
 from .filesystem import MAX_READ_BYTES
 
 logger = logging.getLogger("rdr.mcp")
+
+_ICON_MIME = "image/svg+xml"
+_ICON_SIZES = ["128x128"]
+
+
+def icon_bytes() -> bytes:
+    """The packaged RDR mark; no external references."""
+    return resources.files("rdr").joinpath("icon.svg").read_bytes()
+
+
+def _icon_specs(public_url: str | None) -> list[Any]:
+    """MCP Icon entries when the installed SDK supports them, else an empty list."""
+    import inspect
+
+    try:
+        from mcp.types import Icon
+    except ImportError:
+        return []
+    try:
+        supported = all("icons" in inspect.signature(member).parameters
+                        for member in (FastMCP.__init__, FastMCP.tool))
+    except (TypeError, ValueError):
+        return []
+    if not supported:
+        return []
+    src = None
+    if public_url:
+        parts = urlsplit(public_url)
+        if parts.scheme and parts.netloc:
+            src = f"{parts.scheme}://{parts.netloc}/rdr-icon.svg"
+    if src is None:
+        src = "data:" + _ICON_MIME + ";base64," + base64.b64encode(icon_bytes()).decode()
+    return [Icon(src=src, mimeType=_ICON_MIME, sizes=_ICON_SIZES)]
+
 
 HELPER_SOURCE = Path(fs_helper.__file__).read_text(encoding="utf-8")
 _HELPER_TIMEOUT = 60.0
@@ -516,6 +552,7 @@ def build_server(
     name: str = "rdr",
     security_schemes: list[dict[str, Any]] | None = None,
     list_tools_hook: Callable[[int], None] | None = None,
+    public_url: str | None = None,
     **settings: Any,
 ) -> FastMCP:
     class Server(FastMCP):
@@ -528,6 +565,9 @@ def build_server(
                     pass  # observability must never change the tool list
             return listed
 
+    icons = _icon_specs(public_url)
+    if icons:
+        settings.setdefault("icons", icons)
     mcp = Server(
         name,
         instructions=(
@@ -544,7 +584,10 @@ def build_server(
 
     def tool():
         def register(fn: Callable[..., Any]) -> Callable[..., Any]:
-            return mcp.tool(annotations=TOOL_ANNOTATIONS.get(fn.__name__), meta=meta)(fn)
+            options: dict[str, Any] = {"annotations": TOOL_ANNOTATIONS.get(fn.__name__), "meta": meta}
+            if icons:
+                options["icons"] = icons
+            return mcp.tool(**options)(fn)
 
         return register
 

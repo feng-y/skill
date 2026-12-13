@@ -873,7 +873,7 @@ async def serve(args: argparse.Namespace) -> None:
     import uvicorn
     from mcp.server.auth.settings import AuthSettings
 
-    from .mcp_tools import RDRTools, Usage, build_server
+    from .mcp_tools import RDRTools, Usage, build_server, icon_bytes
 
     http_host, http_port = _endpoint(args.http_listen)
     http_tls = bool(args.http_tls_cert)
@@ -952,8 +952,16 @@ async def serve(args: argparse.Namespace) -> None:
 
     app = build_server(
         tools, name="rdr-gateway", security_schemes=security_schemes,
-        list_tools_hook=list_tools_hook, **settings,
+        list_tools_hook=list_tools_hook, public_url=public_url, **settings,
     ).streamable_http_app()
+
+    from starlette.responses import Response
+
+    async def icon_route(request):
+        return Response(icon_bytes(), media_type="image/svg+xml",
+                        headers={"Cache-Control": "public, max-age=86400"})
+
+    app.add_route("/rdr-icon.svg", icon_route, methods=["GET"])
     if account_mode:
         account_routes(app, devices, required_scopes)
     app = AccessLog(app)
