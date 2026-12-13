@@ -9,6 +9,10 @@ import { resolveSession } from './session.js';
 import type { SessionResolver } from './session.js';
 import { readEvents, bounded } from './transcript.js';
 import { observations } from './observation.js';
+import { readHistory, searchPage } from './history.js';
+import type { HistoryOptions, HistoryPage, SearchPage } from './history.js';
+import { resourceRefs, turnFacts } from './facts.js';
+import type { ResourceRef, TurnFacts } from './facts.js';
 import { InteractionClaims, parsePrompt, requestId, claimKey, inputSteps, textKeys } from './interaction.js';
 import type { InteractionCard, InteractionAction, InteractionReceipt, Answer, InputStep, Prompt, StepExpect, NativeResult, Parsed } from './interaction.js';
 
@@ -20,7 +24,12 @@ export interface SendReceipt {
 export interface HerdrReader {
   listAgents(options?: {local?: boolean}): Promise<{agents: AgentInfo[]; scope: 'local' | 'hc'; partial: boolean}>;
   inspect(addr: string, options?: InspectOptions): Promise<Snapshot>;
+  history?(addr: string, options?: HistoryOptions): Promise<HistoryPage>;
+  search?(addr: string, query: string, options?: HistoryOptions): Promise<SearchPage>;
+  glance?(addr: string): Promise<TurnFacts>;
+  resources?(addr: string, options?: HistoryOptions): Promise<ResourcePage>;
 }
+export interface ResourcePage {session: string; resources: ResourceRef[]; older_cursor: HistoryPage['older_cursor']; newer_cursor: HistoryPage['newer_cursor']; has_older: boolean; has_newer: boolean;}
 export interface HerdrOptions {hc?: HcCall; resolve?: SessionResolver; claimsDir?: string}
 function split(addr: string): {machine?: string; local: string} {
   const a = address(addr), i = a.indexOf('/');
@@ -59,7 +68,49 @@ export class HerdrClient implements HerdrReader {
   async doctor() { return {protocol: PROTOCOL, core: await this.hc.core()}; }
   listAgents(options: {local?: boolean} = {}) { return this.hc.listAgents(options.local); }
   readOnly(): HerdrReader {
-    return {listAgents: options => this.listAgents(options), inspect: (addr, options) => this.inspect(addr, options)};
+    return {listAgents: options => this.listAgents(options), inspect: (addr, options) => this.inspect(addr, options),
+      history: (addr, options) => this.history(addr, options), search: (addr, query, options) => this.search(addr, query, options),
+      glance: addr => this.glance(addr), resources: (addr, options) => this.resources(addr, options)};
+  }
+  async history(addr: string, options: HistoryOptions = {}): Promise<HistoryPage> {
+    const {machine,local}=split(addr), direction=options.direction??'older', limit=options.limit??80;
+    if(direction!=='older'&&direction!=='newer')throw new HerdrError('invalid','invalid history direction');
+    if(!Number.isInteger(limit)||limit<1||limit>MAX_EVENTS)throw new HerdrError('invalid','limit must be 1–200');
+    if(machine){
+      const args=['history',local,'--direction='+direction,'--limit='+limit];
+      if(options.cursor!==undefined){
+        const encoded=JSON.stringify(options.cursor);
+        if(Buffer.byteLength(encoded)>4096)throw new HerdrError('invalid','cursor too large');
+        args.push('--cursor='+encoded);
+      }
+      const value=await this.hc.remote(machine,args);
+      if(!Array.isArray(value.events)||typeof value.session!=='string'||!value.older_cursor||!value.newer_cursor||
+        typeof value.has_older!=='boolean'||typeof value.has_newer!=='boolean')
+        throw new HerdrError('unavailable','remote history malformed');
+      return value as unknown as HistoryPage;
+    }
+    const t=await this.hc.terminal(local),id=await this.hc.identity(t,local),ref=await this.resolve(t,id);
+    // A stale label may point at a past conversation after /clear. Historical
+    // access still requires the resolved live native conversation.
+    if(ref.source==='pid_bound_label')throw new HerdrError('unresolved','live native history evidence required');
+    const binding=await bound(id,ref),page=await readHistory(ref,binding,options);
+    const latest=await this.hc.terminal(local),now=await this.hc.identity(latest,local),next=await this.resolve(latest,now);
+    if(sendToken(await bound(now,next),next)!==sendToken(binding,ref)||page.older_cursor.inode!==binding.inode)
+      throw new HerdrError('changed','native session changed during history read');
+    return page;
+  }
+  async search(addr:string,query:string,options:HistoryOptions={}):Promise<SearchPage>{
+    if(typeof query!=='string'||!query.trim()||query.length>512)throw new HerdrError('invalid','bounded nonempty search query required');
+    return searchPage(await this.history(addr,{...options,limit:options.limit??MAX_EVENTS}),query,options.direction??'older');
+  }
+  async glance(addr:string):Promise<TurnFacts>{
+    const page=await this.history(addr,{limit:MAX_EVENTS});
+    return turnFacts(page.events,page.has_older);
+  }
+  async resources(addr:string,options:HistoryOptions={}):Promise<ResourcePage>{
+    const page=await this.history(addr,options);
+    return {session:page.session,resources:resourceRefs(page.events),older_cursor:page.older_cursor,
+      newer_cursor:page.newer_cursor,has_older:page.has_older,has_newer:page.has_newer};
   }
   private async pending(t: RecordValue, addr: string, obs?: Observation): Promise<Pending> {
     if (!['blocked', 'waiting', 'needs_input', 'attention'].includes(statusOf(t).state ?? '')) return {state: 'unknown', screen: null};

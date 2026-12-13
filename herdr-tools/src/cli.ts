@@ -3,8 +3,9 @@ import { parseArgs } from 'node:util';
 import { HerdrClient } from './client.js';
 import { HerdrError, PROTOCOL } from './types.js';
 import type { Answer } from './interaction.js';
+import type { HistoryCursor, HistoryOptions } from './history.js';
 
-const usage = 'herdr-tools doctor | list [--local] | inspect <terminal> [--limit N] [--cursor JSON] | send <terminal> --binding HASH --message TEXT | card <terminal> | approve <terminal> --binding HASH --request HASH --decision allow_once|deny | answer <terminal> --binding HASH --request HASH --answers JSON';
+const usage = 'herdr-tools doctor | list [--local] | inspect <terminal> [--limit N] [--cursor JSON] | send <terminal> --binding HASH --message TEXT | history <terminal> [--direction older|newer] [--cursor JSON] [--limit N] | search <terminal> --query TEXT | glance <terminal> | resources <terminal> | card <terminal> | approve <terminal> --binding HASH --request HASH --decision allow_once|deny | answer <terminal> --binding HASH --request HASH --answers JSON';
 function invalid(message: string): never { throw new HerdrError('invalid', message); }
 async function dispatch(argv: string[]) {
   const command = argv[0];
@@ -24,6 +25,27 @@ async function dispatch(argv: string[]) {
       try { cursor = JSON.parse(values.cursor); } catch { invalid('cursor must be JSON'); }
     }
     return client.inspect(positionals[0]!, {limit: values.limit === undefined ? 80 : Number(values.limit), cursor});
+  }
+  if(command==='glance'&&argv.length===2)return client.glance(argv[1]!);
+  if(command==='history'||command==='search'||command==='resources'){
+    const {values,positionals}=parseArgs({args:argv.slice(1),options:{
+      direction:{type:'string'},cursor:{type:'string'},limit:{type:'string'},query:{type:'string'}
+    },allowPositionals:true,strict:true});
+    if(positionals.length!==1)invalid(usage);
+    if(values.direction!==undefined&&values.direction!=='older'&&values.direction!=='newer')invalid('invalid history direction');
+    let cursor:HistoryCursor|undefined;
+    if(values.cursor!==undefined){
+      if(Buffer.byteLength(values.cursor)>4096)invalid('cursor too large');
+      try{cursor=JSON.parse(values.cursor) as HistoryCursor;}catch{invalid('cursor must be JSON');}
+    }
+    const options:HistoryOptions={direction:values.direction as HistoryOptions['direction'],cursor,
+      limit:values.limit===undefined?undefined:Number(values.limit)};
+    if(command==='search'){
+      if(values.query===undefined)invalid('search query required');
+      return client.search(positionals[0]!,values.query!,options);
+    }
+    if(values.query!==undefined)invalid('unexpected query');
+    return command==='history'?client.history(positionals[0]!,options):client.resources(positionals[0]!,options);
   }
   if(command==='card' && argv.length===2) return client.card(argv[1]!);
   if(command==='approve' || command==='answer'){

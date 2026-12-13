@@ -112,7 +112,9 @@ export async function readHistory(ref:SessionRef,binding:unknown,options:History
       while(p>lower){
         const previous=p>1?data.lastIndexOf(10,p-2):-1;
         const line=Math.max(lower,previous+1);
-        const rows=parseLine(ref,data.subarray(line,p-1),base+line,inode),cost=validateGroup(rows,limit);
+        const rows=parseLine(ref,data.subarray(line,p-1),base+line,inode);
+        if(count>0&&count+rows.length>limit)break;
+        const cost=validateGroup(rows,limit);
         if(count+rows.length>limit||bytes+cost>PAGE_BYTES)break;
         groups.push(rows);count+=rows.length;bytes+=cost;p=line;
         if(count>=limit)break;
@@ -131,7 +133,9 @@ export async function readHistory(ref:SessionRef,binding:unknown,options:History
           incomplete=boundary+data.length===size;
           break;
         }
-        const rows=parseLine(ref,data.subarray(p,newline),boundary+p,inode),cost=validateGroup(rows,limit);
+        const rows=parseLine(ref,data.subarray(p,newline),boundary+p,inode);
+        if(count>0&&count+rows.length>limit)break;
+        const cost=validateGroup(rows,limit);
         if(count+rows.length>limit||bytes+cost>PAGE_BYTES)break;
         groups.push(rows);count+=rows.length;bytes+=cost;p=newline+1;
         if(count>=limit)break;
