@@ -1,5 +1,7 @@
 import { stat } from 'node:fs/promises';
-import { address, digest, HerdrError, obj, str, PROTOCOL, MAX_EVENTS } from './types.js';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { address, digest, HerdrError, obj, str, int, PROTOCOL, MAX_EVENTS } from './types.js';
 import type { Identity, SessionRef, Snapshot, AgentInfo, Observation, Pending, RecordValue } from './types.js';
 import { HcClient, describe, statusOf } from './hc.js';
 import type { HcCall } from './hc.js';
@@ -7,6 +9,8 @@ import { resolveSession } from './session.js';
 import type { SessionResolver } from './session.js';
 import { readEvents, bounded } from './transcript.js';
 import { observations } from './observation.js';
+import { InteractionClaims, parsePrompt, requestId, inputKey } from './interaction.js';
+import type { InteractionCard, InteractionAction, InteractionReceipt, Answer } from './interaction.js';
 
 export interface InspectOptions {cursor?: unknown; limit?: number}
 export interface SendReceipt {
@@ -17,7 +21,7 @@ export interface HerdrReader {
   listAgents(options?: {local?: boolean}): Promise<{agents: AgentInfo[]; scope: 'local' | 'hc'; partial: boolean}>;
   inspect(addr: string, options?: InspectOptions): Promise<Snapshot>;
 }
-export interface HerdrOptions {hc?: HcCall; resolve?: SessionResolver}
+export interface HerdrOptions {hc?: HcCall; resolve?: SessionResolver; claimsDir?: string}
 function split(addr: string): {machine?: string; local: string} {
   const a = address(addr), i = a.indexOf('/');
   return i < 0 ? {local: a} : {machine: a.slice(0, i), local: a.slice(i + 1)};
@@ -37,9 +41,11 @@ function sendToken(binding: Awaited<ReturnType<typeof bound>>, ref: SessionRef):
 export class HerdrClient implements HerdrReader {
   readonly hc: HcClient;
   private readonly resolve: SessionResolver;
+  private readonly claims: InteractionClaims;
   constructor(options: HerdrOptions = {}) {
     this.hc = new HcClient(options.hc);
     this.resolve = options.resolve ?? resolveSession;
+    this.claims = new InteractionClaims(options.claimsDir ?? join(process.env.XDG_STATE_HOME || join(homedir(), '.local/state'), 'herdr-tools', 'interaction-claims'));
   }
   async doctor() { return {protocol: PROTOCOL, core: await this.hc.core()}; }
   listAgents(options: {local?: boolean} = {}) { return this.hc.listAgents(options.local); }
@@ -89,6 +95,117 @@ export class HerdrClient implements HerdrReader {
     return {agent: describe(latest, local), identity: ident,
       native: {state: 'resolved', session: ref.session, source: ref.source, binding: sendToken(binding, ref)},
       ...page, observation: obs, pending};
+  }
+  private async captureCard(local: string): Promise<{card: InteractionCard; claim?: string}> {
+    const t = await this.hc.terminal(local);
+    if (statusOf(t).state !== 'blocked') return {card:{state:'none',reason:'Agent is not reporting a blocked request'}};
+    const id = await this.hc.identity(t,local);
+    const turn=int(t.turn), statusMs=int(t.status_ms);
+    if (turn===undefined || statusMs===undefined)
+      return {card:{state:'unresolved',reason:'HC blocked episode identity incomplete'}};
+    let ref: SessionRef;
+    try {ref=await this.resolve(t,id);}
+    catch(e){
+      if(e instanceof HerdrError && ['unresolved','ambiguous','unsupported'].includes(e.code))
+        return {card:{state:'unresolved',reason:'native session identity not verified'}};
+      throw e;
+    }
+    if(ref.source==='pid_bound_label' || (ref.format==='pi' && ref.source!=='pi_live_ref'))
+      return {card:{state:'unresolved',reason:'live native session evidence required'}};
+    const binding=await bound(id,ref), token=sendToken(binding,ref);
+    const page=await readEvents(ref,binding,undefined,MAX_EVENTS);
+    // Compare the fresh core/terminal/session before the screen read. Never
+    // use scrollback as the current prompt and never treat a failed read as none.
+    const now=await this.hc.terminal(local), current=await this.hc.identity(now,local);
+    const currentRef=await this.resolve(now,current);
+    if(sendToken(await bound(current,currentRef),currentRef)!==token || page.cursor.inode!==binding.inode ||
+      statusOf(now).state!=='blocked' || int(now.turn)!==turn || int(now.status_ms)!==statusMs)
+      throw new HerdrError('changed','Agent/session/request changed during inspection');
+    const screen=await this.hc.call(['read','--json','--lines','0',local]);
+    if(screen.complete!==true || typeof screen.text!=='string')
+      return {card:{state:'unresolved',reason:'visible screen incomplete'}};
+    const parsed=parsePrompt(id.app,screen.text,page.events,str(obj(now.status).kind));
+    if(!parsed) return {card:{state:'unsupported',reason:'no complete supported request on the current screen'}};
+    const request_id=requestId(token,turn,statusMs,parsed);
+    // One response per native question or blocked episode, even if focus or
+    // line wrapping changes. Request identity also binds the exact content.
+    const native=parsed.prompt.kind==='question' ? parsed.prompt.native_call_id : null;
+    const claim=digest(native ? {binding:token,native} : {binding:token,turn,statusMs,kind:parsed.prompt.kind});
+    return {card:{state:'ready',request_id,binding:token,prompt:parsed.prompt},claim};
+  }
+  async card(addr: string): Promise<InteractionCard> {
+    const {machine,local}=split(addr);
+    if(machine){
+      const value=await this.hc.remote(machine,['card',local]);
+      if(!['none','unresolved','unsupported','ready'].includes(String(value.state)))
+        throw new HerdrError('unavailable','remote card malformed');
+      return value as unknown as InteractionCard;
+    }
+    return (await this.captureCard(local)).card;
+  }
+  private async respond(addr: string, binding: string, request: string, action: InteractionAction): Promise<InteractionReceipt> {
+    const {machine,local}=split(addr);
+    if(!/^[0-9a-f]{64}$/.test(binding) || !/^[0-9a-f]{64}$/.test(request))
+      throw new HerdrError('invalid','exact binding and request id required');
+    if(machine){
+      const args=action.kind==='approval'
+        ? ['approve',local,'--binding='+binding,'--request='+request,'--decision='+action.decision]
+        : ['answer',local,'--binding='+binding,'--request='+request,'--answers='+JSON.stringify(action.answers)];
+      const v=await this.hc.remote(machine,args,true);
+      if(v.request_id!==request || v.action!==action.kind || !['hc_returned','unconfirmed','already_claimed'].includes(String(v.submission)))
+        throw new HerdrError('unconfirmed','remote interaction receipt malformed');
+      return v as unknown as InteractionReceipt;
+    }
+    const checked=async()=>{
+      const captured=await this.captureCard(local);
+      if(captured.card.state!=='ready' || captured.card.request_id!==request || captured.card.binding!==binding || !captured.claim)
+        throw new HerdrError('changed','the current native request is not the one inspected');
+      return {claim:captured.claim,key:inputKey(captured.card.prompt,action)};
+    };
+    const first=await checked();
+    const result=(submission:InteractionReceipt['submission'], duplicate=false):InteractionReceipt=>({
+      request_id:request,action:action.kind,submission,native_delivery:'unconfirmed',
+      atomic_session_check:false,prompt_state:'unknown',duplicate});
+    if(!await this.claims.claim(first.claim,request,binding,action))
+      return result('already_claimed',true);
+    let fresh:Awaited<ReturnType<typeof checked>>;
+    try {
+      fresh=await checked();
+      if(fresh.claim!==first.claim || fresh.key!==first.key)
+        throw new HerdrError('changed','native request changed before dispatch');
+    }catch(e){
+      // This owner has not attempted a key, so this claim can be released.
+      await this.claims.release(first.claim);
+      throw e;
+    }
+    let receipt:InteractionReceipt;
+    try{
+      await this.hc.call(['keys','--json',local,fresh.key],15000);
+      receipt=result('hc_returned');
+    }catch{
+      // HC may still deliver the key. Retain the claim indefinitely rather than
+      // turning a transport failure into an automatic retry.
+      receipt=result('unconfirmed');
+    }
+    try {
+      const after=await this.captureCard(local);
+      if(after.card.state==='none' || (after.card.state==='ready' && after.card.request_id!==request))
+        receipt.prompt_state='changed';
+      else if(after.card.state==='ready' && after.card.request_id===request)
+        receipt.prompt_state='still_pending';
+    }catch{ /* a failed read is not a confirmed prompt transition */ }
+    // A prompt transition does not prove the native result or model reply.
+    await this.claims.finish(first.claim,receipt).catch(()=>{});
+    return receipt;
+  }
+  async approve(addr: string,binding: string,request: string,decision: 'allow_once' | 'deny'):Promise<InteractionReceipt>{
+    if(decision!=='allow_once' && decision!=='deny')throw new HerdrError('invalid','explicit allow_once or deny required');
+    return this.respond(addr,binding,request,{kind:'approval',decision});
+  }
+  async answer(addr: string,binding: string,request: string,answers: Answer[]):Promise<InteractionReceipt>{
+    if(!Array.isArray(answers) || !answers.length || Buffer.byteLength(JSON.stringify(answers))>24000)
+      throw new HerdrError('invalid','bounded structured answers required');
+    return this.respond(addr,binding,request,{kind:'question',answers});
   }
   async send(addr: string, expected: string, message: string): Promise<SendReceipt> {
     const {machine, local} = split(addr);

@@ -55,3 +55,7 @@ Reference: minchenlee/flockbook (MIT) for resolver, protocol and observation des
 ## Coordinated product release
 
 Use [`scripts/build-agent-release.sh`](../scripts/README.md) for one committed release containing this package, RDR, the Hoopoe TypeScript observation module and the transitional current host. The joint installer installs the exact shared package without recompilation. `skills/chief-time/core` now imports the library directly; its authenticated route adapter and bound-worker observation are a migration slice, not yet the running Hoopoe host.
+
+## Flockbook capability alignment (in progress)
+
+See [the full capability and acceptance plan](validation/flockbook-parity.md). The first interaction increment adds `card`, `approve`, and `answer` to the same library/CLI and corresponding device-scoped RDR MCP tools. The initial strict adapters cover known Claude Bash permission and Claude/Codex single-choice picker shapes; other forms remain explicit unsupported. Exact live runtime verification and full multi-question/free-text/approval/readback parity are still required. No automatic grants and no interaction controls on the global read-only Viewer.

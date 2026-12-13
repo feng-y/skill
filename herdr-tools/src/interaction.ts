@@ -107,7 +107,7 @@ function claudeQuestion(screen: string): Parsed | null {
   const q = {id:'q0',header,text,options:choices,multi_select:false};
   const display = ls.slice(bar, foot + 1).join('\n');
   return {prompt:{kind:'question',questions:[q],native_call_id:null,display,supports_other:false},
-    stable:{kind:'question',questions:[q],focus:parsed.focus}};
+    stable:{kind:'question',questions:[q]}};
 }
 function codexQuestion(screen: string, events: NativeEvent[]): Parsed | null {
   const ls = textLines(screen), foot = last(ls);
@@ -142,7 +142,7 @@ function codexQuestion(screen: string, events: NativeEvent[]): Parsed | null {
   if (flat(other.label+' '+other.description) !== 'None of the above Optionally, add details in notes (tab)' || shown.focus === other.index) return null;
   const q={id:qId,header:str(native.header) ?? '',text:qText,options:choices,multi_select:false};
   return {prompt:{kind:'question',questions:[q],native_call_id:candidate.call_id!,display:ls.slice(head,foot+1).join('\n'),supports_other:false},
-    stable:{kind:'question',native_call_id:candidate.call_id,questions:[q],focus:shown.focus}};
+    stable:{kind:'question',native_call_id:candidate.call_id,questions:[q]}};
 }
 /** Recognize only exact, currently implemented native layouts. Reading never sends keys. */
 export function parsePrompt(app: string, screen: string, events: NativeEvent[], statusKind?: string): Parsed | null {
@@ -190,13 +190,13 @@ export class InteractionClaims {
     if (!/^[0-9a-f]{64}$/.test(id)) throw new HerdrError('invalid','invalid request id');
     return join(this.dir,id+'.json');
   }
-  async claim(id: string, binding: string, action: InteractionAction): Promise<boolean> {
+  async claim(id: string, request: string, binding: string, action: InteractionAction): Promise<boolean> {
     await mkdir(this.dir,{recursive:true,mode:0o700});
     let f;
     try {f=await open(this.path(id),'wx',0o600);}
     catch(e){if((e as NodeJS.ErrnoException).code==='EEXIST')return false;throw e;}
     try {
-      await f.writeFile(JSON.stringify({request_id:id,binding,action:digest(action),state:'claimed'}));
+      await f.writeFile(JSON.stringify({request_id:request,binding,action:digest(action),state:'claimed'}));
       await f.sync();
     }finally{await f.close();}
     return true;

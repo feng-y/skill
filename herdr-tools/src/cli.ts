@@ -2,8 +2,9 @@
 import { parseArgs } from 'node:util';
 import { HerdrClient } from './client.js';
 import { HerdrError, PROTOCOL } from './types.js';
+import type { Answer } from './interaction.js';
 
-const usage = 'herdr-tools doctor | list [--local] | inspect <terminal> [--limit N] [--cursor JSON] | send <terminal> --binding HASH --message TEXT';
+const usage = 'herdr-tools doctor | list [--local] | inspect <terminal> [--limit N] [--cursor JSON] | send <terminal> --binding HASH --message TEXT | card <terminal> | approve <terminal> --binding HASH --request HASH --decision allow_once|deny | answer <terminal> --binding HASH --request HASH --answers JSON';
 function invalid(message: string): never { throw new HerdrError('invalid', message); }
 async function dispatch(argv: string[]) {
   const command = argv[0];
@@ -23,6 +24,22 @@ async function dispatch(argv: string[]) {
       try { cursor = JSON.parse(values.cursor); } catch { invalid('cursor must be JSON'); }
     }
     return client.inspect(positionals[0]!, {limit: values.limit === undefined ? 80 : Number(values.limit), cursor});
+  }
+  if(command==='card' && argv.length===2) return client.card(argv[1]!);
+  if(command==='approve' || command==='answer'){
+    const {values,positionals}=parseArgs({args:argv.slice(1),options:{
+      binding:{type:'string'},request:{type:'string'},decision:{type:'string'},answers:{type:'string'}
+    },allowPositionals:true,strict:true});
+    if(positionals.length!==1 || !values.binding || !values.request)invalid(usage);
+    const addr=positionals[0]!;
+    if(command==='approve'){
+      if(values.answers!==undefined || (values.decision!=='allow_once' && values.decision!=='deny'))invalid(usage);
+      return client.approve(addr,values.binding!,values.request!,values.decision!);
+    }
+    if(values.decision!==undefined || !values.answers || Buffer.byteLength(values.answers)>24000)invalid(usage);
+    let answers:Answer[];
+    try{answers=JSON.parse(values.answers!) as Answer[];}catch{invalid('answers must be JSON');}
+    return client.answer(addr,values.binding!,values.request!,answers!);
   }
   if (command === 'send') {
     const {values, positionals} = parseArgs({args: argv.slice(1), options: {binding: {type: 'string'}, message: {type: 'string'}}, allowPositionals: true, strict: true});

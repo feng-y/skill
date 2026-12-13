@@ -122,6 +122,9 @@ TOOL_ANNOTATIONS = {
     "list_agents": _READ_ONLY,
     "inspect_agent": _READ_ONLY,
     "send_agent_message": _EXECUTE,
+    "get_agent_card": _READ_ONLY,
+    "approve_agent_request": _EXECUTE,
+    "answer_agent_question": _EXECUTE,
     "start_process": _EXECUTE,
     "read_process_output": _READ_ONLY,
     "interact_with_process": _EXECUTE,
@@ -874,6 +877,52 @@ def build_server(
             return await herdr_call(client, ["send", terminal, "--binding=" + binding, "--message=" + message],
                                     mutating=True)
         return await tools.call("send_agent_message", device, work)
+
+    @tool()
+    async def get_agent_card(device: str, terminal: str) -> dict[str, Any]:
+        """Read the exact live native request, if supported. Never answers it."""
+        terminal = local_herdr_address(terminal)
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return await herdr_call(client, ["card", terminal])
+        return await tools.call("get_agent_card", device, work)
+
+    def check_agent_request(binding: str, request_id: str) -> None:
+        if not re.fullmatch(r"[0-9a-f]{64}", binding) or not re.fullmatch(r"[0-9a-f]{64}", request_id):
+            raise ToolError("[invalid] exact binding and request id from get_agent_card required")
+
+    @tool()
+    async def approve_agent_request(device: str, terminal: str, binding: str, request_id: str,
+                                    decision: Literal["allow_once", "deny"]) -> dict[str, Any]:
+        """Apply an explicitly authorized response to one inspected native permission request.
+        Never grant persistent permission. On unconfirmed or already_claimed, inspect before any retry.
+        """
+        terminal = local_herdr_address(terminal)
+        check_agent_request(binding, request_id)
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return await herdr_call(client, ["approve", terminal, "--binding=" + binding,
+                                           "--request=" + request_id, "--decision=" + decision],
+                                    mutating=True)
+        return await tools.call("approve_agent_request", device, work)
+
+    @tool()
+    async def answer_agent_question(device: str, terminal: str, binding: str, request_id: str,
+                                    answers: list[dict[str, Any]]) -> dict[str, Any]:
+        """Submit explicitly chosen answers for the exact inspected native question.
+        Unsupported picker layouts refuse input; never replace a native picker with an ordinary message.
+        """
+        terminal = local_herdr_address(terminal)
+        check_agent_request(binding, request_id)
+        encoded = json.dumps(answers, ensure_ascii=False, separators=(",", ":"))
+        if not answers or len(encoded.encode()) > 24000:
+            raise ToolError("[invalid] bounded structured answers required")
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return await herdr_call(client, ["answer", terminal, "--binding=" + binding,
+                                           "--request=" + request_id, "--answers=" + encoded],
+                                    mutating=True)
+        return await tools.call("answer_agent_question", device, work)
 
     # -- processes -----------------------------------------------------------
 
