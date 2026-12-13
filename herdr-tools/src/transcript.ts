@@ -68,7 +68,7 @@ export function parseRecord(fmt: Runtime, value: unknown): NativeEvent[] {
   return [];
 }
 function inodeOf(st: {dev: bigint; ino: bigint}): string { return st.dev + ':' + st.ino; }
-async function readSlice(f: FileHandle, offset: number, length: number): Promise<Buffer> {
+export async function readSlice(f: FileHandle, offset: number, length: number): Promise<Buffer> {
   const buf = Buffer.alloc(length);
   let n = 0;
   while (n < length) {
@@ -78,11 +78,11 @@ async function readSlice(f: FileHandle, offset: number, length: number): Promise
   }
   return buf.subarray(0, n);
 }
-async function anchor(f: FileHandle, offset: number): Promise<string> {
+export async function anchor(f: FileHandle, offset: number): Promise<string> {
   const start = Math.max(0, offset - 4096);
   return createHash('sha256').update(await readSlice(f, start, offset - start)).digest('hex');
 }
-function byteSize(events: NativeEvent[]): number {
+export function byteSize(events: NativeEvent[]): number {
   return events.reduce((n, e) => n + Buffer.byteLength(JSON.stringify(e)) + 1, 0);
 }
 function recentWindow(rows: NativeEvent[], limit: number): {rows: NativeEvent[]; truncated: boolean} {
@@ -94,7 +94,7 @@ function recentWindow(rows: NativeEvent[], limit: number): {rows: NativeEvent[];
   }
   return {rows: rows.slice(i), truncated: i > 0};
 }
-function piRows(data: Buffer, ref: SessionRef): NativeEvent[] {
+export function piRows(data: Buffer, ref: SessionRef): NativeEvent[] {
   const entries = new Map<string, RecordValue>();
   let start = 0, header = false;
   for (;;) {
