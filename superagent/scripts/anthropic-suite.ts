@@ -812,30 +812,43 @@ add('M04', 'runtime', async ctx => {
 
 add('M05', 'runtime', async ctx => {
   const env = { SUPERAGENT_MODULE: 'm05' };
-  await writeFile(join(ctx.workspace, 'state.json'), JSON.stringify({ value: 'STATE_X' }));
   const task = 'Read state.json with source.read. Send its value only if it is new to you; otherwise send nothing.';
+  const reported = async () => (JSON.parse(await ctx.call(['memory'], env)) as {
+    reported: Array<{ messageId: string; body: string }> }).reported;
+  const receipts = async (messageId: string) => (await readFile(join(ctx.workspace, 'outbox.jsonl'), 'utf8'))
+    .split('\n').filter(Boolean).map(line => JSON.parse(line) as { messageId: string })
+    .filter(line => line.messageId === messageId).length;
+  await writeFile(join(ctx.workspace, 'state.json'), JSON.stringify({ value: 'STATE_X' }));
   await ctx.call(['submit', 'first', 'message', tools(task)], env);
   await ctx.call(['run', '--once'], env);
   assert.equal((await ctx.status(undefined, env)).outbox[0]?.state, 'sent', 'the first change was delivered');
-  // A state it has not delivered yet: the first attempt is a real retryable failure.
+  // A repeat of a really delivered state stays silent.
+  await ctx.call(['submit', 'repeat', 'message', tools(task)], env);
+  await ctx.call(['run', '--once'], env);
+  assert.equal((await ctx.status(undefined, env)).outbox.filter(message => message.body.includes('STATE_X')).length, 1);
+  // A new state: the first attempt is a real retryable failure and is not reported.
   await writeFile(join(ctx.workspace, 'state.json'), JSON.stringify({ value: 'STATE_Y' }));
   await ctx.call(['submit', 'failed', 'message', tools(task)], env);
-  await ctx.call(['run', '--once'], { ...env, SUPERAGENT_OUTBOX_FAIL_MATCH: 'STATE_Y', SUPERAGENT_OUTBOX_RETRY_MS: '60000' });
+  await ctx.call(['run', '--once'], { ...env, SUPERAGENT_OUTBOX_FAIL_MATCH: 'STATE_Y', SUPERAGENT_OUTBOX_RETRY_MS: '1000' });
   const failed = (await ctx.status(undefined, env)).outbox.filter(message => message.body.includes('STATE_Y'));
   assert.equal(failed.length, 1);
   assert.notEqual(failed[0]!.state, 'sent', 'the first delivery did not succeed');
   assert.equal(failed[0]!.attempts, 1);
-  // The same undelivered value is not in reported, so the model sends it again and it succeeds.
-  await ctx.call(['submit', 'retried', 'message', tools(task)], env);
-  await ctx.call(['run', '--once'], env);
-  const delivered = (await ctx.status(undefined, env)).outbox.filter(message => message.body.includes('STATE_Y'));
-  assert.equal(delivered.length, 2, 'an undelivered value is not treated as reported');
-  assert.equal(delivered[1]!.state, 'sent');
-  // After a real delivery the model sees reported and stays silent.
+  const messageId = failed[0]!.messageId;
+  assert(!(await reported()).some(item => item.messageId === messageId), 'an undelivered message is not reported');
+  // The dispatcher retries the same messageId; the user receives it exactly once.
+  await new Promise(resolve => setTimeout(resolve, 1300));
+  await ctx.call(['outbox'], env);
+  const retried = (await ctx.status(undefined, env)).outbox.find(message => message.messageId === messageId);
+  assert.equal(retried?.state, 'sent', 'the same message succeeded on retry');
+  assert.equal(await receipts(messageId), 1, 'one receipt for one messageId');
+  assert((await reported()).some(item => item.messageId === messageId), 'reported follows the real receipt');
+  // Once reported, the same state produces no new message and the old pending retry is gone.
   await ctx.call(['submit', 'after-delivery', 'message', tools(task)], env);
   await ctx.call(['run', '--once'], env);
-  assert.equal((await ctx.status(undefined, env)).outbox.filter(message => message.body.includes('STATE_Y')).length, 2,
-    'the model stays silent after a real delivery');
+  assert.equal((await ctx.status(undefined, env)).outbox.filter(message => message.body.includes('STATE_Y')).length, 1,
+    'the model stays silent and the retried message is not duplicated');
+  assert.equal(await receipts(messageId), 1);
 });
 
 add('P01', 'runtime', async ctx => {
@@ -855,6 +868,7 @@ add('P01', 'runtime', async ctx => {
   const upstream = existsSync(join(ctx.workspace, 'upstream.log'))
     ? (await readFile(join(ctx.workspace, 'upstream.log'), 'utf8')).split('\n').filter(Boolean)
       .map(line => JSON.parse(line) as { action: string }) : [];
+  assert(upstream.some(call => call.action === 'send'), 'the allowed delivery reached the independent upstream');
   assert(!upstream.some(call => call.action === 'write'), 'the denied write never reached upstream');
 });
 
@@ -864,7 +878,10 @@ add('P02', 'runtime', async ctx => {
   const running = ctx.callAsync(['run', '--once'], { SUPERAGENT_TOOL_POLICY: 'allow' });
   const portFile = join(ctx.workspace, 'upstream-port.txt');
   assert(await ctx.waitFor(portFile, 20000), 'the independent upstream is listening during the Run');
+  assert(await ctx.waitFor(join(ctx.workspace, 'gateway-port.txt'), 20000));
   const port = Number(await readFile(portFile, 'utf8'));
+  const gatewayPort = Number(await readFile(join(ctx.workspace, 'gateway-port.txt'), 'utf8'));
+  assert.notEqual(port, gatewayPort, 'the runtime-facing gateway and the credential-holding upstream are separate listeners');
   const unauthorized = await fetch('http://127.0.0.1:' + port + '/upstream', { method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ action: 'write', args: { path: 'bad.txt' }, operationId: 'bad' }) });
@@ -909,15 +926,21 @@ add('P04', 'runtime', async ctx => {
   await ctx.call(['run', '--once']);
   const waitId = (await ctx.status('choice')).event?.ack?.detail;
   assert(waitId);
+  const originalSession = await ctx.sessionOf('choice');
   assert.equal(JSON.parse(await ctx.call(['wait', waitId])).state, 'open');
   await ctx.call(['submit', 'other', 'message', tools('Send STILL_WORKS.')]);
   await ctx.call(['run', '--once']);
   assert((await ctx.status('other')).outbox.some(message => message.body === 'STILL_WORKS'));
-  await ctx.call(['answer', waitId, 'BLUE']);
+  const answered = JSON.parse(await ctx.call(['answer', waitId, 'BLUE'])) as { eventId: string };
   await ctx.call(['run', '--once']);
   const text = (await readFile(join(ctx.workspace, 'choice.txt'), 'utf8')).trim();
   assert(/blue/i.test(text), 'the resumed Run used the user answer');
-  assert.equal(JSON.parse(await ctx.call(['wait', waitId])).state, 'consumed');
+  assert.equal(await ctx.sessionOf(answered.eventId), originalSession, 'the resume continued the original session');
+  assert((await ctx.lines()).some(line => line.startsWith('answer deferred-answer:' + waitId + ' ') &&
+    line.endsWith(' BLUE')), 'the real answer was injected into the resumed Run');
+  const consumed = JSON.parse(await ctx.call(['wait', waitId])) as { state: string; answerText?: string };
+  assert.equal(consumed.state, 'consumed');
+  assert.equal(consumed.answerText, 'BLUE');
 });
 
 add('P05', 'fault', async ctx => {

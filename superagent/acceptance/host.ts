@@ -250,6 +250,7 @@ async function startToolStack(input: RuntimeInput, ids: string,
   const address = gateway.address() as { port: number };
   const upstreamAddress = upstream.address() as { port: number };
   await writeFile(join(workspace, 'upstream-port.txt'), String(upstreamAddress.port));
+  await writeFile(join(workspace, 'gateway-port.txt'), String(address.port));
   stack.gatewayUrl = 'http://127.0.0.1:' + address.port + '/tool';
   return stack;
 }
@@ -362,6 +363,7 @@ const definition: AgentDefinition = {
           const answeredWait = String((input.event.payload as { waitId?: string }).waitId ?? '');
           answerText = (await agent.deferred.get(scope, answeredWait))?.answerText ?? '';
         }
+        if (answerText) await mark('answer ' + ids + ' ' + answerText);
         const stack = await startToolStack(input, ids, { policy: call => input.policy(call) });
         try {
           const toolPrompt = [
