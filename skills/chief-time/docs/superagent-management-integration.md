@@ -267,7 +267,7 @@ Not implemented. The Chief has no approve action (S3). A Worker that waits on a 
 
 ### Changed files
 
-Merge 9782617. `store.py` (grant table, grant and revoke, `environment` authority, grant recheck in `begin_action`), `cli.py` (two human commands), `superagent_bridge.py` (`brief.environment`, ops `environment`, `environment_status`), `chief.ts` and `chief.md` (`repair`), tests, this record.
+Merge 9782617. `store.py` (grant table, grant and revoke, `environment` authority, grant recheck in `begin_action`), `cli.py` (two human commands), `superagent_bridge.py` (`brief.environment`, ops `repair`, `repair_status`), `chief.ts` and `chief.md` (`repair`), tests, this record.
 
 ### Failure and recovery
 
@@ -283,3 +283,16 @@ Store tests: a repair without the authority, without a grant, with a revoked gra
 - No second installer, guard or doctor. The bridge calls the component's CLI.
 - The grant table is new persistent state with two states, active and revoked. The race is revoke against `begin_action`, which are serialized SQLite transactions. A counterexample test covers it. No TLA+ change.
 - `CREATE TABLE IF NOT EXISTS` without a schema version bump, if the Store's open path allows it, so a Profile stays readable by the current release. Checked during implementation.
+
+### Result
+
+- A person grants with `ct grant-environment`, which records the component version that `doctor` reports, and revokes with `ct revoke-environment`. `environment` is a person-only Todo authority. `--delegated-allow` and the group commands do not offer it. `begin_action` rechecks the grant, its target and operation, and the version. The same check in `prepare_action` was redundant, so it was dropped. A mutation without the `begin_action` check fails the out-of-grant test.
+- The bridge ops are `repair` and `repair_status`. A refused install leaves `doctor` unchanged, so the bridge records it `absent` and fails without retry. An install that changed something but did not reach `ok` stays unknown.
+- Bridge tests 22/22 on a real Store and the merged component with a temporary home. A granted repair fixes managed drift and its `repair_status` confirms. No install runs for a revoked grant, a version other than the granted one, a Todo without the authority, or an unsupported operation. An unmanaged hook is refused unchanged and its status is absent. A revoke that wins the race stops the requeued repair.
+- Real acceptance `docs/superagent-evidence/s3b-acceptance.sh`, log `s3b-20261213.log`, real Codex Chief, two isolated targets with a drifted managed hook, one granted and one revoked. Attempt 1 passed 7 of 9 checks:
+  - The Chief chose `repair` for the granted target, the Effect confirmed, and `doctor` turned `ok`. The receipt holds `before.ok` 0 and `after.ok` 1.
+  - The Chief then resumed the Worker with a `send` created after the repair confirmed.
+  - The revoked target stayed unrepaired and no repair ran for it.
+  - No Todo completed without a person and no Run failed. One Ask Effect failed with "Todo changed or not eligible for a new decision", because an earlier `update` had raised the revision. The next Run asked again at the new revision.
+- The two failed checks were "stop ends the host" and "disposable terminals removed". Both have one cause in the script. `ct stop` lets the in-flight Codex Run finish. That Run completed at 16:56:48.624 and `driver.log` records the stop at 16:56:48.626. The script checked at 16:56:44, after a fixed 12-second sleep, and `hc rm` of the still-running driver terminal failed. The finished terminal was removed afterwards. The script now waits until the host and driver exit. The product checks passed and the cleanup cause is outside the product, so the case was not rerun.
+- Request-scoped permission is not implemented. It remains the gap described above, which needs a native or herdr-tools interface with request id evidence, a state machine and TLA+ agreed with the herdr-tools owner.

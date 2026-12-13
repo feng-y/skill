@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import sys
@@ -223,3 +224,87 @@ class SuperAgentEngineTests(unittest.TestCase):
             (self.root/"engine.json").write_text(body)
             with self.assertRaises(Conflict):
                 deployment.native_only(self.store)
+
+
+COMPONENT=Path(__file__).resolve().parents[3]/"superagent"/"environment"/"agent_environment.py"
+
+
+class EnvironmentRepairTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        base=Path(self.tmp.name)
+        self.root=str(base/"chief")
+        self.store=Store(self.root)
+        self.store.create_todo("todo-a","goal","acceptance",["send","environment"],auto=True)
+        (Path(self.root)/"engine.json").write_text(json.dumps({"engine":"superagent"}))
+        self.store.engage_superagent()
+        self.env=mock.patch.dict("os.environ",{"CHIEF_SUPERAGENT_ENVIRONMENT":str(COMPONENT)})
+        self.env.start()
+        self.home,self.claude=str(base/"home"),str(base/"claude")
+        superagent_bridge.environment("install","--home",self.home,"--claude-dir",self.claude)
+        self.drift(managed=True)
+        self.grant=self.store.grant_environment("claude-code",self.home,self.claude,"install","0.1.0")["id"]
+
+    def tearDown(self):
+        self.env.stop();self.store.close();self.tmp.cleanup()
+
+    def drift(self,managed):
+        hook=Path(self.claude)/"hooks"/"rm-root-guard.py"
+        old=b"# an earlier managed guard\n"
+        hook.write_bytes(old)
+        if managed:
+            manifest=Path(self.home)/".local/share/superagent/environment/manifest.json"
+            data=json.loads(manifest.read_text());data["files"]["rm-root-guard.py"]=hashlib.sha256(old).hexdigest()
+            manifest.write_text(json.dumps(data))
+
+    def healthy(self):
+        return superagent_bridge.environment("doctor","--home",self.home,"--claude-dir",self.claude)[1]["ok"]
+
+    def repair(self,operation="op-r1",target=None):
+        return call({"op":"repair","root":self.root,"todo":"todo-a","target":target or self.grant,"operationId":operation,
+                     "revision":self.store.todo("todo-a")["revision"]})
+
+    def test_a_granted_repair_fixes_managed_drift_and_its_status_confirms(self):
+        self.assertFalse(self.healthy())
+        code,reply=self.repair()
+        self.assertEqual((code,reply["status"],reply["receipt"]["before"]["ok"],reply["receipt"]["after"]["ok"]),(0,"confirmed",False,True))
+        self.assertTrue(self.healthy())
+        self.assertEqual(call({"op":"repair_status","root":self.root,"operationId":"op-r1"})[1]["status"],"confirmed")
+
+    def test_no_repair_runs_outside_the_grant(self):
+        request={"op":"authorize","root":self.root,"kind":"hoopoe.environment","todo":"todo-a","target":self.grant}
+        self.assertEqual(call(request)[1]["decision"],"allow")
+        self.store.revoke_environment(self.grant)
+        self.assertEqual(call(request)[1]["decision"],"deny")
+        self.assertEqual(self.repair()[1]["error"],"environment repair is outside an active user grant")
+        other=self.store.grant_environment("claude-code",self.home,self.claude,"install","0.0.9")["id"]
+        self.assertEqual(self.repair("op-r2",other)[1]["error"],"environment component version differs from the granted version")
+        current=self.store.grant_environment("claude-code",self.home,self.claude,"install","0.1.0")["id"]
+        self.store.change_todo("todo-a",self.store.todo("todo-a")["revision"],authority=["send"])
+        self.assertEqual(call({**request,"target":current})[1]["decision"],"deny")
+        self.assertEqual(self.repair("op-r3",current)[1]["error"],"action not authorized for todo")
+        self.assertFalse(self.healthy())
+        with self.assertRaisesRegex(Exception,"only the claude-code install repair is supported"):
+            self.store.grant_environment("claude-code",self.home,self.claude,"adopt","0.1.0")
+
+    def test_an_unmanaged_hook_is_refused_without_change(self):
+        self.drift(managed=False)
+        hook=(Path(self.claude)/"hooks"/"rm-root-guard.py").read_bytes()
+        manifest=json.loads((Path(self.home)/".local/share/superagent/environment/manifest.json").read_text())
+        manifest["files"]["rm-root-guard.py"]=hashlib.sha256(b"something else").hexdigest()
+        (Path(self.home)/".local/share/superagent/environment/manifest.json").write_text(json.dumps(manifest))
+        code,reply=self.repair()
+        self.assertEqual((code,reply["status"],reply["retryable"]),(0,"failed",False))
+        self.assertIn("--adopt-sha256",reply["error"])
+        self.assertEqual((Path(self.claude)/"hooks"/"rm-root-guard.py").read_bytes(),hook)
+        self.assertEqual(call({"op":"repair_status","root":self.root,"operationId":"op-r1"})[1]["status"],"absent")
+
+    def test_a_revoke_that_wins_the_race_stops_the_requeued_repair(self):
+        aid=superagent_bridge.action_id("op-r1")
+        generation=self.store.profile()["generation"]
+        target={"grant":self.grant,"runtime":"claude-code","home":self.home,"claude_dir":self.claude,"operation":"install"}
+        self.store.prepare_action(generation,"todo-a",self.store.todo("todo-a")["revision"],aid,"environment",target,{"version":"0.1.0","operation":"op-r1"})
+        self.store.begin_action(aid,generation)
+        self.store.revoke_environment(self.grant)
+        self.assertEqual(self.repair()[1]["error"],"environment repair is outside an active user grant")
+        self.assertFalse(self.healthy())

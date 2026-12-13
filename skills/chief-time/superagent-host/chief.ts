@@ -9,7 +9,7 @@ import type { BridgeReply } from './host.ts';
 
 export type Bridge = (request: Record<string, unknown>) => Promise<BridgeReply>;
 
-type ActionKind = 'send' | 'check' | 'update' | 'ask' | 'followup';
+type ActionKind = 'send' | 'check' | 'update' | 'ask' | 'followup' | 'repair';
 export type Action = {
   kind: ActionKind; target: string | null; text: string | null; argv: string[] | null; status: string | null;
   nextAction: string | null; evidence: string[] | null; delivery: string | null; question: string | null; basis: string | null;
@@ -27,7 +27,7 @@ export const DECISION_SCHEMA = {
       type: 'object', additionalProperties: false,
       required: ['kind', 'target', 'text', 'argv', 'status', 'nextAction', 'evidence', 'delivery', 'question', 'basis', 'options', 'seconds'],
       properties: {
-        kind: { type: 'string', enum: ['send', 'check', 'update', 'ask', 'followup'] },
+        kind: { type: 'string', enum: ['send', 'check', 'update', 'ask', 'followup', 'repair'] },
         target: nullable({ type: 'string' }), text: nullable({ type: 'string' }), argv: nullable(strings),
         status: nullable({ type: 'string', enum: ['active', 'reviewing', 'blocked', 'completed'] }),
         nextAction: nullable({ type: 'string' }), evidence: nullable(strings), delivery: nullable({ type: 'string' }), question: nullable({ type: 'string' }),
@@ -146,6 +146,8 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
         intents.push({ operationId, kind: 'hoopoe.send', target: action.target, input: { todo, revision, text: action.text }, authorization });
       } else if (action.kind === 'check' && action.target && action.argv?.length) {
         intents.push({ operationId, kind: 'hoopoe.check', target: action.target, input: { todo, argv: action.argv }, authorization });
+      } else if (action.kind === 'repair' && action.target) {
+        intents.push({ operationId, kind: 'hoopoe.environment', target: action.target, input: { todo, revision }, authorization });
       } else if (action.kind === 'update') {
         intents.push({ operationId, kind: 'hoopoe.update', target: todo, authorization, input: { todo, revision,
           status: action.status, next_action: action.nextAction, evidence: action.evidence, delivery: action.delivery } });
@@ -178,6 +180,14 @@ function viaBridge(bridge: Bridge, op: string) {
   };
 }
 
+function probe(bridge: Bridge, op: string) {
+  return async (effect: EffectRecord): Promise<EffectProbe> => {
+    const { code, reply } = await bridge({ op, operationId: effect.operationId, ...(effect.input as object) });
+    if (code !== 0) throw new Error(`${op} unavailable: ${reply.message}`);
+    return reply as EffectProbe;
+  };
+}
+
 export function hoopoeExecutors(bridge: Bridge, agent: () => SuperAgent): Record<string, EffectExecutor> {
   const authorize = async (effect: EffectRecord) => {
     const input = effect.input as { todo: string; status?: string };
@@ -191,11 +201,8 @@ export function hoopoeExecutors(bridge: Bridge, agent: () => SuperAgent): Record
     return code === 0 ? reply.decision as 'allow' | 'deny' : 'deny';
   };
   return {
-    'hoopoe.send': { idempotent: false, authorize, execute: viaBridge(bridge, 'send'), async status(effect) {
-      const { code, reply } = await bridge({ op: 'status', operationId: effect.operationId, ...(effect.input as object) });
-      if (code !== 0) throw new Error('send status unavailable: ' + reply.message);
-      return reply as EffectProbe;
-    } },
+    'hoopoe.send': { idempotent: false, authorize, execute: viaBridge(bridge, 'send'), status: probe(bridge, 'status') },
+    'hoopoe.environment': { idempotent: true, authorize, execute: viaBridge(bridge, 'repair'), status: probe(bridge, 'repair_status') },
     'hoopoe.update': { idempotent: true, authorize, execute: viaBridge(bridge, 'update') },
     'hoopoe.ask': { idempotent: true, authorize, execute: viaBridge(bridge, 'ask') },
     'hoopoe.check': { idempotent: true, authorize, execute: viaBridge(bridge, 'check') },

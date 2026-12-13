@@ -15,7 +15,7 @@ class Conflict(RuntimeError):
 
 
 # rook: create/link/update the Rook Task and its collaboration writes; accept: Rook accept/return.
-AUTHORITY={"send","launch","worktree","merge","rook","accept","retire"}
+AUTHORITY={"send","launch","worktree","merge","rook","accept","retire","environment"}
 # v10 has no decision-kind column. Every new Ask carries an invisible Markdown
 # marker in its basis. The wording fallback is only for legacy rows without a
 # marker; a marked product Ask survives even when its question says "merge".
@@ -112,6 +112,10 @@ CREATE TABLE IF NOT EXISTS actions (
   receipt TEXT, updated REAL NOT NULL, association TEXT,
   sender TEXT NOT NULL DEFAULT 'chief', created REAL,
   worker_id TEXT, native_session TEXT
+);
+CREATE TABLE IF NOT EXISTS environment_grants (
+  id TEXT PRIMARY KEY, runtime TEXT NOT NULL, home TEXT NOT NULL, claude_dir TEXT NOT NULL,
+  operation TEXT NOT NULL, version TEXT NOT NULL, created REAL NOT NULL, revoked REAL
 );
 CREATE TABLE IF NOT EXISTS outbox (
   id TEXT PRIMARY KEY, todo_id TEXT REFERENCES todos(id),
@@ -1568,6 +1572,39 @@ class Store:
                                 " VALUES(?,?,?,?,?,?,?,?,'prepared',?,?,?,?,?,?)",
                                 (action_id,wake_id,todo_id,generation,revision,kind,encode(target),encode(intent),now(),now(),wid,sid,association,spec))
 
+    def grant_environment(self, runtime, home, claude_dir, operation, version):
+        if runtime!="claude-code" or operation!="install":
+            raise Conflict("only the claude-code install repair is supported")
+        if not (os.path.isabs(home) and os.path.isabs(claude_dir)) or not version:
+            raise Conflict("a grant names absolute target directories and the reviewed component version")
+        gid=uuid.uuid4().hex
+        with self.tx():
+            self.db.execute("INSERT INTO environment_grants(id,runtime,home,claude_dir,operation,version,created) VALUES(?,?,?,?,?,?,?)",
+                            (gid,runtime,home,claude_dir,operation,version,now()))
+        return self.row("SELECT * FROM environment_grants WHERE id=?",(gid,))
+
+    def revoke_environment(self, grant_id):
+        with self.tx():
+            if not self.db.execute("UPDATE environment_grants SET revoked=? WHERE id=? AND revoked IS NULL",(now(),grant_id)).rowcount:
+                raise Conflict("no active environment grant "+grant_id)
+
+    def environment_grant(self, target, intent):
+        g=self.row("SELECT * FROM environment_grants WHERE id=? AND revoked IS NULL",(target.get("grant"),))
+        if not g or {k:target.get(k) for k in ("runtime","home","claude_dir","operation")}!={k:g[k] for k in ("runtime","home","claude_dir","operation")}:
+            raise Conflict("environment repair is outside an active user grant")
+        if intent.get("version")!=g["version"]:
+            raise Conflict("environment component version differs from the granted version")
+        return g
+
+    def recheck_environment(self, action_id, generation):
+        with self.tx():
+            self.check_generation(generation)
+            a=self.row("SELECT * FROM actions WHERE id=? AND kind='environment' AND state='unknown'",(action_id,))
+            t=self.todo(a["todo_id"]) if a else None
+            if not a or not self.ready(t) or "environment" not in t["authority"]:
+                raise Conflict("environment repair lost authority")
+            return self.environment_grant(decode(a["target"]),decode(a["intent"]))
+
     def begin_action(self, action_id, generation):
         with self.tx():
             self.check_generation(generation)
@@ -1583,6 +1620,8 @@ class Store:
                 w=self.row("SELECT * FROM wakes WHERE id=?",(a["wake_id"],))
                 if not w or w["state"]!="running" or w["generation"]!=generation:
                     raise Conflict("action lost its wake")
+            if a["kind"]=="environment":
+                self.environment_grant(decode(a["target"]),decode(a["intent"]))
             if a["kind"]=="send":
                 target=decode(a["target"])
                 bound=self.row("SELECT binding FROM workers WHERE todo_id=? AND address=? AND route_state='bound'",(a["todo_id"],target["address"]))

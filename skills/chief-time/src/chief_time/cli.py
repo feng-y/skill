@@ -376,7 +376,7 @@ def parser():
     p=cmd("topic-update","id");p.add_argument("--brief");p.add_argument("--goal");p.add_argument("--generation",type=int)
     p=cmd("topic-show","id");p.add_argument("--advance",action="store_true")
     cmd("topics")
-    p=cmd("add","id","goal");p.add_argument("--acceptance",required=True);p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept","retire"],default=[])
+    p=cmd("add","id","goal");p.add_argument("--acceptance",required=True);p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept","retire","environment"],default=[])
     p.add_argument("--priority",type=int,default=0);p.add_argument("--auto",action="store_true")
     p.add_argument("--project",default="");p.add_argument("--spec-ref",default="")
     p.add_argument("--depends-on",action="append",default=[]);p.add_argument("--topic",default="")
@@ -389,7 +389,7 @@ def parser():
     for a in ("next-action","goal","acceptance","project","spec-ref"):p.add_argument("--"+a)
     p.add_argument("--priority",type=int);p.add_argument("--topic")
     p.add_argument("--depends-on",action="append");p.add_argument("--clear-dependencies",action="store_true")
-    p.add_argument("--evidence",action="append");p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept","retire"])
+    p.add_argument("--evidence",action="append");p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept","retire","environment"])
     p.add_argument("--delivery",help="accepted native Worker reply ID")
     p.add_argument("--delivery-evidence",help="fact:<id>@<read-back version>; the milestone fact must cite the repository/PR artifact pinned at that version")
     p.add_argument("--confirmed-by",help="the user's unsettled message id; the milestone fact must cite it")
@@ -445,6 +445,8 @@ def parser():
     p=cmd("launch","id");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--cwd",required=True);p.add_argument("--on");p.add_argument("--intent-ref")
     group=p.add_mutually_exclusive_group(required=True);group.add_argument("--argv-json");group.add_argument("--profile")
     p=cmd("reconcile-action","action","state","evidence")
+    p=cmd("grant-environment");p.add_argument("--runtime",choices=["claude-code"],required=True);p.add_argument("--home",required=True);p.add_argument("--claude-dir",required=True);p.add_argument("--operation",choices=["install"],required=True)
+    cmd("revoke-environment","grant")
     p=cmd("note","id","kind","scope","body","source");p.add_argument("--generation",type=int)
     p=cmd("notes");p.add_argument("--scope")
     cmd("note-show","id");cmd("forget-note","id")
@@ -918,6 +920,14 @@ def main():
             if c=="launch" and confirmed:
                 reconcile_launches(s,h)
                 identity.reconcile(s,h)
+        elif c=="grant-environment":
+            from .superagent_bridge import environment
+            group_chat.human_only(s)
+            code,health=environment("doctor","--home",a.home,"--claude-dir",a.claude_dir)
+            if not health.get("version"):raise Conflict("superagent-environment did not report its version")
+            out({**s.grant_environment(a.runtime,a.home,a.claude_dir,a.operation,health["version"]),"doctor":health})
+        elif c=="revoke-environment":
+            group_chat.human_only(s);s.revoke_environment(a.grant);out({"revoked":a.grant})
         elif c=="reconcile-action":
             if s.row("SELECT id FROM actions WHERE id=? AND kind='merge'",(a.action,)):
                 raise Conflict("use delivery-reconcile for actual remote merge evidence")
