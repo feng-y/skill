@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -24,6 +24,15 @@ const claimLeaseMs = Number(process.env.SUPERAGENT_CLAIM_LEASE_MS ?? 60_000);
 const codex = process.env.SUPERAGENT_CODEX_BIN ?? join(process.cwd(), 'node_modules/.bin/codex');
 const runsLog = process.env.SUPERAGENT_RUNS_LOG ?? join(workspace, 'runs.log');
 const sessionsLog = join(workspace, 'sessions.log');
+// Test-only: when a fixture supplies a shared logical clock, follow-up due times and every
+// scheduler read the same advanceable value instead of wall time.
+const clockFile = process.env.SUPERAGENT_CLOCK_FILE;
+const clock = clockFile ? () => {
+  const value = Number(readFileSync(clockFile, 'utf8').trim());
+  if (!Number.isFinite(value) || value <= 0) throw new Error('invalid SUPERAGENT_CLOCK_FILE: ' + clockFile);
+  return value;
+} : undefined;
+const now = clock ?? (() => Date.now());
 
 /**
  * The ingress adapter's stable global identity: two sources may reuse the same source-local id
@@ -231,7 +240,7 @@ async function startToolStack(input: RuntimeInput, ids: string,
     }
     if (call.action === 'followup') {
       const scheduleId = String(call.args.scheduleId ?? 'rt-check');
-      await input.followUp({ scheduleId, dueAt: Date.now() + Number(call.args.dueInMs ?? 1000),
+      await input.followUp({ scheduleId, dueAt: now() + Number(call.args.dueInMs ?? 1000),
         payload: { task: 'tools', instruction: String(call.args.instruction ?? 'Reply FOLLOWUP') } });
       response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ scheduleId }));
       return;
@@ -335,7 +344,7 @@ const definition: AgentDefinition = {
         return { state: 'completed' };
       }
       if (typeof payload.followUpMs === 'number') {
-        await input.followUp({ scheduleId: String(payload.followUpId ?? 'check'), dueAt: Date.now() + payload.followUpMs,
+        await input.followUp({ scheduleId: String(payload.followUpId ?? 'check'), dueAt: now() + payload.followUpMs,
           payload: { instruction: String(payload.followUpInstruction ?? 'Check for a reply and reply CHECKED') } });
         await mark('follow-up ' + ids + ' ' + input.sessionId);
       }
@@ -479,6 +488,7 @@ if (process.env.SUPERAGENT_STORE === 'mysql') {
 const agent = new SuperAgent({
   store, instanceId: hostId, scopes: [scope], definition,
   outbox: new FileOutboxTransport(), claimLeaseMs,
+  ...(clock ? { clock } : {}),
   runLeaseMs: Number(process.env.SUPERAGENT_RUN_LEASE_MS ?? 120_000),
   timerIntervalMs: Number(process.env.SUPERAGENT_TIMER_INTERVAL_MS ?? 5_000),
   runIntervalMs: Number(process.env.SUPERAGENT_RUN_INTERVAL_MS ?? 5_000),
@@ -500,7 +510,7 @@ try {
     console.log(JSON.stringify(result));
   } else if (command === 'submit') {
     const [eventId, kind, payload, sessionId] = args;
-    await agent.submit(scope, { eventId: eventId!, source: process.env.SUPERAGENT_SOURCE ?? 'acceptance', kind: kind!, occurredAt: Date.now(),
+    await agent.submit(scope, { eventId: eventId!, source: process.env.SUPERAGENT_SOURCE ?? 'acceptance', kind: kind!, occurredAt: now(),
       payload: JSON.parse(payload ?? '{}'), ...(sessionId ? { sessionId } : {}) });
   } else if (command === 'timer-fault' || command === 'timer-fault-clear') {
     const raw = new DatabaseSync(process.env.SUPERAGENT_SQLITE_PATH!);
@@ -515,7 +525,7 @@ try {
     const [eventId, kind, payload] = args;
     const source = process.env.SUPERAGENT_SOURCE ?? 'acceptance';
     const canonicalId = canonicalEventId(source, eventId!);
-    const spec = { eventId: canonicalId, source, kind: kind!, occurredAt: Date.now(),
+    const spec = { eventId: canonicalId, source, kind: kind!, occurredAt: now(),
       payload: JSON.parse(payload ?? '{}') as unknown };
     const ackPath = ackFile(source, eventId!);
     agent.start();
@@ -555,7 +565,7 @@ try {
   } else if (command === 'submit-now') {
     const [eventId, kind, payload] = args;
     agent.start();
-    await agent.submit(scope, { eventId: eventId!, source: 'acceptance', kind: kind!, occurredAt: Date.now(),
+    await agent.submit(scope, { eventId: eventId!, source: 'acceptance', kind: kind!, occurredAt: now(),
       payload: JSON.parse(payload ?? '{}') });
     const deadline = Date.now() + 60_000;
     while (Date.now() < deadline) {

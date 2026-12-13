@@ -1041,20 +1041,30 @@ add('O02', 'fault', async ctx => {
 });
 
 add('C01', 'runtime', async ctx => {
-  const env = { SUPERAGENT_MODULE: 'c01' };
+  // The follow-up due time and the schedulers share this logical clock, so the fixture advances
+  // time explicitly instead of racing a wall-clock sleep against the long first Run.
+  const base = Date.now();
+  const clockFile = join(ctx.workspace, 'logical-clock.txt');
+  await writeFile(clockFile, String(base));
+  const env = { SUPERAGENT_MODULE: 'c01', SUPERAGENT_CLOCK_FILE: clockFile };
   await writeFile(join(ctx.workspace, 'reply.json'), JSON.stringify({ state: 'waiting' }));
   await ctx.call(['submit', 'goal', 'message', tools(
     'Use reply.check. If waiting, followup in 5000ms with instruction "Use reply.check and send the reply text if present." ' +
     'Do not send now.')], env);
   await ctx.call(['run', '--once'], env);
   assert.equal((await ctx.status(undefined, env)).outbox.length, 0);
+  const scheduled = Object.values((await ctx.status(undefined, env)).timers);
+  assert.equal(scheduled.length, 1, 'the follow-up is durable');
+  assert.equal(scheduled[0]!.dueAt, base + 5000, 'the due time uses the shared logical clock');
   const idle = ctx.callAsync(['run', '--serve'], { ...env, SUPERAGENT_TIMER_INTERVAL_MS: '300',
     SUPERAGENT_RUN_INTERVAL_MS: '300', SUPERAGENT_EXIT_AFTER_MS: '2000' });
   const mark = (await ctx.lines()).length;
   await new Promise(resolve => setTimeout(resolve, 1000));
-  assert.equal((await ctx.lines()).length, mark, 'idle after the first Run');
+  assert.equal((await ctx.lines()).length, mark, 'idle after the first Run while the timer is not due');
   await idle;
+  // The independent actor now answers, then the fixture moves the shared clock to the due time.
   await writeFile(join(ctx.workspace, 'reply.json'), JSON.stringify({ state: 'replied', text: 'C01_REPLY' }));
+  await writeFile(clockFile, String(base + 5000));
   await ctx.callAsync(['run', '--serve'], { ...env, SUPERAGENT_TIMER_INTERVAL_MS: '200',
     SUPERAGENT_RUN_INTERVAL_MS: '200', SUPERAGENT_EXIT_AFTER_MS: '8000' });
   assert((await ctx.status(undefined, env)).outbox.some(message => message.body.includes('C01_REPLY')));
