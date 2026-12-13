@@ -1,12 +1,15 @@
 """Claude Code and Codex normal exit: readiness first, then the HC exit receipt."""
+import json
+import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from chief_time import retirement
+from chief_time import native_reader, retirement
 from chief_time.store import Conflict, Store, decode, encode
 
 SID = "11111111-1111-4111-8111-111111111111"
@@ -212,6 +215,43 @@ class RetirementRuntimeTests(unittest.TestCase):
         h = self.advance(RULE + "\n❯ \n" + RULE)
         self.assertEqual([], h.sent)
         self.assertEqual("prepared", self.s.row("SELECT state FROM actions WHERE kind='retire'")["state"])
+
+
+class CodexCurrentSessionTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.cwd = "/tmp/work"
+        self.since = 1000.0
+
+    def session(self, sid, created):
+        path = self.root / "sessions" / "2026" / "12" / "12" / ("rollout-2026-12-12T00-00-00-" + sid + ".jsonl")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.fromtimestamp(created, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        path.write_text(json.dumps({"timestamp": stamp, "type": "session_meta",
+                                    "payload": {"timestamp": stamp, "cwd": self.cwd}}) + "\n")
+        os.utime(path, (max(created, 1001), max(created, 1001)))
+        return path
+
+    def current(self):
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(self.root)}):
+            return native_reader.current("codex", self.cwd, self.since)
+
+    def test_a_single_session_created_for_this_launch_is_current(self):
+        sid = "11111111-1111-4111-8111-111111111111"
+        self.session(sid, 1001)
+        self.assertEqual(sid, self.current()["session_id"])
+
+    def test_a_second_session_after_launch_makes_the_proof_ambiguous(self):
+        self.session("11111111-1111-4111-8111-111111111111", 1001)
+        self.session("22222222-2222-4222-8222-222222222222", 1030)
+        self.assertIsNone(self.current()["session_id"])
+        self.assertEqual(2, len(self.current()["candidates"]))
+
+    def test_a_session_created_before_launch_is_not_the_current_session(self):
+        self.session("11111111-1111-4111-8111-111111111111", 900)
+        self.assertIsNone(self.current()["session_id"])
 
 
 if __name__ == "__main__":
