@@ -46,7 +46,7 @@ The durable event/run/timer/outbox states behaved correctly: the timer fired onc
 2. Attempt 2 extended waits; the assertion message was corrupted because the suite source was edited during the running batch.
 3. Attempt 3 kept the 5 s follow-up and strengthened other oracles; the clean assertion failed for the same race, and the trace above was captured.
 
-## Decision required (joint evaluation)
+## Historical decision point (resolved)
 
 Do not rerun C01 until one of these is chosen; each is a test-mechanism change, not a way to mark the product fixed:
 
