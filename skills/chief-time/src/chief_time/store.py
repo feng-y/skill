@@ -38,6 +38,18 @@ def decode(value):
     return json.loads(value) if value else None
 
 
+# Deferred Inbox events remain unresolved while their Todo has an unknown
+# external effect. This is a scheduling hold, not an acceptance receipt.
+DEFERRED_ACTION_PREFIX = "deferred:action:"
+DEFERRED_ACTION_HELD = ("COALESCE(i.disposition,'') LIKE 'deferred:action:%' AND EXISTS "
+                        "(SELECT 1 FROM actions a WHERE a.todo_id=i.todo_id AND a.state='unknown')")
+
+
+def deferred_action_ids(disposition):
+    if not disposition or not disposition.startswith(DEFERRED_ACTION_PREFIX):return []
+    return decode(disposition[len(DEFERRED_ACTION_PREFIX):]) or []
+
+
 def native_key(value):
     import re
     m=re.fullmatch(r"(claude|codex):(id|thread):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})",value or "",re.I)
@@ -1351,10 +1363,17 @@ class Store:
     def fire_timers(self, stamp=None):
         with self.tx():
             rs=self.rows("SELECT * FROM timers WHERE fired=0 AND cancelled=0 AND id NOT IN ('survey.watch','rook.poll') AND due<=?",(now() if stamp is None else stamp,))
+            fired=0
             for r in rs:
-                self._event("timer:"+r["id"],r["todo_id"],"timer.due",decode(r["payload"]))
+                payload=decode(r["payload"])
+                actions=(payload or {}).get("reconcile_actions") or []
+                if actions and not any(self.row("SELECT id FROM actions WHERE id=? AND todo_id=? AND state='unknown'",(aid,r["todo_id"])) for aid in actions):
+                    self.db.execute("UPDATE timers SET cancelled=1 WHERE id=?",(r["id"],))
+                    continue
+                self._event("timer:"+r["id"],r["todo_id"],"timer.due",payload)
                 self.db.execute("UPDATE timers SET fired=1 WHERE id=?",(r["id"],))
-        return len(rs)
+                fired+=1
+        return fired
 
     def next_timer_due(self):
         return self.row("SELECT MIN(due) AS due FROM timers WHERE fired=0 AND cancelled=0")["due"]
@@ -1385,12 +1404,16 @@ class Store:
             for row in self.rows("SELECT id FROM todos WHERE status NOT IN ('completed','cancelled')"):
                 t=self.todo(row["id"])
                 if not self.ready(t):continue
-                if self.row("SELECT id FROM inbox WHERE todo_id=? AND settled=0 LIMIT 1",(t["id"],)):continue
+                if self.row("SELECT i.id FROM inbox i WHERE i.todo_id=? AND i.settled=0 AND NOT ("+
+                            DEFERRED_ACTION_HELD+") LIMIT 1",(t["id"],)):continue
                 if self.row("SELECT id FROM timers WHERE todo_id=? AND fired=0 AND cancelled=0 LIMIT 1",(t["id"],)):continue
                 if self.waiting_after_quiet_patrol(t):continue
                 key="watch:"+uuid.uuid4().hex
+                payload={"reason":"unresolved goal periodic reconciliation; inspect evidence, do not merely repeat prompts"}
+                unknown=self.rows("SELECT id FROM actions WHERE todo_id=? AND state='unknown' ORDER BY id",(t["id"],))
+                if unknown:payload["reconcile_actions"]=[a["id"] for a in unknown]
                 self.db.execute("INSERT INTO timers(id,todo_id,due,payload) VALUES(?,?,?,?)",
-                                (key,t["id"],stamp+delay,encode({"reason":"unresolved goal periodic reconciliation; inspect evidence, do not merely repeat prompts"})))
+                                (key,t["id"],stamp+delay,encode(payload)))
                 created.append(key)
         return created
 
@@ -1402,7 +1425,8 @@ class Store:
             # Paused/manual/terminal tasks remain visible but do not trigger
             # autonomous work; pending events can be handled after resume.
             events=[e for e in self.rows("SELECT i.id,i.todo_id,i.kind FROM inbox i LEFT JOIN todos t ON t.id=i.todo_id"
-                             " WHERE i.settled=0 AND i.wake_id IS NULL ORDER BY COALESCE(t.priority,0) DESC,i.created,i.id")
+                             " WHERE i.settled=0 AND i.wake_id IS NULL AND NOT ("+DEFERRED_ACTION_HELD+
+                             ") ORDER BY COALESCE(t.priority,0) DESC,i.created,i.id")
                     if e["todo_id"] is None or self.ready(self.todo(e["todo_id"])) or
                        (e["kind"]=="worker.post" and self.todo(e["todo_id"])["mode"]=="auto"
                         and self.todo(e["todo_id"])["status"] not in ("completed","cancelled")
@@ -1858,16 +1882,22 @@ class Store:
                 raise Conflict("wake not running")
             if self.row("SELECT id FROM actions WHERE wake_id=? AND state='prepared' AND COALESCE(association,'') NOT LIKE 'reply:%' LIMIT 1",(wake_id,)):
                 raise Conflict("prepared actions remain")
-            unknown=self.rows("SELECT id,todo_id FROM actions WHERE wake_id=? AND state='unknown'",(wake_id,))
+            unknown=self.rows("SELECT id,todo_id,wake_id FROM actions WHERE state='unknown' AND (wake_id=? OR todo_id IN "
+                              "(SELECT todo_id FROM inbox WHERE wake_id=? AND settled=0)) ORDER BY id",(wake_id,wake_id))
             if unknown and not defer_unknown:
                 raise Conflict("unknown actions remain; reconcile or explicitly defer")
+            deferred={}
+            for a in unknown:deferred.setdefault(a["todo_id"],[]).append(a["id"])
+            current_unknown={a["id"] for a in unknown if a["wake_id"]==wake_id}
             # A turn end is not a disposition. Do not let a summary-only settle
             # or an unrelated action hide executable or unaccepted work.
-            turn_ends=self.rows("SELECT todo_id,kind,payload FROM inbox WHERE wake_id=? AND kind IN ('worker.ready','worker.done','worker.finished','worker.blocked') AND todo_id IS NOT NULL",(wake_id,))
+            turn_ends=self.rows("SELECT id,todo_id,kind,payload,created,disposition FROM inbox WHERE wake_id=? AND settled=0 AND kind IN ('worker.ready','worker.done','worker.finished','worker.blocked') AND todo_id IS NOT NULL",(wake_id,))
             for row in turn_ends:
                 todo_id=row["todo_id"]; event=todo_id+":"+row["kind"]
-                if self.row("SELECT id FROM actions WHERE todo_id=? AND state IN ('prepared','unknown') LIMIT 1",(todo_id,)):
+                if self.row("SELECT id FROM actions WHERE todo_id=? AND state='prepared' LIMIT 1",(todo_id,)):
                     raise Conflict("turn end on "+event+" has an unresolved action; confirm or reconcile it first")
+                if todo_id in deferred:
+                    continue # The original event is retained below, not accepted.
                 t=self.todo(todo_id)
                 if not self.ready(t):continue
                 if t["status"]=="blocked":
@@ -1882,7 +1912,14 @@ class Store:
                     if observed and (decode(observed["observed"]) or {}).get("status")=="working":
                         continue # Actual recovery has already resumed execution.
                 replied=accepted=launched=False
-                for a in self.rows("SELECT kind,target FROM actions WHERE todo_id=? AND wake_id=? AND state='confirmed'",(todo_id,wake_id)):
+                receipts=self.rows("SELECT kind,target FROM actions WHERE todo_id=? AND wake_id=? AND state='confirmed'",(todo_id,wake_id))
+                # A receipt from a previous wake counts only when this event was
+                # explicitly held by that action, and the action did not precede
+                # this event. A newer turn-end cannot inherit an older send.
+                for aid in deferred_action_ids(row["disposition"]):
+                    a=self.row("SELECT kind,target FROM actions WHERE id=? AND todo_id=? AND state='confirmed' AND kind='send' AND created>=?",(aid,todo_id,row["created"]))
+                    if a:receipts.append(a)
+                for a in receipts:
                     target=decode(a["target"])
                     replied=replied or (a["kind"]=="send" and isinstance(target,dict) and target.get("address")==address)
                     accepted=accepted or a["kind"]=="accept"
@@ -1905,6 +1942,18 @@ class Store:
             if not quiet:
                 self.db.execute("INSERT INTO outbox(id,kind,body,created) VALUES(?,'wake',?,?)",
                                 ("wake:"+wake_id,summary,now()))
+            # Release only the affected obligations, keeping their original IDs
+            # and causal action references. A dedicated reconciliation timer is
+            # consumed by this inspection; it must not pile up as a second
+            # unfinished obligation on every retry.
+            for e in self.rows("SELECT id,todo_id,kind,payload,disposition FROM inbox WHERE wake_id=? AND settled=0",(wake_id,)):
+                aids=deferred.get(e["todo_id"])
+                if not aids:continue
+                if e["kind"]=="timer.due" and set((decode(e["payload"]) or {}).get("reconcile_actions") or []).intersection(aids):continue
+                # Earlier actions can hold a newly arrived event, but cannot
+                # supply its disposition: only this wake's effects are causal.
+                refs=sorted(set(deferred_action_ids(e["disposition"])) | (set(aids) & current_unknown))
+                self.db.execute("UPDATE inbox SET wake_id=NULL,disposition=? WHERE id=?",(DEFERRED_ACTION_PREFIX+encode(refs),e["id"]))
             self.db.execute("UPDATE inbox SET settled=1,disposition=? WHERE wake_id=?",("wake:"+wake_id,wake_id))
             self.db.execute("UPDATE wakes SET state='settled',summary=?,updated=? WHERE id=?",(summary,now(),wake_id))
 
