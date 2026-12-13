@@ -143,6 +143,34 @@ Extended runtimes:
 
 Tests at this head: `npm test` 55 passed (including the placeholder-only queue, paste-envelope digest, queue log and withdrawal contract tests).
 
+## Claude Code 2.1.329 single-select layout (2026-12-13)
+
+Remote acceptance on main `84851a1` used the same CI tarball in isolated Node prefixes on two hosts. On one host, a disposable Claude Code 2.1.329 terminal had a real blocked `AskUserQuestion` and a resolved native session, but `card` returned `unsupported`. The visible screen had the left picker plus a fixed right stats sidebar. Sanitized left-side sequence:
+
+```
+────────
+☐ Color
+
+Choose the acceptance probe color
+❯ 1. Blue
+     <description>
+  2. Green
+     <description>
+  3. Type something.
+────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
+```
+
+The right sidebar started with `agent steps hit read write` / `turn steps hit span`; later rows contained only the fixed `│` column. The old parser required an `Ask ·` header and treated the last nonempty line as the footer, which selected a sidebar row.
+
+Fix: `projectFixedSidebar` strips a right pane only when one column carries a contiguous `│` border (at least 8 rows) and that pane carries both stats headers. It never strips pipes globally. The picker then accepts the `☐ <header>` form, stops options at the rule, treats `Chat about this` as a numbered non-option and rejects it if focused, and supports this layout only as single-select with the exact `Type something.` Other row. Existing native-log binding, request/identity gates, focus checks and screen-only rules are unchanged. Unsupported old layouts return `unsupported` with no keys.
+
+Focused regression: positive with the exact sidebar + layout; negatives for missing stats evidence (no projection), marked `Chat about this`, missing separator, and a multi-select log. `node --test tests/interaction.test.mjs` passed 13; `contract.test.mjs` passed 14. Build passed with TypeScript 5.9.3.
+
+Not verified: no key was sent to the real 2.1.329 terminal in this change. Digit/Other key behavior is inherited from the verified 2.1.341 picker but needs on-site confirmation on 2.1.329. A real disconnect during 2.1.329 input and a native `AskUserQuestion` approval remain unverified. Remote candidate verification is owned by the requester.
+
 ## Background Web Push (Hoopoe application owner)
 
 User confirmed background push is required. Implemented TypeScript `HoopoePush`, same-host compatibility bridge, opt-in per-device subscription, test notification, service worker and Thread deep link. Triggers are canonical user-facing decisions and accepted Todo completion, not each HC Agent done/blocked transition. Reuses existing Hoopoe Web host and exact configured HTTPS origin; retires the foreground raw-Agent notification. Private persistent subscription state, provider allowlist, event deduplication, completion grouping, retry and expired subscription cleanup; partial Profile reads do not block healthy Threads. Uses pinned Web Push package included in the same coordinated release. See [Core deployment and acceptance](../../skills/chief-time/core/README.md#background-web-push). Actual closed-page iPhone/Android delivery, HTTPS proxy and notification deep-link need real device verification. No production install yet.

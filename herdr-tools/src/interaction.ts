@@ -219,11 +219,41 @@ function claudeLog(events: NativeEvent[]): {call_id: string; questions: Question
   return out;
 }
 
+/** Claude Code 2.1.329 renders a fixed right stats panel. Strip that panel
+ * only when one column is a shared `│` border on a long contiguous run and
+ * its right side carries the stats headers; never strip pipes globally. */
+function projectFixedSidebar(ls: string[]): string[] | null {
+  let found: {col: number} | null = null;
+  for (let col = 1; col < 240; col++) {
+    let run = -1, best = -1, to = -1;
+    for (let i = 0; i <= ls.length; i++) {
+      if (i < ls.length && ls[i]![col] === '│') {
+        if (run < 0) run = i;
+        if (i - run > best) { best = i - run; to = i; }
+      } else run = -1;
+    }
+    if (best < 7) continue;
+    const from = to - best;
+    const right = ls.slice(from, to + 1).map(x => flat(x.slice(col + 1)));
+    const left = ls.slice(from, to + 1).map(x => x.slice(0, col));
+    if (!right.some(x => /^agent\s+steps\s+hit\b/.test(x)) ||
+        !right.some(x => /^turn\s+steps\s+hit\b/.test(x)) ||
+        right.filter(Boolean).length < 3 || left.filter(x => x.trim()).length < 5 ||
+        left.some(x => x.includes('│'))) continue;
+    found = {col};
+    break;
+  }
+  if (!found) return null;
+  return ls.map(line => line[found!.col] === '│' ? line.slice(0, found!.col).trimEnd() : line);
+}
+
 function claudePicker(screen: string, events: NativeEvent[]): Parsed | null {
-  const ls = textLines(screen), foot = last(ls), mode = questionMode(ls[foot]);
+  const raw = textLines(screen), ls = projectFixedSidebar(raw) ?? raw;
+  const foot = last(ls), mode = questionMode(ls[foot]);
   if (!mode.ok) return null;
   // Picker head: "Ask · <header>" or a multi-question tab bar "Ask  <h1>  <h2>  Submit".
-  let bar = -1, headers: string[] = [];
+  // 2.1.329 uses a plain "☐ <header>" line instead.
+  let bar = -1, headers: string[] = [], legacy = false;
   for (let i = foot - 1; i >= 0; i--) {
     const line = ls[i]!;
     const s = /^\s*Ask\s+·\s+(.+?)\s*$/.exec(line);
@@ -234,16 +264,21 @@ function claudePicker(screen: string, events: NativeEvent[]): Parsed | null {
       headers = m[1]!.split(/\s{2,}/).map(x => x.replace(/\s*[✔✓]\s*$/, '').trim()).filter(x => x && x !== 'Submit');
       break;
     }
+    const h = /^\s*[☐☑]\s+(.+?)\s*$/.exec(line);
+    if (h && !optionRow(line)) { bar = i; headers = [h[1]!.trim()]; legacy = true; break; }
   }
   if (bar < 0 || !headers.length) return null;
+  if (legacy && mode.submit) return null;
   const review = ls.slice(bar + 1, foot).some(x => /^\s*(?:❯|›)?\s*1\.\s+Submit answers\s*$/.test(x));
   const first = ls.findIndex((x, i) => i > bar && i < foot && !!optionRow(x));
   if (first < 0) return null;
   const text = flat(ls.slice(bar + 1, first).join(' '));
   if (!text) return null;
   const rows: {mark: string | null; boxed: boolean; checked: boolean; label: string; description: string}[] = [];
-  let submit = false, submitFocus = false;
-  for (const raw of ls.slice(first, foot)) {
+  let submit = false, submitFocus = false, meta = foot;
+  for (let i = first; i < foot; i++) {
+    const raw = ls[i]!;
+    if (legacy && solid(raw)) { meta = i; break; }
     if (!raw.trim()) continue;
     const row = optionRow(raw);
     if (row) {
@@ -256,6 +291,12 @@ function claudePicker(screen: string, events: NativeEvent[]): Parsed | null {
     const prev = rows.at(-1);
     if (!prev || !/^\s{3,}\S/.test(raw) || /^[❯›]/.test(raw.trim())) return null;
     prev.description = flat(prev.description + ' ' + raw.trim());
+  }
+  if (legacy) {
+    // After the rule, only the numbered non-option "Chat about this" row.
+    const tail = ls.slice(meta, foot).map(x => x.trim()).filter(Boolean);
+    const chat = /^(\d+)\. Chat about this$/.exec(tail[1] ?? '');
+    if (!solid(tail[0] ?? '') || tail.length !== 2 || !chat || Number(chat[1]) !== rows.length + 1) return null;
   }
   if (!rows.length || rows.filter(x => x.mark).length + (submitFocus ? 1 : 0) !== 1 || mode.submit !== submitFocus) {
     // The Other editor keeps its row focused and shows Submit unfocused.
@@ -283,6 +324,8 @@ function claudePicker(screen: string, events: NativeEvent[]): Parsed | null {
   if (rows.length < 2) return null;
   const options = rows.slice(0, -1);
   const isMulti = rows.some(x => x.boxed) || (bound?.questions.length === 1 ? bound.questions[0]!.multi_select : false);
+  // 2.1.329 single-select only: no boxes, no Submit, exact Other placeholder.
+  if (legacy && (isMulti || submit || !/^Type something\.?$/.test(rows.at(-1)!.label))) return null;
   if (bound) {
     if (bound.questions.length !== headers.length ||
         bound.questions.some((q, i) => flat(q.header) !== flat(headers[i] ?? ''))) return null;

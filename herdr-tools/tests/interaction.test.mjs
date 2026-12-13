@@ -17,6 +17,17 @@ const claudeMulti = [
   '  Ask · Colors', '', '  Pick colors?', '  ❯ 1. [ ] Red', '           warm', '    2. [ ] Blue',
   '           cool', '    3. [ ] Green', '           fresh', '    4. [ ] Type something else', '       Submit',
   '', '  ↑/↓ to navigate · space to toggle · esc to cancel'].join('\n');
+// Claude Code 2.1.329: left picker plus a fixed right stats column.
+const legacyRule = '─'.repeat(40);
+const legacyMain = [
+  '  ' + legacyRule, '  ☐ Color', '', '  Choose the acceptance probe color', '  ❯ 1. Blue',
+  '       A calm blue.', '    2. Green', '       A fresh green.', '    3. Type something.',
+  '  ' + legacyRule, '    4. Chat about this', '',
+  '  Enter to select · ↑/↓ to navigate · Esc to cancel', '', '', ''];
+const legacySide = [
+  'agent  steps  hit  read  write', 'turn   steps  hit  span', '  1      4     2    1     0',
+  '  2      6     3    2     1', '', '', '', '', '', '', '', '', '', '', '', ''];
+const claudeLegacy = legacyMain.map((x, i) => x.padEnd(60) + '│' + legacySide[i]).join('\n');
 const claudeTabs = [
   '  Ask  Color   Size   Submit', '', '  Pick a size?', '  ❯ 1. S', '       small', '    2. M',
   '       medium', '    3. L', '       large', '    4. Type something else', '',
@@ -144,6 +155,37 @@ test('Claude pickers are bound to the outstanding native question and its option
   assert.equal(parsePrompt('claude-code', claudeSingle.replace('Red', 'Green'), [claudeQuestion()], 'question'), null);
   assert.equal(parsePrompt('claude-code', claudeSingle, [claudeQuestion(), {...claudeQuestion(), call_id: 'other'}], 'question'), null);
   assert.equal(parsePrompt('claude-code', claudeSingle, [claudeQuestion(), {kind: 'tool_result', call_id: 'call_q'}], 'question'), null);
+});
+
+test('Claude 2.1.329 single-select projects the fixed sidebar and ignores Chat', () => {
+  const oldQuestion = (multiSelect = false) => call('AskUserQuestion', 'call_old', {questions: [{
+    question: 'Choose the acceptance probe color', header: 'Color',
+    options: [{label: 'Blue', description: 'A calm blue.'}, {label: 'Green', description: 'A fresh green.'}],
+    multiSelect}]});
+  const p = parsePrompt('claude-code', claudeLegacy, [oldQuestion()], 'question');
+  assert.equal(p.prompt.native_call_id, 'call_old');
+  assert.equal(p.prompt.questions[0].header, 'Color');
+  assert.equal(p.prompt.questions[0].text, 'Choose the acceptance probe color');
+  assert.deepEqual(p.prompt.questions[0].options.map(o => o.label), ['Blue', 'Green']);
+  assert.deepEqual(inputSteps(p.prompt, {kind: 'question', answers: [{question_id: 'q0', picks: [1]}]})
+    .map(s => s.keys), [['2']]);
+  assert.deepEqual(inputSteps(p.prompt, {kind: 'question',
+    answers: [{question_id: 'q0', picks: [], other: 'teal'}]})
+    .map(s => s.kind === 'text' ? s.text : s.keys.join(' ')), ['3', 'teal', 'enter']);
+  // One question is still screen-only without the log.
+  assert.equal(parsePrompt('claude-code', claudeLegacy, [], 'question').prompt.native_call_id, null);
+  // The `│` projection needs both stats headers; a pipe alone is not proof.
+  assert.equal(parsePrompt('claude-code', claudeLegacy.replace('agent  steps  hit', 'agent  counts hit'),
+    [oldQuestion()], 'question'), null);
+  // Chat about this is never an option, even when focused.
+  assert.equal(parsePrompt('claude-code', claudeLegacy.replace('    4. Chat about this', '  ❯ 4. Chat about this'),
+    [oldQuestion()], 'question'), null);
+  // Nor is it the Other row when the separator is missing.
+  const noRule = legacyMain.filter((_, i) => i !== 9)
+    .map((x, i) => x.padEnd(60) + '│' + legacySide[i]).join('\n');
+  assert.equal(parsePrompt('claude-code', noRule, [oldQuestion()], 'question'), null);
+  // This layout proves single-select only.
+  assert.equal(parsePrompt('claude-code', claudeLegacy, [oldQuestion(true)], 'question'), null);
 });
 
 test('Claude multi-select and multi-question produce gated step sequences', () => {
