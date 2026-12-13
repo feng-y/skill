@@ -177,6 +177,7 @@ class ChiefStateTests(unittest.TestCase):
         self.s.claim(wake,self.g)
         with self.assertRaisesRegex(Conflict,"no disposition"):
             self.s.settle(wake,self.g,"t2 turn ended; nothing else")
+        self.s.change_todo("a",1,generation=self.g,status="reviewing",next_action="review the turn-end evidence")
         self.s.timer("wait-review","a",now()+60,{"reason":"review the turn-end evidence"})
         self.s.settle(wake,self.g,"t2 turn ended; review scheduled")
 
@@ -188,6 +189,7 @@ class ChiefStateTests(unittest.TestCase):
         self.s.claim(wake,self.g)
         with self.assertRaisesRegex(Conflict,"no disposition"):
             self.s.settle(wake,self.g,"t2 turn ended; old wait still pending")
+        self.s.change_todo("a",1,generation=self.g,status="reviewing",next_action="review this turn end")
         self.s.timer("new-wait","a",now()+60,{"reason":"review this turn end"})
         self.s.settle(wake,self.g,"t2 turn ended; review scheduled")
 
@@ -201,6 +203,7 @@ class ChiefStateTests(unittest.TestCase):
         with self.assertRaisesRegex(Conflict,"unresolved action"):
             self.s.settle(wake,self.g,"t2 turn ended; old action prepared")
         self.s.cancel_action("act","test cleanup")
+        self.s.change_todo("a",1,generation=self.g,status="reviewing",next_action="review this turn end")
         self.s.timer("new-wait","a",now()+60,{"reason":"review this turn end"})
         self.s.settle(wake,self.g,"t2 turn ended; review scheduled")
 
@@ -215,8 +218,54 @@ class ChiefStateTests(unittest.TestCase):
         self.s.claim(wake,self.g)
         with self.assertRaisesRegex(Conflict,"no disposition"):
             self.s.settle(wake,self.g,"t2 turn ended; earlier dispatch is not enough")
+        self.s.change_todo("a",1,generation=self.g,status="reviewing",next_action="review this turn end")
         self.s.timer("new-wait","a",now()+60,{"reason":"review this turn end"})
         self.s.settle(wake,self.g,"t2 turn ended; review scheduled")
+
+    def test_a_new_timer_alone_does_not_dispose_a_pending_turn_end(self):
+        self.s.observe("a","t2",{"status":"working","turn":2})
+        self.s.observe("a","t2",{"status":"idle","turn":2})
+        wake=self.s.prepare_wake(self.g)
+        self.s.claim(wake,self.g)
+        self.s.timer("new-wait","a",now()+60,{"reason":"wait without a decision"})
+        with self.assertRaisesRegex(Conflict,"no disposition"):
+            self.s.settle(wake,self.g,"timer is not a disposition")
+
+    def test_a_blocked_status_needs_a_recovery_condition(self):
+        self.s.observe("a","t2",{"status":"working","turn":2})
+        self.s.observe("a","t2",{"status":"idle","turn":2})
+        wake=self.s.prepare_wake(self.g)
+        self.s.claim(wake,self.g)
+        self.s.change_todo("a",1,generation=self.g,status="blocked",next_action="inspect current facts")
+        with self.assertRaisesRegex(Conflict,"recovery condition"):
+            self.s.settle(wake,self.g,"blocked without a condition")
+        self.s.change_todo("a",2,generation=self.g,next_action="wait for the user's credential")
+        self.s.settle(wake,self.g,"blocked on the user's credential")
+
+    def test_a_send_to_another_worker_does_not_dispose_this_turn_end(self):
+        other=binding("t3",300)
+        self.s.bind("a",other)
+        self.s.observe("a","t2",{"status":"working","turn":2})
+        self.s.observe("a","t2",{"status":"idle","turn":2})
+        wake=self.s.prepare_wake(self.g)
+        self.s.claim(wake,self.g)
+        self.s.prepare_action(self.g,"a",1,"other-worker","send",other,{"message":"unrelated"},wake)
+        self.s.begin_action("other-worker",self.g)
+        self.s.action_result("other-worker","confirmed",{"started":True})
+        with self.assertRaisesRegex(Conflict,"no disposition"):
+            self.s.settle(wake,self.g,"another Worker was messaged")
+
+    def test_an_unrelated_confirmed_action_does_not_dispose_a_turn_end(self):
+        self.s.observe("a","t2",{"status":"working","turn":2})
+        self.s.observe("a","t2",{"status":"idle","turn":2})
+        wake=self.s.prepare_wake(self.g)
+        self.s.claim(wake,self.g)
+        self.s.prepare_action(self.g,"a",1,"launch-elsewhere","launch",
+                              {"cwd":"/tmp/other","machine":None},{"argv":["/bin/true"]},wake)
+        self.s.begin_action("launch-elsewhere",self.g)
+        self.s.action_result("launch-elsewhere","confirmed",{"started":True})
+        with self.assertRaisesRegex(Conflict,"no disposition"):
+            self.s.settle(wake,self.g,"an unrelated launch is not a disposition")
 
     def test_identity_rebind_invalidates_prepared(self):
         w=self.wake();self.prepare(w)

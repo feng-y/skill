@@ -1856,22 +1856,37 @@ class Store:
             if unknown and not defer_unknown:
                 raise Conflict("unknown actions remain; reconcile or explicitly defer")
             # A turn end is not a disposition. Do not let a summary-only settle
-            # hide executable or unaccepted work behind the 15-minute fallback.
-            turn_ends=self.rows("SELECT DISTINCT todo_id FROM inbox WHERE wake_id=? AND kind IN ('worker.done','worker.finished') AND todo_id IS NOT NULL",(wake_id,))
+            # or an unrelated action hide executable or unaccepted work.
+            turn_ends=self.rows("SELECT todo_id,kind,payload FROM inbox WHERE wake_id=? AND kind IN ('worker.done','worker.finished') AND todo_id IS NOT NULL",(wake_id,))
             for row in turn_ends:
-                todo_id=row["todo_id"]
+                todo_id=row["todo_id"]; event=todo_id+":"+row["kind"]
                 if self.row("SELECT id FROM actions WHERE todo_id=? AND state IN ('prepared','unknown') LIMIT 1",(todo_id,)):
-                    raise Conflict("turn end on "+todo_id+" has an unresolved action; confirm or reconcile it first")
+                    raise Conflict("turn end on "+event+" has an unresolved action; confirm or reconcile it first")
                 t=self.todo(todo_id)
                 if not self.ready(t):continue
-                if t["status"]=="blocked":continue
-                if self.row("SELECT id FROM actions WHERE todo_id=? AND wake_id=? AND state='confirmed' LIMIT 1",(todo_id,wake_id)):continue
-                waits=[]
-                for r in self.rows("SELECT payload FROM timers WHERE todo_id=? AND fired=0 AND cancelled=0",(todo_id,)):
-                    payload=decode(r["payload"])
-                    waits.append(payload.get("created") if isinstance(payload,dict) else None)
-                if any(isinstance(v,(int,float)) and v>=w["created"] for v in waits):continue
-                raise Conflict("turn end on "+todo_id+" has no disposition; dispatch, ask, complete, or schedule a wait")
+                if t["status"]=="blocked":
+                    # A bare status flip is not a blocker. Keep the explicit
+                    # condition that unlocks the wait, unless an Ask already did.
+                    if (t["next_action"] or "").strip() not in ("","inspect current facts"):continue
+                    raise Conflict("turn end on "+event+" is blocked without a recovery condition")
+                payload=decode(row["payload"]) or {}
+                address=payload.get("address") if isinstance(payload,dict) else None
+                replied=accepted=launched=False
+                for a in self.rows("SELECT kind,target FROM actions WHERE todo_id=? AND wake_id=? AND state='confirmed'",(todo_id,wake_id)):
+                    target=decode(a["target"])
+                    replied=replied or (a["kind"]=="send" and isinstance(target,dict) and target.get("address")==address)
+                    accepted=accepted or a["kind"]=="accept"
+                    launched=launched or a["kind"]=="launch"
+                if replied:continue
+                if address and accepted:continue
+                if row["kind"]=="worker.finished" and launched:continue
+                if t["status"]=="reviewing":
+                    waits=[]
+                    for r in self.rows("SELECT payload FROM timers WHERE todo_id=? AND fired=0 AND cancelled=0",(todo_id,)):
+                        wait=decode(r["payload"])
+                        waits.append(wait.get("created") if isinstance(wait,dict) else None)
+                    if any(isinstance(v,(int,float)) and v>=w["created"] for v in waits):continue
+                raise Conflict("turn end on "+event+" has no disposition; dispatch to that Worker, ask, complete, or record a wait")
             for a in unknown:
                 self.db.execute("INSERT OR IGNORE INTO outbox(id,todo_id,kind,body,created) VALUES(?,?,'attention',?,?)",
                                 ("action:"+a["id"],a["todo_id"],"Uncertain action requires reconciliation: "+a["id"],now()))
