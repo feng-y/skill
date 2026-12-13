@@ -150,8 +150,8 @@
 | R4 | 长空闲首次请求 | partial（单样本） | `lemon_hnsw` 距最近 100 条历史中上次调用约 123 分钟（调用间隔代理，不是 TCP idle）；`rdr-r4-idle-hnsw-20261213` epoch 不变、exit 0、eof；connect 1526/start_ack 1088/first_output_total 3105/tool_total 3106 ms。5/30 分钟阶梯与长期结论仍待样本 |
 | R5 | 登录 / Token 续期 | partial | 本地 1/8/24 h 与并发过期已用可控时钟覆盖；真实 ChatGPT 侧未验证，不改 Auth0 |
 | R6 | 失败恢复 | done（沿用 #208） | 原 `execution_id` + epoch 查询；`not_found` 只表示查询时刻无记录；不跨 provider 盲重放 |
-| R7 | HC ls/get/read/send 端到端 | in-progress（代码+制品，待分步发布） | 真实单样本：本地 4.48/2.23/2.21 ms；三次 RDR `tool_total` 1092/1088/1157，批量三操作 1197 ms。登录环境缓存默认开启 + Runtime 启动预热：短命令 start p50 416.8→6.7 ms、tool_total 411→2 ms；`=0` 回旧语义。隔离 59 passed；长命令 5/5 读满 1 MiB。制品 SHA `bddd8fe3…`，安装后 9 passed、start p50 6.59 ms；Runtime 分步发布由主控协调，真实 HC 复测待发布 |
-| R8 | 调用历史持久化与统计 | done（代码+测试+制品）；Gateway 部署待主控 | retained-window 统计：淘汰同步扣减，重启前后 `calls`/`failures`/`since` 一致；回载严格校验并跳过坏行/scoped denied。6 项测试含真实 Gateway 重启；修复合入后 wheel SHA `53e199fb…`。原 #223 制品 `52dff999…` 有累计计数缺陷，不得投产。部署与回滚见 [`rdr-usage-history-results.md`](rdr-usage-history-results.md) |
+| R7 | HC ls/get/read/send 端到端 | in-progress（opt-in 缓存已修正，待分步发布） | 真实样本：本地 4.48/2.23/2.21 ms；三次 RDR `tool_total` 1092/1088/1157，批量三操作 1197 ms。登录环境缓存改为 **opt-in**：默认 fresh `bash -lc`，保留 profile 函数（`iscc`/`pro_cc`）、alias、动态环境；显式 `RDR_LOGIN_SHELL_CACHE=1` 时短命令 start p50 416.8→6.7 ms、tool_total 411→2 ms。新增 profile function/dynamic env/default-vs-opt-in 回归；11 项 cache 测试通过。Runtime 分步发布由主控协调，默认制品不改变语义；真实 HC 复测待发布 |
+| R8 | 调用历史持久化与统计 | done（生产已验收） | Gateway `66c087d` / wheel `53e199fb…` / 26/26 源码匹配；历史路径 `usage.jsonl`，目录 0700/文件 0600/owner `rdr-gateway`；两次 PID 460108→460189，5/5 Ready、epoch 不变，4 条历史保留、`since` 不变、实际 5 条且字段 allowlist。重启期间一次并发 `yhn start_process` 为 `cancelled`、未重放；无 execution ID 关联，不认定与同窗口 exited-0 记录是同一调用。原 #223 制品不得投产。详见 [`rdr-usage-history-results.md`](rdr-usage-history-results.md) |
 
 已提供基线：`lemon_32t` 51 次 `start_process` p50 1202 ms、p95 1778 ms、p99 4351 ms，
 48 次读取 p50 361 ms、p95 1830 ms；>5 分钟空闲 6/6 成功，>30 分钟 2/2 成功；#208
@@ -207,7 +207,7 @@
 |---|---|---|---|
 | F1 | 四台 Linux 的 Relay、Runtime source digest | done（4/4） | 用户通过现有 RDR 读取运行进程。Chief 从 #208 和 main 重算同一摘要。D2 另有此前的独立 SSH 读回 |
 | F2 | 按指纹判断设备版本漂移 | done | D1–D4 的 Relay、Runtime 均匹配 `10ab85e`，这批 Linux 无版本漂移 |
-| F3 | Linux Relay 退出 3 后的 supervisor 策略 | in-progress（2/4 核验） | 用户读取 D1/D2 systemd，Relay 已生效 `Restart=always` 与 `RestartPreventExitStatus=3`。D2 另有此前的独立 SSH 读回。D3/D4 的 supervisor 未复核 |
+| F3 | Linux Relay 退出 3 后的 supervisor 策略 | done（4/4 配置核验） | `yhn`/`yhn2` systemd 已生效 `Restart=always` 与 `RestartPreventExitStatus=3`；`lemon_32t`/`lemon_hnsw` 容器 `[program:rdr-relay]` 为 `autostart=true`、`autorestart=unexpected`、`exitcodes=0,3`、`startsecs=2`、`startretries=5`、`stopasgroup/killasgroup=true`，两台 RUNNING。这是配置核验，不等于已在生产注入退出 3 |
 | F4 | Mac 开机/登录/网络恢复后自动接入 | pending | 只验收自动接入与复用原设备身份，不要求关机在线，不改电源策略 |
 | F5 | 四台常驻设备的生产 idle/disconnect 与 `tools/list=48` | pending | 主线转向 `lemon_32t`、`lemon_hnsw`、`yhn`、`yhn2`；区分计划维护与异常掉线，真实客户端结果仍需观测 |
 
@@ -296,7 +296,7 @@ ChatGPT `initialize`/`tools/list`；真实 E2E 仍未验收，根因未定。等
 | T1.1 | 增加 token 拒绝诊断 | done | T0.7；仅记录固定原因和布尔值 |
 | T1.2 | 核对现有 OAuth 配置能否完成 P0 | done | rc3 以现有授权完成真实工具发现和调用 |
 | T1.3 | 真实 ChatGPT `list_devices`、`doctor`、异步 `start_process` 与 `read_process_output` | done | 初次验收 3/3。最新用户验收扩展到五台，含 `get_process`，见 Fleet 稳定性收敛 |
-| T1.4 | 真实 ChatGPT 文件读写 | pending | #205 提供本地回归；仍需真实客户端证据 |
+| T1.4 | 真实 RDR 文件读写 | done（真实设备） | `lemon_32t` 经真实 RDR `write_file`/`read_file`/`get_file_info`：UTF-8 三行 57 bytes，完整读回一致；`offset=1 length=2` 返回第二三行，`offset=-1 length=1` 返回第三行；`lines_complete=true`、`lines=3`、mode 0600；临时文件已 unlink 并验证不存在，exit 0。这是 RDR 工具证据，不是 ChatGPT UI 验收 |
 
 ### P0-2 MCP 原生图片返回
 

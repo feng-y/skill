@@ -56,8 +56,8 @@ async def _login_shell_env() -> dict[str, str] | None:
 
 
 def login_shell_cache_enabled() -> bool:
-    """The cache is on by default; set RDR_LOGIN_SHELL_CACHE=0 for per-command login shells."""
-    return os.environ.get("RDR_LOGIN_SHELL_CACHE", "1") != "0"
+    """Opt-in: set RDR_LOGIN_SHELL_CACHE=1 to reuse the captured login environment."""
+    return os.environ.get("RDR_LOGIN_SHELL_CACHE") == "1"
 
 
 async def warm_login_env() -> None:
@@ -74,11 +74,12 @@ async def spawn_shell(command: str, **kwargs: Any) -> asyncio.subprocess.Process
     ``%COMSPEC% /c`` (via create_subprocess_shell, which applies cmd.exe
     quoting) in a new process group, killed as a tree by ``taskkill /T``.
 
-    The login environment is cached once by default; set
-    ``RDR_LOGIN_SHELL_CACHE=0`` to run a fresh ``bash -lc`` per command. The
-    cache preserves exported variables, PATH and the call ``cwd``; profile
-    side effects that are not exported (local variables, aliases, functions)
-    are not replayed. ``env`` supplies per-command overrides.
+    The default runs a fresh ``bash -lc`` per command, so profile functions,
+    aliases, dynamic environment and non-exported variables keep working. Set
+    ``RDR_LOGIN_SHELL_CACHE=1`` to opt into the cached environment. The cache
+    preserves exported variables, PATH and the call ``cwd``; profile side
+    effects that are not exported (local variables, aliases, functions) are
+    not replayed. ``env`` supplies per-command overrides.
     """
     overrides = kwargs.pop("env", None) or {}
     if WINDOWS:

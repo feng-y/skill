@@ -204,3 +204,14 @@ Gateway 于 2026-12-13 06:45 UTC 启动。截至 11:14 UTC，journal 共有六�
 - Mac 07:25 事件只排除在常驻指标外，不据此归因。
 - Ready 恢复 0.202–2.085 s 是控制链重连样本；没有证明数据通道首次调用、长空闲或业务
   完成。
+
+## 7. Supervisor 配置核验（4/4）
+
+- `yhn`、`yhn2`：systemd 已生效 `Restart=always` 与 `RestartPreventExitStatus=3`。
+- `lemon_32t`、`lemon_hnsw`：容器内实际 `[program:rdr-relay]` 为
+  `autostart=true`、`autorestart=unexpected`、`exitcodes=0,3`、`startsecs=2`、
+  `startretries=5`、`stopasgroup=true`、`killasgroup=true`；两台进程均 `RUNNING`。
+  `lemon_32t` Relay PID 27323 / Runtime PID 26437；`lemon_hnsw` Relay PID 219333 /
+  Runtime PID 4193466。
+- 这是配置和行为状态的只读核验，不等于已在真实生产注入退出 3。实际重启/退出演练仍需
+  单独的维护窗口和授权。
