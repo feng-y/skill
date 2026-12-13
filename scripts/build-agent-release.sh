@@ -45,6 +45,7 @@ echo "== RDR wheel (unchanged Python runtime dependency boundary) =="
 
 echo "== current Hoopoe Web/legacy host wheel (transition only) =="
 npm --prefix "$src/skills/chief-time/web" ci --no-audit --no-fund
+npm --prefix "$src/skills/chief-time/web" run typecheck
 npm --prefix "$src/skills/chief-time/web" run build
 "$python" -m pip wheel --no-deps --wheel-dir "$bundle/hoopoe-legacy" "$src/skills/chief-time"
 
@@ -56,6 +57,13 @@ bash "$src/scripts/install-agent-release-node.sh" "$bundle" "$work/node-check"
   cd "$work/node-check"
   node --input-type=module -e "import { HerdrClient, PROTOCOL } from '@feng-y/herdr-tools'; import { HoopoeHerdr } from '@feng-y/hoopoe-core'; const r=await new HoopoeHerdr().handle({method:'GET',url:new URL('http://localhost/api/chief/v1/herdr/agents'),authenticated:false}); if(PROTOCOL!==1 || typeof new HerdrClient().inspect!=='function' || r.status!==401) process.exit(1)"
 )
+node "$src/scripts/agent-release-node.mjs" status "$work/node-check" >/dev/null
+# Verify scoped removal on this temporary install only; leave unrelated content alone.
+printf '%s\n' keep > "$work/node-check/unrelated.txt"
+node "$src/scripts/agent-release-node.mjs" remove "$work/node-check"
+test -f "$work/node-check/unrelated.txt"
+test ! -e "$work/node-check/node_modules/@feng-y/herdr-tools"
+test ! -e "$work/node-check/node_modules/@feng-y/hoopoe-core"
 "$python" - "$bundle" <<'PY'
 import json, pathlib, sys, zipfile
 root=pathlib.Path(sys.argv[1])
