@@ -58,6 +58,9 @@ bash "$src/scripts/install-agent-release-node.sh" "$bundle" "$work/node-check"
   cd "$work/node-check"
   node --input-type=module -e "import { HerdrClient, PROTOCOL } from '@feng-y/herdr-tools'; import { HoopoeHerdr } from '@feng-y/hoopoe-core'; const r=await new HoopoeHerdr().handle({method:'GET',url:new URL('http://localhost/api/chief/v1/herdr/agents'),authenticated:false}); if(PROTOCOL!==1 || typeof new HerdrClient().inspect!=='function' || r.status!==401) process.exit(1)"
 )
+# The offline installed Core contains the pinned Web Push transport.
+"$work/node-check/node_modules/.bin/hoopoe-push" status "$work/push-state" </dev/null >"$work/push-status.json"
+node -e 'const s=require(process.argv[1]); if(!s.ok||!s.result.enabled||!s.result.publicKey)process.exit(1)' "$work/push-status.json"
 node "$src/scripts/agent-release-node.mjs" status "$work/node-check" >/dev/null
 # Verify scoped removal on this temporary install only; leave unrelated content alone.
 printf '%s\n' keep > "$work/node-check/unrelated.txt"
@@ -71,7 +74,7 @@ root=pathlib.Path(sys.argv[1])
 m=json.loads((root/"manifest.json").read_text())
 for role, required in {
     "rdr": ["rdr/mcp_tools.py", "rdr/server.py"],
-    "hoopoe_legacy": ["chief_time/web_api.py", "chief_time/web_dist/index.html", "chief_time/web_dist/assets/hoopoe.webmanifest", "chief_time/web_dist/assets/hoopoe-pwa.svg"],
+    "hoopoe_legacy": ["chief_time/web_api.py", "chief_time/web_dist/index.html", "chief_time/web_dist/assets/hoopoe.webmanifest", "chief_time/web_dist/assets/hoopoe-pwa.svg", "chief_time/web_dist/assets/hoopoe-sw.js"],
 }.items():
     with zipfile.ZipFile(root/m["artifacts"][role]["file"]) as z:
         missing=set(required)-set(z.namelist())

@@ -59,7 +59,7 @@ export function delivery(subject='https://github.com/feng-y/skill'):PushDelivery
   return async(s,n,keys)=>{
     try{
       // Endpoint validated above; web-push uses https.request (no redirect).
-      await webpush.sendNotification(s,JSON.stringify(n),{TTL:3600,urgency:'normal',timeout:8000,
+      await webpush.sendNotification(s,JSON.stringify(n),{TTL:3600,urgency:'normal',timeout:5000,
         vapidDetails:{subject,publicKey:keys.publicKey,privateKey:keys.privateKey}});
       return 'accepted';
     }catch(e){
@@ -160,13 +160,13 @@ export class HoopoePush {
         if(d.retryAt>this.clock())continue;
         const pending=events.filter(e=>!seen.has(e.id));
         // Decisions are never coalesced away. Process a bounded batch per tick.
-        const decisions=pending.filter(e=>e.kind==='decision').slice(0,12);
+        const decisions=pending.filter(e=>e.kind==='decision').slice(0,1);
         const completions=pending.filter(e=>e.kind==='completed');
         const batches:{events:PushEvent[];notice:PushNotice}[]=decisions.map(e=>({events:[e],notice:notice(e)}));
         if(completions.length>6)batches.push({events:completions,notice:{title:'Hoopoe · '+completions.length+' 项任务已验收',
           body:'打开工作台查看交付结果',tag:'hoopoe-completed-'+digest(completions.map(e=>e.id).sort().join(':')),thread:null}});
         else batches.push(...completions.map(e=>({events:[e],notice:notice(e)})));
-        for(const batch of batches){
+        for(const batch of batches.slice(0,1)){
           const result=await this.deliver(d.subscription,batch.notice,s.keys);
           if(result==='gone'){delete s.devices[id];gone++;await this.save(s);break;}
           if(result==='retry'){d.retryAt=this.clock()+60_000;retry++;await this.save(s);break;}
