@@ -21,6 +21,7 @@ export type SuperAgentOptions = {
   timerIntervalMs?: number;
   runIntervalMs?: number;
   outboxIntervalMs?: number;
+  outboxRetryDelayMs?: number;
   claimLeaseMs?: number;
   runLeaseMs?: number;
 };
@@ -50,6 +51,7 @@ export class SuperAgent {
   private readonly runScheduler: RunScheduler;
   private readonly dispatcher?: OutboxDispatcher;
   private outboxTimer: NodeJS.Timeout | undefined;
+  private outboxRunning: Promise<void> | undefined;
   private started = false;
   private readonly scopes: () => Promise<Scope[]>;
   private readonly clock: Clock;
@@ -66,7 +68,8 @@ export class SuperAgent {
     this.runs = new RunHost(options.store, this.clock, options.runLeaseMs ?? 120_000);
     this.deferred = new DeferredCoordinator(new DeferredRequests(options.store), this.clock);
     this.pipeline = new RunPipeline({
-      events: this.events, runs: this.runs, memory: this.memory, deferred: this.deferred,
+      store: options.store,
+      events: this.events, timers: this.timers, runs: this.runs, memory: this.memory, deferred: this.deferred,
       outbox: this.outbox, definition: options.definition, instance: options.instanceId,
       clock: this.clock, logger: options.logger ?? { error: console.error }, claimLeaseMs: options.claimLeaseMs ?? 60_000,
     });
@@ -81,12 +84,16 @@ export class SuperAgent {
       this.dispatcher = new OutboxDispatcher({
         outbox: this.outbox, transport: options.outbox, instance: options.instanceId,
         scopes: this.scopes, clock: this.clock, logger: options.logger ?? { error: console.error },
+        ...(options.outboxRetryDelayMs ? { retryDelayMs: options.outboxRetryDelayMs } : {}),
+        onSent: async (scope, message) => this.memory.recordReported(scope, { messageId: message.messageId, body: message.body }),
       });
     }
   }
 
   async submit(scope: Scope, event: AgentEvent) {
-    return this.events.submit(scope, event);
+    const result = await this.events.submit(scope, event);
+    this.runScheduler.wake();
+    return result;
   }
 
   async schedule(scope: Scope, timer: TimerSpec): Promise<void> {
@@ -101,12 +108,18 @@ export class SuperAgent {
   /** Records the answer and enqueues its event. The resume Run rechecks permission before continuing. */
   async answer(scope: Scope, waitId: string, text: string, optionId?: string): Promise<{ eventId: string }> {
     checkedScope(scope);
-    await this.deferred.answer(scope, waitId, text, optionId);
     const eventId = 'deferred-answer:' + waitId;
-    await this.events.submit(scope, {
-      eventId, source: 'deferred', kind: 'deferred.answer', occurredAt: this.clock(),
-      payload: { waitId, text, ...(optionId ? { optionId } : {}) },
+    const request = await this.deferred.get(scope, waitId);
+    // The answer and its wake event commit together; a crash cannot leave an approval without work.
+    await this.options.store.transaction(async db => {
+      await this.deferred.answer(scope, waitId, text, optionId, db);
+      await this.events.submitWithin(db, scope, {
+        eventId, source: 'deferred', kind: 'deferred.answer', occurredAt: this.clock(),
+        payload: { waitId, text, ...(optionId ? { optionId } : {}) },
+        ...(request?.sourceSessionId ? { sessionId: request.sourceSessionId } : {}),
+      });
     });
+    this.runScheduler.wake();
     return { eventId };
   }
 
@@ -114,19 +127,25 @@ export class SuperAgent {
   async tick(now = this.clock()): Promise<void> {
     await this.timerScheduler.tick(now);
     await this.runScheduler.tick();
-    if (this.dispatcher) await this.dispatcher.dispatch(now);
+    await this.dispatchOutbox(now);
   }
 
   async dispatchOutbox(now = this.clock()): Promise<void> {
     if (!this.dispatcher) return;
-    await this.dispatcher.dispatch(now);
-    await this.dispatcher.reconcile();
+    if (this.outboxRunning) return this.outboxRunning;
+    this.outboxRunning = (async () => {
+      await this.dispatcher!.dispatch(now)
+        .catch(error => (this.options.logger ?? console).error('superagent_outbox_failed', error));
+      await this.dispatcher!.reconcile()
+        .catch(error => (this.options.logger ?? console).error('superagent_outbox_reconcile_failed', error));
+    })().finally(() => { this.outboxRunning = undefined; });
+    return this.outboxRunning;
   }
 
-  async drain(scope?: Scope): Promise<number> {
-    if (scope) return this.pipeline.drain(scope);
+  async drain(scope?: Scope, limit?: number): Promise<number> {
+    if (scope) return this.pipeline.drain(scope, limit);
     let total = 0;
-    for (const item of await this.scopes()) total += await this.pipeline.drain(item);
+    for (const item of await this.scopes()) total += await this.pipeline.drain(item, limit);
     return total;
   }
 
@@ -147,10 +166,7 @@ export class SuperAgent {
     this.runScheduler.start();
     if (this.dispatcher) {
       const interval = this.options.outboxIntervalMs ?? 5_000;
-      this.outboxTimer = setInterval(() => {
-        void this.dispatcher!.dispatch().catch(error => (this.options.logger ?? console).error('superagent_outbox_failed', error));
-        void this.dispatcher!.reconcile().catch(error => (this.options.logger ?? console).error('superagent_outbox_reconcile_failed', error));
-      }, interval);
+      this.outboxTimer = setInterval(() => { void this.dispatchOutbox(); }, interval);
       this.outboxTimer.unref();
     }
   }
@@ -159,7 +175,7 @@ export class SuperAgent {
     this.started = false;
     if (this.outboxTimer) clearInterval(this.outboxTimer);
     this.outboxTimer = undefined;
-    await Promise.all([this.timerScheduler.stop(), this.runScheduler.stop()]);
+    await Promise.all([this.timerScheduler.stop(), this.runScheduler.stop(), this.outboxRunning]);
   }
 
   async health(scope?: Scope): Promise<Health> {

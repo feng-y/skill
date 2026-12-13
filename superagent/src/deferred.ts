@@ -17,6 +17,8 @@ export type DeferredRequest = {
   question: string; targetRevision: number; grantRef?: string; createdAt: number; state: DeferredState;
   operation?: DeferredOperation; operationDigest?: string;
   sourceRequestId?: string;
+  /** The native session that asked; a later answer continues it. */
+  sourceSessionId?: string;
   /** Structured Ask fields for an input wait; absent on text waits saved before this field existed. */
   ask?: DeferredAsk;
   answerText?: string; answerDigest?: string; answerOptionId?: string; answerEventId?: number; answerMessageId?: string; invalidated?: string;
@@ -25,14 +27,14 @@ export type DeferredRef = { owner: string };
 export type DeferredOpen = {
   waitId: string; workRef: string; sourceRunId: string; kind: DeferredKind; recipientRole: string;
   question: string; targetRevision: number; grantRef?: string; operation?: DeferredOperation; operationDigest?: string;
-  sourceRequestId?: string; ask?: DeferredAsk;
+  sourceRequestId?: string; sourceSessionId?: string; ask?: DeferredAsk;
 };
 
 const scope = 'deferred-request';
 const indexScope = 'deferred-index';
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const immutable = (request: DeferredRequest) => JSON.stringify([request.workRef, request.sourceRunId, request.kind,
-  request.recipientRole, request.question, request.targetRevision, request.grantRef ?? null, request.operationDigest ?? null, request.sourceRequestId ?? null,
+  request.recipientRole, request.question, request.targetRevision, request.grantRef ?? null, request.operationDigest ?? null, request.sourceRequestId ?? null, request.sourceSessionId ?? null,
   request.ask ?? null]);
 
 const askOptionId = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -169,7 +171,9 @@ export class DeferredRequests {
     return this.documents.transaction(async db => {
       const current = await this.documents.readForUpdate<DeferredRequest | null>(scope, waitId, ref.owner, () => null, db);
       const request = current.value;
-      if (!request || request.state !== 'approved' || request.operationDigest !== operationDigest(operation)) return false;
+      if (!request || request.operationDigest !== operationDigest(operation)) return false;
+      if (request.state === 'consumed') return true;
+      if (request.state !== 'approved') return false;
       await this.documents.write(scope, waitId, ref.owner, current.revision, { ...request, state: 'consumed' as const }, db);
       return true;
     }, db);

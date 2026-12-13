@@ -11,6 +11,8 @@ export type AgentEvent = {
   /** Opaque to the component. Applications own the meaning. */
   payload: unknown;
   workRef?: string;
+  /** Continue this session instead of starting a new one. Crash replay keeps the active session. */
+  sessionId?: string;
 };
 
 export type EventState = 'pending' | 'claimed' | 'retry' | 'done' | 'failed' | 'deferred';
@@ -43,7 +45,8 @@ function checkedEvent(event: AgentEvent): AgentEvent {
     typeof event.source !== 'string' || !event.source || event.source.length > 100 || sensitive.test(event.source) ||
     typeof event.kind !== 'string' || !event.kind || event.kind.length > 100 || sensitive.test(event.kind) ||
     !Number.isSafeInteger(event.occurredAt) || event.occurredAt <= 0 ||
-    event.workRef !== undefined && (typeof event.workRef !== 'string' || !event.workRef || event.workRef.length > 200 || sensitive.test(event.workRef))) {
+    event.workRef !== undefined && (typeof event.workRef !== 'string' || !event.workRef || event.workRef.length > 200 || sensitive.test(event.workRef)) ||
+    event.sessionId !== undefined && (typeof event.sessionId !== 'string' || !event.sessionId || event.sessionId.length > 200 || sensitive.test(event.sessionId))) {
     throw new SuperAgentError(400, 'invalid_event');
   }
   return event;
@@ -125,7 +128,8 @@ export class EventLog {
     });
   }
 
-  async ack(scope: Scope, eventId: string, claimId: string, outcome: AckOutcome, options: AckOptions = {}): Promise<EventRecord> {
+  async ack(scope: Scope, eventId: string, claimId: string, outcome: AckOutcome, options: AckOptions = {},
+    connection?: TransactionContext): Promise<EventRecord> {
     checkedScope(scope);
     if (!claimId) throw new SuperAgentError(400, 'invalid_claim');
     if (!['done', 'failed', 'deferred'].includes(outcome)) throw new SuperAgentError(400, 'invalid_ack');
@@ -156,6 +160,21 @@ export class EventLog {
         }
       }
       return next;
+    }, connection);
+  }
+
+  /** Returns a claim that could not run (for example a busy scope) to pending without counting a failure. */
+  async release(scope: Scope, eventId: string, claimId: string): Promise<boolean> {
+    checkedScope(scope);
+    return this.documents.transaction(async db => {
+      const now = this.clock();
+      const documentId = eventDocumentId(scope, eventId);
+      const { revision, value } = await this.documents.readForUpdate<EventRecord | null>(eventScope, documentId, scope.owner, () => null, db);
+      if (!value || value.state !== 'claimed' || value.claim?.id !== claimId || value.claim.until <= now) return false;
+      const { claim: _claim, ...base } = value;
+      await this.documents.write(eventScope, documentId, scope.owner, revision,
+        { ...base, state: 'pending', updatedAt: now }, db, { clearPrevious: true });
+      return true;
     });
   }
 

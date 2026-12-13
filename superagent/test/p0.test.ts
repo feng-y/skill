@@ -159,3 +159,155 @@ test('RunHost recovers an expired lease for the same Session', async () => {
   assert.equal(recovered?.resumed, true);
   await runs.release(scope, recovered!, 'completed');
 });
+
+test('a long Run heartbeats its event claim and Run lease past both expiries', async () => {
+  const store = new MemoryDocumentStore();
+  const agent = new SuperAgent({
+    store, instanceId: 'host-a', scopes: [scope], claimLeaseMs: 120, runLeaseMs: 150,
+    definition: {
+      instructions: () => 'slow',
+      runtime: () => ({ async run() {
+        await new Promise(resolve => setTimeout(resolve, 500));
+        return { state: 'completed' as const };
+      } }),
+    },
+  });
+  await agent.submit(scope, event('long'));
+  await agent.drain(scope);
+  assert.equal((await agent.events.get(scope, 'long'))?.state, 'done');
+  const runs = await agent.runs.list(scope);
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0]!.state, 'completed');
+});
+
+test('a busy Run slot does not consume the deferred approval', async () => {
+  const store = new MemoryDocumentStore();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const definition: AgentDefinition = {
+    instructions: () => 'x',
+    approve: () => 'allow',
+    runtime: () => ({ async run(input) {
+      if (input.event.kind === 'hold') {
+        await gate;
+        return { state: 'completed' as const };
+      }
+      if ((input.event.payload as { ask?: boolean }).ask && input.event.kind !== 'deferred.answer') {
+        return { state: 'deferred' as const, question: 'Write?', kind: 'approval' as const,
+          operation: { connector: 'demo', name: 'write', params: '{}' } };
+      }
+      return { state: 'completed' as const, memory: [{ text: 'resumed' }] };
+    } }),
+  };
+  const agent = new SuperAgent({ store, instanceId: 'host-a', scopes: [scope], definition,
+    claimLeaseMs: 60, runLeaseMs: 90 });
+  await agent.submit(scope, event('ask', 'message', { ask: true }));
+  await agent.drain(scope);
+  const waitId = (await agent.deferred.list(scope, 'ask'))[0]!.waitId;
+  await agent.submit(scope, event('hold', 'hold'));
+  const holding = agent.drain(scope, 1);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  let commits = 0;
+  const original = store.transaction.bind(store);
+  store.transaction = ((action: Parameters<typeof store.transaction>[0], connection?: Parameters<typeof store.transaction>[1]) => {
+    if (!connection) commits++;
+    return original(action, connection);
+  }) as typeof store.transaction;
+  await agent.answer(scope, waitId, 'approve');
+  assert.equal(commits, 1, 'the answer and its wake event commit together');
+  await agent.drain(scope, 1);
+  assert.equal((await agent.deferred.get(scope, waitId))!.state, 'approved');
+  release();
+  await holding;
+  await new Promise(resolve => setTimeout(resolve, 80));
+  await agent.drain(scope);
+  assert.equal((await agent.deferred.get(scope, waitId))!.state, 'consumed');
+  assert.equal((await agent.events.get(scope, 'deferred-answer:' + waitId))?.state, 'done');
+  assert((await agent.memory.context(scope)).entries.some(entry => entry.text === 'resumed'));
+});
+
+test('stop then start resumes polling and ingress wake', async () => {
+  const store = new MemoryDocumentStore();
+  const seen: string[] = [];
+  const agent = new SuperAgent({
+    store, instanceId: 'host-a', scopes: [scope], runIntervalMs: 20, timerIntervalMs: 20,
+    definition: { instructions: () => 'x', runtime: () => ({ async run(input) {
+      seen.push(input.event.eventId);
+      return { state: 'completed' as const };
+    } }) },
+  });
+  agent.start();
+  await agent.stop();
+  agent.start();
+  await agent.submit(scope, event('wake'));
+  await new Promise(resolve => setTimeout(resolve, 100));
+  await agent.stop();
+  assert.deepEqual(seen, ['wake']);
+});
+
+test('a batch of messages becomes one Run with one reply and fresh sessions per work', async () => {
+  const store = new MemoryDocumentStore();
+  const seen: Array<{ ids: string[]; sessionId: string; resumed: boolean }> = [];
+  const agent = new SuperAgent({
+    store, instanceId: 'host-a', scopes: [scope],
+    definition: {
+      instructions: () => 'x',
+      batch: (_scope, events) => {
+        const groups: typeof events[] = [];
+        for (const item of events) {
+          const last = groups[groups.length - 1];
+          if (item.kind === 'message' && last?.every(other => other.kind === 'message')) last.push(item);
+          else groups.push([item]);
+        }
+        return groups;
+      },
+      runtime: () => ({ async run(input) {
+        seen.push({ ids: input.events.map(item => item.eventId), sessionId: input.sessionId, resumed: input.resumed });
+        return { state: 'completed' as const, reply: { recipient: 'owner', body: 'one reply' } };
+      } }),
+    },
+  });
+  await agent.submit(scope, event('b1'));
+  await agent.submit(scope, event('b2'));
+  await agent.submit(scope, event('b3'));
+  await agent.drain(scope);
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0]!.ids, ['b1', 'b2', 'b3']);
+  assert.equal((await agent.outbox.list(scope)).length, 1);
+  assert.equal((await agent.events.list(scope)).length, 0);
+
+  await agent.submit(scope, event('n1'));
+  await agent.drain(scope);
+  assert.equal(seen.length, 2);
+  assert.notEqual(seen[1]!.sessionId, seen[0]!.sessionId, 'unrelated work starts a new session');
+
+  await agent.submit(scope, { ...event('n2'), sessionId: seen[1]!.sessionId });
+  await agent.drain(scope);
+  assert.equal(seen[2]!.sessionId, seen[1]!.sessionId, 'a follow-up continues its session');
+});
+
+test('a Run sets a durable follow-up that wakes the same session after the Run ends', async () => {
+  const store = new MemoryDocumentStore();
+  const sessions: Array<{ kind: string; sessionId: string }> = [];
+  const agent = new SuperAgent({
+    store, instanceId: 'host-a', scopes: [scope],
+    definition: {
+      instructions: () => 'x',
+      runtime: () => ({ async run(input) {
+        sessions.push({ kind: input.event.kind, sessionId: input.sessionId });
+        if (input.event.kind === 'message') {
+          await input.followUp({ dueAt: Date.now() + 5, payload: { instruction: 'check reply' }, scheduleId: 'check' });
+        }
+        return { state: 'completed' as const };
+      } }),
+    },
+  });
+  await agent.submit(scope, event('f1'));
+  await agent.drain(scope);
+  await new Promise(resolve => setTimeout(resolve, 15));
+  await agent.tick();
+  assert.equal(sessions.length, 2);
+  assert.equal(sessions[1]!.kind, 'timer.due');
+  assert.equal(sessions[1]!.sessionId, sessions[0]!.sessionId);
+  assert.equal((await agent.events.list(scope)).length, 0);
+});

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { SuperAgentError } from './errors.js';
-import type { Clock, DocumentStore, Logger } from './ports.js';
+import type { Clock, DocumentStore, Logger, TransactionContext } from './ports.js';
 import { checkedScope, scopeId, type Scope } from './scope.js';
 
 export type OutboxInput = {
@@ -45,7 +45,7 @@ function checkedMessage(message: OutboxInput) {
 export class OutboxStore {
   constructor(private readonly documents: DocumentStore, private readonly clock: Clock = () => Date.now()) {}
 
-  async enqueue(scope: Scope, message: OutboxInput): Promise<{ duplicate: boolean }> {
+  async enqueue(scope: Scope, message: OutboxInput, connection?: TransactionContext): Promise<{ duplicate: boolean }> {
     checkedScope(scope);
     checkedMessage(message);
     return this.documents.transaction(async db => {
@@ -57,7 +57,7 @@ export class OutboxStore {
       await this.documents.write(outboxScope, indexId + ':' + message.messageId, scope.owner, 0, record, db, { clearPrevious: true });
       await this.documents.write(indexScope, indexId, scope.owner, index.revision, [...index.value, message.messageId], db, { clearPrevious: true });
       return { duplicate: false };
-    });
+    }, connection);
   }
 
   async claim(scope: Scope, options: { instance: string; limit?: number; leaseMs?: number; now?: number }):
@@ -166,6 +166,8 @@ export class OutboxDispatcher {
     clock?: Clock;
     logger?: Logger;
     retryDelayMs?: number;
+    /** Runs after the dispatcher observed a successful delivery. */
+    onSent?: (scope: Scope, message: OutboxMessage) => Promise<void> | void;
   }) {}
 
   async dispatch(now = (this.options.clock ?? Date.now)()): Promise<void> {
@@ -180,8 +182,10 @@ export class OutboxDispatcher {
       for (const message of claimed) {
         try {
           const result = await this.options.transport.send(message);
-          if (result.status === 'sent') await this.options.outbox.sent(scope, message.messageId, message.claim.id, result.receipt);
-          else await this.options.outbox.failed(scope, message.messageId, message.claim.id, result.retryable, result.error,
+          if (result.status === 'sent') {
+            await this.options.outbox.sent(scope, message.messageId, message.claim.id, result.receipt);
+            await this.options.onSent?.(scope, message);
+          } else await this.options.outbox.failed(scope, message.messageId, message.claim.id, result.retryable, result.error,
             3, this.options.retryDelayMs ?? 300_000);
         } catch (error) {
           // The receiver may have accepted it. Mark unknown and let status() decide.

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { DeferredRequests, operationDigest, type DeferredOperation } from './deferred.js';
 import { SuperAgentError } from './errors.js';
 import type { AckOutcome, AgentEvent, EventLog, EventRecord } from './event-log.js';
@@ -6,13 +6,20 @@ import type { Clock, DocumentStore, Logger, TransactionContext } from './ports.j
 import { checkedScope, scopeId, type Scope } from './scope.js';
 import type { MemoryContext, MemoryFact, MemoryStore } from './memory.js';
 import type { OutboxStore } from './outbox.js';
+import type { TimerStore } from './timer-delivery.js';
 
 export type ToolSpec = { name: string; description?: string; inputSchema?: unknown };
 export type ToolCall = { name: string; args: unknown };
 export type PermissionDecision = 'allow' | 'deny' | 'ask';
 
+export type FollowUpRequest = {
+  scheduleId?: string; dueAt: number; payload: unknown; workRef?: string; intervalMinutes?: number;
+};
+
 export type RuntimeInput = {
   scope: Scope;
+  /** Every event folded into this Run, in claim order. `event` is the first. */
+  events: AgentEvent[];
   event: AgentEvent;
   runId: string;
   sessionId: string;
@@ -21,6 +28,8 @@ export type RuntimeInput = {
   tools: ToolSpec[];
   memory: MemoryContext;
   policy(call: ToolCall): Promise<PermissionDecision>;
+  /** Sets a durable timer that wakes this session later, without the user sending another message. */
+  followUp(request: FollowUpRequest): Promise<string>;
   signal: AbortSignal;
 };
 
@@ -38,6 +47,8 @@ export interface RuntimeAdapter {
 
 export type AgentDefinition = {
   instructions(scope: Scope, event: AgentEvent, memory: MemoryContext): Promise<string> | string;
+  /** Groups a claimed batch into Runs. Absent groups each event alone; a deferred answer always runs alone. */
+  batch?(scope: Scope, events: AgentEvent[]): AgentEvent[][];
   tools?(scope: Scope, event: AgentEvent): Promise<ToolSpec[]> | ToolSpec[];
   policy?(scope: Scope, event: AgentEvent, call: ToolCall): Promise<PermissionDecision> | PermissionDecision;
   /** Rechecks an approval against current permission before the resume Run consumes it. */
@@ -63,10 +74,6 @@ export class RunHost {
   constructor(private readonly documents: DocumentStore, private readonly clock: Clock = () => Date.now(),
     private readonly leaseMs = 120_000) {}
 
-  private sessionId(scope: Scope) {
-    return createHash('sha256').update(scopeId(scope)).digest('hex').slice(0, 32);
-  }
-
   async admit(scope: Scope, event: AgentEvent): Promise<RunLease> {
     checkedScope(scope);
     return this.documents.transaction(async db => {
@@ -79,7 +86,9 @@ export class RunHost {
       }
       const resumed = !!current?.activeRunId;
       const runId = current?.activeRunId ?? randomUUID();
-      const sessionId = current?.sessionId ?? this.sessionId(scope);
+      // A crash replay keeps the interrupted session; a follow-up continues the event's session;
+      // unrelated new work starts a fresh session.
+      const sessionId = resumed ? current!.sessionId : event.sessionId ?? randomUUID();
       const claimId = randomUUID();
       const existing = await this.documents.readForUpdate<RunRecord | null>(runScope, id + ':' + runId, scope.owner, () => null, db);
       const run: RunRecord = {
@@ -98,7 +107,8 @@ export class RunHost {
     });
   }
 
-  async release(scope: Scope, lease: RunLease, state: 'completed' | 'failed' | 'deferred', outcome?: string): Promise<void> {
+  async release(scope: Scope, lease: RunLease, state: 'completed' | 'failed' | 'deferred', outcome?: string,
+    connection?: TransactionContext): Promise<void> {
     checkedScope(scope);
     await this.documents.transaction(async db => {
       const now = this.clock();
@@ -115,6 +125,27 @@ export class RunHost {
           ...session.value, activeRunId: undefined, leaseUntil: 0, updatedAt: now,
         }, db, { clearPrevious: true });
       }
+    }, connection);
+  }
+
+  /** Extends the live Run lease and its Session while the runtime is still working. */
+  async extend(scope: Scope, lease: RunLease): Promise<boolean> {
+    checkedScope(scope);
+    return this.documents.transaction(async db => {
+      const now = this.clock();
+      const id = scopeId(scope);
+      const session = await this.documents.readForUpdate<SessionRecord | null>(sessionScope, id, scope.owner, () => null, db);
+      if (session.value?.activeRunId !== lease.runId) return false;
+      const run = await this.documents.readForUpdate<RunRecord | null>(runScope, id + ':' + lease.runId, scope.owner, () => null, db);
+      if (!run.value || run.value.claim.id !== lease.claimId || run.value.claim.until <= now) return false;
+      const until = now + this.leaseMs;
+      await this.documents.write(runScope, id + ':' + lease.runId, scope.owner, run.revision, {
+        ...run.value, claim: { id: lease.claimId, until }, updatedAt: now,
+      }, db, { clearPrevious: true });
+      await this.documents.write(sessionScope, id, scope.owner, session.revision, {
+        ...session.value, leaseUntil: until, updatedAt: now,
+      }, db, { clearPrevious: true });
+      return true;
     });
   }
 
@@ -162,6 +193,7 @@ export class RunHost {
 export type DeferredOpenRequest = {
   runId: string;
   eventId: string;
+  sessionId?: string;
   question: string;
   kind?: 'input' | 'approval';
   operation?: DeferredOperation;
@@ -173,7 +205,7 @@ const deferredScopePrefix = 'superagent';
 export class DeferredCoordinator {
   constructor(private readonly waits: DeferredRequests, private readonly clock: Clock = () => Date.now()) {}
 
-  async open(scope: Scope, request: DeferredOpenRequest): Promise<string> {
+  async open(scope: Scope, request: DeferredOpenRequest, connection?: TransactionContext): Promise<string> {
     checkedScope(scope);
     const waitId = randomUUID();
     const operation = request.operation;
@@ -192,14 +224,15 @@ export class DeferredCoordinator {
         ...(option.recommended === true ? { recommended: true as const } : {}),
       })) } } : {}),
       sourceRequestId: request.eventId,
-    });
+      ...(request.sessionId ? { sourceSessionId: request.sessionId } : {}),
+    }, connection);
     return waitId;
   }
 
-  async answer(scope: Scope, waitId: string, text: string, optionId?: string): Promise<void> {
+  async answer(scope: Scope, waitId: string, text: string, optionId?: string, connection?: TransactionContext): Promise<void> {
     checkedScope(scope);
     await this.waits.answer({ owner: scope.owner }, { waitId, role: 'owner', text,
-      answerMessageId: 'deferred-answer:' + waitId, ...(optionId ? { optionId } : {}) });
+      answerMessageId: 'deferred-answer:' + waitId, ...(optionId ? { optionId } : {}) }, connection);
   }
 
   async recheck(scope: Scope, waitId: string, policy?: (operation: DeferredOperation) => Promise<'allow' | 'deny'>):
@@ -230,19 +263,21 @@ export class DeferredCoordinator {
     return this.waits.list({ owner: scope.owner }, deferredScopePrefix + ':' + scopeId(scope) + ':' + eventId);
   }
 
-  async consume(scope: Scope, waitId: string, operation: DeferredOperation): Promise<boolean> {
+  async consume(scope: Scope, waitId: string, operation: DeferredOperation, connection?: TransactionContext): Promise<boolean> {
     checkedScope(scope);
-    return this.waits.consume({ owner: scope.owner }, waitId, operation);
+    return this.waits.consume({ owner: scope.owner }, waitId, operation, connection);
   }
 
-  async consumeAnswer(scope: Scope, waitId: string, eventId: string): Promise<boolean> {
+  async consumeAnswer(scope: Scope, waitId: string, eventId: string, connection?: TransactionContext): Promise<boolean> {
     checkedScope(scope);
-    return this.waits.consumeInput({ owner: scope.owner }, waitId, eventId);
+    return this.waits.consumeInput({ owner: scope.owner }, waitId, eventId, connection);
   }
 }
 
 export type RunPipelineOptions = {
+  store: DocumentStore;
   events: EventLog;
+  timers: TimerStore;
   runs: RunHost;
   memory: MemoryStore;
   deferred: DeferredCoordinator;
@@ -263,104 +298,170 @@ export class RunPipeline {
     const claimed = await this.options.events.claim(scope, {
       instance: this.options.instance, limit, leaseMs: this.options.claimLeaseMs ?? 60_000,
     });
+    if (!claimed.length) return 0;
+    const byId = new Map(claimed.map(record => [record.eventId, record]));
+    const groups = (this.options.definition.batch?.(scope, claimed)
+      ?? claimed.map(record => [record])).flatMap(group =>
+      group.some(event => event.kind === 'deferred.answer') ? group.map(event => [event]) : [group]);
+    const used = new Set<string>();
     let ran = 0;
-    for (const event of claimed) {
+    for (const group of groups) {
       if (signal.aborted) break;
-      await this.execute(scope, event, signal).catch(error => {
+      const records = group.map(event => byId.get(event.eventId)).filter(Boolean) as EventRecord[];
+      for (const record of records) used.add(record.eventId);
+      if (!records.length) continue;
+      await this.execute(scope, records, signal).catch(async error => {
+        if (error instanceof SuperAgentError && error.code === 'run_busy') {
+          for (const record of records) await this.options.events.release(scope, record.eventId, record.claim!.id).catch(() => {});
+        }
         (this.options.logger ?? console).error('superagent_run_failed', error);
       });
       ran++;
     }
+    // The batch function must cover every claimed event; anything it dropped is retried now.
+    for (const record of claimed) {
+      if (!used.has(record.eventId)) {
+        await this.options.events.release(scope, record.eventId, record.claim!.id).catch(() => {});
+      }
+    }
     return ran;
   }
 
-  private async execute(scope: Scope, event: EventRecord, signal: AbortSignal): Promise<void> {
+  private async execute(scope: Scope, records: EventRecord[], signal: AbortSignal): Promise<void> {
+    const claimLeaseMs = this.options.claimLeaseMs ?? 60_000;
+    // A batch claim may wait behind an earlier long Run; never execute an expired claim.
+    const held: EventRecord[] = [];
+    for (const record of records) {
+      if (await this.options.events.extend(scope, record.eventId, record.claim!.id, claimLeaseMs)) held.push(record);
+    }
+    if (!held.length) return;
+    const event = held[0]!;
+    const waitId = event.kind === 'deferred.answer'
+      ? (event.payload as { waitId?: unknown })?.waitId : undefined;
+    if (event.kind === 'deferred.answer' && typeof waitId !== 'string') {
+      await this.options.events.ack(scope, event.eventId, event.claim!.id, 'failed',
+        { detail: 'deferred_answer_without_wait', maxAttempts: 0 });
+      return;
+    }
+    const lease = await this.options.runs.admit(scope, event);
     if (event.kind === 'deferred.answer') {
-      const waitId = typeof (event.payload as { waitId?: unknown })?.waitId === 'string'
-        ? (event.payload as { waitId: string }).waitId : undefined;
-      if (!waitId) {
-        await this.options.events.ack(scope, event.eventId, event.claim!.id, 'failed',
-          { detail: 'deferred_answer_without_wait', maxAttempts: 0 });
-        return;
-      }
       try {
-        const checked = await this.options.deferred.recheck(scope, waitId, this.options.definition.approve
+        const checked = await this.options.deferred.recheck(scope, waitId as string, this.options.definition.approve
           ? async operation => this.options.definition.approve!(scope, event, operation) : undefined);
         const consumed = checked.operation
-          ? await this.options.deferred.consume(scope, waitId, checked.operation)
-          : await this.options.deferred.consumeAnswer(scope, waitId, event.eventId);
+          ? await this.options.deferred.consume(scope, waitId as string, checked.operation)
+          : await this.options.deferred.consumeAnswer(scope, waitId as string, event.eventId);
         if (!consumed) throw new SuperAgentError(409, 'deferred_answer_not_consumed');
       } catch (error) {
-        await this.options.events.ack(scope, event.eventId, event.claim!.id, 'failed', {
-          detail: error instanceof Error ? error.message : 'deferred_recheck_failed', maxAttempts: 0,
-        });
+        const detail = error instanceof Error ? error.message : 'deferred_recheck_failed';
+        await this.options.store.transaction(async db => {
+          await this.options.runs.release(scope, lease, 'failed', detail, db);
+          await this.options.events.ack(scope, event.eventId, event.claim!.id, 'failed', { detail, maxAttempts: 0 }, db);
+        }).catch(ackError => (this.options.logger ?? console).error('superagent_deferred_failed', ackError));
         return;
       }
     }
-    const lease = await this.options.runs.admit(scope, event);
+    const events = held;
     const memory = await this.options.memory.context(scope);
     const instructions = await this.options.definition.instructions(scope, event, memory);
     const tools = (await this.options.definition.tools?.(scope, event)) ?? [];
     const policy = async (call: ToolCall): Promise<PermissionDecision> =>
       (await this.options.definition.policy?.(scope, event, call)) ?? 'deny';
+    const followUp = async (request: FollowUpRequest): Promise<string> => {
+      const scheduleId = request.scheduleId ?? 'follow-up:' + lease.runId + ':' + request.dueAt;
+      await this.options.timers.put(scope, { ...request, scheduleId, sessionId: lease.sessionId });
+      return scheduleId;
+    };
+    // Keep every held claim and the Run lease alive while a long runtime works. If any is lost,
+    // abort the runtime so it cannot report a result under a claim another host now owns.
+    const controller = new AbortController();
+    const heartbeat = setInterval(() => {
+      void (async () => {
+        try {
+          const extensions = await Promise.all([
+            ...held.map(record => this.options.events.extend(scope, record.eventId, record.claim!.id, claimLeaseMs)),
+            this.options.runs.extend(scope, lease),
+          ]);
+          if (extensions.some(extended => !extended)) controller.abort(new SuperAgentError(409, 'run_lease_lost'));
+        } catch (error) { controller.abort(error); }
+      })();
+    }, Math.max(50, Math.floor(claimLeaseMs / 3)));
+    heartbeat.unref();
     let outcome: RuntimeOutcome;
     try {
       outcome = await this.options.definition.runtime(scope).run({
-        scope, event, runId: lease.runId, sessionId: lease.sessionId, resumed: lease.resumed,
-        instructions, tools, memory, policy, signal,
+        scope, events, event, runId: lease.runId, sessionId: lease.sessionId, resumed: lease.resumed,
+        instructions, tools, memory, policy, followUp, signal: AbortSignal.any([signal, controller.signal]),
       });
     } catch (error) {
       outcome = { state: 'failed', error: error instanceof Error ? error.message : 'runtime_failed', retryable: true };
+    } finally {
+      clearInterval(heartbeat);
     }
     try {
-      await this.apply(scope, event, lease, outcome);
+      await this.apply(scope, held, lease, outcome);
     } catch (error) {
-      await this.options.events.ack(scope, event.eventId, event.claim!.id, 'failed', {
-        detail: error instanceof Error ? error.message : 'outcome_failed',
-      }).catch(() => {});
-      await this.options.runs.release(scope, lease, 'failed', 'outcome_failed').catch(() => {});
+      const detail = error instanceof Error ? error.message : 'outcome_failed';
+      await this.options.store.transaction(async db => {
+        await this.options.runs.release(scope, lease, 'failed', 'outcome_failed', db);
+        for (const record of held) {
+          await this.options.events.ack(scope, record.eventId, record.claim!.id, 'failed', { detail }, db);
+        }
+      }).catch(ackError => (this.options.logger ?? console).error('superagent_outcome_failed', ackError));
       throw error;
     }
   }
 
-  private async apply(scope: Scope, event: EventRecord, lease: RunLease, outcome: RuntimeOutcome): Promise<void> {
-    const claimId = event.claim!.id;
+  private async apply(scope: Scope, records: EventRecord[], lease: RunLease, outcome: RuntimeOutcome): Promise<void> {
+    const first = records[0]!;
     if (outcome.state === 'completed') {
-      for (const fact of outcome.memory ?? []) {
-        await this.options.memory.remember(scope, fact, { sessionId: lease.sessionId, runId: lease.runId, messageId: event.eventId });
-      }
-      if (outcome.summary) {
-        await this.options.memory.progress(scope, scopeId(scope), { runId: lease.runId, sessionId: lease.sessionId, summary: outcome.summary });
-      }
-      if (outcome.reply && this.options.outbox) {
-        await this.options.outbox.enqueue(scope, {
-          messageId: outcome.reply.messageId ?? 'reply:' + lease.runId,
-          recipient: outcome.reply.recipient,
-          body: outcome.reply.body,
-          ...(outcome.reply.workRef ?? event.workRef ? { workRef: outcome.reply.workRef ?? event.workRef! } : {}),
-        });
-      }
-      await this.options.definition.onOutcome?.(scope, event, outcome);
-      await this.options.runs.release(scope, lease, 'completed');
-      await this.options.events.ack(scope, event.eventId, claimId, 'done');
+      await this.options.definition.onOutcome?.(scope, first, outcome);
+      await this.options.store.transaction(async db => {
+        for (const fact of outcome.memory ?? []) {
+          await this.options.memory.remember(scope, fact, { sessionId: lease.sessionId, runId: lease.runId, messageId: first.eventId }, db);
+        }
+        if (outcome.summary) {
+          await this.options.memory.progress(scope, scopeId(scope), { runId: lease.runId, sessionId: lease.sessionId, summary: outcome.summary }, db);
+        }
+        if (outcome.reply && this.options.outbox) {
+          await this.options.outbox.enqueue(scope, {
+            messageId: outcome.reply.messageId ?? 'reply:' + lease.runId,
+            recipient: outcome.reply.recipient,
+            body: outcome.reply.body,
+            ...(outcome.reply.workRef ?? first.workRef ? { workRef: outcome.reply.workRef ?? first.workRef! } : {}),
+          }, db);
+        }
+        await this.options.runs.release(scope, lease, 'completed', undefined, db);
+        for (const record of records) {
+          await this.options.events.ack(scope, record.eventId, record.claim!.id, 'done', {}, db);
+        }
+      });
       return;
     }
     if (outcome.state === 'deferred') {
-      const waitId = await this.options.deferred.open(scope, {
-        runId: lease.runId, eventId: event.eventId, question: outcome.question,
-        ...(outcome.kind ? { kind: outcome.kind } : {}),
-        ...(outcome.operation ? { operation: outcome.operation } : {}),
-        ...(outcome.options ? { options: outcome.options } : {}),
+      await this.options.definition.onOutcome?.(scope, first, outcome);
+      await this.options.store.transaction(async db => {
+        const waitId = await this.options.deferred.open(scope, {
+          runId: lease.runId, eventId: first.eventId, sessionId: lease.sessionId, question: outcome.question,
+          ...(outcome.kind ? { kind: outcome.kind } : {}),
+          ...(outcome.operation ? { operation: outcome.operation } : {}),
+          ...(outcome.options ? { options: outcome.options } : {}),
+        }, db);
+        await this.options.runs.release(scope, lease, 'deferred', waitId, db);
+        for (const record of records) {
+          await this.options.events.ack(scope, record.eventId, record.claim!.id, 'deferred', { detail: waitId }, db);
+        }
       });
-      await this.options.definition.onOutcome?.(scope, event, outcome);
-      await this.options.runs.release(scope, lease, 'deferred', waitId);
-      await this.options.events.ack(scope, event.eventId, claimId, 'deferred', { detail: waitId });
       return;
     }
-    await this.options.definition.onOutcome?.(scope, event, outcome);
-    await this.options.runs.release(scope, lease, 'failed', outcome.error);
-    await this.options.events.ack(scope, event.eventId, claimId, 'failed',
-      outcome.error ? { detail: outcome.error } : {});
+    await this.options.definition.onOutcome?.(scope, first, outcome);
+    await this.options.store.transaction(async db => {
+      await this.options.runs.release(scope, lease, 'failed', outcome.error, db);
+      for (const record of records) {
+        await this.options.events.ack(scope, record.eventId, record.claim!.id, 'failed',
+          outcome.error ? { detail: outcome.error } : {}, db);
+      }
+    });
   }
 }
 
@@ -376,15 +477,23 @@ export class RunScheduler {
   private timer: NodeJS.Timeout | undefined;
   private running: Promise<void> | undefined;
   private stopping = false;
+  private started = false;
   cycles = 0;
 
   constructor(private readonly options: RunSchedulerOptions) {}
 
   start() {
-    if (this.timer) return;
+    if (this.started) return;
+    this.started = true;
+    this.stopping = false;
     this.timer = setInterval(() => { void this.tick(); }, this.options.intervalMs ?? 5_000);
     this.timer.unref();
     void this.tick();
+  }
+
+  /** A fast ingress wake: the inbox is durable, but the worker should not wait for the next poll. */
+  wake() {
+    if (this.started) void this.tick();
   }
 
   async tick(): Promise<void> {
@@ -403,6 +512,7 @@ export class RunScheduler {
 
   async stop(): Promise<void> {
     this.stopping = true;
+    this.started = false;
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
     await this.running;

@@ -51,5 +51,6 @@ test('deferred requests bind an immutable operation and answer once', async () =
   assert.equal(first.duplicate, false);
   assert.equal(second.duplicate, true);
   assert.equal(await waits.consume({ owner: 'owner' }, waitId, request.operation), true);
-  assert.equal(await waits.consume({ owner: 'owner' }, waitId, request.operation), false);
+  // A retried Run after a crash re-consumes the same approval instead of losing it.
+  assert.equal(await waits.consume({ owner: 'owner' }, waitId, request.operation), true);
 });

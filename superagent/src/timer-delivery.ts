@@ -11,8 +11,12 @@ export type TimerSpec = {
   dueAt: number;
   /** Fixed interval in minutes; absent means one-shot. */
   intervalMinutes?: number;
+  /** Fixed interval in milliseconds, for cadences below one minute; mutually exclusive with intervalMinutes. */
+  intervalMs?: number;
   payload: unknown;
   workRef?: string;
+  /** The Run that set this follow-up; its native session is continued when the timer fires. */
+  sessionId?: string;
 };
 
 export type StoredTimer = TimerSpec & { paused?: boolean; missed?: number };
@@ -33,7 +37,10 @@ function checkedTimer(timer: TimerSpec): TimerSpec {
   if (!timer || typeof timer.scheduleId !== 'string' || !timer.scheduleId || timer.scheduleId.length > 64 || sensitive.test(timer.scheduleId) ||
     !Number.isSafeInteger(timer.dueAt) || timer.dueAt <= 0 ||
     timer.intervalMinutes !== undefined && (!Number.isSafeInteger(timer.intervalMinutes) || timer.intervalMinutes <= 0) ||
-    timer.workRef !== undefined && (typeof timer.workRef !== 'string' || !timer.workRef || timer.workRef.length > 200 || sensitive.test(timer.workRef))) {
+    timer.intervalMs !== undefined && (!Number.isSafeInteger(timer.intervalMs) || timer.intervalMs <= 0) ||
+    timer.intervalMinutes !== undefined && timer.intervalMs !== undefined ||
+    timer.workRef !== undefined && (typeof timer.workRef !== 'string' || !timer.workRef || timer.workRef.length > 200 || sensitive.test(timer.workRef)) ||
+    timer.sessionId !== undefined && (typeof timer.sessionId !== 'string' || !timer.sessionId || timer.sessionId.length > 200 || sensitive.test(timer.sessionId))) {
     throw new SuperAgentError(400, 'invalid_timer');
   }
   return timer;
@@ -122,9 +129,8 @@ export class TimerStore {
       const delivered: TimerOccurrence[] = [];
       for (const [scheduleId, timer] of Object.entries(value)) {
         if (timer.paused || timer.dueAt > now) continue;
-        const missed = timer.intervalMinutes
-          ? Math.floor((now - timer.dueAt) / (timer.intervalMinutes * 60_000))
-          : now > timer.dueAt ? 1 : 0;
+        const step = timer.intervalMs ?? (timer.intervalMinutes ? timer.intervalMinutes * 60_000 : 0);
+        const missed = step ? Math.floor((now - timer.dueAt) / step) : now > timer.dueAt ? 1 : 0;
         const occurrence: TimerOccurrence = {
           scheduleId, occurrenceId: occurrenceId(scheduleId, timer.dueAt), dueAt: timer.dueAt,
           missed, payload: timer.payload, ...(timer.workRef ? { workRef: timer.workRef } : {}),
@@ -136,9 +142,12 @@ export class TimerStore {
           occurredAt: timer.dueAt,
           payload: { timer: true, ...occurrence },
           ...(timer.workRef ? { workRef: timer.workRef } : {}),
+          ...(timer.sessionId ? { sessionId: timer.sessionId } : {}),
         });
         delivered.push(occurrence);
-        if (timer.intervalMinutes) {
+        if (timer.intervalMs) {
+          value[scheduleId] = { ...timer, dueAt: timer.dueAt + (Math.floor((now - timer.dueAt) / timer.intervalMs) + 1) * timer.intervalMs, missed };
+        } else if (timer.intervalMinutes) {
           value[scheduleId] = { ...timer, dueAt: nextAgentTimerAt(timer.dueAt, timer.intervalMinutes, now), missed };
         } else {
           delete value[scheduleId];
@@ -166,13 +175,16 @@ export class TimerScheduler {
   private timer: NodeJS.Timeout | undefined;
   private running: Promise<void> | undefined;
   private stopping = false;
+  private started = false;
   ticks = 0;
   deliveries = 0;
 
   constructor(private readonly options: TimerSchedulerOptions) {}
 
   start() {
-    if (this.timer) return;
+    if (this.started) return;
+    this.started = true;
+    this.stopping = false;
     const interval = this.options.intervalMs ?? 5_000;
     this.timer = setInterval(() => { void this.tick(); }, interval);
     this.timer.unref();
@@ -198,6 +210,7 @@ export class TimerScheduler {
 
   async stop(): Promise<void> {
     this.stopping = true;
+    this.started = false;
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
     await this.running;
