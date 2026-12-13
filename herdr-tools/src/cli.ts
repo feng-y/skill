@@ -7,11 +7,16 @@ import type { HistoryCursor, HistoryOptions } from './history.js';
 import type { PictureQuery } from './picture.js';
 import type { ResourceQuery } from './open-check.js';
 
-const usage = 'herdr-tools version | open-check <terminal> --ref JSON | picture <terminal> --ref JSON | status <terminal> | commands <terminal> | doctor | list [--local] | inspect <terminal> [--limit N] [--cursor JSON] | send <terminal> --binding HASH --message TEXT | history <terminal> [--direction older|newer] [--cursor JSON] [--limit N] | search <terminal> --query TEXT | glance <terminal> | resources <terminal> | card <terminal> | approve <terminal> --binding HASH --request HASH --decision allow_once|deny | answer <terminal> --binding HASH --request HASH --answers JSON';
+const usage = 'herdr-tools version | attach <terminal> --binding HASH --message TEXT --file ABS_PATH [--file ABS_PATH] | open-check <terminal> --ref JSON | picture <terminal> --ref JSON | status <terminal> | commands <terminal> | doctor | list [--local] | inspect <terminal> [--limit N] [--cursor JSON] | send <terminal> --binding HASH --message TEXT | history <terminal> [--direction older|newer] [--cursor JSON] [--limit N] | search <terminal> --query TEXT | glance <terminal> | resources <terminal> | card <terminal> | approve <terminal> --binding HASH --request HASH --decision allow_once|deny | answer <terminal> --binding HASH --request HASH --answers JSON';
 function invalid(message: string): never { throw new HerdrError('invalid', message); }
 async function dispatch(argv: string[]) {
   const command = argv[0];
   const client = new HerdrClient();
+  if(command==='attach'){
+    const {values,positionals}=parseArgs({args:argv.slice(1),options:{binding:{type:'string'},message:{type:'string'},file:{type:'string',multiple:true}},allowPositionals:true,strict:true});
+    if(positionals.length!==1||!values.binding||values.message===undefined||!values.file?.length)invalid(usage);
+    return client.attach(positionals[0]!,values.binding!,values.message!,values.file!);
+  }
   if(command==='open-check'){
     const {values,positionals}=parseArgs({args:argv.slice(1),options:{ref:{type:'string'}},allowPositionals:true,strict:true});
     if(positionals.length!==1||!values.ref||Buffer.byteLength(values.ref)>4096)invalid(usage);

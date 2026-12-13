@@ -10,3 +10,4 @@ export type { RuntimeStatus, UsageFact, CapabilityInventory, CommandInfo, ModelI
 export type { MediaRef } from './types.js';
 export type { PictureQuery, PictureResult } from './picture.js';
 export type { ResourceQuery, ResourceCheck } from './open-check.js';
+export type { AttachmentRef, AttachmentPreparation } from './attachments.js';
