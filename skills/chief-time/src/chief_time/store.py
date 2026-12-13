@@ -44,6 +44,18 @@ def native_key(value):
     return m.group(1).lower()+":id:"+m.group(3).lower() if m else None
 
 
+ENGINE="engine.json"
+
+
+def engine(root):
+    path=Path(root)/ENGINE
+    if not path.exists():return "native"
+    try:value=json.loads(path.read_text())["engine"]
+    except (OSError,ValueError,TypeError,KeyError) as e:raise Conflict("unreadable "+ENGINE+"; repair it before managing this Profile") from e
+    if value not in ("native","superagent"):raise Conflict("unknown engine in "+ENGINE+": "+str(value))
+    return value
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS chief (
   slot INTEGER PRIMARY KEY CHECK(slot=1), id TEXT NOT NULL,
@@ -925,7 +937,7 @@ class Store:
     def check_generation(self, generation, auto=True):
         p = self.profile()
         if p["transfer_id"]:raise Conflict("profile exported; source is fenced")
-        if p["generation"] != generation or not p["binding"]:
+        if p["generation"] != generation or not (p["binding"] or engine(self.root)=="superagent"):
             raise Conflict("stale or unbound chief generation")
         if auto and p["mode"] != "auto":
             raise Conflict("chief is not in automatic mode")
@@ -1407,6 +1419,9 @@ class Store:
             if self.open_wake():raise Conflict("settle the open native wake before switching this Profile to SuperAgent")
             if self.row("SELECT 1 FROM actions WHERE state IN ('prepared','unknown')"):
                 raise Conflict("resolve prepared or unknown native actions before switching this Profile to SuperAgent")
+            if p["binding"]:
+                self._archive_binding(p["id"],None,p["binding"],p["native_session"],p["activated_at"],"superagent engine")
+                self.db.execute("UPDATE chief SET generation=generation+1,binding=NULL,native_session=NULL WHERE slot=1")
             self.db.execute("UPDATE chief SET mode='auto',health='superagent' WHERE slot=1")
         return self.profile()
 

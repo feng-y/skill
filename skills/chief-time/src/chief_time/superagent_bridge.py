@@ -1,48 +1,29 @@
-"""SuperAgent effect bridge: one JSON request on stdin, one JSON reply on stdout.
+"""SuperAgent host bridge: one JSON request on stdin, one JSON reply on stdout.
 
-It reuses Hoopoe's HC adapter and Todo store against an explicit isolated root.
-It never writes Hoopoe's inbox or actions ledger: SuperAgent owns the effect journal.
 Exit 0 answers the request, 2 rejects it, 3 means the external outcome is unknown.
 """
 import json
 import os
+import subprocess
 import sys
-import time
 from pathlib import Path
 
 from .bridge import HC, HCError
-from .store import Conflict, Store, decode
+from .store import Conflict, Store, decode, engine
 
 MARKER = "[superagent-op:{}]"
-# hc send waits for a person's draft for up to 60 s server-side; a lost send may land until then.
-SETTLE_MS = 90_000
 RETRYABLE = {"not_ready_before_call", "status_mismatch", "blocked", "cancelled"}
 FINAL = {"finished", "not_found"}
+CHECKS = (("git", "diff"), ("git", "log"), ("git", "status"), ("git", "show"), ("python3", "-m", "pytest"),
+          ("python3", "-m", "unittest"), ("pytest",), ("node", "--test"), ("npm", "test"))
+TAIL = 6000
 
 
 class Rejected(Exception):
     pass
 
 
-def production_roots():
-    state = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state"))) / "chief"
-    roots = {state.resolve()}
-    if os.environ.get("CHIEF_HOME"):
-        roots.add(Path(os.environ["CHIEF_HOME"]).expanduser().resolve())
-    return roots
-
-
-def isolated_store(root):
-    if not root or not os.path.isabs(root):
-        raise Rejected("an absolute isolated root is required")
-    path = Path(root).resolve()
-    if any(path == p or p in path.parents for p in production_roots()):
-        raise Rejected("refusing a production Chief Profile")
-    return Store(path)
-
-
 def managed_store(root):
-    from .deployment import engine
     if not root or not os.path.isabs(root):
         raise Rejected("an absolute Profile root is required")
     if engine(root) != "superagent":
@@ -72,68 +53,66 @@ def ack(req):
     return {"acked": len(req["ids"])}
 
 
-def binding_for(store, todo_id, address):
-    for w in store.workers(active_only=False):
+def bound(store, todo_id, address):
+    for w in store.workers():
         if w["todo_id"] == todo_id and w["address"] == address:
-            return w["binding"]
+            return w
     raise Rejected("worker is not bound to this Todo")
 
 
-def setup(req):
-    store = isolated_store(req["root"])
+def cwd_of(address):
+    t = HC().read(address)
+    return (t.get("foreground") or {}).get("cwd") or t.get("cwd")
+
+
+def run(argv, cwd, timeout=300):
     try:
-        store.todo(req["todo"])
-    except Conflict:
-        store.create_todo(req["todo"], req["goal"], req["acceptance"], ["send"], auto=True)
-    binding = HC().identify(req["address"])
-    store.bind(req["todo"], binding)
-    t = store.todo(req["todo"])
-    return {"todo": t["id"], "revision": t["revision"], "authority": t["authority"], "binding": binding}
+        p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        return {"exit": p.returncode, "tail": (p.stdout + p.stderr)[-TAIL:]}
+    except subprocess.TimeoutExpired:
+        return {"exit": None, "tail": "timed out after {}s".format(timeout)}
 
 
-def observe(req):
-    store = isolated_store(req["root"])
-    t = store.todo(req["todo"])
-    hc = HC()
-    events = []
-    for w in store.workers(active_only=False):
-        if w["todo_id"] != t["id"]:
+def brief(req):
+    from .views import inspect_todo
+    store = managed_store(req["root"])
+    replies = store.rows("SELECT id,kind,body,address,created FROM group_native WHERE todo_id=? ORDER BY created DESC,id DESC LIMIT 6",
+                         (req["todo"],))
+    workspaces = []
+    for w in store.workers():
+        if w["todo_id"] != req["todo"]:
             continue
-        seen = hc.observe(w["binding"])
-        status = seen.get("status")
-        if status == "working":
+        try:
+            cwd = cwd_of(w["address"])
+        except (HCError, Conflict) as e:
+            workspaces.append({"address": w["address"], "error": str(e)})
             continue
-        stamp = seen.get("status_ms") if status in ("idle", "done", "blocked", "error") else seen.get("turn")
-        # The payload is a pure function of the observation, so a re-observation is the same event.
-        events.append({"eventId": "hc:{}:{}:{}".format(w["address"], stamp, status), "kind": "worker." + str(status),
-                       "payload": {"todo": t["id"], "address": w["address"], "status": status,
-                                   "turn": seen.get("turn"), "statusMs": seen.get("status_ms")}})
-    return {"events": events}
-
-
-def todo(req):
-    t = isolated_store(req["root"]).todo(req["todo"])
-    return {k: t[k] for k in ("id", "goal", "acceptance", "status", "mode", "authority", "revision")}
+        evidence = {name: run(argv, cwd, 30) for name, argv in (
+            ("status", ["git", "status", "--short"]), ("log", ["git", "log", "--oneline", "-5"]),
+            ("diffstat", ["git", "diff", "--stat", "HEAD"]), ("diff", ["git", "diff", "HEAD"]))}
+        workspaces.append({"address": w["address"], "cwd": cwd, **evidence})
+    return {"generation": store.profile()["generation"], "inspect": inspect_todo(store, req["todo"]),
+            "replies": [{**r, "body": r["body"][-4000:]} for r in replies], "workspaces": workspaces}
 
 
 def authorize(req):
-    store = isolated_store(req["root"])
+    store = managed_store(req["root"])
     t = store.todo(req["todo"])
     if not store.ready(t):
-        return {"decision": "deny", "reason": "Todo is not automatically managed"}
-    # A consumed person approval stands in for the automatic send authority, never for readiness.
-    if "send" not in t["authority"] and not req.get("approved"):
-        return {"decision": "deny", "reason": "Todo no longer grants automatic send"}
-    binding_for(store, t["id"], req["address"])
+        return {"decision": "deny", "reason": "Todo is not automatically managed or awaits a decision"}
+    if req["kind"] == "hoopoe.send":
+        if "send" not in t["authority"]:
+            return {"decision": "deny", "reason": "Todo does not grant automatic send"}
+        bound(store, t["id"], req["target"])
     return {"decision": "allow", "revision": t["revision"]}
 
 
 def send(req):
-    store = isolated_store(req["root"])
-    binding = binding_for(store, req["todo"], req["address"])
+    store = managed_store(req["root"])
+    w = bound(store, req["todo"], req["target"])
     text = req["text"] + "\n\n" + MARKER.format(req["operationId"])
     try:
-        r = HC().send(binding, text, ready_only=True)
+        r = HC().send(w["binding"], text, ready_only=True)
     except Conflict as e:
         return {"status": "failed", "retryable": False, "error": str(e)}
     except HCError as e:
@@ -142,29 +121,42 @@ def send(req):
         if e.kind in FINAL:
             return {"status": "failed", "retryable": False, "error": e.kind}
         raise
-    return {"status": "confirmed", "receipt": {"turn": r.get("turn"), "started": r.get("started"),
-                                               "address": req["address"]}}
+    return {"status": "confirmed", "receipt": {"turn": r.get("turn"), "started": r.get("started"), "address": req["target"]}}
 
 
-def status(req):
-    store = isolated_store(req["root"])
-    binding_for(store, req["todo"], req["address"])
-    screen = HC().screen(req["address"], lines=int(req.get("lines", 200)))
-    if MARKER.format(req["operationId"]) in screen["text"]:
-        return {"status": "confirmed", "receipt": {"evidence": "marker on worker screen", "address": req["address"]}}
-    settled = time.time() * 1000 >= float(req["since"]) + float(req.get("settleMs", SETTLE_MS))
-    return {"status": "absent" if settled and screen["complete"] else "unknown"}
+def update(req):
+    store = managed_store(req["root"])
+    wanted = {k: req[k] for k in ("status", "next_action", "evidence") if req.get(k) is not None}
+    try:
+        t = store.change_todo(req["todo"], req["revision"], generation=store.profile()["generation"], **wanted)
+    except Conflict as e:
+        t = store.todo(req["todo"])
+        if all(t[k] == v for k, v in wanted.items()):
+            return {"status": "confirmed", "receipt": {"revision": t["revision"], "applied": "earlier"}}
+        return {"status": "failed", "retryable": False, "error": str(e)}
+    return {"status": "confirmed", "receipt": {"revision": t["revision"], "status": t["status"]}}
 
 
-def revoke(req):
-    store = isolated_store(req["root"])
-    t = store.todo(req["todo"])
-    store.change_todo(t["id"], t["revision"], authority=[a for a in t["authority"] if a != "send"])
-    t = store.todo(req["todo"])
-    return {"todo": t["id"], "revision": t["revision"], "authority": t["authority"]}
+def ask(req):
+    store = managed_store(req["root"])
+    try:
+        t = store.ask(req["todo"], req["revision"], store.profile()["generation"], req["question"], req["basis"],
+                      req.get("options") or (), ask_key=req["operationId"])
+    except Conflict as e:
+        return {"status": "failed", "retryable": False, "error": str(e)}
+    return {"status": "confirmed", "receipt": {"revision": t["revision"], "decision": t["decision"]}}
 
 
-OPS = {"poll": poll, "ack": ack, "setup": setup, "observe": observe, "todo": todo, "authorize": authorize, "send": send, "status": status, "revoke": revoke}
+def check(req):
+    store = managed_store(req["root"])
+    argv = [str(a) for a in req["argv"]]
+    if not any(tuple(argv[:len(prefix)]) == prefix for prefix in CHECKS):
+        return {"status": "failed", "retryable": False, "error": "check command is not on the allowlist"}
+    w = bound(store, req["todo"], req["target"])
+    return {"status": "confirmed", "receipt": {"argv": argv, **run(argv, cwd_of(w["address"]))}}
+
+
+OPS = {"poll": poll, "ack": ack, "brief": brief, "authorize": authorize, "send": send, "update": update, "ask": ask, "check": check}
 
 
 def main():
@@ -178,7 +170,7 @@ def main():
         reply, code = {"error": type(e).__name__, "message": str(e)}, 2
     except HCError as e:
         reply, code = {"error": "unknown", "kind": e.kind, "message": str(e)}, 3
-    json.dump(reply, sys.stdout)
+    json.dump(reply, sys.stdout, default=str)
     sys.stdout.write("\n")
     return code
 

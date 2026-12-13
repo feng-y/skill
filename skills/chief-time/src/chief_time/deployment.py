@@ -15,7 +15,7 @@ import time
 import uuid
 import zipfile
 
-from .store import Store, Conflict, decode, encode, now, SCHEMA_VERSION
+from .store import Store, Conflict, decode, encode, now, SCHEMA_VERSION, ENGINE, engine
 from .bridge import HCError
 from . import identity
 
@@ -210,16 +210,6 @@ def doctor(s,h,runtime_profile=None):
     items["detached_workers"]=[{"member":w["worker_id"],"todo":w["todo_id"]} for w in s.workers() if w["route_state"]=="detached"]
     items["unknown_effects"]=s.row("SELECT COUNT(*) n FROM actions WHERE state='unknown'")["n"]
     return {"version":__version__,"skill_path":str(skill_path()),"python_executable":sys.executable,"checks":items}
-
-ENGINE="engine.json"
-
-def engine(root):
-    path=Path(root)/ENGINE
-    if not path.exists():return "native"
-    try:value=json.loads(path.read_text())["engine"]
-    except (OSError,ValueError,TypeError,KeyError) as e:raise Conflict("unreadable "+ENGINE+"; repair it before managing this Profile") from e
-    if value not in ("native","superagent"):raise Conflict("unknown engine in "+ENGINE+": "+str(value))
-    return value
 
 def native_only(s):
     if engine(s.root)=="superagent":

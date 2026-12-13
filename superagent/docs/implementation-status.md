@@ -52,9 +52,10 @@ Design, gaps, invariants and fault table: `docs/p1-hoopoe-slice.md`.
   `Effect` model has 14,230,048 distinct states. Logs are in `formal/evidence/`.
 - `npm run check` passes 63 tests (62 pass, 1 skipped MySQL marker). `test/effects.test.ts` covers
   F1 to F9 on real SQLite.
-- `npm run acceptance:hoopoe` passed 25/25 checks on real HC with two disposable workers.
-  `skills/chief-time/src/chief_time/superagent_bridge.py` reuses Hoopoe's `HC` and `Store` on an
-  isolated root. Evidence: `acceptance/evidence/p1-hoopoe-slice-20261213.md`.
+- The P1 slice passed 25/25 checks on real HC with two disposable workers at `a5d74b1`.
+  Evidence: `acceptance/evidence/p1-hoopoe-slice-20261213.md`. Its scripted runtime and bridge ops
+  were retired once Hoopoe's real management entry ran on SuperAgent; see
+  `skills/chief-time/docs/superagent-management-integration.md`.
 - `npm run acceptance:ledger` passed 5/5 checks. It is a test-only consumer, not a Rook module:
   `acceptance/evidence/p1-ledger-20261213.log`.
 

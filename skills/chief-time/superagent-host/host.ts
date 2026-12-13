@@ -1,9 +1,11 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { SuperAgent, type AgentDefinition, type Scope } from '@superagent/core';
+import { SuperAgent, type Scope } from '@superagent/core';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
+import { claudeChief, codexChief, hoopoeDefinition, hoopoeExecutors } from './chief.ts';
 
 export type BridgeReply = { code: number; reply: Record<string, any> };
 
@@ -35,12 +37,19 @@ async function main() {
   mkdirSync(join(root, 'superagent'), { recursive: true, mode: 0o700 });
   const store = new SqliteDocumentStore(join(root, 'superagent', 'superagent.db'));
   let scopes: Scope[] = [];
-  const definition: AgentDefinition = {
-    instructions: () => '',
-    runtime: () => ({ run: async () => ({ state: 'failed', error: 'chief runtime not wired', retryable: true }) }),
-  };
-  const agent = new SuperAgent({ store, instanceId: 'hoopoe-' + process.pid, scopes: async () => scopes, definition });
+  const here = dirname(fileURLToPath(import.meta.url));
+  const soul = [readFileSync(join(here, '..', 'SKILL.md'), 'utf8'), readFileSync(join(here, 'chief.md'), 'utf8')].join('\n\n');
+  const chiefDir = join(root, 'superagent', 'chief');
+  const chief = process.env.CHIEF_SUPERAGENT_RUNTIME === 'claude-code' ? claudeChief(chiefDir) : codexChief(chiefDir);
   const log = (value: object) => console.log(JSON.stringify({ at: new Date().toISOString(), ...value }));
+  const agent: SuperAgent = new SuperAgent({ store, instanceId: 'hoopoe-' + process.pid, scopes: async () => scopes,
+    definition: { ...hoopoeDefinition(bridge, chief, () => agent, soul),
+      onOutcome: (scope, event, outcome) => log({ todo: scope.workRef, event: event.eventId, outcome: outcome.state,
+        summary: outcome.state === 'completed' ? outcome.summary : undefined,
+        effects: outcome.state === 'completed' ? outcome.effects?.map(effect => effect.operationId) : undefined,
+        error: outcome.state === 'failed' ? outcome.error : undefined }) },
+    effects: hoopoeExecutors(bridge, () => agent), runLeaseMs: 15 * 60_000 });
+  let started = false;
   for (;;) {
     const { code, reply } = await bridge({ op: 'poll' });
     if (code !== 0) {
@@ -49,6 +58,7 @@ async function main() {
       const poll = reply as Poll;
       if (poll.mode === 'stopped') break;
       scopes = [scopeOf(poll.profile, null), ...poll.todos.map(todo => scopeOf(poll.profile, todo))];
+      if (!started) { agent.start(); started = true; }
       for (const row of poll.events) {
         await agent.submit(scopeOf(poll.profile, row.todo), { eventId: 'hoopoe:inbox:' + row.id, source: 'hoopoe',
           kind: row.kind, occurredAt: Math.round(row.created * 1000), payload: row });

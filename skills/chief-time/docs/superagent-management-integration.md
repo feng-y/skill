@@ -73,3 +73,80 @@ The checks above pass on a real isolated Profile, with the existing Todo and Wor
 - `start_driver` launches `chief-time driver` through `hc run`, which does not carry this checkout's `PYTHONPATH`. The acceptance runs the same `driver` entry in a test hc terminal that carries it. An installed `chief_time` does not need this.
 - The host is ingress-only at the end of S1. Its runtime is not wired, and it does not start Runs. S2 wires the Chief runtime.
 - Not covered by a real fault: a crash between `submit` and `ack`. The resubmitted id is deduped by `EventLog`, which P0 already covers.
+
+## S2. Chief runtime and supervision decisions
+
+### Current state (evidence)
+
+- The native Chief is a Codex, Claude Code or Pi terminal. A wake tells it to load `SKILL.md`, run `brief` and `inspect`, read Worker replies with `group-message`, act through CLI commands, and `settle`.
+- `views.inspect_todo` returns the Todo, eligibility, Workers, action history, timers, memory, worktrees and reviews. `group_native` holds the captured native Worker replies that `group_chat.sync` writes.
+- `Store.change_todo` with a generation applies the automatic Chief rules. It refuses user-authority changes and cancel, and completion needs explicit evidence, no open decision, no unmet dependency and no unknown native action. `Store.ask` dedupes by `ask_key`.
+- `Store.check_generation` requires a non-null native Chief binding. S1 leaves an earlier native binding in place, so `identity.reconcile` and `group_chat` still treat that terminal as the Profile's controller member.
+- Codex 0.177 on this host. The read-only sandbox cannot run shell commands (bwrap `pivot_root` fails). With user config it exposes `tmux_type` and the clawsec connector through MCP and plugins. With `--disable shell_tool,unified_exec,code_mode_host,plugins,remote_plugin,apps,browser_use,hooks,multi_agent,image_generation,goals`, `-c mcp_servers={}` and `--sandbox read-only`, its router refuses `exec` ("code-mode host is disabled") and `apply_patch` (read-only sandbox), and no file is created. `--ignore-user-config` drops the local gateway provider that the supported login uses, so requests time out. User config therefore stays, minus MCP, plugins and the listed features.
+- Claude Code 2.1 with `--tools ""` and `--strict-mcp-config` lists no callable tool except structured output in its init event.
+
+### Goal
+
+Every SuperAgent Run of a Todo scope asks a real native Chief what to do next from the Todo's facts. The Chief returns decisions only. Each side effect runs as an authorized Effect, and its receipt comes back to the same session as the next Run. A Chief follow-up timer wakes the session without a user message.
+
+### Data and state authority
+
+- Todo, Worker, decision and authority facts stay in the Store. The Chief never writes them directly.
+- SuperAgent owns sessions, runs, timers and effects in `<root>/superagent/superagent.db`.
+- `<root>/superagent/chief/chief-sessions.json` maps a SuperAgent session id to the native session. For Codex that is the thread id from `thread.started`. For Claude Code it is the UUID passed to `--session-id`.
+- Switching to SuperAgent now archives a native Chief binding into `binding_history`, clears it and bumps the generation, the same way `activate` replaces a Chief. `check_generation` accepts a null binding only when `engine.json` says superagent. `engine()` moves to `store.py` so the Store and `deployment` share one parser.
+
+### Run flow and boundaries
+
+1. `definition.batch` folds all events claimed for one scope into one Run. A deferred answer still runs alone.
+2. The runtime calls bridge op `brief`. It returns `inspect_todo`, the last native Worker replies from `group_native`, and read-only workspace evidence per bound Worker cwd (`git status --short`, `git log --oneline -5`, `git diff --stat`, a truncated `git diff`). The runtime adds this scope's effects from `agent.effects.list`.
+3. The prompt carries `SKILL.md` as the Soul, `superagent-host/chief.md` as the SuperAgent operating contract, the Run's events and the brief. The adapter runs the native Chief with no side-effect tool and a JSON schema. Codex resumes its thread with `codex exec resume`. Claude Code resumes with `--resume`.
+4. The decision is `{summary, actions[]}`. Each action maps to one Effect or one follow-up.
+   - `send {target, text}` becomes `hoopoe.send`, which is not idempotent. Authorize rechecks that the Todo is ready, grants `send`, and binds the target. Execute uses `HC.send` with the target-ready check and the `[superagent-op:<id>]` marker. In S2 its `status` answers `unknown` only. S3 adds the receipt rule.
+   - `update {status, nextAction, evidence}` becomes `hoopoe.update`, which is idempotent. Execute calls `change_todo` with the generation and the revision from the brief. A revision conflict whose values are already applied confirms. Any other conflict fails without retry. Before `completed`, authorize denies while this scope has a pending, claimed or unknown effect.
+   - `ask {question, basis, options}` becomes `hoopoe.ask`, which is idempotent. It calls `Store.ask` with `ask_key` set to the operation id.
+   - `check {argv}` becomes `hoopoe.check`, which is idempotent. It runs only argv whose prefix is on an allowlist (`git diff|log|status|show`, `python3 -m pytest|unittest`, `pytest`, `node --test`, `npm test`), without a shell, in the bound Worker cwd, with a timeout. The output tail is the receipt.
+   - `followup {seconds, reason}` calls `input.followUp`, a durable SuperAgent timer.
+5. Operation id is `hoopoe:<todo>:<eventDigest>:<index>:<kind>`, where `<eventDigest>` is the first 16 hex characters of sha256 over the Todo id and the first event id. A receipt event id embeds the operation id, so a raw event id would grow every turn past the 200-character limit. The follow-up timer id is `chief:<eventDigest>:<index>`, under the timer's 64-character limit. Effects are recorded with the event ack, so a Run that crashes records none, and a replayed Run cannot collide with them.
+6. The runtime drops a `send` to a target that still has a pending, claimed or unknown `hoopoe.send` in this scope, and says so in the Run summary. This is the logical no-blind-resend guard.
+7. SuperAgent writes the receipt event `effect:<id>:<attempts>:<state>` to the source session. That event starts the next Run.
+
+### Fences against bypass
+
+- The native Chief process has no shell, no file write, no MCP and no plugin. It can only answer.
+- The bridge executors are the only callers of `HC.send`, `change_todo` and `ask` for this Profile. Native Chief commands stay fenced by S1.
+
+### Changed files
+
+`store.py` (engine parser, engage archives the binding, `check_generation`), `deployment.py`, `superagent_bridge.py` (ops `brief`, `authorize`, `send`, `update`, `ask`, `check` on the managed Profile), new `superagent-host/{chief.ts,chief.md}`, `host.ts`, bridge tests, this record.
+
+The P1 slice ops `setup`, `observe`, `todo` and `revoke` and `superagent/acceptance/hoopoe/slice.ts` are scripted test paths with their own root rule. They are retired here. Their evidence stays at `a5d74b1`. `worker.sh` stays because the S1 acceptance uses it.
+
+### Failure and recovery
+
+- Native Chief fails or times out: the Run fails retryable, and SuperAgent retries the events.
+- Host crash inside a Run: the claim expires, the Run replays, and no effect was recorded.
+- Lost session map entry: the next Run starts a new native session. The brief still carries every fact.
+
+### Required checks
+
+Bridge unit tests for `update` idempotency, completion denial with an open effect, `check` allowlist, and the binding archive on switch. A real isolated Profile: one Todo with a disposable worker, the real Codex Chief decides a `send` from the Todo facts, the send's `confirmed` receipt event starts the next Run, and a Chief follow-up timer fires a Run with no user message.
+
+### Done when
+
+The real Chief loop above runs on the real entry, and every side effect in it is an Effect record with a receipt.
+
+### Self-review
+
+- No second context source. `inspect_todo`, `group_native`, `change_todo`, `ask` and `HC.send` are the existing implementations.
+- Hoopoe's own `ensure_followups` fallback still produces inbox events through the S1 poll. Chief follow-ups use the SuperAgent timer, which is the component's documented wake path. Neither duplicates the other's facts.
+- `check` runs code that the Worker wrote. That is the same trust as running the Worker's tests by hand, and the allowlist keeps the Chief from naming arbitrary programs.
+- No new persistent state machine in Effect or Run. The switch archive reuses the `activate` transition. No TLA+ change.
+
+### Result
+
+- Core defect found by the first real run and fixed in `superagent/src/superagent.ts`. `submitReceipt` woke the RunScheduler inside the Effect settlement transaction. The tick inherited the store's transaction context, so every drain threw `superagent_transaction_context_required` and no receipt continued the session. `dispatchEffects` and `resolveEffect` now wake after their transactions commit. New test `F10` fails with the old wake (two drain failures, no second Run) and passes with the fix. Core suite 63 pass, 0 fail, 1 skipped (MySQL).
+- Host defect found by the same run. The follow-up `scheduleId` embedded the event id and broke the 64-character timer limit (`invalid_timer`). Operation ids had the same growth. Both now use the `<eventDigest>` of step 5.
+- Real acceptance `docs/superagent-evidence/s2-acceptance.sh` on an isolated Profile with the real Codex Chief, log `s2-20261213.log`. The Chief read the Todo facts and sent the Worker an instruction. Its `confirmed` receipt event started the next Run. The Worker's `worker.done` reached the Chief, which did not take it as acceptance and asked the Worker for evidence. Four Chief follow-up timers fired Runs with no inbound message. Two sends, two delivered markers, no unknown, no repeat, no failed Run, Todo left `blocked` for a person. 8/9 passed on the run. The ninth check counted lines of a one-line list. After the count was fixed, the same check re-read from the preserved run dir passes (2 confirmed, 2 delivered).
+- Bridge tests 14/14. Chief Time regressions after the `store.py` change: driver 7, deployment 6, state 21, mailbox 8, handoff 15, product 14, delivery 39, all OK.
+- Open for S3. `hoopoe.send` still calls `HC.send` directly with its own marker and has no `status`. A send and an `update` in one decision both passed in this run only because send ignores the Todo revision.

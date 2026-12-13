@@ -119,7 +119,6 @@ npm run acceptance            # real Codex runtime suite, all cases
 npm run acceptance:case -- A2 # one isolated case
 node --import tsx scripts/anthropic-suite.ts --list
 npm run acceptance:migration  # SQLite -> isolated test MySQL -> SQLite; uses a unique test database
-npm run acceptance:hoopoe     # P1 slice: needs hc; launches and removes two disposable workers
 npm run acceptance:ledger     # second effect consumer, in-process upstream
 ```
 

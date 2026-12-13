@@ -276,3 +276,24 @@ test('F9: another module neither sees nor resolves Hoopoe effects', async () => 
   assert.equal((await agent.effects.get(todoA, 'op:todo-a:obs-1'))?.state, 'pending');
   store.close();
 });
+
+test('F10: a settled effect wakes the next Run after its receipt commits', async () => {
+  const clock = { now: 1_000_000 };
+  const upstream = new Upstream();
+  const runs: string[] = [];
+  const errors: unknown[] = [];
+  const store = new SqliteDocumentStore(dbPath());
+  const definition: AgentDefinition = { instructions: () => 'supervise', approve: () => 'allow',
+    runtime: () => ({ run: async input => { runs.push(input.event.eventId); return sendOnBlocked(input); } }) };
+  const agent = new SuperAgent({ store, instanceId: 'host-wake', scopes: [todoA, todoB], clock: () => clock.now, definition,
+    effects: { 'worker.send': executor(upstream, { grant: true }) }, logger: { error: (...args: unknown[]) => errors.push(args) } });
+  agent.start();
+  await agent.submit(todoA, observation('obs-1'));
+  for (let wait = 0; wait < 50 && !(await agent.effects.list(todoA)).length; wait++) await new Promise(resolve => setTimeout(resolve, 20));
+  await agent.dispatchEffects();
+  for (let wait = 0; wait < 50 && runs.length < 2; wait++) await new Promise(resolve => setTimeout(resolve, 20));
+  await agent.stop();
+  assert.deepEqual(errors, []);
+  assert.deepEqual(runs, ['obs-1', 'effect:op:todo-a:obs-1:1:confirmed']);
+  store.close();
+});

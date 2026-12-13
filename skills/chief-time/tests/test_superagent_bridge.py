@@ -23,26 +23,32 @@ class SuperAgentBridgeTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
         self.root=str(Path(self.tmp.name)/"chief")
-        store=Store(self.root)
-        store.create_todo("todo-a","goal","acceptance",["send"],auto=True)
-        store.bind("todo-a",{"address":"t1","core":"c","created_ms":1,"pid":1,"foreground_pid":1,"app":"w","session":None})
+        self.store=Store(self.root)
+        self.store.create_todo("todo-a","goal","acceptance",["send"],auto=True)
+        self.store.bind("todo-a",{"address":"t1","core":"c","created_ms":1,"pid":1,"foreground_pid":1,"app":"w","session":None})
+        (Path(self.root)/"engine.json").write_text(json.dumps({"engine":"superagent"}))
+        self.store.engage_superagent()
 
     def tearDown(self):
-        self.tmp.cleanup()
+        self.store.close();self.tmp.cleanup()
 
-    def test_refuses_production_profile_and_relative_root(self):
-        with mock.patch.dict("os.environ",{"XDG_STATE_HOME":self.tmp.name}):
-            self.assertEqual(call({"op":"todo","root":self.tmp.name+"/chief/default","todo":"x"})[0],2)
-        self.assertEqual(call({"op":"todo","root":"relative","todo":"x"})[0],2)
+    def revision(self):
+        return self.store.todo("todo-a")["revision"]
 
-    def test_revoke_denies_auto_send_but_not_a_person_approval(self):
-        self.assertEqual(call({"op":"authorize","root":self.root,"todo":"todo-a","address":"t1"})[1]["decision"],"allow")
-        call({"op":"revoke","root":self.root,"todo":"todo-a"})
-        self.assertEqual(call({"op":"authorize","root":self.root,"todo":"todo-a","address":"t1"})[1]["decision"],"deny")
-        self.assertEqual(call({"op":"authorize","root":self.root,"todo":"todo-a","address":"t1","approved":True})[1]["decision"],"allow")
+    def test_serves_only_an_absolute_superagent_profile(self):
+        self.assertEqual(call({"op":"poll","root":"relative"})[0],2)
+        (Path(self.root)/"engine.json").write_text(json.dumps({"engine":"native"}))
+        self.assertEqual(call({"op":"brief","root":self.root,"todo":"todo-a"})[0],2)
+
+    def test_send_authority_is_rechecked_against_the_store(self):
+        request={"op":"authorize","root":self.root,"kind":"hoopoe.send","todo":"todo-a","target":"t1"}
+        self.assertEqual(call(request)[1]["decision"],"allow")
+        self.assertEqual(call({**request,"target":"t9"})[0],2)
+        self.store.change_todo("todo-a",self.revision(),authority=[])
+        self.assertEqual(call(request)[1]["decision"],"deny")
 
     def test_send_outcome_classes(self):
-        request={"op":"send","root":self.root,"todo":"todo-a","address":"t1","operationId":"op-1","text":"go"}
+        request={"op":"send","root":self.root,"todo":"todo-a","target":"t1","operationId":"op-1","text":"go"}
         with mock.patch.object(superagent_bridge.HC,"send",side_effect=HCError("busy","status_mismatch")):
             self.assertEqual(call(request),(0,{"status":"failed","retryable":True,"error":"status_mismatch"}))
         with mock.patch.object(superagent_bridge.HC,"send",side_effect=HCError("hc returned non-JSON; outcome unconfirmed")):
@@ -51,17 +57,32 @@ class SuperAgentBridgeTests(unittest.TestCase):
             self.assertEqual(call(request)[1]["status"],"confirmed")
             self.assertTrue(sent.call_args.args[1].endswith("[superagent-op:op-1]"))
 
-    def test_status_answers_absent_only_after_the_settle_horizon(self):
-        request={"op":"status","root":self.root,"todo":"todo-a","address":"t1","operationId":"op-1"}
-        with mock.patch.object(superagent_bridge.HC,"screen",return_value={"text":"nothing","complete":True}):
-            self.assertEqual(call({**request,"since":0})[1],{"status":"absent"})
-            self.assertEqual(call({**request,"since":9e15})[1],{"status":"unknown"})
-        with mock.patch.object(superagent_bridge.HC,"screen",return_value={"text":"x [superagent-op:op-1]","complete":True}):
-            self.assertEqual(call({**request,"since":9e15})[1]["status"],"confirmed")
+    def test_update_replays_idempotently_and_refuses_a_stale_change(self):
+        rev=self.revision()
+        request={"op":"update","root":self.root,"todo":"todo-a","revision":rev,"status":"active","next_action":"wait for tests"}
+        self.assertEqual(call(request)[1]["status"],"confirmed")
+        self.assertEqual(call(request)[1],{"status":"confirmed","receipt":{"revision":rev+1,"applied":"earlier"}})
+        self.assertEqual(call({**request,"next_action":"something else"})[1]["status"],"failed")
 
+    def test_completion_needs_explicit_evidence(self):
+        request={"op":"update","root":self.root,"todo":"todo-a","revision":self.revision(),"status":"completed"}
+        self.assertEqual(call(request)[1]["error"],"completion requires explicit acceptance evidence")
+        self.assertEqual(self.store.todo("todo-a")["status"],"pending")
 
-if __name__=="__main__":
-    unittest.main()
+    def test_ask_dedupes_by_operation_id(self):
+        request={"op":"ask","root":self.root,"todo":"todo-a","revision":self.revision(),"question":"Ship it?",
+                 "basis":"tests pass","operationId":"hoopoe:todo-a:e1:0:ask"}
+        first=call(request)[1]
+        self.assertEqual(first["status"],"confirmed")
+        self.assertEqual(call(request)[1]["receipt"]["revision"],first["receipt"]["revision"])
+        self.assertEqual(self.store.row("SELECT COUNT(*) n FROM decisions")["n"],1)
+
+    def test_check_runs_only_allowlisted_argv(self):
+        request={"op":"check","root":self.root,"todo":"todo-a","target":"t1","argv":["rm","-rf","x"]}
+        self.assertEqual(call(request)[1],{"status":"failed","retryable":False,"error":"check command is not on the allowlist"})
+        with mock.patch.object(superagent_bridge,"cwd_of",return_value=self.tmp.name):
+            reply=call({**request,"argv":["git","status","--short"]})[1]
+        self.assertEqual((reply["status"],reply["receipt"]["argv"]),("confirmed",["git","status","--short"]))
 
 
 class SuperAgentEngineTests(unittest.TestCase):
@@ -86,6 +107,17 @@ class SuperAgentEngineTests(unittest.TestCase):
         self.assertEqual(call({"op":"ack","root":str(self.root),"ids":pending}),(0,{"acked":1}))
         self.assertEqual(self.store.pending_events(),[])
         self.assertEqual(self.store.row("SELECT disposition FROM inbox WHERE id=?",(pending[0],))["disposition"],"superagent")
+
+    def test_switch_archives_the_native_binding_and_fences_its_generation(self):
+        self.store.activate({"address":"t0","app":"codex","session":None},auto=False)
+        old=self.store.profile()["generation"]
+        p=self.engage()
+        self.assertEqual((p["binding"],p["generation"]),(None,old+1))
+        self.assertEqual(self.store.row("SELECT reason FROM binding_history")["reason"],"superagent engine")
+        self.store.check_generation(old+1)
+        from chief_time.store import Conflict
+        with self.assertRaises(Conflict):
+            self.store.check_generation(old)
 
     def test_native_chief_commands_are_fenced_on_a_superagent_profile(self):
         from chief_time import cli

@@ -123,7 +123,6 @@ export class SuperAgent {
         ...(record.error ? { error: record.error } : {}), ...(record.settledBy ? { settledBy: record.settledBy } : {}) },
       ...(record.source?.sessionId ? { sessionId: record.source.sessionId } : {}),
     });
-    this.runScheduler.wake();
   }
 
   /** Executes due effects and reconciles unknown ones. */
@@ -135,18 +134,21 @@ export class SuperAgent {
       await dispatcher.dispatch(scope).catch(error => (this.options.logger ?? console).error('superagent_effects_failed', error));
       await dispatcher.reconcile(scope).catch(error => (this.options.logger ?? console).error('superagent_effects_reconcile_failed', error));
     })));
+    this.runScheduler.wake();
   }
 
   /** A person checked the receiver. The receipt event commits with the resolution. */
   async resolveEffect(scope: Scope, operationId: string, outcome: 'confirmed' | 'absent', evidence: string): Promise<EffectRecord | undefined> {
     checkedScope(scope);
     if (!evidence) throw new SuperAgentError(400, 'effect_evidence_required');
-    return this.effects.transaction(async db => {
-      const record = await this.effects.resolve(scope, operationId,
+    const record = await this.effects.transaction(async db => {
+      const resolved = await this.effects.resolve(scope, operationId,
         outcome === 'confirmed' ? { status: 'confirmed', receipt: { evidence } } : { status: 'absent' }, 'person', db);
-      if (record) await this.submitReceipt(scope, record, db);
-      return record;
+      if (resolved) await this.submitReceipt(scope, resolved, db);
+      return resolved;
     });
+    this.runScheduler.wake();
+    return record;
   }
 
   async submit(scope: Scope, event: AgentEvent) {

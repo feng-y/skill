@@ -42,7 +42,6 @@
     "check": "npm run typecheck && npm run test && npm run boundary",
     "acceptance:migration": "node --import tsx scripts/superagent-migration-acceptance.ts",
     "verify:formal": "bash formal/verify-formal.sh",
-    "acceptance:hoopoe": "node --no-warnings --import tsx acceptance/hoopoe/slice.ts",
     "acceptance:ledger": "node --no-warnings --import tsx acceptance/ledger/ledger.ts"
   },
   "devDependencies": {

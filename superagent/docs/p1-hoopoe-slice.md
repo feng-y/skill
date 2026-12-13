@@ -120,11 +120,7 @@ a fencing token.
 ## 5. Slice layout
 
 - `superagent/src/effects.ts`: `EffectStore`, `EffectDispatcher`, types. Facade option `effects`.
-- `skills/chief-time/src/chief_time/superagent_bridge.py`: Hoopoe-owned adapter. One JSON request
-  per process call. It reuses `bridge.HC` (`observe`, `send` with identity check and `--if idle`,
-  `screen`) and `store.Store` (Todo authority) against an isolated root. It never writes Hoopoe's
-  `inbox`/`actions`: SuperAgent owns events and effects on this path; Todo facts stay in Hoopoe.
-- `superagent/acceptance/hoopoe/`: the slice host (TypeScript) and its fault driver. Disposable HC
-  workers only, labelled `sa-p1=slice`; no production Profile, Todo or MR.
+- The Hoopoe slice host and its bridge ops lived at `a5d74b1`. The real Hoopoe integration that
+  replaced them is recorded in `skills/chief-time/docs/superagent-management-integration.md`.
 - Second consumer: `superagent/acceptance/ledger/` (not a Rook module) writes to an independent
   test upstream with an idempotency key and a status endpoint.
