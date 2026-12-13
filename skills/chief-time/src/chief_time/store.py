@@ -1338,6 +1338,7 @@ class Store:
                 raise Conflict("cannot schedule terminal todo")
             if self.row("SELECT id FROM timers WHERE id=?", (timer_id,)):
                 raise Conflict("timer id already used")
+            payload=dict(payload);payload.setdefault("created",now())
             self.db.execute("INSERT INTO timers(id,todo_id,due,payload) VALUES(?,?,?,?)",
                             (timer_id,todo_id,due,encode(payload)))
 
@@ -1854,6 +1855,23 @@ class Store:
             unknown=self.rows("SELECT id,todo_id FROM actions WHERE wake_id=? AND state='unknown'",(wake_id,))
             if unknown and not defer_unknown:
                 raise Conflict("unknown actions remain; reconcile or explicitly defer")
+            # A turn end is not a disposition. Do not let a summary-only settle
+            # hide executable or unaccepted work behind the 15-minute fallback.
+            turn_ends=self.rows("SELECT DISTINCT todo_id FROM inbox WHERE wake_id=? AND kind IN ('worker.done','worker.finished') AND todo_id IS NOT NULL",(wake_id,))
+            for row in turn_ends:
+                todo_id=row["todo_id"]
+                if self.row("SELECT id FROM actions WHERE todo_id=? AND state IN ('prepared','unknown') LIMIT 1",(todo_id,)):
+                    raise Conflict("turn end on "+todo_id+" has an unresolved action; confirm or reconcile it first")
+                t=self.todo(todo_id)
+                if not self.ready(t):continue
+                if t["status"]=="blocked":continue
+                if self.row("SELECT id FROM actions WHERE todo_id=? AND wake_id=? AND state='confirmed' LIMIT 1",(todo_id,wake_id)):continue
+                waits=[]
+                for r in self.rows("SELECT payload FROM timers WHERE todo_id=? AND fired=0 AND cancelled=0",(todo_id,)):
+                    payload=decode(r["payload"])
+                    waits.append(payload.get("created") if isinstance(payload,dict) else None)
+                if any(isinstance(v,(int,float)) and v>=w["created"] for v in waits):continue
+                raise Conflict("turn end on "+todo_id+" has no disposition; dispatch, ask, complete, or schedule a wait")
             for a in unknown:
                 self.db.execute("INSERT OR IGNORE INTO outbox(id,todo_id,kind,body,created) VALUES(?,?,'attention',?,?)",
                                 ("action:"+a["id"],a["todo_id"],"Uncertain action requires reconciliation: "+a["id"],now()))

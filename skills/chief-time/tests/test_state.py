@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
-from chief_time.store import Store, Conflict, decode
+from chief_time.store import Store, Conflict, decode, now
 from chief_time.cli import tick
 from chief_time.bridge import HCError
 
@@ -169,6 +169,54 @@ class ChiefStateTests(unittest.TestCase):
         wake=self.s.prepare_wake(self.g)
         self.assertIsNotNone(wake)
         self.assertIn("worker.done",[e["kind"] for e in self.s.claim(wake,self.g)])
+
+    def test_settle_refuses_a_summary_only_turn_end(self):
+        self.s.observe("a","t2",{"status":"working","turn":2})
+        self.s.observe("a","t2",{"status":"idle","turn":2})
+        wake=self.s.prepare_wake(self.g)
+        self.s.claim(wake,self.g)
+        with self.assertRaisesRegex(Conflict,"no disposition"):
+            self.s.settle(wake,self.g,"t2 turn ended; nothing else")
+        self.s.timer("wait-review","a",now()+60,{"reason":"review the turn-end evidence"})
+        self.s.settle(wake,self.g,"t2 turn ended; review scheduled")
+
+    def test_an_old_timer_does_not_mask_a_new_turn_end(self):
+        self.s.timer("old-wait","a",now()+900,{"reason":"earlier fallback"})
+        self.s.observe("a","t2",{"status":"working","turn":2})
+        self.s.observe("a","t2",{"status":"idle","turn":2})
+        wake=self.s.prepare_wake(self.g)
+        self.s.claim(wake,self.g)
+        with self.assertRaisesRegex(Conflict,"no disposition"):
+            self.s.settle(wake,self.g,"t2 turn ended; old wait still pending")
+        self.s.timer("new-wait","a",now()+60,{"reason":"review this turn end"})
+        self.s.settle(wake,self.g,"t2 turn ended; review scheduled")
+
+    def test_a_prepared_action_does_not_count_as_a_disposition(self):
+        w1=self.wake();self.prepare(w1)
+        self.s.db.execute("UPDATE wakes SET state='abandoned' WHERE id=?",(w1,))
+        self.s.observe("a","t2",{"status":"working","turn":2})
+        self.s.observe("a","t2",{"status":"idle","turn":2})
+        wake=self.s.prepare_wake(self.g)
+        self.s.claim(wake,self.g)
+        with self.assertRaisesRegex(Conflict,"unresolved action"):
+            self.s.settle(wake,self.g,"t2 turn ended; old action prepared")
+        self.s.cancel_action("act","test cleanup")
+        self.s.timer("new-wait","a",now()+60,{"reason":"review this turn end"})
+        self.s.settle(wake,self.g,"t2 turn ended; review scheduled")
+
+    def test_a_confirmed_action_from_an_earlier_wake_is_not_this_turn_end_disposition(self):
+        w1=self.wake();self.prepare(w1)
+        self.s.begin_action("act",self.g)
+        self.s.action_result("act","confirmed",{"started":True})
+        self.s.settle(w1,self.g,"dispatched earlier")
+        self.s.observe("a","t2",{"status":"working","turn":2})
+        self.s.observe("a","t2",{"status":"idle","turn":2})
+        wake=self.s.prepare_wake(self.g)
+        self.s.claim(wake,self.g)
+        with self.assertRaisesRegex(Conflict,"no disposition"):
+            self.s.settle(wake,self.g,"t2 turn ended; earlier dispatch is not enough")
+        self.s.timer("new-wait","a",now()+60,{"reason":"review this turn end"})
+        self.s.settle(wake,self.g,"t2 turn ended; review scheduled")
 
     def test_identity_rebind_invalidates_prepared(self):
         w=self.wake();self.prepare(w)
