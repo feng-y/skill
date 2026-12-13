@@ -40,6 +40,24 @@ dependency is gone:
 
 Acceptance transcript: `acceptance/evidence/sqlite-20261213.log`.
 
+### P1: Durable Effects and per-scope lanes
+
+Design, gaps, invariants and fault table: `docs/p1-hoopoe-slice.md`.
+
+- Gap probes on the P0 baseline `8241bb5` show both defects:
+  `acceptance/evidence/p1-counterexamples-p0-20261213.log`. After P1, CE2 is fixed. CE1 stays
+  observable for a runtime that calls upstream directly inside a Run. The fix is to return the
+  call as an effect intent. `test/effects.test.ts` F2 proves that path calls once.
+- `npm run verify:formal` passes 11 positive models and 12 negative counterexamples. The new
+  `Effect` model has 14,230,048 distinct states. Logs are in `formal/evidence/`.
+- `npm run check` passes 63 tests (62 pass, 1 skipped MySQL marker). `test/effects.test.ts` covers
+  F1 to F9 on real SQLite.
+- `npm run acceptance:hoopoe` passed 25/25 checks on real HC with two disposable workers.
+  `skills/chief-time/src/chief_time/superagent_bridge.py` reuses Hoopoe's `HC` and `Store` on an
+  isolated root. Evidence: `acceptance/evidence/p1-hoopoe-slice-20261213.md`.
+- `npm run acceptance:ledger` passed 5/5 checks. It is a test-only consumer, not a Rook module:
+  `acceptance/evidence/p1-ledger-20261213.log`.
+
 ### Transaction contract
 
 The shared store contract now proves these behaviours on SQLite and MySQL:
@@ -97,9 +115,10 @@ upstream, `P2c` deferred non-blocking/duplicate answer, `P2d` crash between cons
 ## Open work
 
 - Tool permission is a host callback (`policy`), not a first-class Gate/Assessment record.
-  External tool effects are not registered in a durable effect journal; the Outbox itself is
-  durable.
-- No Rook or Hoopoe integration has been attempted from this package.
+- Hoopoe is integrated only as the isolated P1 slice below. Its production Driver still uses its
+  own inbox and actions ledger. No Rook integration has been attempted.
+- P1 todo, not built: Gate/Assessment, Watchdog, proactive topic selection, Outbox as an effect
+  kind, Outbox per-scope lanes, and event-document retention. See `docs/p1-hoopoe-slice.md`.
 - The MySQL adapter takes a caller-created mysql2 pool. A distribution decision for the
   optional driver is still open.
 - SQLite transactions are serialized per canonical database file inside one process (path aliases

@@ -283,9 +283,8 @@ export class EffectDispatcher {
       const executor = this.options.executors[effect.kind];
       if (!executor) continue;
       try {
-        if (executor.status) {
-          const probe = await executor.status(effect);
-          if (probe.status === 'unknown') continue;
+        const probe: EffectProbe = executor.status ? await executor.status(effect) : { status: 'unknown' };
+        if (probe.status !== 'unknown') {
           await this.commit(scope, db => this.options.effects.resolve(scope, effect.operationId, probe, 'status', db));
         } else if (executor.idempotent) {
           await this.commit(scope, db => this.options.effects.resolve(scope, effect.operationId, { status: 'requeue' }, 'status', db));

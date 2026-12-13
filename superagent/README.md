@@ -16,6 +16,10 @@ Rook and Hoopoe are consumers of this component, not owners of the mechanism.
 - `OutboxStore` / `OutboxDispatcher`: durable delivery records, unknown-receipt reconciliation,
   and no blind resend.
 - `RunHost` / `RunPipeline`: session and run leases, claim fencing, recovery after process death.
+- `EffectStore` / `EffectDispatcher`: durable external operations. A completed Run returns effect
+  intents. They commit with the event ack and execute after commit through a host executor that
+  rechecks authorization. An unknown outcome is resolved by status, idempotent requeue or a person,
+  never by a blind resend. Every settlement wakes the source session with a receipt event.
 - `SuperAgent`: the facade that wires those pieces to one `DocumentStore` and one scope.
 
 Every record is keyed by `{ module, owner, workRef }`. Cross-module collaboration requires an
@@ -96,6 +100,8 @@ src/                 core lifecycle and the SuperAgent facade
 src/adapters/        SQLite (default) and MySQL (optional) DocumentStore
 test/                core tests plus the shared store contract
 acceptance/host.ts   standalone host: real Codex runtime, file Outbox, crash switches
+acceptance/hoopoe/   P1 Hoopoe slice on disposable HC workers, with process-kill fault points
+acceptance/ledger/   second effect consumer: a test-only ledger, not a Rook module
 scripts/             acceptance and boundary checks
 docs/                implementation status, migration procedure and boundaries
 ```
@@ -113,6 +119,8 @@ npm run acceptance            # real Codex runtime suite, all cases
 npm run acceptance:case -- A2 # one isolated case
 node --import tsx scripts/anthropic-suite.ts --list
 npm run acceptance:migration  # SQLite -> isolated test MySQL -> SQLite; uses a unique test database
+npm run acceptance:hoopoe     # P1 slice: needs hc; launches and removes two disposable workers
+npm run acceptance:ledger     # second effect consumer, in-process upstream
 ```
 
 `SUPERAGENT_MYSQL_ADMIN_URL` selects the MySQL admin endpoint; without it the migration tries the
