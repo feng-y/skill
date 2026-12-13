@@ -8,6 +8,7 @@ from pathlib import Path
 import plistlib
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
@@ -210,10 +211,59 @@ def doctor(s,h,runtime_profile=None):
     items["unknown_effects"]=s.row("SELECT COUNT(*) n FROM actions WHERE state='unknown'")["n"]
     return {"version":__version__,"skill_path":str(skill_path()),"python_executable":sys.executable,"checks":items}
 
+ENGINE="engine.json"
+
+def engine(root):
+    path=Path(root)/ENGINE
+    if not path.exists():return "native"
+    try:value=json.loads(path.read_text())["engine"]
+    except (OSError,ValueError,TypeError,KeyError) as e:raise Conflict("unreadable "+ENGINE+"; repair it before managing this Profile") from e
+    if value not in ("native","superagent"):raise Conflict("unknown engine in "+ENGINE+": "+str(value))
+    return value
+
+def native_only(s):
+    if engine(s.root)=="superagent":
+        raise Conflict("this Profile is managed by its SuperAgent host; native Chief commands are fenced")
+
+def start_superagent(s,h):
+    """Explicit user switch of this Profile's management to its SuperAgent host."""
+    with (s.root/"lifecycle.lock").open("a") as f:
+        try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:raise Conflict("Chief start already running")
+        previous=engine(s.root)
+        if driver_locked(s):
+            if previous=="superagent":return {"state":"already_running","engine":"superagent"}
+            raise Conflict("stop this Profile's running Driver before switching it to SuperAgent")
+        # A superagent file without any SuperAgent store is a switch that crashed before the Store committed.
+        owner=previous if (s.root/"superagent"/"superagent.db").exists() else "native"
+        # The file goes first so native Chief commands are fenced while the Store checks for in-flight native work.
+        atomic_json(s.root/ENGINE,{"engine":"superagent"})
+        try:p=s.engage_superagent()
+        except Conflict:
+            atomic_json(s.root/ENGINE,{"engine":owner})
+            raise
+        return {"state":"started","engine":"superagent","chief":p,"driver":start_driver(s,h)}
+
+def supervise_superagent(s,lock):
+    """Run this Profile's SuperAgent host until stop; the inherited lock keeps it the single owner."""
+    host=Path(os.environ.get("CHIEF_SUPERAGENT_HOST") or skill_path()/"superagent-host"/"host.ts")
+    env=dict(os.environ,CHIEF_PYTHON=sys.executable,PYTHONPATH=os.pathsep.join(filter(None,[str(Path(__file__).resolve().parents[1]),os.environ.get("PYTHONPATH")])))
+    delay=1
+    while s.profile()["mode"]!="stopped" and engine(s.root)=="superagent":
+        began=time.monotonic()
+        code=subprocess.run(["node",str(host),"--root",str(s.root)],env=env,pass_fds=(lock.fileno(),)).returncode
+        if code==0:continue
+        delay=1 if time.monotonic()-began>60 else min(delay*2,30)
+        print(json.dumps({"error":"superagent host exited","code":code,"restartIn":delay}),flush=True)
+        time.sleep(delay)
+    return {"state":"stopped","engine":"superagent"}
+
 def start_driver(s,h):
     if driver_locked(s):return {"state":"already_running"}
     p=s.profile()
-    if (p["mode"]=="stopped" or not p["binding"]) and not start_intent(s.root):
+    if engine(s.root)=="superagent":
+        if p["mode"]=="stopped":raise Conflict("start the SuperAgent engine before starting its driver")
+    elif (p["mode"]=="stopped" or not p["binding"]) and not start_intent(s.root):
         raise Conflict("activate a Chief before starting driver")
     return h.call("run","--json","--bg","--no-parent","--outlive-parent","--no-notify",
                   "--name","chief-loop-"+p["id"][:16],"--cwd",str(s.root),
@@ -221,6 +271,7 @@ def start_driver(s,h):
 
 def start(s,h,terminal,profile,cwd,automatic,replace,pi_ref=None):
     """Explicit user start; discover a previously launched controller before launching another."""
+    native_only(s)
     if pi_ref and not terminal:
         raise Conflict("--pi-ref requires an explicit Chief --terminal")
     with (s.root/"lifecycle.lock").open("a") as f:

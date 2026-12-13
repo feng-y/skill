@@ -35,6 +35,8 @@ def out(value):
 
 
 def actor(s,h,generation):
+    from .deployment import native_only
+    native_only(s)
     p=s.check_generation(generation,auto=False)
     terminal=os.environ.get("HC_TERMINAL_ID")
     if not terminal or terminal!=p["binding"]["address"]:
@@ -267,6 +269,8 @@ def driver(s,h,interval):
         except BlockingIOError:
             raise Conflict("driver already running")
         from . import deployment
+        if deployment.engine(s.root)=="superagent":
+            return deployment.supervise_superagent(s,lock)
         s.recover_transport()
         changed=threading.Event()
         stop=threading.Event()
@@ -450,7 +454,7 @@ def parser():
     cmd("profile-export","archive")
     cmd("profile-import","archive")
     cmd("attach","member","address")
-    p=cmd("start");p.add_argument("--terminal");p.add_argument("--pi-ref");p.add_argument("--profile");p.add_argument("--cwd");p.add_argument("--manual",action="store_true");p.add_argument("--replace",action="store_true")
+    p=cmd("start");p.add_argument("--engine",choices=("native","superagent"),default="native");p.add_argument("--terminal");p.add_argument("--pi-ref");p.add_argument("--profile");p.add_argument("--cwd");p.add_argument("--manual",action="store_true");p.add_argument("--replace",action="store_true")
     cmd("stop")
     p=cmd("service-spec");p.add_argument("--platform",choices=["linux","macos"],required=True);p.add_argument("--out",required=True)
     cmd("skill-path")
@@ -540,7 +544,10 @@ def main():
         if c=="attach":
             group_chat.human_only(s);out(identity.attach(s,h,a.member,a.address));page(s);return 0
         if c=="start":
-            group_chat.human_only(s);out(deployment.start(s,h,a.terminal,a.profile,a.cwd,not a.manual,a.replace,a.pi_ref));page(s);return 0
+            group_chat.human_only(s)
+            if a.engine=="superagent":out(deployment.start_superagent(s,h))
+            else:out(deployment.start(s,h,a.terminal,a.profile,a.cwd,not a.manual,a.replace,a.pi_ref))
+            page(s);return 0
         if c=="stop":
             from . import handoff
             group_chat.human_only(s);out(s.set_mode("stopped"));handoff.clear_start(s.root);page(s);return 0
@@ -932,6 +939,7 @@ def main():
             out(r)
         elif c=="forget-note":s.retire_note(a.id);out({"retired":a.id})
         elif c=="tick":
+            deployment.native_only(s)
             with (s.root/"driver.lock").open("a") as lock:
                 try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
                 except BlockingIOError:raise Conflict("driver already running")

@@ -1384,19 +1384,38 @@ class Store:
                 created.append(key)
         return created
 
+    def pending_events(self):
+        # Paused/manual/terminal tasks remain visible but do not trigger
+        # autonomous work; pending events can be handled after resume.
+        return [e for e in self.rows("SELECT i.* FROM inbox i LEFT JOIN todos t ON t.id=i.todo_id"
+                         " WHERE i.settled=0 AND i.wake_id IS NULL ORDER BY COALESCE(t.priority,0) DESC,i.created,i.id")
+                if e["todo_id"] is None or self.ready(self.todo(e["todo_id"])) or
+                   (e["kind"]=="worker.post" and self.todo(e["todo_id"])["mode"]=="auto"
+                    and self.todo(e["todo_id"])["status"] not in ("completed","cancelled")
+                    and not self.transferred_out(e["todo_id"]))]
+
+    def hand_to_superagent(self, event_ids):
+        with self.tx():
+            self.db.executemany("UPDATE inbox SET settled=1,disposition='superagent' WHERE id=? AND settled=0 AND wake_id IS NULL",
+                                [(i,) for i in event_ids])
+
+    def engage_superagent(self):
+        with self.tx():
+            p=self.profile()
+            if p["transfer_id"]:raise Conflict("profile exported; source is fenced")
+            if p["binding"] and p["mode"]=="auto":raise Conflict("stop the native Chief before switching this Profile to SuperAgent")
+            if self.open_wake():raise Conflict("settle the open native wake before switching this Profile to SuperAgent")
+            if self.row("SELECT 1 FROM actions WHERE state IN ('prepared','unknown')"):
+                raise Conflict("resolve prepared or unknown native actions before switching this Profile to SuperAgent")
+            self.db.execute("UPDATE chief SET mode='auto',health='superagent' WHERE slot=1")
+        return self.profile()
+
     def prepare_wake(self, generation):
         with self.tx():
             self.check_generation(generation)
             if self.open_wake():
                 return None
-            # Paused/manual/terminal tasks remain visible but do not trigger
-            # autonomous work; pending events can be handled after resume.
-            events=[e for e in self.rows("SELECT i.id,i.todo_id,i.kind FROM inbox i LEFT JOIN todos t ON t.id=i.todo_id"
-                             " WHERE i.settled=0 AND i.wake_id IS NULL ORDER BY COALESCE(t.priority,0) DESC,i.created,i.id")
-                    if e["todo_id"] is None or self.ready(self.todo(e["todo_id"])) or
-                       (e["kind"]=="worker.post" and self.todo(e["todo_id"])["mode"]=="auto"
-                        and self.todo(e["todo_id"])["status"] not in ("completed","cancelled")
-                        and not self.transferred_out(e["todo_id"]))]
+            events=self.pending_events()
             if not events:
                 return None
             wake_id=uuid.uuid4().hex

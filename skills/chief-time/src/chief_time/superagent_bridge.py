@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from .bridge import HC, HCError
-from .store import Conflict, Store
+from .store import Conflict, Store, decode
 
 MARKER = "[superagent-op:{}]"
 # hc send waits for a person's draft for up to 60 s server-side; a lost send may land until then.
@@ -39,6 +39,37 @@ def isolated_store(root):
     if any(path == p or p in path.parents for p in production_roots()):
         raise Rejected("refusing a production Chief Profile")
     return Store(path)
+
+
+def managed_store(root):
+    from .deployment import engine
+    if not root or not os.path.isabs(root):
+        raise Rejected("an absolute Profile root is required")
+    if engine(root) != "superagent":
+        raise Rejected("this Profile is not on the SuperAgent engine")
+    return Store(Path(root).resolve())
+
+
+def poll(req):
+    """One fact pass of the native driver without its wake and send steps."""
+    from . import cli, identity
+    from . import group as group_chat
+    store = managed_store(req["root"])
+    if store.profile()["mode"] != "stopped":
+        hc = HC()
+        identity.reconcile(store, hc)
+        group_chat.sync(store, hc)
+        cli.observe_workers(store, hc)
+    p = store.profile()
+    return {"profile": p["id"], "mode": p["mode"],
+            "todos": [r["id"] for r in store.rows("SELECT id FROM todos WHERE status NOT IN ('completed','cancelled') ORDER BY id")],
+            "events": [{"id": e["id"], "todo": e["todo_id"], "topic": e["topic_id"], "kind": e["kind"],
+                        "payload": decode(e["payload"]), "created": e["created"]} for e in store.pending_events()]}
+
+
+def ack(req):
+    managed_store(req["root"]).hand_to_superagent(list(req["ids"]))
+    return {"acked": len(req["ids"])}
 
 
 def binding_for(store, todo_id, address):
@@ -133,7 +164,7 @@ def revoke(req):
     return {"todo": t["id"], "revision": t["revision"], "authority": t["authority"]}
 
 
-OPS = {"setup": setup, "observe": observe, "todo": todo, "authorize": authorize, "send": send, "status": status, "revoke": revoke}
+OPS = {"poll": poll, "ack": ack, "setup": setup, "observe": observe, "todo": todo, "authorize": authorize, "send": send, "status": status, "revoke": revoke}
 
 
 def main():
