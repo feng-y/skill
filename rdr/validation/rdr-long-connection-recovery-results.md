@@ -204,3 +204,64 @@ Relay 事件的 `at` 是 epoch 秒；Gateway `device_offline` 也带 `at`、`ses
 - 未部署、未重启任何生产进程，未修改电源策略。候选 wheel 与 SHA 记录在
   `.scratch/rdr-long-connection-recovery-20261213/dist/`，回滚沿用现有
   `deploy_gateway.sh` / `rollback_gateway.sh` 与设备脚本。
+
+## 10. 部署与真实设备验证准备（未执行）
+
+### 10.1 候选制品
+
+- 源码：`origin/main` `823f417`（#214 + 本轮 Relay 诊断）。
+- wheel：`rdr_runtime-1.1.0rc3-py3-none-any.whl`，SHA256
+  `c9caafbc9118cbc1adc957e7c0667cb01b27fe830ff3c90f2fa78067973ae0d1`。
+- 版本字符串仍是 `1.1.0rc3`，与生产相同；部署和回滚都必须以 SHA256 识别制品，不能只看
+  版本号。
+- 本轮只改 Relay。Gateway 若要同时获得 #214 的 `beats` / `session_seconds` /
+  `last_seen_seconds`，需要同一个 wheel；只部署 Mac Relay 也能得到本轮新增的
+  `relay.session_closed` / `heartbeat_gap` / `probe_slow`。
+
+### 10.2 回滚准备
+
+Gateway（沿用既有脚本，实际执行前先确认 unit 与备份路径）：
+
+```bash
+bash deploy_gateway.sh <wheel> <sha256> <commit>   # 自动保存 unit 备份
+bash rollback_gateway.sh /var/backups/rdr-auth0/rdr-account-gateway.before-main-<commit>.service
+```
+
+设备（沿用 `deploy_fleet_device.sh` / `rollback_fleet_device.sh` 的同一契约）。Mac 使用
+launchd 时，回滚点是旧 venv 路径和旧 plist：
+
+```bash
+# 部署前
+launchctl print gui/$(id -u)/<label> | grep -iE 'program|stdout|stderr'
+cp <plist> /var/backups/rdr-relay/<plist>.before-main-<commit>
+# 部署：新 venv 安装 wheel，plist 指向新 venv，kickstart
+# 回滚：恢复 plist，launchctl kickstart -k gui/$(id -u)/<label>
+```
+
+不要覆盖旧 venv。旧 venv 和旧 plist 备份是回滚依据。
+
+### 10.3 真实设备验证顺序（需 Mac 控制权）
+
+1. 只读采集：按 9.3 读取当前 Relay 日志路径、已有 `relay.connected` /
+   `relay.disconnected`、`pmset` 与 `log show`；记录当前 `epoch`、`identity`。
+2. 计算并核对 wheel SHA256，不匹配就停止。
+3. 在非活跃窗口部署新 Relay，重启后确认 `online/ready`，执行一条无副作用
+   `start_process` + `read_process_output`，确认 `exit_code=0` 和完整输出。
+4. 等待一次自然空闲或休眠周期。读取 `relay.session_closed`、`relay.heartbeat_gap`、
+   `relay.probe_slow`，与 Gateway 的 `device_offline` 及 `pmset` / `log show` 对齐。
+5. 如需复测断连恢复：按原 `execution_id` 与 epoch 查询，不重发有副作用命令；确认
+   `not_found` 只表示查询时刻无记录。
+6. 回滚演练：恢复旧 plist，重启 Relay，确认 `online/ready` 和一条短命令通过。
+
+### 10.4 当前阻塞与需要用户执行的动作
+
+- Gateway 主机拒绝本机和已接入设备的 SSH publickey，不能部署 Gateway 或读取其 journal。
+- 本会话没有 Mac 的 SSH 或 RDR account 凭据。当前持有 RDR 控制连接的一方需要执行 10.3
+  的只读步骤；部署步骤会短暂中断该控制连接，必须在允许中断的窗口执行。
+- 本轮没有部署、没有重启、没有修改电源策略，也没有绕过 SSH 拒绝。
+
+需要用户执行的最小动作：
+
+1. 通过当前 RDR 会话在 Mac 上运行 9.3 的只读命令，返回 Relay 日志路径和最近事件。
+2. 决定是否在受控窗口部署 10.1 的 wheel，并提供可用的传输/重启入口。
+3. 若希望同时更新 Gateway，提供 Gateway 的合法部署入口；否则只部署 Mac Relay。
