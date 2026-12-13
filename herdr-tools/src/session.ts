@@ -68,6 +68,36 @@ async function exact(fmt: Runtime, sid: string | undefined, base: string): Promi
   } catch (e) { if (e instanceof HerdrError) throw e; }
   return found.values().next().value;
 }
+// Codex 0.173 keeps its rollout closed and reads it from state sqlite. Fall back
+// to the rollout whose header cwd matches the pane and that started after the
+// terminal; two candidates stay unresolved rather than guessing.
+async function codexRollouts(base: string, cwd: string, created: number): Promise<string[]> {
+  const out: string[] = [], lower = created - 2000, now = Date.now();
+  const want = await realpath(cwd).catch(() => cwd);
+  const day = new Date(lower);
+  day.setHours(0, 0, 0, 0);
+  for (let n = 0; day.getTime() <= now && n < 8; n++, day.setDate(day.getDate() + 1)) {
+    const dir = join(base, String(day.getFullYear()), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0'));
+    let names: string[];
+    try { names = await readdir(dir); } catch { continue; }
+    for (const name of names) {
+      if (!name.startsWith('rollout-') || !name.endsWith('.jsonl')) continue;
+      const path = join(dir, name);
+      try {
+        const st = await stat(path);
+        if (!st.isFile() || st.mtimeMs < lower - 60_000) continue;
+        const h = await first(path), p = obj(h.payload);
+        const metaCwd = str(p.cwd);
+        if (h.type !== 'session_meta' || !metaCwd || 'subagent' in obj(p.source)) continue;
+        const started = Date.parse(str(p.timestamp) ?? str(h.timestamp) ?? '');
+        if (!Number.isFinite(started) || started < lower ||
+            await realpath(metaCwd).catch(() => metaCwd) !== want) continue;
+        out.push(path);
+      } catch { /* unreadable candidate */ }
+    }
+  }
+  return out;
+}
 async function procStart(pid: number): Promise<string | undefined> {
   try {
     const raw = await readFile('/proc/' + pid + '/stat', 'utf8');
@@ -167,6 +197,11 @@ export const resolveSession: SessionResolver = async (t, ident) => {
       const p = await checkedPath(name, base, fmt);
       if (p && !found.has(p)) found.set(p, 'open_file');
     }
+  }
+  if (fmt === 'codex' && !found.size) {
+    const cwd = str(obj(t.foreground).cwd) ?? str(t.cwd);
+    const c = cwd ? (await Promise.all(bases.map(base => codexRollouts(base, cwd, ident.created_ms)))).flat() : [];
+    if (c.length === 1) found.set(c[0]!, 'codex_rollout_start');
   }
   const labels = obj(t.labels), label = str(labels['alma.session']) ?? '';
   if (labels['alma.session.fg'] === String(ident.foreground_pid) && label.startsWith(fmt + ':id:')) {

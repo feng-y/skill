@@ -54,7 +54,7 @@ export interface AgentInfo {
 }
 export interface SessionRef {
   format: Runtime; session: string; path: string;
-  source: 'claude_registry' | 'open_file' | 'pid_bound_label' | 'pi_live_ref';
+  source: 'claude_registry' | 'open_file' | 'pid_bound_label' | 'pi_live_ref' | 'codex_rollout_start';
   leaf?: string | null;
 }
 export interface NativeEvent {
