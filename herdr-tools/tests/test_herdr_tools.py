@@ -148,5 +148,18 @@ class HerdrContractTest(unittest.TestCase):
             self.assertEqual(exc.exception.code, "changed")
             hc.assert_not_called()
 
+    def test_list_reads_hc_ls_string_status_and_full_record(self):
+        rows = [{"address": "t1", "agent": "codex", "state": "live", "status": "done"},
+                {"address": "t2", "agent": "zsh", "state": "live"}]
+        full = {"address": "t1", "state": "live", "status": {"app": "codex", "state": "done"},
+                "labels": {"chief.member": "m"}, "title": "T"}
+        def fake(*args, **kwargs):
+            return {"terminals": rows} if args[0] == "ls" else full
+        with patch.object(c, "hc", side_effect=fake):
+            agents = c.list_agents()["agents"]
+        self.assertEqual(agents, [{"address": "t1", "app": "codex", "status": "done", "turn": None,
+                                   "status_ms": None, "name": None, "title": "T", "cwd": None, "managed": True}])
+
+
 if __name__ == "__main__":
     unittest.main()

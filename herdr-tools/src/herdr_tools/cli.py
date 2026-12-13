@@ -63,8 +63,18 @@ def identity(t, addr):
         raise Error("unresolved", "terminal identity incomplete")
     return result
 
+def status_of(t):
+    # hc get reports status as {app,state}; hc ls reports a bare state string
+    # plus a separate agent field.
+    status = t.get("status")
+    if isinstance(status, str):
+        return {"app": t.get("agent"), "state": status}
+    if isinstance(status, dict):
+        return {"app": status.get("app") or t.get("agent"), "state": status.get("state")}
+    return {}
+
 def describe(t, addr=None):
-    status = t.get("status") or {}
+    status = status_of(t)
     fg = t.get("foreground") or {}
     labels = t.get("labels") or {}
     return {"address": addr or t.get("address"), "app": status.get("app"),
@@ -80,13 +90,21 @@ def list_agents(local=False):
     agents = []
     for row in rows:
         addr = row.get("address")
-        if not isinstance(addr, str) or not ADDRESS.fullmatch(addr):
+        status = row.get("status")
+        app = status if isinstance(status, str) else (status or {}).get("app")
+        if not isinstance(addr, str) or not ADDRESS.fullmatch(addr) or not app:
             continue
         if local and "/" in addr:
             continue
-        if row.get("state") != "live" or not (row.get("status") or {}).get("app"):
+        if row.get("state") != "live":
             continue
-        agents.append(describe(row))
+        try:
+            # hc ls omits labels, title and foreground; only the full record
+            # shows managed membership and the reporting app.
+            row = hc("get", addr, "--json")
+        except Error:
+            continue
+        agents.append(describe(row, addr))
     return {"agents": agents, "scope": "local" if local else "hc"}
 
 def roots(fmt):
