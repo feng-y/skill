@@ -4,6 +4,11 @@
 
 ## 1. 真实数据（脱敏）
 
+**2026-12-13 用户事实修正。** Mac 的 48 次 offline / 45 次心跳 `TimeoutError` 已确认为
+用户关机导致的预期离线，不是 RDR P0 稳定性故障。本节更早的 181 次 `start_process` /
+22 次 offline 与空闲阶梯没有逐事件映射到关机，因此不再作为生产故障归因。本地真实链路
+复现的“start 未送达 / 回复丢失 / fresh-channel 恢复”协议缺陷和对应修复仍然成立。
+
 - 主设备 `list_devices` 为 online/ready；两次真实 `start_process` 返回
   `[offline] RDR connection closed / may have happened`；随后按原 `execution_id` + epoch
   查询均为 `[not_found]`。Gateway 未重启；另一台设备同时 start/read 正常。

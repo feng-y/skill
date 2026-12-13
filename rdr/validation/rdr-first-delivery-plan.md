@@ -65,7 +65,11 @@
 
 状态：`pending` / `in-progress` / `blocked` / `done`。每一项在 results 文件中有对应证据。
 
-### P0 稳定性：数据通道空闲失效与启动确认（2026-12-12，最高优先级）
+### P0 稳定性：数据通道空闲失效与启动确认（2026-12-12，历史）
+
+> 2026-12-13 修正：Mac 的 48 次 offline / 45 次 `TimeoutError` 已确认为用户关机导致的
+> 预期离线，本节不再作为 Mac 稳定性故障的归因。`#208` 的启动确认/恢复语义和本地真实
+> 链路复现仍然成立；生产主线转到四台常驻设备。
 
 先修真实连接稳定性；暂停非阻塞的新接口扩展。RDR 优先，RDC 仅在必要 fallback。
 
@@ -106,10 +110,15 @@
 
 ### P0 长连接恢复（2026-12-13）
 
-生产控制链观测：主设备 48 次 offline（45 次心跳 `TimeoutError`）、49 次 relay sessions，
-Runtime epoch 未变化；另外三台约各 2 次。Gateway 只能证明 15 s 内没有控制帧，无法单侧
-区分主机休眠与网络中断。已复现并修复一个协议侧误判：Relay 的 readiness `probe()` 会阻塞
-心跳发送，probe 慢于静默窗口时健康控制连接被判离线。详见
+**2026-12-13 用户事实修正。** Mac 的 48 次 offline 和 45 次心跳 `TimeoutError` 来自用户
+关机，是预期离线，不是 RDR P0 稳定性故障。没有逐事件映射，不做逐次归因。长期运行设备是
+`lemon_32t`、`lemon_hnsw`、`yhn`、`yhn2` 四台。Mac 的验收只要求开机/登录/网络恢复后
+自动接入并复用原设备身份，不要求关机期间在线，不修改电源策略，不再投入 Mac 网络根因
+专项。
+
+保留的独立结论：#214 的“慢 readiness probe 串行阻塞心跳，导致健康控制连接被判离线”是
+本地可复现的协议缺陷，修复和测试保留；#215 的通用 Relay 诊断事件保留，用于四台常驻设备
+区分预期维护重启/关机与异常掉线。两者不再被描述为 Mac 断线根因。详见
 [`rdr-long-connection-recovery-results.md`](rdr-long-connection-recovery-results.md)。
 
 | ID | 任务 | 状态 | 说明 |
@@ -118,14 +127,36 @@ Runtime epoch 未变化；另外三台约各 2 次。Gateway 只能证明 15 s �
 | L2 | 心跳与 readiness probe 解耦 | done（代码+测试） | `relay.status` 按 interval 发送最近状态；probe 只读，不重放业务命令 |
 | L3 | offline 事件区分冻结与从未上报 | done（代码+测试） | 增加 `session_seconds`、`last_seen_seconds`、`beats`，不含命令/输出/凭据 |
 | L4 | 断连后的首次调用 | done（沿用 #208） | 控制重连后旧 data client 不复用，next call 重新 dial；既有回归覆盖 |
-| L5 | Mac 侧 sleep/wake 与网络切换证据 | blocked | 无设备侧日志；不据此宣称根因，不修改全局电源策略 |
-| L6 | 修复后真实主设备 100 次短命令与断连注入 | pending | 需部署后由 fleet/用户验收，本轮不切生产 |
+| L5 | Mac 侧 sleep/wake 与网络切换证据 | closed | 用户确认为关机导致的预期离线；不再追查 Mac 网络根因，不修改电源策略 |
+| L6 | Mac 开机/登录/网络恢复后自动接入 | pending | 只验收自动接入与复用原设备身份，不要求关机在线 |
 | L7 | 本地 token 刷新边界：1/8/24 h、并发过期 | done（可控时钟） | `AccountRefreshWindowTest` 2 passed；真实长期 ChatGPT 会话仍未验证 |
 | L8 | ChatGPT OAuth 过期/刷新边界 | partial | Gateway 无状态校验并返回 401；ChatGPT 侧刷新与 `offline_access` 不在 RDR 内，未真实验证 |
-| L9 | Mac relay 日志缺口核实 | done（代码级） | Gateway 正常关闭时 Relay 不写会话结束事件；缺心跳数、最后心跳时间、最大间隔、probe 耗时；控制方 `pmset -g log` 窄筛选无匹配，休眠成因仍未确认 |
+| L9 | Relay 日志缺口核实 | done（代码级） | Gateway 正常关闭时不写会话结束事件；缺心跳数、最后心跳时间、最大间隔、probe 耗时。结论用于四台常驻设备诊断，不再作为 Mac 根因 |
 | L10 | 补低成本诊断事件 | done（代码+测试） | `relay.probe_slow`、`relay.heartbeat_gap`、`relay.session_closed`；不含命令/输出/凭据，不改变心跳与电源策略 |
-| L11 | 通过 RDR 只读采集 Mac 日志并关联 | blocked | 本会话无 Mac 凭据；需要持有 RDR 控制连接的一方执行 L9 证据文件中的只读命令 |
-| L12 | 按现有契约部署新制品 | blocked | Gateway/publickey 拒绝；未部署、未重启；候选 wheel 与 SHA 在 `.scratch` |
+| L11 | Mac 网络事件关联专项 | closed | 用户已确认关机；不再投入无依据的 Mac 网络根因调查 |
+| L12 | #214/#215 制品核对 | done | wheel SHA `c9caafbc…`；已核对 Relay 诊断与 Gateway 字段均在制品内 |
+| L13 | 四台常驻设备可回滚发布验收 | prepared | 目标、回滚点、指标口径见 results 第 10 节；生产切换由主控/现有授权通路执行 |
+
+### 四台常驻设备主线（2026-12-13 起）
+
+长期运行设备：`lemon_32t`、`lemon_hnsw`、`yhn`、`yhn2`。Mac 只保留自动接入与身份复用
+验收，不再进入长连接根因或性能主线。
+
+| ID | 任务 | 状态 | 口径 / 证据 |
+|---|---|---|---|
+| R1 | 核对 #214/#215 制品 | done | wheel SHA `c9caafbc…`；Relay 诊断与 Gateway 字段已在制品内 |
+| R2 | 四台设备可回滚发布验收 | prepared | 旧 venv/unit 备份、SHA 校验、逐台 epoch/identity；切换由主控执行 |
+| R3 | 长连接与异常掉线区分 | pending | 区分计划维护重启/关机与无计划掉线；关联 `session_closed`、`heartbeat_gap`、`probe_slow` |
+| R4 | 长空闲首次请求 | pending | 空闲 ≥5 min 与 ≥30 min 后各执行无副作用 start/read；记录 `start_ack_ms`、首次输出、端到端 |
+| R5 | 登录 / Token 续期 | partial | 本地 1/8/24 h 与并发过期已用可控时钟覆盖；真实 ChatGPT 侧未验证，不改 Auth0 |
+| R6 | 失败恢复 | done（沿用 #208） | 原 `execution_id` + epoch 查询；`not_found` 只表示查询时刻无记录；不跨 provider 盲重放 |
+| R7 | HC ls/get/read/send 端到端 | pending | 原生 HC 基线 4.3/1.7/1.5 ms；RDR 侧记录工具成功、执行完成、端到端时延三项 |
+| R8 | 调用历史持久化与统计 | pending | Gateway 重启后的可见性、有限保留、请求↔连接↔执行关联；不记录命令/输出/凭证 |
+
+已提供基线：`lemon_32t` 51 次 `start_process` p50 1202 ms、p95 1778 ms、p99 4351 ms，
+48 次读取 p50 361 ms、p95 1830 ms；>5 分钟空闲 6/6 成功，>30 分钟 2/2 成功；#208
+启动以来 524/524 start 成功，487 次读取有 1 次 `not_found`，Gateway 1037/1038 请求成功。
+这些是不同分母的小样本，不作为端到端 SLO。
 
 ### RDC 行为对照与稳定性优先级（2026-12-12）
 
@@ -177,8 +208,8 @@ Runtime epoch 未变化；另外三台约各 2 次。Gateway 只能证明 15 s �
 | F1 | 四台 Linux 的 Relay、Runtime source digest | done（4/4） | 用户通过现有 RDR 读取运行进程。Chief 从 #208 和 main 重算同一摘要。D2 另有此前的独立 SSH 读回 |
 | F2 | 按指纹判断设备版本漂移 | done | D1–D4 的 Relay、Runtime 均匹配 `10ab85e`，这批 Linux 无版本漂移 |
 | F3 | Linux Relay 退出 3 后的 supervisor 策略 | in-progress（2/4 核验） | 用户读取 D1/D2 systemd，Relay 已生效 `Restart=always` 与 `RestartPreventExitStatus=3`。D2 另有此前的独立 SSH 读回。D3/D4 的 supervisor 未复核 |
-| F4 | Mac 指纹、自动启动、休眠与网络切换 | deferred | 本轮沿用 Mac 的用户 ChatGPT 验收。Mac 专项、账号与性能优化延期 |
-| F5 | 生产 Gateway 级 idle/disconnect 与 `tools/list=48` | pending | #208 已通过隔离 idle、断连和恢复回归。五设备用户验收证明正常调用路径。生产 idle/disconnect 和 `tools/list=48` 仍待实际观测 |
+| F4 | Mac 开机/登录/网络恢复后自动接入 | pending | 只验收自动接入与复用原设备身份，不要求关机在线，不改电源策略 |
+| F5 | 四台常驻设备的生产 idle/disconnect 与 `tools/list=48` | pending | 主线转向 `lemon_32t`、`lemon_hnsw`、`yhn`、`yhn2`；区分计划维护与异常掉线，真实客户端结果仍需观测 |
 
 本轮交付只读证据与文档候选。Chief 按项目门禁处理合入。生产 unit、设备升级、Gateway 切换及发布另行授权。
 
