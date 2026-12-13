@@ -223,15 +223,20 @@ class Devices(Protocol):
 
 
 class Usage:
-    """Call observability. Records names, sizes and timings only.
+    """Call observability over the retained window. Records names, sizes and timings only.
 
-    With ``path`` the newest entries survive a gateway restart as bounded
-    JSONL. The file holds at most twice the retained count and never contains
-    tool arguments, command output, file contents, tokens or credentials.
+    Counts follow the deque: evicting an old entry also removes its count, so
+    ``stats`` is identical before and after a restart that reloads the same
+    retained entries. ``reconnects`` stays process-lifetime. With ``path`` the
+    newest entries survive a restart as bounded JSONL; the file holds at most
+    twice the retained count and never contains tool arguments, command output,
+    file contents, tokens or credentials.
     """
 
     def __init__(self, recent: int = 1000, *, scoped: bool = False,
                  path: str | Path | None = None) -> None:
+        if recent < 1:
+            raise ValueError("recent must be >= 1")
         self.started_at = time.time()
         self.scoped = scoped
         self.calls: Counter[tuple[str | None, str]] = Counter()
@@ -247,8 +252,10 @@ class Usage:
         device = entry["device"] if self.scoped else None
         if self.scoped and (device is None or entry["error"] == "denied"):
             return
-        self._count(entry)
+        if self.recent.maxlen and len(self.recent) == self.recent.maxlen:
+            self._uncount(self.recent[0])
         self.recent.append(entry)
+        self._count(entry)
         self._append(entry)
 
     def _count(self, entry: dict[str, Any]) -> None:
@@ -257,9 +264,35 @@ class Usage:
         if not entry["ok"]:
             self.failures[device, f"{entry['tool']}:{entry['error']}"] += 1
 
+    def _uncount(self, entry: dict[str, Any]) -> None:
+        device = entry["device"] if self.scoped else None
+        key = (device, entry["tool"])
+        self.calls[key] -= 1
+        if self.calls[key] <= 0:
+            del self.calls[key]
+        if not entry["ok"]:
+            key = (device, f"{entry['tool']}:{entry['error']}")
+            self.failures[key] -= 1
+            if self.failures[key] <= 0:
+                del self.failures[key]
+
+    @staticmethod
+    def _valid(entry: Any) -> bool:
+        """A history line must carry every field the counters read."""
+        return (isinstance(entry, dict)
+                and isinstance(entry.get("tool"), str)
+                and "device" in entry
+                and (entry["device"] is None or isinstance(entry["device"], str))
+                and isinstance(entry.get("at"), (int, float))
+                and not isinstance(entry.get("at"), bool)
+                and "ok" in entry and isinstance(entry["ok"], bool)
+                and "error" in entry
+                and (entry["error"] is None or isinstance(entry["error"], str)))
+
     def _load(self) -> None:
         if self.path is None:
             return
+        retained: deque[dict[str, Any]] = deque(maxlen=self.recent.maxlen)
         lines = 0
         try:
             with open(self.path, encoding="utf-8") as source:
@@ -269,9 +302,11 @@ class Usage:
                         entry = json.loads(line)
                     except ValueError:
                         continue  # a torn append is not a reason to lose the rest
-                    if (isinstance(entry, dict) and isinstance(entry.get("tool"), str)
-                            and isinstance(entry.get("at"), (int, float)) and "ok" in entry):
-                        self.recent.append(entry)
+                    if not self._valid(entry):
+                        continue
+                    if self.scoped and (entry["device"] is None or entry["error"] == "denied"):
+                        continue
+                    retained.append(entry)
             self._line_count = lines
         except FileNotFoundError:
             return
@@ -279,10 +314,9 @@ class Usage:
             logger.warning("rdr.mcp.usage_history_load_failed path=%s error=%s",
                            self.path, type(exc).__name__)
             return
+        self.recent.extend(retained)
         for entry in self.recent:
             self._count(entry)
-        if self.recent:
-            self.started_at = float(self.recent[0]["at"])
 
     @staticmethod
     def _line(entry: dict[str, Any]) -> bytes:
@@ -330,7 +364,7 @@ class Usage:
             return dict(total)
 
         return {
-            "since": self.started_at,
+            "since": float(self.recent[0]["at"]) if self.recent else self.started_at,
             "calls": counts(self.calls),
             "failures": counts(self.failures),
             "reconnects": {device: n for device, n in self.reconnects.items() if allowed(device)},

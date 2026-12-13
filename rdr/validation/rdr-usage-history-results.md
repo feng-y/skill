@@ -7,8 +7,13 @@
 
 - `Usage(recent=1000, path=...)`：内存保留最近 1000 条；`--usage-history PATH` 时把每条
   记录追加为 JSONL。
-- 启动时回载文件，保留最新 1000 条，并重建 calls/failures 计数；
-  `get_usage_stats()` 的 `since` 改为保留历史中最早的时间。
+- 统计口径是 retained window：deque 淘汰旧条目时同步扣减 `calls`/`failures`，重启后只
+  从回载的同一窗口重建计数；`get_usage_stats().since` 取窗口内最早 `at`。因此同一窗口
+  在重启前后 `calls`、`failures`、`since` 一致。
+- 无 `path` 时也使用 retained-window 统计，这是对旧“进程生命周期累计”口径的明确改变；
+  `reconnects` 仍保持进程生命周期，不随窗口淘汰。
+- 回载严格校验 `tool`、`device`、`at`、`ok`、`error` 的存在与类型；坏行、缺字段、类型
+  错误跳过。scoped 模式跳过 `denied` 和 `device=None`，避免 KeyError 或错误计数。
 - 文件以 `0600` 创建；达到保留数 2 倍时原子重写压缩。截断的坏行跳过，不影响其余记录。
 - 写失败只记录 warning，不改变工具结果。
 - 记录字段：tool、device、at、ok、error、bytes、first_output_ms、timings、elapsed_ms。
@@ -18,10 +23,12 @@
 
 ## 2. 测试
 
-- `tests/test_usage_history.py`：
-  - 重启后回载，计数和 `since` 正确；
+- `tests/test_usage_history.py`（6 项）：
+  - `recent=2` 记录 3 条（含一次失败）时，淘汰后的 `calls`/`failures`/`since` 在重启
+    前后完全一致；旧实现会把被淘汰的条目仍计入 `calls`，且 `since` 停在进程启动时间；
+  - 合法 JSON 但缺 `device`/`error`、`ok`/`at` 类型错误、scoped `denied` 和无 device
+    回载均跳过，不抛 KeyError、不错误计数；
   - 2 倍上限、原子压缩、`0600` 权限；
-  - 坏行与 scoped denied 跳过；
   - 写失败不影响调用；
   - 真实 Gateway 重启后 `get_recent_tool_calls` 仍能看到重启前调用。
 - 在最新 `main`（含图标）上重跑：`tests/test_usage_history.py` 与图标 wire test，
@@ -30,12 +37,11 @@
 
 ## 3. 制品
 
-- 从合入后的 `main` 构建：`rdr_runtime-1.1.0rc3-py3-none-any.whl`，SHA256
-  `52dff999e339ce83b8db58a4b5c28a783c7dffae4926af3457319ee03d7181fe`。
-- 已确认 wheel 内的 `mcp_tools.py` 含 `_load`/持久化逻辑，`gateway.py` 含
-  `--usage-history`；安装后的 wheel 上 `tests/test_usage_history.py` 4 passed。
-- 版本字符串仍与生产相同，必须按 SHA 和 `COMMIT` 识别，不能只看版本号。部署前仍以实际
-  制品 SHA 为准。
+- 统计口径修复后必须从合入的 `main` 重新构建 `rdr_runtime-1.1.0rc3-py3-none-any.whl`。
+- 原 #223 制品 SHA256
+  `52dff999e339ce83b8db58a4b5c28a783c7dffae4926af3457319ee03d7181fe` 带有旧的累计
+  计数缺陷，**不得直接部署**；部署前以修复合入后重新构建并核对的 SHA 为准。
+- 版本字符串仍与生产相同，必须按 SHA 和 `COMMIT` 识别，不能只看版本号。
 
 ## 4. Gateway 独立部署
 
