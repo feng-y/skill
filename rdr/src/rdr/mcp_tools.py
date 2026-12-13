@@ -125,6 +125,13 @@ TOOL_ANNOTATIONS = {
     "get_agent_card": _READ_ONLY,
     "approve_agent_request": _EXECUTE,
     "answer_agent_question": _EXECUTE,
+    "get_agent_history": _READ_ONLY,
+    "search_agent_history": _READ_ONLY,
+    "get_agent_glance": _READ_ONLY,
+    "get_agent_resources": _READ_ONLY,
+    "get_agent_status": _READ_ONLY,
+    "list_agent_commands": _READ_ONLY,
+    "get_agent_helper_version": _READ_ONLY,
     "start_process": _EXECUTE,
     "read_process_output": _READ_ONLY,
     "interact_with_process": _EXECUTE,
@@ -923,6 +930,67 @@ def build_server(
                                            "--request=" + request_id, "--answers=" + encoded],
                                     mutating=True)
         return await tools.call("answer_agent_question", device, work)
+
+    def history_args(command: str, terminal: str, direction: str, limit: int,
+                     cursor: dict[str, Any] | None) -> list[str]:
+        terminal = local_herdr_address(terminal)
+        if direction not in ("older", "newer") or not 1 <= limit <= 200:
+            raise ToolError("[invalid] bounded history direction/limit required")
+        args = [command, terminal, "--direction=" + direction, "--limit=" + str(limit)]
+        if cursor is not None:
+            encoded = json.dumps(cursor, separators=(",", ":"))
+            if len(encoded.encode()) > 4096:
+                raise ToolError("[invalid] cursor too large")
+            args.append("--cursor=" + encoded)
+        return args
+
+    async def agent_read(name: str, device: str, args: list[str]) -> dict[str, Any]:
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return await herdr_call(client, args)
+        return await tools.call(name, device, work)
+
+    @tool()
+    async def get_agent_history(device: str, terminal: str, direction: Literal["older", "newer"] = "older",
+                                limit: int = 80, cursor: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Read a bounded page of the current native conversation. Use older_cursor or newer_cursor to continue."""
+        return await agent_read("get_agent_history", device, history_args("history", terminal, direction, limit, cursor))
+
+    @tool()
+    async def search_agent_history(device: str, terminal: str, query: str,
+                                   direction: Literal["older", "newer"] = "older", limit: int = 200,
+                                   cursor: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Search normalized user/assistant text in one bounded page, preserving event identities. Continue while more."""
+        if not query.strip() or len(query) > 512:
+            raise ToolError("[invalid] bounded nonempty search query required")
+        args = history_args("search", terminal, direction, limit, cursor)
+        return await agent_read("search_agent_history", device, args + ["--query=" + query])
+
+    @tool()
+    async def get_agent_resources(device: str, terminal: str, direction: Literal["older", "newer"] = "older",
+                                  limit: int = 80, cursor: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Read typed resource references from native events. References do not establish artifact correctness."""
+        return await agent_read("get_agent_resources", device, history_args("resources", terminal, direction, limit, cursor))
+
+    @tool()
+    async def get_agent_glance(device: str, terminal: str) -> dict[str, Any]:
+        """Read deterministic facts of the latest observed turn, not a task acceptance verdict."""
+        return await agent_read("get_agent_glance", device, ["glance", local_herdr_address(terminal)])
+
+    @tool()
+    async def get_agent_status(device: str, terminal: str) -> dict[str, Any]:
+        """Read HC state and available native model, effort, usage and context metadata."""
+        return await agent_read("get_agent_status", device, ["status", local_herdr_address(terminal)])
+
+    @tool()
+    async def list_agent_commands(device: str, terminal: str) -> dict[str, Any]:
+        """Discover runtime command, Skill and model candidates, including source and picker flags."""
+        return await agent_read("list_agent_commands", device, ["commands", local_herdr_address(terminal)])
+
+    @tool()
+    async def get_agent_helper_version(device: str) -> dict[str, Any]:
+        """Read installed shared helper protocol, version and commands on the selected device."""
+        return await agent_read("get_agent_helper_version", device, ["version"])
 
     # -- processes -----------------------------------------------------------
 

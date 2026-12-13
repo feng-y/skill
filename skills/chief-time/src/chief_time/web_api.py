@@ -877,12 +877,42 @@ class Handler(BaseHTTPRequestHandler):
         # This is a global, authenticated read-only surface. Do not open a Goal
         # store or create membership for Agents that Hoopoe does not manage.
         if parts[0] == "herdr":
-            if method != "GET" or url.query:
+            if method != "GET":
                 raise ApiError(404, "not_found", "no such route")
-            if parts == ["herdr", "agents"]:
+            if parts == ["herdr", "agents"] and not url.query:
                 return self.reply(200, herdr_read("list"))
-            if len(parts) == 3 and parts[1] == "agents" and re.fullmatch(r"(?:[A-Za-z0-9_.-]+/)?t[0-9a-z]+", parts[2]):
-                return self.reply(200, herdr_read("inspect", parts[2], "--limit", "80"))
+            if len(parts) in (3, 4) and parts[1] == "agents" and re.fullmatch(r"(?:[A-Za-z0-9][A-Za-z0-9_.-]*/)?t[0-9a-z]+", parts[2]):
+                address = parts[2]
+                if len(parts) == 3 and not url.query:
+                    return self.reply(200, herdr_read("inspect", address, "--limit", "80"))
+                if len(parts) == 4:
+                    operation = parts[3]
+                    if operation in ("glance", "status", "commands") and not url.query:
+                        return self.reply(200, herdr_read(operation, address))
+                    if operation in ("history", "search", "resources"):
+                        try:
+                            params = parse_qs(url.query, keep_blank_values=True, max_num_fields=4)
+                        except ValueError:
+                            raise ApiError(400, "invalid", "invalid history query")
+                        allowed = {"direction", "cursor", "limit"} | ({"query"} if operation == "search" else set())
+                        if set(params) - allowed or any(len(v) != 1 for v in params.values()):
+                            raise ApiError(400, "invalid", "invalid history query")
+                        direction = params.get("direction", ["older"])[0]
+                        limit = params.get("limit", ["200" if operation == "search" else "80"])[0]
+                        if direction not in ("older", "newer") or not re.fullmatch(r"[0-9]{1,3}", limit) or not 1 <= int(limit) <= 200:
+                            raise ApiError(400, "invalid", "invalid history page")
+                        args = [operation, address, "--direction=" + direction, "--limit=" + limit]
+                        if "cursor" in params:
+                            cursor = params["cursor"][0]
+                            if len(cursor.encode()) > 4096:
+                                raise ApiError(400, "invalid", "cursor too large")
+                            args.append("--cursor=" + cursor)
+                        if operation == "search":
+                            query = params.get("query", [""])[0]
+                            if not query.strip() or len(query) > 512:
+                                raise ApiError(400, "invalid", "search query required")
+                            args.append("--query=" + query)
+                        return self.reply(200, herdr_read(*args))
             raise ApiError(404, "not_found", "no such route")
         if parts == ["goals"] and not url.query:
             if method == "GET":
