@@ -1,0 +1,29 @@
+name: SuperAgent core
+on:
+  pull_request:
+    paths:
+      - 'superagent/**'
+      - '.github/workflows/superagent-core.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'superagent/**'
+      - '.github/workflows/superagent-core.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: superagent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.2'
+          cache: npm
+          cache-dependency-path: superagent/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build

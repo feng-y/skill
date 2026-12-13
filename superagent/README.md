@@ -1,0 +1,99 @@
+# SuperAgent
+
+A standalone, reusable always-on Agent execution component. It owns the durable lifecycle
+around agent work; the host owns business policy, tools, runtime and output channels.
+Rook and Hoopoe are consumers of this component, not owners of the mechanism.
+
+## What it provides
+
+- `EventLog`: durable per-event state with a stable id, duplicate detection, lease claim and
+  acknowledge, and retry/backoff for failed runs.
+- `TimerStore` / `TimerScheduler`: once and periodic schedules, cancel, pause/resume, missed-run
+  coalescing, and atomic timer-to-event delivery.
+- `MemoryStore`: durable memory shared across sessions and runs within a scope.
+- `DeferredRequests` / `DeferredCoordinator`: durable approvals that survive restart and recheck
+  permissions before the original operation resumes.
+- `OutboxStore` / `OutboxDispatcher`: durable delivery records, unknown-receipt reconciliation,
+  and no blind resend.
+- `RunHost` / `RunPipeline`: session and run leases, claim fencing, recovery after process death.
+- `SuperAgent`: the facade that wires those pieces to one `DocumentStore` and one scope.
+
+Every record is keyed by `{ module, owner, workRef }`. Cross-module collaboration requires an
+explicit grant; records never leak through an implicit owner.
+
+## Storage backends
+
+`DocumentStore` is the only persistence dependency. Core never imports a database driver or an
+application store.
+
+| Backend | Use | Transaction context |
+| --- | --- | --- |
+| `SqliteDocumentStore` (`./adapters/sqlite`) | Local default, single host or shared file | `node:sqlite`, WAL, `BEGIN IMMEDIATE`, revision CAS |
+| `MysqlDocumentStore` (`./adapters/mysql`) | Optional multi-instance deployment | Host passes a mysql2 pool; this package never imports mysql2 |
+| `MemoryDocumentStore` (`./testing`) | Contract tests and isolated hosts only | In-process serialization |
+
+`TransactionContext` is an opaque `{ handle }` produced by one store and passed back unchanged.
+Adapters interpret their own handle; core does not.
+
+## Quick start
+
+```ts
+import { SuperAgent } from '@superagent/core';
+import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
+
+const store = new SqliteDocumentStore('/var/lib/superagent/state.db');
+const scope = { module: 'demo', owner: 'owner', workRef: 'main' };
+const agent = new SuperAgent({
+  store,
+  instanceId: 'host-1',
+  scopes: [scope],
+  definition: {
+    instructions: (_scope, event) => 'Handle ' + event.eventId,
+    policy: () => 'allow',
+    runtime: () => ({ async run(input) { return { state: 'completed', reply: { recipient: 'owner', body: 'done' } }; } }),
+  },
+});
+
+await agent.submit(scope, { eventId: 'evt-1', source: 'api', kind: 'message',
+  occurredAt: Date.now(), payload: { instruction: 'do the work' } });
+await agent.tick();
+await agent.stop();
+store.close();
+```
+
+A host that wants continuous operation calls `agent.start()` and `agent.stop()`, or drives
+`agent.tick()` from its own scheduler.
+
+## Repository layout
+
+```
+src/                 core lifecycle and the SuperAgent facade
+src/adapters/        SQLite (default) and MySQL (optional) DocumentStore
+test/                core tests plus the shared store contract
+acceptance/host.ts   standalone host: real Codex runtime, file Outbox, crash switches
+scripts/             acceptance and boundary checks
+docs/                implementation status and evidence
+```
+
+## Develop and verify
+
+```sh
+npm install
+npm run typecheck
+npm test                      # core tests; MySQL contract runs when SUPERAGENT_TEST_MYSQL_URL is set
+npm run build
+npm run boundary
+npm run acceptance            # real Codex runtime against SQLite
+```
+
+`npm run acceptance` needs the Codex CLI on `PATH` (or `SUPERAGENT_CODEX_BIN`). It creates a
+temporary workspace, drives the real runtime, kills a real host process, and prints one PASS line
+per scenario. Evidence from the current run is in `acceptance/evidence/`.
+
+## Status and provenance
+
+This directory is the canonical source of the standalone SuperAgent component in this repository.
+It builds independently; consumers integrate through the public package entry and adapters.
+The npm package remains private and is not published. The code was migrated from an earlier
+standalone implementation checkpoint without importing application business code or configuration.
+See [docs/implementation-status.md](docs/implementation-status.md) for verified scenarios and open work.

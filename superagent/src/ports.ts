@@ -1,0 +1,33 @@
+/**
+ * An opaque transaction handle produced by one DocumentStore and passed back unchanged.
+ * Core never inspects it; only the adapter that created it may interpret it.
+ */
+export interface TransactionContext {
+  readonly handle: unknown;
+}
+
+export type DocumentReadLock = boolean | 'shared' | 'shared-nowait';
+export type ConfigurationDocument<T> = { revision: number; value: T };
+
+/**
+ * The storage primitive the component needs. Rook's ConfigurationStore satisfies it structurally;
+ * other hosts may provide their own durable document store. The component never imports an application store.
+ */
+export interface DocumentStore {
+  transaction<T>(action: (db: TransactionContext) => Promise<T>, connection?: TransactionContext): Promise<T>;
+  read<T>(scope: string, id: string, ownerId: string, initial: () => T, db?: TransactionContext,
+    current?: DocumentReadLock): Promise<ConfigurationDocument<T>>;
+  readForUpdate<T>(scope: string, id: string, ownerId: string, initial: () => T,
+    db: TransactionContext): Promise<ConfigurationDocument<T>>;
+  write<T>(scope: string, id: string, ownerId: string, expected: number, value: T,
+    connection?: TransactionContext, options?: { clearPrevious?: boolean }): Promise<ConfigurationDocument<T>>;
+}
+
+export type Clock = () => number;
+export type Logger = {
+  error(message: string, detail?: unknown): void;
+  warn?(message: string, detail?: unknown): void;
+};
+
+export const systemClock: Clock = () => Date.now();
+export const silentLogger: Logger = { error() {} };

@@ -1,0 +1,128 @@
+import { createHash } from 'node:crypto';
+import type { ConfigurationDocument, DocumentReadLock, DocumentStore, TransactionContext } from '../ports.js';
+
+type Codec = { encode(value: unknown): string; decode(text: string): unknown };
+const jsonCodec: Codec = { encode: value => JSON.stringify(value), decode: text => JSON.parse(text) };
+const documentKey = (scope: string, id: string, owner: string) =>
+  createHash('sha256').update(scope + '\0' + id + '\0' + owner).digest('hex');
+
+export type MysqlRow = Record<string, unknown>;
+/** The small part of a mysql2 connection this adapter uses. The host creates the pool. */
+export interface MysqlQueryable {
+  query(sql: string, values?: unknown[]): Promise<[MysqlRow[], unknown]>;
+}
+export interface MysqlConnection extends MysqlQueryable {
+  beginTransaction(): Promise<void>;
+  commit(): Promise<void>;
+  rollback(): Promise<void>;
+  release(): void;
+}
+export interface MysqlPool extends MysqlQueryable {
+  getConnection(): Promise<MysqlConnection>;
+  end(): Promise<void>;
+}
+
+/**
+ * The optional MySQL DocumentStore. It owns its table and never reads an application business
+ * table. The host passes a mysql2 pool, so this package does not depend on mysql2.
+ */
+export class MysqlDocumentStore implements DocumentStore {
+  constructor(private readonly pool: MysqlPool, private readonly codec: Codec = jsonCodec) {}
+
+  async transaction<T>(action: (db: TransactionContext) => Promise<T>, connection?: TransactionContext): Promise<T> {
+    if (connection) return action(connection);
+    const db = await this.pool.getConnection();
+    try {
+      await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+      await db.beginTransaction();
+      const result = await action({ handle: db });
+      await db.commit();
+      return result;
+    } catch (error) {
+      await db.rollback().catch(() => {});
+      throw error;
+    } finally {
+      db.release();
+    }
+  }
+
+  async read<T>(scope: string, id: string, ownerId: string, initial: () => T, db?: TransactionContext,
+    current: DocumentReadLock = false): Promise<ConfigurationDocument<T>> {
+    if (current && !db) throw new Error('configuration_current_read_requires_transaction');
+    return this.readDocument(scope, id, ownerId, initial, db ? this.connection(db) : this.pool, current);
+  }
+
+  private connection(db: TransactionContext): MysqlConnection {
+    return db.handle as MysqlConnection;
+  }
+
+  private async readDocument<T>(scope: string, id: string, ownerId: string, initial: () => T, db: MysqlQueryable,
+    current: DocumentReadLock): Promise<ConfigurationDocument<T>> {
+    const lock = current === 'shared-nowait' ? ' LOCK IN SHARE MODE NOWAIT'
+      : current === 'shared' ? ' LOCK IN SHARE MODE' : current ? ' FOR UPDATE' : '';
+    const [rows] = await db.query(
+      'SELECT document_scope,document_id,owner_id,revision,content FROM superagent_document_v1 WHERE document_key=? LIMIT 1' + lock,
+      [documentKey(scope, id, ownerId)]);
+    const row = rows[0];
+    if (!row) return { revision: 0, value: initial() };
+    if (row.document_scope !== scope || row.document_id !== id || row.owner_id !== ownerId) {
+      throw new Error('superagent_document_unavailable');
+    }
+    return { revision: Number(row.revision), value: this.codec.decode(String(row.content)) as T };
+  }
+
+  async readForUpdate<T>(scope: string, id: string, ownerId: string, initial: () => T,
+    db: TransactionContext): Promise<ConfigurationDocument<T>> {
+    return this.readDocument(scope, id, ownerId, initial, this.connection(db), true);
+  }
+
+  async write<T>(scope: string, id: string, ownerId: string, expected: number, value: T,
+    connection?: TransactionContext, _options?: { clearPrevious?: boolean }): Promise<ConfigurationDocument<T>> {
+    if (!Number.isSafeInteger(expected) || expected < 0) throw new Error('invalid_revision');
+    if (connection) return this.writeWithin(this.connection(connection), scope, id, ownerId, expected, value);
+    return this.transaction(db => this.writeWithin(this.connection(db), scope, id, ownerId, expected, value));
+  }
+
+  private async writeWithin<T>(db: MysqlConnection, scope: string, id: string, ownerId: string,
+    expected: number, value: T): Promise<ConfigurationDocument<T>> {
+    const key = documentKey(scope, id, ownerId);
+    const [rows] = await db.query(
+      'SELECT revision,document_scope,document_id,owner_id FROM superagent_document_v1 WHERE document_key=? LIMIT 1 FOR UPDATE', [key]);
+    const row = rows[0];
+    if (!row) {
+      if (expected !== 0) throw new Error('configuration_conflict');
+      await db.query('INSERT INTO superagent_document_v1 (document_key,document_scope,document_id,owner_id,revision,content,updated_at) VALUES (?,?,?,?,?,?,?)',
+        [key, scope, id, ownerId, 1, this.codec.encode(value), Date.now()]);
+      return { revision: 1, value };
+    }
+    if (row.document_scope !== scope || row.document_id !== id || row.owner_id !== ownerId) {
+      throw new Error('superagent_document_unavailable');
+    }
+    if (Number(row.revision) !== expected) throw new Error('configuration_conflict');
+    await db.query('UPDATE superagent_document_v1 SET revision=?,content=?,updated_at=? WHERE document_key=?',
+      [expected + 1, this.codec.encode(value), Date.now(), key]);
+    return { revision: expected + 1, value };
+  }
+
+  async reset(): Promise<void> {
+    await this.pool.query('DELETE FROM superagent_document_v1');
+  }
+}
+
+export async function ensureMysqlSchema(pool: MysqlQueryable): Promise<void> {
+  await pool.query(`CREATE TABLE IF NOT EXISTS superagent_document_v1 (
+    document_key CHAR(64) NOT NULL PRIMARY KEY,
+    document_scope VARCHAR(100) NOT NULL,
+    document_id VARCHAR(255) NOT NULL,
+    owner_id VARCHAR(255) NOT NULL,
+    revision BIGINT NOT NULL,
+    content LONGTEXT NOT NULL,
+    updated_at BIGINT NOT NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+}
+
+export async function openMysqlDocumentStore(pool: MysqlPool, codec: Codec = jsonCodec):
+Promise<{ store: MysqlDocumentStore; close(): Promise<void> }> {
+  await ensureMysqlSchema(pool);
+  return { store: new MysqlDocumentStore(pool, codec), close: () => pool.end() };
+}
