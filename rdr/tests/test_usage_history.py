@@ -29,6 +29,8 @@ class UsageHistoryTest(unittest.TestCase):
             for index in range(3):
                 first.record(self.entry(f"t{index}", 100 + index))
             self.assertEqual([entry["tool"] for entry in first.recent], ["t1", "t2"])
+            self.assertEqual(first.stats(lambda _: True)["calls"], {"t1": 1, "t2": 1})
+            self.assertEqual(first.stats(lambda _: True)["since"], 101)
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
 
             second = Usage(recent=2, path=path)
@@ -42,6 +44,36 @@ class UsageHistoryTest(unittest.TestCase):
             second.record(self.entry("t4", 104))
             third = Usage(recent=2, path=path)
             self.assertEqual([entry["tool"] for entry in third.recent], ["t3", "t4"])
+
+    def test_window_counts_and_failures_match_before_and_after_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "usage.jsonl"
+            usage = Usage(recent=2, path=path)
+            usage.record(self.entry("t0", 1))
+            usage.record({"tool": "t1", "device": "a", "at": 2, "ok": False, "error": "offline"})
+            usage.record(self.entry("t2", 3))
+            expected = ({"t1": 1, "t2": 1}, {"t1:offline": 1}, 2)
+            first = usage.stats(lambda _: True)
+            self.assertEqual((first["calls"], first["failures"], first["since"]), expected)
+            reloaded = Usage(recent=2, path=path).stats(lambda _: True)
+            self.assertEqual((reloaded["calls"], reloaded["failures"], reloaded["since"]), expected)
+
+    def test_malformed_and_scoped_lines_are_skipped(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "usage.jsonl"
+            lines = [
+                self.entry("kept", 10),
+                {"tool": "missing-device", "at": 11, "ok": True, "error": None},
+                {"tool": "missing-error", "device": "a", "at": 12, "ok": False},
+                {"tool": "bad-ok", "device": "a", "at": 13, "ok": "yes", "error": None},
+                {"tool": "bad-at", "device": "a", "at": "later", "ok": True, "error": None},
+                {"tool": "denied", "device": "a", "at": 14, "ok": False, "error": "denied"},
+                {"tool": "no-device", "device": None, "at": 15, "ok": True, "error": None},
+            ]
+            path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+            usage = Usage(recent=10, scoped=True, path=path)
+            self.assertEqual([entry["tool"] for entry in usage.recent], ["kept"])
+            self.assertEqual(usage.stats(lambda _: True)["calls"], {"kept": 1})
 
     def test_bad_lines_and_scoped_denials_are_not_kept(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
