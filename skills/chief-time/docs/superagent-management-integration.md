@@ -354,6 +354,15 @@ Formal model `ChiefArtifact`. It has two Profiles on one target, artifacts A and
 
 The gate checks the TLC exit code as well as the named outcome. A positive case needs exit 0 and the complete-search line. An invariant violation needs exit 12 and a PROPERTY violation exit 13. CI runs `ChiefArtifact` in `chief-time-eval.yml` on every change. `ChiefEnvironment` and `ChiefRecovery` run in `chief-time-formal.yml` when a model changes, on dispatch and weekly. Both use the pinned tla2tools 1.7.4 with its SHA-256.
 
+#### Revision 2 result
+
+- Formal gate 20/20 under the exit-code gate, raw logs in `docs/superagent-evidence/s3b-formal/`. `ChiefArtifact` is exhaustive with no error: 26,470 distinct states, 88,883 generated, depth 39. All 6 of its negative controls violate their named rule. The unchanged `ChiefEnvironment` and `ChiefRecovery` reran once under the new gate with the same state counts as before (`big-models-gate.out`).
+- Bridge tests 33/33, component tests 3/3, chief-time suite OK (18 skipped). Mutations each fail a test: re-resolving PATH for the install, a per-Profile lock, reason-text refusal, absent on retry, a lock not inherited by the child (the probe's counterexample), and status without the lock.
+- `test_a_killed_parent_leaves_its_writer_holding_the_target_lock` runs the real bridge process and a real install from the snapshot with a 3 s pause after the last write. After SIGKILL of the bridge the installer is alive, a second `target_lock` gets nothing, status is unknown, and a second repair fails retryable. After the installer exits, status confirms from healthy granted evidence. Process exit is read with `kill(pid, 0)`, plus `/proc` state on Linux to see an unreaped zombie.
+- Real acceptance on the frozen commit deda2aa, log `s3b-run4-20261214.log` (`candidate deda2aa… uncommitted 0`), real Codex Chief, passed 10/10, including the new check that the confirmed receipt's fingerprint equals the grant's.
+- History, log `s3b-run3-20261214.log`, 9/10 and not counted. A comment cleanup rewrote the repo component under test during the run. The first repair confirmed at 14:36:04 with the granted fingerprint. The component changed at 14:36:38. The Chief then saw `doctor` fail against the new bytes and asked for another repair, which was refused before any install with "current environment evidence differs from the grant". The Chief then asked a person. The final health check failed because the target still held the granted bytes. This was an unplanned real replacement of the artifact, and the old grant did not widen.
+- Limit. A killed bridge leaves its snapshot directory in the temp dir. The bytes are the public component.
+
 ## Evidence provenance
 
 Runs before revision 2 executed on an uncommitted tree over a base commit and did not record a tree hash. Each row names that base and the commit that landed the tree. Equality of the run tree and the landed commit is not proven for those rows. Every acceptance script now prints `candidate <HEAD> uncommitted <n> diff-sha256 <hash>` as its first line.
@@ -365,7 +374,9 @@ Runs before revision 2 executed on an uncommitted tree over a base commit and di
 | `s3-20261213.log` | 372bc89 | 1f2ae75 | Run 1 (lower block) failed 2 checks and is history. Run 2 (upper block) passed 11/11. |
 | `s3b-20261213.log` | b0a39bb | bef30ae | 7/9, history, superseded by the design in b1eb40b |
 | `s3b-run2-20261213.log` | bef30ae | b1eb40b | 9/9, superseded by revision 2 |
-| `s3b-formal/` | revision 2 tree | revision 2 commit | 20/20 under the exit-code gate |
+| `s3b-run3-20261214.log` | 976e17d + uncommitted revision 2 | deda2aa | 9/10, contaminated by an edit of the component under test, history |
+| `s3b-run4-20261214.log` | deda2aa, clean | evidence commit | 10/10 |
+| `s3b-formal/` | revision 2 tree | deda2aa | 20/20 under the exit-code gate |
 
 ## S3c. Request-scoped native permission (blocked)
 
