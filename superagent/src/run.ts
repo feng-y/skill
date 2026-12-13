@@ -4,6 +4,8 @@ import { SuperAgentError } from './errors.js';
 import type { AckOutcome, AgentEvent, EventLog, EventRecord } from './event-log.js';
 import type { Clock, DocumentStore, Logger, TransactionContext } from './ports.js';
 import { checkedScope, scopeId, type Scope } from './scope.js';
+import type { EffectIntent, EffectStore } from './effects.js';
+import { ScopeLanes } from './lanes.js';
 import type { MemoryContext, MemoryFact, MemoryStore } from './memory.js';
 import type { OutboxStore } from './outbox.js';
 import type { TimerStore } from './timer-delivery.js';
@@ -35,7 +37,9 @@ export type RuntimeInput = {
 
 export type RuntimeReply = { recipient: string; body: string; workRef?: string; messageId?: string };
 export type RuntimeOutcome =
-  | { state: 'completed'; reply?: RuntimeReply; memory?: MemoryFact[]; summary?: string }
+  | { state: 'completed'; reply?: RuntimeReply; memory?: MemoryFact[]; summary?: string;
+      /** External operations, recorded with the event ack and executed after commit. */
+      effects?: EffectIntent[] }
   | { state: 'deferred'; question: string; kind?: 'input' | 'approval'; operation?: DeferredOperation;
       options?: Array<{ id?: string; label: string; description?: string; recommended?: boolean }> }
   | { state: 'failed'; error?: string; retryable?: boolean };
@@ -300,6 +304,7 @@ export type RunPipelineOptions = {
   memory: MemoryStore;
   deferred: DeferredCoordinator;
   outbox?: OutboxStore;
+  effects?: EffectStore;
   definition: AgentDefinition;
   instance: string;
   clock?: Clock;
@@ -464,6 +469,10 @@ export class RunPipeline {
             ...(outcome.reply.workRef ?? first.workRef ? { workRef: outcome.reply.workRef ?? first.workRef! } : {}),
           }, db);
         }
+        if (outcome.effects?.length && !this.options.effects) throw new SuperAgentError(400, 'effects_not_configured');
+        for (const intent of outcome.effects ?? []) {
+          await this.options.effects!.record(scope, intent, { runId: lease.runId, eventId: first.eventId, sessionId: lease.sessionId }, db);
+        }
         await this.options.runs.release(scope, lease, 'completed', undefined, db);
         for (const record of records) {
           await this.options.events.ack(scope, record.eventId, record.claim!.id, 'done', {}, db);
@@ -508,7 +517,7 @@ export type RunSchedulerOptions = {
 /** Drains ready events on a fixed cadence; no event means no model call. */
 export class RunScheduler {
   private timer: NodeJS.Timeout | undefined;
-  private running: Promise<void> | undefined;
+  private readonly lanes = new ScopeLanes();
   private stopping = false;
   private started = false;
   cycles = 0;
@@ -531,16 +540,11 @@ export class RunScheduler {
 
   async tick(): Promise<void> {
     if (this.stopping) return;
-    if (this.running) return this.running;
-    this.running = (async () => {
-      this.cycles++;
-      for (const scope of await this.options.scopes()) {
-        await this.options.pipeline.drain(scope).catch(error => {
-          (this.options.logger ?? console).error('superagent_drain_failed', error);
-        });
-      }
-    })().finally(() => { this.running = undefined; });
-    return this.running;
+    this.cycles++;
+    const scopes = await this.options.scopes();
+    await Promise.all(scopes.map(scope => this.lanes.joinOrStart(scope, () => this.options.pipeline.drain(scope).then(() => {}, error => {
+      (this.options.logger ?? console).error('superagent_drain_failed', error);
+    }))));
   }
 
   async stop(): Promise<void> {
@@ -548,6 +552,6 @@ export class RunScheduler {
     this.started = false;
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
-    await this.running;
+    await this.lanes.idle();
   }
 }

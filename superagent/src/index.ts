@@ -10,5 +10,6 @@ export * from './deferred.js';
 export * from './memory-core.js';
 export * from './memory.js';
 export * from './outbox.js';
+export * from './effects.js';
 export * from './run.js';
 export * from './superagent.js';
