@@ -1,0 +1,16 @@
+kind	spec	sany	tlc	distinct	generated	depth	expected	actual
+positive	component/DocumentStore	0	0	38817	299885	14	no error/no error
+positive	component/EventLog	0	0	4123	24312	15	no error/no error
+positive	component/TimerStore	0	0	13110	240356	16	no error/no error
+positive	component/RunHost	0	0	136	604	9	no error/no error
+positive	component/Deferred	0	0	289	970	7	no error/no error
+positive	component/Memory	0	0	2304	23809	13	no error/no error
+positive	component/Outbox	0	0	22746	93720	16	no error/no error
+positive	component/Lifecycle	0	0	342	1404	13	no error/no error
+positive	composition/CompositionAtomic	0	0	388040	2775861	31	no error/no error
+positive	composition/CompositionDeferred	0	0	165362	849024	29	no error/no error
+negative	negative/EventLogScopeBug	0	12	8	10	4	invariant violation/invariant violation
+negative	negative/OutboxResend	0	12	5	8	4	invariant violation/invariant violation
+negative	negative/DeferredForeign	0	12	6	8	3	invariant violation/invariant violation
+negative	negative/RunDouble	0	12	4	8	3	invariant violation/invariant violation
+negative	negative/TimerDouble	0	12	3	4	3	invariant violation/invariant violation

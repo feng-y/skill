@@ -40,7 +40,8 @@
     "boundary": "node --import tsx scripts/superagent-boundary-check.ts",
     "package:check": "node --import tsx scripts/superagent-package-check.ts",
     "check": "npm run typecheck && npm run test && npm run boundary",
-    "acceptance:migration": "node --import tsx scripts/superagent-migration-acceptance.ts"
+    "acceptance:migration": "node --import tsx scripts/superagent-migration-acceptance.ts",
+    "verify:formal": "bash formal/verify-formal.sh"
   },
   "devDependencies": {
     "@types/node": "22.20.5",
