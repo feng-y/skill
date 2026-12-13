@@ -744,6 +744,13 @@ def main():
     commands.add_parser("catalog", help="Read the recorded topic and version metadata")
     read = commands.add_parser("read", help="Read the private site catalogue or an exact report or attachment")
     read.add_argument("path", nargs="?", help="Relative reports/ path; omit to read the live catalogue")
+    bundle = commands.add_parser("direct-bundle", help="Prepare a private Cloudflare Direct Upload ZIP; no network")
+    bundle.add_argument("source", type=Path)
+    bundle.add_argument("--path", required=True, help="New reports/<slug> path")
+    bundle.add_argument("--base", required=True, type=Path, help="Last successfully deployed bundle")
+    bundle.add_argument("--base-sha256", required=True, help="Verified SHA-256 of the deployed base")
+    bundle.add_argument("--out", required=True, type=Path)
+    bundle.add_argument("--reviewed-assets", type=Path, help="Local approval manifest from preflight")
     preflight = commands.add_parser("preflight", help="Scan source and list assets requiring review; no Git/network")
     preflight.add_argument("source", type=Path)
     preflight.add_argument("--category", help="Report category; development reports receive additional tracking checks")
@@ -780,6 +787,12 @@ def main():
     if args.command == "preflight":
         emit({"reviewed_assets": review_inputs(source_files(args.source.expanduser()), (),
                                               development_report=args.category == DEVELOPMENT_CATEGORY)})
+        return
+    if args.command == "direct-bundle":
+        from direct_bundle import prepare_bundle
+        emit(prepare_bundle(base=args.base.expanduser(), digest=args.base_sha256,
+                            files=source_files(args.source.expanduser()), destination=args.path,
+                            output=args.out.expanduser(), reviewed_assets=args.reviewed_assets))
         return
     if args.command == "read":
         from site_reader import fetch_report

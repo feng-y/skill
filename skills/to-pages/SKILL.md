@@ -55,7 +55,7 @@ HTML fragment 使用 `render_report.py fragment.html --title "标题" --out repo
 
 ## 阶段二：Pages 发布与原文核验（默认继续）
 
-按 [Pages 发布流程](references/pages-publish.md) 执行。默认 publish 发布独立脱密副本、登记目录并核验正式报告及其资源，不创建分享；--no-share 兼容旧调用。先执行 doctor --publish-ready；无 config 且满足仓库直传条件时使用仓库直传。保留本地原件。受管理首页仍按既有刷新策略处理。仅明确要求分享时使用 publish --share 或 share，核验真实匿名响应并阅读回读内容。
+若目标是已经验证的私有 Cloudflare Direct Upload 项目且未接 Git，使用 [Direct Upload 打包](references/pages-direct-upload.md)，不回退到旧发布仓库。其他站点按 [Pages 发布流程](references/pages-publish.md) 执行。默认 publish 发布独立脱密副本、登记目录并核验正式报告及其资源，不创建分享；--no-share 兼容旧调用。先执行 doctor --publish-ready；无 config 且满足仓库直传条件时使用仓库直传。保留本地原件。受管理首页仍按既有刷新策略处理。仅明确要求分享时使用 publish --share 或 share，核验真实匿名响应并阅读回读内容。
 
 默认分享优先静态（含 commit 快照）；部署绑定静态分享无法准备时，由站点在签发前依次尝试隔离 JavaScript、降级静态。根据回执的 `share_kind` 和 `share_auto_fallback` 说明实际模式及资源限制；交互模式分别核验分享外层和匿名 iframe 原文，降级静态不声称资源完整。明确要求保留 JavaScript 的已审查离线单 HTML 原型仍使用 `--interactive-share`，此显式模式不自动降级。具体使用与边界见 [Pages 发布流程](references/pages-publish.md)。
 
