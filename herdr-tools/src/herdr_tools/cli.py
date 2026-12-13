@@ -7,7 +7,6 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from datetime import datetime
 
 VERSION = 1
 MAX_READ = 8 * 1024 * 1024
@@ -149,23 +148,54 @@ def claude_registry(pid):
         pass
     return None
 
+def process_tree(pid):
+    """Bounded descendants of the reported foreground process, never global cwd matches."""
+    if not isinstance(pid, int) or pid <= 0:
+        return []
+    seen, todo = set(), [pid]
+    if not Path("/proc").is_dir():
+        try:
+            out = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=3)
+            pairs = [tuple(map(int, row.split())) for row in out.stdout.splitlines() if len(row.split()) == 2]
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            pairs = []
+    while todo and len(seen) < 64:
+        current = todo.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        try:
+            if Path("/proc").is_dir():
+                children = Path(f"/proc/{current}/task/{current}/children").read_text().split()
+                todo.extend(int(x) for x in children)
+            else:
+                todo.extend(child for child, parent in pairs if parent == current)
+        except (OSError, ValueError):
+            pass
+    return [pid] + sorted(seen - {pid})
+
 def open_logs(pid, fmt):
     """Open files are a stronger signal than matching session title/cwd."""
     names = []
-    fd_dir = Path(f"/proc/{pid}/fd")
-    if fd_dir.is_dir():
-        for fd in fd_dir.iterdir():
+    for current in process_tree(pid):
+        fd_dir = Path(f"/proc/{current}/fd")
+        if fd_dir.is_dir():
             try:
-                names.append(os.readlink(fd))
+                fds = list(fd_dir.iterdir())
             except OSError:
+                fds = []
+            for fd in fds:
+                try:
+                    names.append(os.readlink(fd))
+                except OSError:
+                    pass
+        else:
+            try:
+                p = subprocess.run(["lsof", "-Fn", "-p", str(current)], capture_output=True,
+                                   text=True, timeout=2)
+                names.extend(x[1:] for x in p.stdout.splitlines() if x.startswith("n"))
+            except (OSError, subprocess.TimeoutExpired):
                 pass
-    else:
-        try:
-            p = subprocess.run(["lsof", "-Fn", "-p", str(pid)], capture_output=True,
-                               text=True, timeout=3)
-            names = [x[1:] for x in p.stdout.splitlines() if x.startswith("n")]
-        except (OSError, subprocess.TimeoutExpired):
-            pass
     root = roots(fmt).resolve()
     found = set()
     for name in names:
@@ -204,9 +234,10 @@ def resolve(t, ident):
             path, leaf = ref
             return {"format": fmt, "session": session_id(path, fmt), "path": path, "leaf": leaf, "source": "pi_live_ref"}
     if fmt == "claude":
-        p = exact(fmt, claude_registry(pid))
-        if p:
-            refs.append((p, "claude_registry"))
+        for current in process_tree(pid):
+            p = exact(fmt, claude_registry(current))
+            if p:
+                refs.append((p, "claude_registry"))
     label = labels.get("alma.session", "")
     if labels.get("alma.session.fg") == str(pid) and label.startswith(fmt + ":id:"):
         p = exact(fmt, label.split(":", 2)[2])
@@ -342,6 +373,13 @@ def pi_active(path, leaf):
         leaf = records[leaf].get("parentId")
     return list(reversed(chain)), inode, size
 
+def anchor(path, offset):
+    """Bind a byte cursor to preceding file bytes, detecting typical truncate/regrow."""
+    with path.open("rb") as f:
+        start = max(0, offset - 4096)
+        f.seek(start)
+        return hashlib.sha256(f.read(offset - start)).hexdigest()
+
 def read_events(ref, binding, cursor=None, limit=80):
     if not 1 <= limit <= MAX_EVENTS:
         raise Error("invalid", "limit must be 1–200")
@@ -366,7 +404,8 @@ def read_events(ref, binding, cursor=None, limit=80):
     previous = cursor if isinstance(cursor, dict) else {}
     offset = previous.get("offset")
     valid = (previous.get("binding") == token and previous.get("inode") == inode
-             and type(offset) is int and 0 <= offset <= size)
+             and type(offset) is int and 0 <= offset <= size
+             and previous.get("anchor") == anchor(path, offset))
     start = offset if valid else max(0, size - MAX_READ)
     history_truncated = not valid and start > 0
     with path.open("rb") as f:
@@ -404,7 +443,7 @@ def read_events(ref, binding, cursor=None, limit=80):
             if valid and len(events) >= limit:
                 break
         end = f.tell()
-    return {"events": events, "cursor": {"binding": token, "inode": inode, "offset": end},
+    return {"events": events, "cursor": {"binding": token, "inode": inode, "offset": end, "anchor": anchor(path, end)},
             "reset": not valid, "history_truncated": history_truncated, "more": end < size}
 
 def observations(events):
@@ -416,10 +455,60 @@ def observations(events):
     for r in events:
         if r["kind"] == "assistant":
             resources.update(x.rstrip(".,;:)]}。，；：") for x in re.findall(r"https?://[^\s<>\"']+", r["text"]))
+    edited = set()
+    tests = []
+    artifacts = set()
+    for r in events:
+        if r["kind"] == "assistant":
+            artifacts.update(re.findall(r"(?:/|~/)[^\s<>\"']+\.(?:md|html|pdf|json|png|svg)\b", r["text"]))
+        if r["kind"] != "tool_call":
+            continue
+        tool = r.get("tool")
+        try:
+            args = json.loads(r["text"])
+        except ValueError:
+            args = {}
+        if not isinstance(args, dict):
+            args = {}
+        if tool in ("Edit", "Write", "MultiEdit", "edit", "write"):
+            name = args.get("file_path") or args.get("path")
+            if isinstance(name, str) and r.get("call_id") in results and results[r["call_id"]].get("is_error") is not True:
+                edited.add(name)
+        if tool == "apply_patch" and r.get("call_id") in results and results[r["call_id"]].get("is_error") is not True:
+            edited.update(re.findall(r"(?m)^\*\*\* (?:Update|Add|Delete) File: ([^\n]+)", r["text"]))
+        if tool not in ("Bash", "bash", "exec_command", "shell", "exec", "local_shell"):
+            continue
+        command = args.get("command") or args.get("cmd") or ""
+        if not isinstance(command, str):
+            continue
+        if not re.search(r"\b(?:pytest|unittest|cargo test|go test|npm (?:run )?test|pnpm (?:run )?test|ctest)\b", command):
+            continue
+        outcome = results.get(r.get("call_id"))
+        # A command observed in a log is not proof that the intended tests ran.
+        # Pipelines and shell composition can hide an exit code.
+        state = "unknown"
+        if outcome and outcome.get("is_error") is True:
+            state = "tool_error"
+        elif outcome and outcome.get("is_error") is False and not re.search(r"[|;&\n]", command):
+            state = "tool_returned_without_error"
+        tests.append({"command": command[:MAX_BODY], "state": state, "call_id": r.get("call_id")})
     return {"tool_calls": len(calls), "tool_results": len(results), "observed_errors": errors[-5:],
+            "observed_edit_paths": sorted(edited)[:40], "test_commands": tests[-10:],
             "question_candidates": pending[-5:], "resources": sorted(resources)[:40],
+            "artifact_mentions": sorted(artifacts)[:40],
             "last_reply": next((r for r in reversed(events) if r["kind"] == "assistant"), None),
             "scope": "returned_event_window", "verification": "not_a_verdict"}
+
+def pending_evidence(t, addr, observation=None):
+    state = (t.get("status") or {}).get("state")
+    if state not in ("blocked", "waiting", "needs_input", "attention"):
+        return {"state": "unknown", "screen": None}
+    screen = hc("read", "--json", "--lines", "25", addr)
+    body, cut = bounded(screen.get("text", ""))
+    # Do not classify a permission prompt from prose alone or pretend it is an
+    # executable request. Expose the exact terminal evidence and native candidates.
+    return {"state": "waiting", "screen": body, "truncated": cut or not screen.get("complete"),
+            "question_candidates": (observation or {}).get("question_candidates", [])}
 
 def snapshot(addr, cursor=None, limit=80):
     t = terminal(addr)
@@ -431,7 +520,7 @@ def snapshot(addr, cursor=None, limit=80):
         if exc.code not in ("unresolved", "ambiguous", "unsupported"):
             raise
         return {"agent": info, "identity": ident, "native": {"state": exc.code, "reason": str(exc)},
-                "events": [], "observation": None}
+                "events": [], "observation": None, "pending": pending_evidence(t, addr)}
     binding = {**ident, "session": ref["session"], "log": str(ref["path"])}
     page = read_events(ref, binding, cursor, limit)
     # Reject stale native reads (including same-process session switches).
@@ -442,23 +531,19 @@ def snapshot(addr, cursor=None, limit=80):
         raise Error("changed", "agent/session changed during read; inspect again")
     obs = observations(page["events"])
     # A missing result is not a permission request or evidence that an Agent is blocked.
-    status = (latest.get("status") or {}).get("state")
-    pending = {"state": "unknown", "screen": None}
-    if status in ("blocked", "waiting", "needs_input", "attention"):
-        screen = hc("read", "--json", "--lines", "25", addr)
-        body, cut = bounded(screen.get("text", ""))
-        pending = {"state": "waiting", "screen": body, "truncated": cut or not screen.get("complete"),
-                   "question_candidates": obs["question_candidates"]}
+    pending = pending_evidence(latest, addr, obs)
     return {"agent": describe(latest, addr), "identity": ident,
             "native": {"state": "resolved", "session": ref["session"], "source": ref["source"],
                        "binding": digest(binding)}, **page, "observation": obs, "pending": pending}
 
 def send(addr, expected, message):
-    if not expected or not isinstance(message, str) or not message.strip() or len(message.encode()) > 24000:
+    if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected) or not isinstance(message, str) or not message.strip() or len(message.encode()) > 24000 or "\0" in message or message.startswith("-"):
         raise Error("invalid", "binding and bounded nonempty message required")
     t = terminal(addr)
     ident = identity(t, addr)
     ref = resolve(t, ident)
+    if ref["source"] == "pid_bound_label":
+        raise Error("unresolved", "label alone cannot authorize a native send")
     binding = digest({**ident, "session": ref["session"], "log": str(ref["path"])})
     if expected != binding:
         raise Error("changed", "agent/session no longer matches inspected binding")
@@ -467,7 +552,7 @@ def send(addr, expected, message):
     latest = terminal(addr)
     latest_ident = identity(latest, addr)
     latest_ref = resolve(latest, latest_ident)
-    if digest({**latest_ident, "session": latest_ref["session"], "log": str(latest_ref["path"])}) != binding:
+    if latest_ref["source"] == "pid_bound_label" or digest({**latest_ident, "session": latest_ref["session"], "log": str(latest_ref["path"])}) != binding:
         raise Error("changed", "agent/session changed before send")
     if (latest.get("status") or {}).get("state") != "idle":
         raise Error("not_ready", "guarded send requires idle; inspect before another attempt")

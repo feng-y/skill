@@ -21,3 +21,15 @@ Reference: minchenlee/flockbook (MIT), protocol and resolver/glance/cards design
 - RDR: no new transport protocol; installed helper via existing device exec; structured failure and device scope.
 - Hoopoe: global authenticated GET-only viewer, including unadopted Agents; no dispatch, approvals, DB writes, or inferred task completion.
 - iscc real environment: install in isolated environment on lemon_32t, exercise live HC and all three native runtimes with disposable sessions; compare observed events against native logs; test rebind/switch and remote errors, guarded sends only to disposable targets; verify viewer via real browser and RDR tool contract. Fix discrepancies on same GitHub branch. Do not merge or deploy before review. Record commit, runtime versions, evidence and explicit gaps (no private logs in public GitHub).
+
+## Local checks
+
+    PYTHONPATH=herdr-tools/src python3 -m unittest discover -s herdr-tools/tests -v
+
+The existing Chief Time verification workflow also discovers the shared contract tests and verifies the authenticated global read-only route. RDR's existing platform suite verifies the adapter and tool annotations. Real runtime fixtures are required separately: process trees and log layouts vary by engine and OS.
+
+### Build and handoff status
+
+Implementation: independent shared CLI, RDR MCP list/inspect/send, global Hoopoe Viewer. Native interactive approvals and option-selection are intentionally not synthesized from terminal text. The first version exposes pending screen and native question candidates; precise request-scoped answer/approval adapters require verified live fixtures. No automatic approval. Guarded send supports idle only until HC's done-state guard is verified.
+
+iscc should check native identity, custom CLI homes and HC sessions, errors and log truncation, Claude/Codex/Pi branch semantics, real browser, RDR tool discovery and actual read-back. Use a separate worktree and isolated sessions, do not affect active user Agents. Fix compatibility in this branch and append evidence to the PR; do not merge or deploy.

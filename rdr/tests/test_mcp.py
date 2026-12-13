@@ -115,11 +115,32 @@ class StdioMCPTest(unittest.IsolatedAsyncioTestCase):
             listed = (await mcp.list_tools()).tools
             by_name = {tool.name: tool for tool in listed}
             self.assertIn("read_image", by_name)
+            self.assertTrue(by_name["list_agents"].annotations.readOnlyHint)
+            self.assertTrue(by_name["inspect_agent"].annotations.readOnlyHint)
+            self.assertFalse(by_name["send_agent_message"].annotations.readOnlyHint)
             self.assertTrue(all(tool.meta is None for tool in listed))
             self.assertTrue(by_name["read_image"].annotations.readOnlyHint)
             self.assertTrue(by_name["write_file"].annotations.destructiveHint)
             self.assertFalse(by_name["write_file"].annotations.readOnlyHint)
             self.assertEqual(await self.call(mcp, "get_account"), {"mode": "direct"})
+
+    async def test_shared_herdr_remote_helper_and_device_scope(self) -> None:
+        from unittest.mock import AsyncMock
+        from rdr.mcp_tools import herdr_call, local_herdr_address
+        from rdr.client import RDRClientError
+        from mcp.server.fastmcp.exceptions import ToolError
+        client = AsyncMock()
+        client.exec.return_value = {"stdout": b'{"protocol":1,"ok":true,"result":{"agents":[]}}\n',
+                                    "exit_code": 0}
+        self.assertEqual(await herdr_call(client, ["list", "--local"]), {"agents": []})
+        self.assertIn("herdr-tools list --local", client.exec.call_args.args[0])
+        with self.assertRaises(ToolError):
+            local_herdr_address("other/t1")
+        client.exec.return_value = {"stdout": b'{"protocol":1,"ok":false,"error":{"code":"changed","message":"changed"}}\n',
+                                    "exit_code": 1}
+        with self.assertRaises(RDRClientError) as exc:
+            await herdr_call(client, ["inspect", "t1"])
+        self.assertEqual(exc.exception.code, "changed")
 
     @unittest.skipUnless(os.environ.get("RDR_RUN_HC") == "1" and shutil.which("hc"), "opt-in hc fixture")
     async def test_real_hc_fixture(self) -> None:
