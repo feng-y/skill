@@ -163,8 +163,10 @@ class RDCCompatTest(unittest.IsolatedAsyncioTestCase):
                 destination=str(self.root / "compat-moved.txt"),
             )
             self.assertEqual(moved["source"], target)
+            self.assertIn("[invalid]", await self.call_error(
+                mcp, "read_file", deviceId="lab", path="ftp://example.test/x", isUrl=True))
             self.assertIn("[unsupported]", await self.call_error(
-                mcp, "read_file", deviceId="lab", path="https://example.test", isUrl=True))
+                mcp, "read_file", deviceId="lab", path=target, options={"format": "pdf"}))
 
     async def test_search_aliases(self) -> None:
         async with self.session() as mcp:

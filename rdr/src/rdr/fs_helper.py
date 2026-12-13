@@ -224,6 +224,77 @@ def op_search(args):
     return None
 
 
+def op_url(args):
+    import ssl
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    url = args.get("url")
+    if not isinstance(url, str):
+        return {"error": "invalid_url"}
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return {"error": "unsupported_scheme"}
+    limit = max(1, int(args.get("max_bytes", 8 << 20)))
+    timeout = max(1.0, min(float(args.get("timeout_seconds", 30.0)), 60.0))
+    max_redirects = max(0, min(int(args.get("max_redirects", 5)), 10))
+
+    class LimitedRedirect(urllib.request.HTTPRedirectHandler):
+        def __init__(self):
+            super().__init__()
+            self.count = 0
+
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            target = urllib.parse.urlsplit(newurl)
+            if target.scheme not in ("http", "https"):
+                raise urllib.error.HTTPError(newurl, code, "redirect scheme", headers, fp)
+            self.count += 1
+            if self.count > max_redirects:
+                raise urllib.error.HTTPError(newurl, code, "too many redirects", headers, fp)
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    opener = urllib.request.build_opener(
+        LimitedRedirect(),
+        urllib.request.HTTPSHandler(context=ssl.create_default_context()),
+    )
+    request = urllib.request.Request(url, headers={"User-Agent": "rdr-url/1"})
+    try:
+        response = opener.open(request, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        return {"error": "http_status", "status": int(exc.code)}
+    except Exception:
+        return {"error": "fetch_failed"}
+
+    try:
+        fd, path = tempfile.mkstemp(prefix="rdr-url-")
+    except OSError:
+        response.close()
+        return {"error": "fetch_failed"}
+    try:
+        with response, os.fdopen(fd, "wb") as out:
+            header = response.headers.get("Content-Type")
+            content_type = response.headers.get_content_type() if header else "application/octet-stream"
+            total = 0
+            while True:
+                chunk = response.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > limit:
+                    os.unlink(path)
+                    return {"error": "limit", "limit": limit}
+                out.write(chunk)
+        return {"path": path, "size": total, "content_type": content_type,
+                "status": int(getattr(response, "status", 200))}
+    except Exception:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        return {"error": "fetch_failed"}
+
+
 OPS = {
     "read": op_read,
     "append": op_append,
@@ -234,6 +305,7 @@ OPS = {
     "move": op_move,
     "edit": op_edit,
     "search": op_search,
+    "url": op_url,
 }
 
 

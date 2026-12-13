@@ -188,11 +188,30 @@ def driver_health(s):
             "reason":None if ok else ("not running" if not running else
                                       "no completed reconcile" if age is None else "last reconcile is stale")}
 
+def runtime_environment_health():
+    """Consume the shared native-host doctor; never grant runtime permission."""
+    executable=shutil.which("superagent-environment")
+    if not executable:
+        return {"ok":False,"runtime":"claude-code","reason":"shared environment component not installed"}
+    try:
+        r=subprocess.run([executable,"doctor","--runtime","claude-code"],
+                         capture_output=True,text=True,timeout=5,check=False)
+        value=json.loads(r.stdout)
+        if (not isinstance(value,dict) or value.get("schema")!=1
+                or value.get("runtime")!="claude-code"
+                or type(value.get("ok")) is not bool
+                or (r.returncode==0)!=value["ok"]):
+            raise ValueError("invalid environment doctor result")
+        return value
+    except (OSError,ValueError,subprocess.TimeoutExpired):
+        return {"ok":False,"runtime":"claude-code","reason":"shared environment doctor unavailable or invalid"}
+
 def doctor(s,h,runtime_profile=None):
     p=s.profile();items={}
     items["python"]={"ok":sys.version_info>=(3,10),"version":sys.version.split()[0]}
     items["profile"]={"ok":not p["transfer_id"],"root":str(s.root),"id":p["id"],"mode":p["mode"],"schema":s.db.execute("PRAGMA user_version").fetchone()[0],"driver_running":driver_locked(s)}
     items["driver"]=driver_health(s)
+    items["runtime_environment"]=runtime_environment_health()
     try:
         core=h.call("server","status")
         items["hc"]={"ok":bool(core.get("core")),"version":core.get("version"),"core":core.get("core",{}).get("id"),"path":h.executable}

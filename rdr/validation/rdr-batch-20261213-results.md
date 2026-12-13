@@ -14,20 +14,21 @@ RDR/RDC 独立通路执行；本文件不替代主控的维护窗口和回滚决
 ## 2. 最终制品
 
 - wheel：`rdr_runtime-1.1.0rc3-py3-none-any.whl`
-- SHA256：`d6d605d7f23d7ba09b420bdc97fcf84129fe7e9ec26d871371af09da718b5558`
-- 源码：`origin/main` `be7d350`（包含 #214/#215/#218/#225/#227/#229/#230/#233 及已合入
-  的 #232 rdr 变更）。
+- SHA256：`a46b90834b9b1ccf27169acd4afe74a560d563544f2b54235d698ff88bd9bf56`
+- 源码：`origin/main` `c5658f9`（包含 #214/#215/#218/#225/#227/#229/#230/#233/#238，
+  以及已合入的 #232 rdr 变更）。
 - #233 修复了行模式 `eof`/`start`/metadata、搜索 result 分页的提前 `finished`/整页
-  cursor、prompt 等待的 metadata/读取上限。
-- 安装后验证：`[mcp,system]` 环境中 RDC 11 项、usage history 6 项、login cache 11 项、
-  `test_mcp` 8 项，共 36 passed、1 skipped。
+  cursor、prompt 等待的 metadata/读取上限；#238 增加本地图片和 URL 读取。
+- 安装后验证：RDC 11、usage history 6、login cache 11、`test_mcp` 10、contract lint 7，
+  共 45 passed、1 skipped。测试 venv 复用已装好的 `[mcp,system]` 依赖，wheel 用
+  `--no-deps --force-reinstall` 安装；内部 pip index 当时对 pytest/psutil 暂不可用。
 - 各 PR 的四平台 CI 均通过；本 wheel 从合入后的 `main` 构建。
 
 ## 3. 变更分层
 
 | 层 | 内容 | 是否需要重启 |
 |---|---|---|
-| Gateway-only | RDC `read_process_output` 行分页/tail、`interact_with_process` prompt wait、搜索 result 分页（#230）；图标 wire metadata（#218，UI deferred）；usage history（#225/#229，已部署） | 新 Gateway wheel 才需要重启 Gateway |
+| Gateway-only | RDC `read_process_output` 行分页/tail、`interact_with_process` prompt wait、搜索 result 分页（#230）；`read_file` 本地图片与 URL 读取（#238，MCP 代码在 Gateway/stdio adapter，HTTP GET 由设备 helper 发起）；图标 wire metadata（#218，UI deferred）；usage history（#225/#229，已部署） | 新 Gateway wheel 才需要重启 Gateway；设备 Runtime/Relay 不需要为 URL 升级 |
 | Runtime-only | 登录环境缓存改为 opt-in（#229）；默认仍是 fresh `bash -lc`，默认行为与 `10ab85e` 相同 | 只有需要 opt-in 缓存时才需要重启 Runtime |
 | Relay | 无变化；保持 `334e96b` | 否 |
 
@@ -63,7 +64,12 @@ RDR/RDC 独立通路执行；本文件不替代主控的维护窗口和回滚决
 
 - 文本 `read_file`：行 offset/length（含负 offset 尾部）、`lines`/`lines_complete`、
   mode、`next_cursor`；`lemon_32t` 真实 57 bytes、三行、offset/length、0600、清理通过。
-- `read_image`：PNG/JPEG/GIF/WebP，MIME 与字节校验；真实 CUA 截图仍外置。
+- 本地图片 `read_file`：PNG/JPEG/GIF/WebP 直接返回 MCP ImageContent + 元数据；
+  `read_image` 仍保留；超过 8 MiB 的二进制保留 metadata/明确错误。
+- URL `read_file(isUrl=true)`：所选设备原生 HTTP(S) GET，支持 text/HTML/JSON 与图片；
+  8 MiB 上限、重定向/超时/正常 TLS 校验；URL/凭据不回显；快照语义，cursor/revision
+  拒绝，offset/length 作用于本次响应。可控 fixture 覆盖 text/HTML/JSON、PNG、重定向、
+  超限、404、非法 scheme 和 binary。
 - `read_process_output`：行分页/tail 与字节 cursor 共存；cursor 与 offset 互斥。
 - `interact_with_process`：`wait_for_prompt` 有界等待，返回 `prompt_found`；提示符是
   启发式，不是 PTY 级 shell 解析。
@@ -75,8 +81,8 @@ RDR/RDC 独立通路执行；本文件不替代主控的维护窗口和回滚决
 
 明确未支持 / external：
 
-- PDF/Office/Excel/URL 读取和 `write_pdf`：没有可选 documents 依赖，不做 shell
-  workaround；标为 external。
+- PDF/Office/Excel 读取和 `write_pdf`：没有可选 documents 依赖，不做 shell
+  workaround；标为 external。URL 已支持，不再属于 external。
 - 搜索 `contextLines`、`earlyTermination`、`includeHidden`：Runtime 搜索 helper 不支持，
   失败关闭，不新增依赖。
 - `review_device_call` 宿主审批：不伪造；`shutdown`/`set_config_value` fail-closed。
