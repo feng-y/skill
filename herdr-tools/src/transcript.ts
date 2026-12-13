@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto';
 import { arr, obj, str, int, digest, HerdrError, MAX_READ, MAX_LINE, MAX_BODY, MAX_EVENTS } from './types.js';
 import type { RecordValue, Runtime, NativeEvent, EventPage, SessionRef } from './types.js';
 
+import { imagesInRecord } from './media.js';
+
 // Bounded display/observation window. It is not an authoritative task ledger.
 const MAX_PAGE_BYTES = 240_000;
 export function bounded(value: unknown): {text: string; truncated: boolean} {
@@ -38,7 +40,7 @@ function blocks(msg: RecordValue, stamp: unknown, rid: unknown): NativeEvent[] {
 }
 const CLAUDE_SYSTEM = ['<system-reminder', '<local-command', '<task-notification', '<agent-message', '<command-'];
 const CODEX_SYSTEM = ['<environment_context', '<user_instructions', '<permissions', '<skills_instructions', '<codex_internal_context'];
-export function parseRecord(fmt: Runtime, value: unknown): NativeEvent[] {
+function parseTextRecord(fmt: Runtime, value: unknown): NativeEvent[] {
   const r = obj(value), stamp = r.timestamp;
   if (fmt === 'claude') {
     if (r.isSidechain || r.isMeta || r.promptSource === 'system' || (r.type !== 'user' && r.type !== 'assistant')) return [];
@@ -59,13 +61,25 @@ export function parseRecord(fmt: Runtime, value: unknown): NativeEvent[] {
     if (p.type === 'function_call' || p.type === 'custom_tool_call')
       return [event('tool_call', p.arguments ?? p.input ?? '', stamp, p.id, {call_id: str(p.call_id) ?? null, tool: str(p.name) ?? null})];
     if (p.type === 'function_call_output' || p.type === 'custom_tool_call_output') {
-      const body = p.output ?? '', match = /(?:Process exited with code|Exit code:)\s*(-?\d+)/.exec(String(body).slice(0, 500));
+      const body = Array.isArray(p.output) ? textOf(p.output) : p.output ?? '', match = /(?:Process exited with code|Exit code:)\s*(-?\d+)/.exec(String(body).slice(0, 500));
       return [event('tool_result', body, stamp, p.id, {call_id: str(p.call_id) ?? null, is_error: match ? Number(match[1]) !== 0 : null})];
     }
   }
   if (r.type === 'event_msg' && p.type === 'task_complete')
     return [event('turn_end', '', stamp, p.turn_id)];
   return [];
+}
+export function parseRecord(fmt: Runtime,value: unknown):NativeEvent[]{
+  const rows=parseTextRecord(fmt,value),r=obj(value),m=obj(r.message),p=obj(r.payload);
+  if(fmt==='claude'&&(r.isSidechain||r.isMeta||r.promptSource==='system'||
+     (m.role==='user'&&CLAUDE_SYSTEM.some(s=>textOf(m.content).startsWith(s)))))return rows;
+  if(fmt==='codex'&&p.role==='user'&&CODEX_SYSTEM.some(s=>textOf(p.content).startsWith(s)))return rows;
+  const rid=str(r.uuid??r.id??p.id)??'';
+  for(const image of imagesInRecord(fmt,value)){
+    rows.push(event('media','[Image: '+image.ref.mime+']',r.timestamp,rid+':media:'+image.ref.index,
+      {media:image.ref,call_id:image.call_id}));
+  }
+  return rows;
 }
 function inodeOf(st: {dev: bigint; ino: bigint}): string { return st.dev + ':' + st.ino; }
 export async function readSlice(f: FileHandle, offset: number, length: number): Promise<Buffer> {

@@ -15,6 +15,8 @@ import { resourceRefs, turnFacts } from './facts.js';
 import type { ResourceRef, TurnFacts } from './facts.js';
 import { readNativeMetadata, discoverCapabilities } from './metadata.js';
 import type { RuntimeStatus, CapabilityInventory } from './metadata.js';
+import { readPicture, validPictureQuery } from './picture.js';
+import type { PictureQuery, PictureResult } from './picture.js';
 import { readFile } from 'node:fs/promises';
 import { InteractionClaims, parsePrompt, requestId, claimKey, inputSteps, textKeys } from './interaction.js';
 import type { InteractionCard, InteractionAction, InteractionReceipt, Answer, InputStep, Prompt, StepExpect, NativeResult, Parsed } from './interaction.js';
@@ -33,6 +35,7 @@ export interface HerdrReader {
   resources?(addr: string, options?: HistoryOptions): Promise<ResourcePage>;
   status?(addr:string):Promise<RuntimeStatus>;
   commands?(addr:string):Promise<CapabilityInventory>;
+  picture?(addr:string,query:PictureQuery):Promise<PictureResult>;
 }
 export interface ResourcePage {session: string; resources: ResourceRef[]; older_cursor: HistoryPage['older_cursor']; newer_cursor: HistoryPage['newer_cursor']; has_older: boolean; has_newer: boolean;}
 export interface HerdrOptions {hc?: HcCall; resolve?: SessionResolver; claimsDir?: string}
@@ -73,7 +76,7 @@ export class HerdrClient implements HerdrReader {
   async version(){
     const packageInfo=obj(JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')));
     return {protocol:PROTOCOL,version:str(packageInfo.version)??null,
-      commands:['version','doctor','list','inspect','history','search','glance','resources','status','commands','card','answer','approve','send']};
+      commands:['version','doctor','list','inspect','history','search','glance','resources','status','commands','picture','card','answer','approve','send']};
   }
   async doctor() { return {...await this.version(), core: await this.hc.core()}; }
   listAgents(options: {local?: boolean} = {}) { return this.hc.listAgents(options.local); }
@@ -81,7 +84,7 @@ export class HerdrClient implements HerdrReader {
     return {listAgents: options => this.listAgents(options), inspect: (addr, options) => this.inspect(addr, options),
       history: (addr, options) => this.history(addr, options), search: (addr, query, options) => this.search(addr, query, options),
       glance: addr => this.glance(addr), resources: (addr, options) => this.resources(addr, options),
-      status: addr=>this.status(addr),commands: addr=>this.commands(addr)};
+      status: addr=>this.status(addr),commands: addr=>this.commands(addr),picture:(addr,query)=>this.picture(addr,query)};
   }
   async history(addr: string, options: HistoryOptions = {}): Promise<HistoryPage> {
     const {machine,local}=split(addr), direction=options.direction??'older', limit=options.limit??80;
@@ -165,6 +168,22 @@ export class HerdrClient implements HerdrReader {
     if(digest(await this.hc.identity(latest,local))!==digest(id)||describe(latest,local).cwd!==result.agent.cwd)
       throw new HerdrError('changed','Agent or work directory changed during capability discovery');
     return {...result,agent:describe(latest,local)};
+  }
+  async picture(addr:string,query:PictureQuery):Promise<PictureResult>{
+    validPictureQuery(query);
+    const {machine,local}=split(addr);
+    if(machine){
+      const v=await this.hc.remote(machine,['picture',local,'--ref='+JSON.stringify(query)]);
+      if(v.session!==query.session||v.event_id!==query.event_id||v.sha256!==query.sha256||typeof v.data!=='string')
+        throw new HerdrError('unavailable','remote picture malformed');
+      return v as unknown as PictureResult;
+    }
+    const t=await this.hc.terminal(local),id=await this.hc.identity(t,local),ref=await this.resolve(t,id);
+    if(ref.source==='pid_bound_label')throw new HerdrError('unresolved','live native image evidence required');
+    const binding=await bound(id,ref),picture=await readPicture(ref,query,binding.inode);
+    const latest=await this.hc.terminal(local),now=await this.hc.identity(latest,local),next=await this.resolve(latest,now);
+    if(sendToken(await bound(now,next),next)!==sendToken(binding,ref))throw new HerdrError('changed','native session changed during picture read');
+    return picture;
   }
   private async pending(t: RecordValue, addr: string, obs?: Observation): Promise<Pending> {
     if (!['blocked', 'waiting', 'needs_input', 'attention'].includes(statusOf(t).state ?? '')) return {state: 'unknown', screen: null};

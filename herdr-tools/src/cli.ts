@@ -4,12 +4,20 @@ import { HerdrClient } from './client.js';
 import { HerdrError, PROTOCOL } from './types.js';
 import type { Answer } from './interaction.js';
 import type { HistoryCursor, HistoryOptions } from './history.js';
+import type { PictureQuery } from './picture.js';
 
-const usage = 'herdr-tools version | status <terminal> | commands <terminal> | doctor | list [--local] | inspect <terminal> [--limit N] [--cursor JSON] | send <terminal> --binding HASH --message TEXT | history <terminal> [--direction older|newer] [--cursor JSON] [--limit N] | search <terminal> --query TEXT | glance <terminal> | resources <terminal> | card <terminal> | approve <terminal> --binding HASH --request HASH --decision allow_once|deny | answer <terminal> --binding HASH --request HASH --answers JSON';
+const usage = 'herdr-tools version | picture <terminal> --ref JSON | status <terminal> | commands <terminal> | doctor | list [--local] | inspect <terminal> [--limit N] [--cursor JSON] | send <terminal> --binding HASH --message TEXT | history <terminal> [--direction older|newer] [--cursor JSON] [--limit N] | search <terminal> --query TEXT | glance <terminal> | resources <terminal> | card <terminal> | approve <terminal> --binding HASH --request HASH --decision allow_once|deny | answer <terminal> --binding HASH --request HASH --answers JSON';
 function invalid(message: string): never { throw new HerdrError('invalid', message); }
 async function dispatch(argv: string[]) {
   const command = argv[0];
   const client = new HerdrClient();
+  if(command==='picture'){
+    const {values,positionals}=parseArgs({args:argv.slice(1),options:{ref:{type:'string'}},allowPositionals:true,strict:true});
+    if(positionals.length!==1||!values.ref||Buffer.byteLength(values.ref)>4096)invalid(usage);
+    let ref:PictureQuery;
+    try{ref=JSON.parse(values.ref!) as PictureQuery;}catch{invalid('picture ref must be JSON');}
+    return client.picture(positionals[0]!,ref!);
+  }
   if(command==='version'&&argv.length===1)return client.version();
   if(command==='status'&&argv.length===2)return client.status(argv[1]!);
   if(command==='commands'&&argv.length===2)return client.commands(argv[1]!);

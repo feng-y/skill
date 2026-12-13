@@ -15,6 +15,7 @@ import asyncio
 import base64
 import contextlib
 import contextvars
+import hashlib
 import json
 import logging
 import os
@@ -132,6 +133,7 @@ TOOL_ANNOTATIONS = {
     "get_agent_status": _READ_ONLY,
     "list_agent_commands": _READ_ONLY,
     "get_agent_helper_version": _READ_ONLY,
+    "get_agent_picture": _READ_ONLY,
     "start_process": _EXECUTE,
     "read_process_output": _READ_ONLY,
     "interact_with_process": _EXECUTE,
@@ -991,6 +993,33 @@ def build_server(
     async def get_agent_helper_version(device: str) -> dict[str, Any]:
         """Read installed shared helper protocol, version and commands on the selected device."""
         return await agent_read("get_agent_helper_version", device, ["version"])
+
+    @tool()
+    async def get_agent_picture(device: str, terminal: str, session: str, event_id: str, sha256: str) -> CallToolResult:
+        """Return an embedded native conversation image by its exact history event and digest."""
+        terminal = local_herdr_address(terminal)
+        if not re.fullmatch(r"[0-9a-f]{64}", sha256) or not session or len(session) > 256 or not event_id or len(event_id) > 512:
+            raise ToolError("[invalid] bounded native image reference required")
+        encoded = json.dumps({"session": session, "event_id": event_id, "sha256": sha256}, separators=(",", ":"))
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            v = await herdr_call(client, ["picture", terminal, "--ref=" + encoded])
+            try:
+                data = base64.b64decode(v["data"], validate=True)
+                detected = image_format(data)
+                if (not detected or detected[0] != v["mime"] or len(data) != v["bytes"] or len(data) > 2 * 1024 * 1024
+                    or hashlib.sha256(data).hexdigest() != sha256 or v["sha256"] != sha256
+                    or v["session"] != session or v["event_id"] != event_id):
+                    raise ValueError("image mismatch")
+            except (ValueError, KeyError, TypeError) as exc:
+                raise RDRClientError("native picture reference/digest mismatch", "changed") from exc
+            return {"data": data, "mime": detected[0], "bytes": len(data), "_bytes": len(data)}
+        result = await tools.call("get_agent_picture", device, work)
+        return CallToolResult(content=[
+            ImageContent(type="image", data=base64.b64encode(result["data"]).decode("ascii"), mimeType=result["mime"]),
+            TextContent(type="text", text=json.dumps({"device": device, "terminal": terminal, "session": session,
+                "event_id": event_id, "sha256": sha256, "bytes": result["bytes"]})),
+        ])
 
     # -- processes -----------------------------------------------------------
 

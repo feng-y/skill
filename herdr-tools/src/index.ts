@@ -7,3 +7,5 @@ export type { HistoryCursor, HistoryOptions, HistoryDirection, HistoryPage, Sear
 export type { ResourceRef, ResourceKind, TurnFacts } from './facts.js';
 export type { ResourcePage } from './client.js';
 export type { RuntimeStatus, UsageFact, CapabilityInventory, CommandInfo, ModelInfo } from './metadata.js';
+export type { MediaRef } from './types.js';
+export type { PictureQuery, PictureResult } from './picture.js';
