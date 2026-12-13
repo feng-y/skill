@@ -201,6 +201,8 @@ export type DeferredOpenRequest = {
 };
 
 const deferredScopePrefix = 'superagent';
+const deferredRef = (scope: Scope) => ({ owner: scope.owner,
+  workRefPrefix: deferredScopePrefix + ':' + scopeId(scope) });
 
 export class DeferredCoordinator {
   constructor(private readonly waits: DeferredRequests, private readonly clock: Clock = () => Date.now()) {}
@@ -209,7 +211,7 @@ export class DeferredCoordinator {
     checkedScope(scope);
     const waitId = randomUUID();
     const operation = request.operation;
-    await this.waits.open({ owner: scope.owner }, {
+    await this.waits.open(deferredRef(scope), {
       waitId,
       workRef: deferredScopePrefix + ':' + scopeId(scope) + ':' + (request.eventId ?? ''),
       sourceRunId: request.runId,
@@ -231,20 +233,20 @@ export class DeferredCoordinator {
 
   async answer(scope: Scope, waitId: string, text: string, optionId?: string, connection?: TransactionContext): Promise<void> {
     checkedScope(scope);
-    await this.waits.answer({ owner: scope.owner }, { waitId, role: 'owner', text,
+    await this.waits.answer(deferredRef(scope), { waitId, role: 'owner', text,
       answerMessageId: 'deferred-answer:' + waitId, ...(optionId ? { optionId } : {}) }, connection);
   }
 
   async recheck(scope: Scope, waitId: string, policy?: (operation: DeferredOperation) => Promise<'allow' | 'deny'>):
   Promise<{ waitId: string; runId: string; workRef: string; answerText?: string; state: string; operation?: DeferredOperation }> {
     checkedScope(scope);
-    const request = await this.waits.read({ owner: scope.owner }, waitId);
+    const request = await this.waits.read(deferredRef(scope), waitId);
     if (!request) throw new SuperAgentError(404, 'deferred_request_not_found');
     if (request.state === 'invalidated') throw new SuperAgentError(409, 'deferred_request_closed');
     if (request.operation && policy) {
       const decision = await policy(request.operation);
       if (decision !== 'allow') {
-        await this.waits.invalidate({ owner: scope.owner }, request.workRef, 'permission_denied');
+        await this.waits.invalidate(deferredRef(scope), request.workRef, 'permission_denied');
         throw new SuperAgentError(403, 'deferred_permission_denied');
       }
     }
@@ -255,22 +257,22 @@ export class DeferredCoordinator {
 
   async get(scope: Scope, waitId: string) {
     checkedScope(scope);
-    return this.waits.read({ owner: scope.owner }, waitId);
+    return this.waits.read(deferredRef(scope), waitId);
   }
 
   async list(scope: Scope, eventId: string) {
     checkedScope(scope);
-    return this.waits.list({ owner: scope.owner }, deferredScopePrefix + ':' + scopeId(scope) + ':' + eventId);
+    return this.waits.list(deferredRef(scope), deferredScopePrefix + ':' + scopeId(scope) + ':' + eventId);
   }
 
   async consume(scope: Scope, waitId: string, operation: DeferredOperation, connection?: TransactionContext): Promise<boolean> {
     checkedScope(scope);
-    return this.waits.consume({ owner: scope.owner }, waitId, operation, connection);
+    return this.waits.consume(deferredRef(scope), waitId, operation, connection);
   }
 
   async consumeAnswer(scope: Scope, waitId: string, eventId: string, connection?: TransactionContext): Promise<boolean> {
     checkedScope(scope);
-    return this.waits.consumeInput({ owner: scope.owner }, waitId, eventId, connection);
+    return this.waits.consumeInput(deferredRef(scope), waitId, eventId, connection);
   }
 }
 

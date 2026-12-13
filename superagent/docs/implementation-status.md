@@ -21,15 +21,16 @@ dependency is gone:
 ## Verified on this machine
 
 - `npm run typecheck` and `npm run build` pass for the standalone package.
-- `npm test` passes 34 tests (33 pass, 1 skipped MySQL marker): core primitives, batching,
-  long-Run heartbeats, the shared store and snapshot contracts on SQLite, and SQLite lifecycle
-  cases.
-- With `SUPERAGENT_TEST_MYSQL_URL` set, all 44 tests pass: both contracts also run against MySQL.
+- `npm test` passes 35 tests (34 pass, 1 skipped MySQL marker): core primitives, batching,
+  long-Run heartbeats, the shared store and snapshot contracts on SQLite, SQLite lifecycle
+  cases, and cross-scope deferred isolation.
+- With `SUPERAGENT_TEST_MYSQL_URL` set, all 45 tests pass: both contracts also run against MySQL.
   Verification uses a local isolated test database and a host-provided mysql2 3.24.6 driver;
   mysql2 is not a dependency of this package.
-- `npm run acceptance` passes the standalone scenarios below with the real Codex runtime and
-  SQLite, including a real host process kill, batching, mid-run ingress, proactive follow-ups,
-  a periodic schedule, memory categories, deferred resume and tool allow/deny/defer.
+- `npm run acceptance:legacy` recorded the historical linear scenarios with the real Codex runtime
+  and SQLite (run 8 failed at its imprecise O1 assertion; it is exploration evidence, not a pass).
+  The manifest-bound suite `npm run acceptance` is built and frozen; its results are recorded only
+  after execution on the exact candidate.
 - `npm run package:check` packs the built package, installs it into a temporary consumer and
   loads every public entry; an import of `@superagent/core/dist/memory.js` fails with
   `ERR_PACKAGE_PATH_NOT_EXPORTED`. Transcript: `acceptance/evidence/package-20261213.log`.
@@ -78,11 +79,15 @@ The canonical mechanism mapping is [anthropic-acceptance.md](anthropic-acceptanc
 `scripts/anthropic-suite.ts` runs each case in an isolated workspace and supports
 `--list` and `--case <id>`.
 
-Cases: `L1`-`L11` (runtime lifecycle, restart, crash, races, unknown receipt, scopes, long Run,
-busy slot), `A1` batch, `A2` ACK-before-Run/wake/dedupe, `A3a` mid-run ingress, `A3b` session
-routing, `T1` follow-up, `T2` real periodic occurrences plus missed recurrence, `M1` memory
-categories, `M2` new-session recovery, `P1` tool allow/deny/ask through an independent upstream,
-`P2c` deferred non-blocking/duplicate answer, `P2d` crash between consume and tool effect,
+Manifest-bound cases: `I01`-`I05` event ingress, `T01`-`T03` timers, `M01`-`M05` memory,
+`P01`-`P06` permissions/deferred, `O01`-`O02` outbox, `C01` full cycle, `R01`-`R02` regressions.
+Each manifest assertion maps to a selector in `acceptance/cases/anthropic-v1.coverage.json`.
+
+Additional mechanism cases: `L1`-`L11` (runtime lifecycle, restart, crash, races, unknown receipt,
+scopes, long Run, busy slot), `A1` batch, `A2` ACK-before-Run/wake/dedupe, `A3a` mid-run ingress,
+`A3b` session routing, `T1` follow-up, `T2` real periodic occurrences plus missed recurrence, `M1`
+memory categories, `M2` new-session recovery, `P1` tool allow/deny/ask through an independent
+upstream, `P2c` deferred non-blocking/duplicate answer, `P2d` crash between consume and tool effect,
 `O1` silent/retry by message id, `Z1` alive idle host, `R1` natural-language runtime decisions
 (note detail, write, follow-up, send).
 

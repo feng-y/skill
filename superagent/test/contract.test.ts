@@ -45,12 +45,29 @@ test('deferred requests bind an immutable operation and answer once', async () =
     recipientRole: 'owner', question: 'Send?', targetRevision: 1,
     operation: { connector: 'demo', name: 'send', params: '{}' }, operationDigest: '' };
   const digest = (await import('../src/deferred.js')).operationDigest(request.operation);
-  await waits.open({ owner: 'owner' }, { ...request, operationDigest: digest });
-  const first = await waits.answer({ owner: 'owner' }, { waitId, role: 'owner', text: 'approve' });
-  const second = await waits.answer({ owner: 'owner' }, { waitId, role: 'owner', text: 'approve' });
+  const ref = { owner: 'owner', workRefPrefix: 'work' };
+  await waits.open(ref, { ...request, operationDigest: digest });
+  const first = await waits.answer(ref, { waitId, role: 'owner', text: 'approve' });
+  const second = await waits.answer(ref, { waitId, role: 'owner', text: 'approve' });
   assert.equal(first.duplicate, false);
   assert.equal(second.duplicate, true);
-  assert.equal(await waits.consume({ owner: 'owner' }, waitId, request.operation), true);
+  assert.equal(await waits.consume(ref, waitId, request.operation), true);
   // A retried Run after a crash re-consumes the same approval instead of losing it.
-  assert.equal(await waits.consume({ owner: 'owner' }, waitId, request.operation), true);
+  assert.equal(await waits.consume(ref, waitId, request.operation), true);
+});
+
+test('a deferred request is invisible and unanswerable from another scope', async () => {
+  const waits = new DeferredRequests(new MemoryDocumentStore());
+  const waitId = '22222222-2222-4222-8222-222222222222';
+  const request = { waitId, workRef: 'scope-a', sourceRunId: 'run', kind: 'approval' as const,
+    recipientRole: 'owner', question: 'Send?', targetRevision: 1,
+    operation: { connector: 'demo', name: 'send', params: '{}' }, operationDigest: '' };
+  const digest = (await import('../src/deferred.js')).operationDigest(request.operation);
+  await waits.open({ owner: 'owner', workRefPrefix: 'scope-a' }, { ...request, operationDigest: digest });
+  const other = { owner: 'owner', workRefPrefix: 'scope-b' };
+  assert.equal(await waits.read(other, waitId), undefined);
+  await assert.rejects(waits.answer(other, { waitId, role: 'owner', text: 'approve' }),
+    (error: unknown) => (error as { code?: string }).code === 'deferred_request_not_found');
+  assert.equal(await waits.consume(other, waitId, request.operation), false);
+  assert.equal((await waits.read({ owner: 'owner', workRefPrefix: 'scope-a' }, waitId))?.state, 'open');
 });

@@ -2,90 +2,76 @@
 
 Source: https://claude.com/resources/articles/building-always-on-agents (2026-11-13).
 
-`scripts/anthropic-suite.ts` is the executable suite. Every case has an isolated workspace and
-SQLite file, spawns the real acceptance host (real Codex CLI) and asserts observable state. Run
-one case with `npm run acceptance:case -- <id>`; list with `node --import tsx
-scripts/anthropic-suite.ts --list`; run all with `npm run acceptance`.
+The frozen requirement manifest is `acceptance/cases/anthropic-v1.json` (SHA256
+`16350904ee8f5d3e94244932eaca6173579644d983aa9c3e5957f0e110b3840d`). This document is the
+implementation and evidence mapping, not a second specification. Per-assertion bindings live in
+`acceptance/cases/anthropic-v1.coverage.json`.
+
+`scripts/anthropic-suite.ts` is the executable suite. Every case gets a fresh workspace and SQLite
+file and its own host processes. Run one case with `npm run acceptance:case -- <id>`, list with
+`npm run acceptance -- --list`, run all with `npm run acceptance`.
 
 Proof levels:
 
-- **contract** — component state machine, covered by `npm test`.
-- **host** — the host drives the real runtime and observes durable state; some decisions are
-  fixture prompts.
-- **runtime** — a natural-language task; the model itself must choose the tool/action. No payload
+- **contract** — deterministic implementation contract or the existing regression suite.
+- **host** — the host drives a real native runtime and observes durable state; the fixture payload
+  states the task.
+- **fault** — controlled failure injection with durable state and an independently observed effect.
+- **runtime** — a natural-language task; the real model chooses controlled tool actions. No payload
   field preselects the follow-up, memory read, write, send or defer.
 
-The main controller supplies `acceptance/cases/anthropic-v1.json`; this file is the implementation
-and evidence mapping, not a second specification. Evidence is written after execution to
-`acceptance/evidence/anthropic-v1-<date>.log` and records the candidate commit.
+Evidence is written after execution to `acceptance/evidence/anthropic-v1-<date>.log` and records the
+candidate commit, suite commit, runtime/provider version, commands, exit codes and observed state.
 
-## Run cycle and ingress
+## Manifest bindings
 
-| Mechanism | Case | Level | PASS oracle |
+| Manifest | Executable | Level | PASS oracle |
 | --- | --- | --- | --- |
-| Event -> real Run -> file -> Memory -> Outbox | L1 | host | event done, file text, Outbox record |
-| Timer -> event -> Run after host restart | L2 | host | timer file exists, no timer left |
-| Stable id dedupe | L3 | host | exactly one start line |
-| One active worker; second claim released | L7, L11 | host | one run / answer event returns to pending |
-| Mid-run event waits for the next round | A3a | host | no start while holding; done after |
-| Continuation resumes a session; unrelated work is new | A3b | host | same/different session lines, native resume |
-| Crash replay | L6 | host | same event runs again, file written |
-| Long Run heartbeat | L10 | host | done with 1.5s/2s leases, one start |
-| Ingress ACK before the Run finishes; wake; dedupe | A2 | host | `ackMs < 1000`, duplicate true, ACK written before final state, claim latency < 2s under a 5s poll |
-| Consecutive messages -> one batch Run -> one reply | A1 | host | batch start line, one Outbox append |
+| I01 | I01 | fault | ACK before Run, canonical per-source ids, wake, stopped-worker recovery, conflict, redelivery dedupe |
+| I02 | I02 | runtime | one batch Run for three messages, all done, one delivery containing both constraints |
+| I03 | I03, R01 | fault | one active Run, next-round event, independent scope advances, no stale-claim replay |
+| I04 | I04 | runtime | resumed Codex thread answers with the earlier fact; unrelated work uses a new session |
+| I05 | I05, R01 | fault | heartbeat across both leases, crash recovery, fencing, unknown-effect reconciliation via O02/P06 |
+| T01 | T01 | runtime | model schedules followup; one-shot timer resumes same session; reply text delivered; timer settled |
+| T02 | T02 | runtime | real 45s recurring schedule, two source versions delivered, alive idle, missed >= 2 after stop, no duplicate occurrence |
+| T03 | T03 | fault | aborted event insert leaves timer and no event; retry runs once; cancel does not fire |
+| M01 | M01 | runtime | instructions in every Run; model writes role/preference; fresh transcript uses corrected preference |
+| M02 | M02 | runtime | index only; exactly one note.read and one progress.read; both random details in the answer |
+| M03 | M03 | runtime | pointer note, fresh session re-queries issue and returns NEW_FACT, never OLD_FACT |
+| M04 | M04 | runtime | progress written then read in a new session; phase two completes; phase one write not repeated |
+| M05 | M05, O02 | runtime | reported follows real delivery; undelivered value resent; delivered value silent; no silent/dedupe flags |
+| P01 | P01 | runtime | allowed read executes; denied write has no file/upstream call; TOOL_DENIED visible |
+| P02 | P02 | runtime | independent upstream validates synthetic credential; runtime-visible files have none; unauthorized request 401 |
+| P03 | P03, P05, P06 | runtime | visible wait with original operation; other events run; approval executes once through the stored continuation |
+| P04 | P04 | runtime | model asks, durable input wait, answer BLUE used, independent event runs while waiting |
+| P05 | P05, contract.test | fault | deny/revoke no effect; duplicate answer one Run; foreign owner/module cannot read/answer; state stays open |
+| P06 | P06, R01 | fault | crash after effect; same operationId replay; exactly one non-replay upstream call; consumed only with receipt |
+| O01 | O01 | runtime | model chooses silence, one send, or an ask; one delivery, no intermediate output |
+| O02 | O02 | fault | exact messageId; retryable failure retries; unknown receipt reconciles without resend; reported matches |
+| C01 | C01 | runtime | check/followup/send/ask/answer/later event in one durable cycle; alive idle; state survives fresh host processes |
+| R01 | R01 | contract | `npm test`: store access, SQLite concurrency, revisions, rollback, close/restart fencing |
+| R02 | R02 | contract | package build/install/public entries/deep-import rejection; boundary; SQLite→MySQL→SQLite migration or explicit BLOCKED |
 
-## Timers and follow-ups
+Legacy cases L1–L11, A1, A2, A3a, A3b, T1, T2, M1, M2, P1, P2c, P2d, O1, Z1, R1 remain as
+additional mechanism checks; they do not substitute for a manifest binding.
 
-| Mechanism | Case | Level | PASS oracle |
-| --- | --- | --- | --- |
-| Run-set follow-up, fires without user input | T1 | host | check file after process exit; timer session equals Run session |
-| Real periodic occurrence, idle alive, missed recurrence | T2 | host | >=2 starts; no starts for 2s while the serve process is alive; after stop >2 missed intervals the timer event has `missed >= 2` and `dueAt` advances |
-| Model itself schedules the follow-up | R1 | runtime | `tool-decisions` contains `followup`; timer run uses the original session |
+## Recorded corrections
 
-## Memory
-
-| Mechanism | Case | Level | PASS oracle |
-| --- | --- | --- | --- |
-| Instructions load every Run | M1 | host | `instr=1` |
-| Notes and progress survive | M1 | host | `notes=3 progress=1` |
-| Delivered reports prevent repeats | M1 | host | `reported-skip`, Outbox count unchanged |
-| New session recovers durable memory | M2 | host | last native line `new`, detail length > 0 |
-| Model itself reads note detail and writes it | R1 | runtime | `tool-decisions` contains `note.read,write`; file equals the stored text |
-
-## Permissions, deferred calls, credentials
-
-| Mechanism | Case | Level | PASS oracle |
-| --- | --- | --- | --- |
-| Allow: independent upstream receives a synthetic credential | P1 | runtime | upstream JSONL authorization starts `Bearer synthetic-`; runtime log/Outbox contain no credential |
-| Deny: enforced at the tool entry | P1 | runtime | no file, no upstream line, reply `TOOL_DENIED` |
-| Ask: visible wait, then continuation through the same entry | P1 | runtime | no upstream line before the answer; after the answer the file exists and upstream count grows |
-| Deferred answer + duplicate answer | P2c | host | independent work runs while the wait is open; one start for the answer |
-| Deferred continuation survives a crash after the effect | P2d | runtime | first resumed process exits 79; retry replays the same operation id; exactly one non-replay upstream call; wait consumed |
-| Recheck denies a revoked approval | L5 | host | resumed event fails, file absent |
-| Auto-mode classifier | — | — | excluded; it is a product-specific option, not a core mechanism |
-| Dreaming | — | — | optional enhancement, not implemented |
-
-## Outbox and idle
-
-| Mechanism | Case | Level | PASS oracle |
-| --- | --- | --- | --- |
-| Unknown receipt is reconciled, not resent | L8 | host | message state becomes sent, file line count unchanged |
-| Silent sends nothing | O1 | host | Outbox count unchanged |
-| Retry is tied to this message id | O1 | host | the failed message with body `RETRY_REPLY` becomes sent; `reported` contains its id |
-| Alive idle host makes no model calls | Z1 | host | heartbeat file exists; run log length unchanged while the process runs |
-
-## Code map
-
-The implementation anchors are unchanged from the previous table revision:
-`src/event-log.ts` (submit/claim/ack/extend), `src/run.ts` (admit/execute/apply/heartbeat/drain),
-`src/timer-delivery.ts` (put/deliverDue/scheduler), `src/memory.ts` (context/brief/note/remember/
-progress/recordReported), `src/superagent.ts` (submit/answer/tick/start/stop), `src/outbox.ts`
-(dispatch/reconcile) and `src/deferred.ts` (answer/consume).
+- Deferred reads and mutations now verify the full scope workRef prefix, not only owner+waitId. A
+  foreign answer leaves the request open and writes no event in the foreign scope (P05 and the
+  contract unit test).
+- The ingress adapter canonicalizes `source + eventId` to `src:<encoded source>:<local id>` before
+  EventLog. Direct `submit` keeps the raw id, so the EventLog contract is unchanged. I01 proves two
+  sources reuse a local id and same-source redelivery still dedupes.
 
 ## Status
 
-Case construction is complete; statuses stay **BUILT** until the final full run on the candidate
-commit. Known gaps that remain PARTIAL by design: tool permission is a host callback rather than
-a first-class Gate/Assessment record; external tool effects have no component-level journal (the
-proxy upstream dedupes by operation id in the acceptance host); batch grouping is an application
-decision.
+Test-suite construction is complete and frozen at the checkpoint commit. All statuses stay
+**BUILT** until execution on the exact candidate completes. No PASS is recorded from run 8 or from
+fixture-host runs.
+
+Known PARTIAL boundaries kept explicit: tool permission is a host callback rather than a
+first-class Gate/Assessment record; external tool effects are deduped by operation id in the
+acceptance host's independent upstream, not by a component-level journal; batch grouping remains an
+application decision. Dreaming and Anthropic's proprietary classifier are excluded; functional
+allow/deny/defer is required and covered.

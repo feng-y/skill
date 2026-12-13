@@ -23,7 +23,10 @@ export type DeferredRequest = {
   ask?: DeferredAsk;
   answerText?: string; answerDigest?: string; answerOptionId?: string; answerEventId?: number; answerMessageId?: string; invalidated?: string;
 };
-export type DeferredRef = { owner: string };
+/** A caller's full binding: the owner plus the workRef prefix of the exact scope it may touch. */
+export type DeferredRef = { owner: string; workRefPrefix: string };
+const inScope = (ref: DeferredRef, request: DeferredRequest) =>
+  request.workRef === ref.workRefPrefix || request.workRef.startsWith(ref.workRefPrefix + ':');
 export type DeferredOpen = {
   waitId: string; workRef: string; sourceRunId: string; kind: DeferredKind; recipientRole: string;
   question: string; targetRevision: number; grantRef?: string; operation?: DeferredOperation; operationDigest?: string;
@@ -109,6 +112,9 @@ export class DeferredRequests {
       throw new SuperAgentError(400, 'invalid_deferred_request');
     }
     if (input.ask !== undefined) checkAsk(input.ask, input.kind);
+    if (input.workRef !== ref.workRefPrefix && !input.workRef.startsWith(ref.workRefPrefix + ':')) {
+      throw new SuperAgentError(400, 'invalid_deferred_request');
+    }
     return this.documents.transaction(async db => {
       const current = await this.documents.readForUpdate<DeferredRequest | null>(scope, input.waitId, ref.owner, () => null, db);
       if (current.value) {
@@ -128,7 +134,8 @@ export class DeferredRequests {
   }
 
   async read(ref: DeferredRef, waitId: string, db?: TransactionContext) {
-    return (await this.documents.read<DeferredRequest | null>(scope, waitId, ref.owner, () => null, db)).value;
+    const request = (await this.documents.read<DeferredRequest | null>(scope, waitId, ref.owner, () => null, db)).value;
+    return request && inScope(ref, request) ? request : undefined;
   }
 
   async list(ref: DeferredRef, workRef: string, db?: TransactionContext) {
@@ -143,7 +150,7 @@ export class DeferredRequests {
     return this.documents.transaction(async db => {
       const current = await this.documents.readForUpdate<DeferredRequest | null>(scope, input.waitId, ref.owner, () => null, db);
       const request = current.value;
-      if (!request) throw new SuperAgentError(404, 'deferred_request_not_found');
+      if (!request || !inScope(ref, request)) throw new SuperAgentError(404, 'deferred_request_not_found');
       if (request.recipientRole !== input.role) throw new SuperAgentError(403, 'deferred_answer_forbidden');
       if (request.state === 'invalidated') throw new SuperAgentError(409, 'deferred_request_closed');
       if (input.optionId !== undefined && !request.ask?.options?.some(option => option.id === input.optionId)) {
@@ -171,7 +178,7 @@ export class DeferredRequests {
     return this.documents.transaction(async db => {
       const current = await this.documents.readForUpdate<DeferredRequest | null>(scope, waitId, ref.owner, () => null, db);
       const request = current.value;
-      if (!request || request.operationDigest !== operationDigest(operation)) return false;
+      if (!request || !inScope(ref, request) || request.operationDigest !== operationDigest(operation)) return false;
       if (request.state === 'consumed') return true;
       if (request.state !== 'approved') return false;
       await this.documents.write(scope, waitId, ref.owner, current.revision, { ...request, state: 'consumed' as const }, db);
@@ -183,7 +190,8 @@ export class DeferredRequests {
     const consume = async (db: TransactionContext) => {
       const current = await this.documents.readForUpdate<DeferredRequest | null>(scope, waitId, ref.owner, () => null, db);
       const request = current.value;
-      if (request?.kind !== 'input' || (typeof eventId === 'number' ? request.answerEventId : request.answerMessageId) !== eventId) return false;
+      if (!request || !inScope(ref, request) || request.kind !== 'input' ||
+        (typeof eventId === 'number' ? request.answerEventId : request.answerMessageId) !== eventId) return false;
       if (request.state === 'consumed') return true;
       if (request.state !== 'answered') return false;
       await this.documents.write(scope, waitId, ref.owner, current.revision, { ...request, state: 'consumed' as const }, db);
@@ -195,7 +203,7 @@ export class DeferredRequests {
   async rejectInput(ref: DeferredRef, waitId: string, eventId: number | string, reason: string, db: TransactionContext) {
     const current = await this.documents.readForUpdate<DeferredRequest | null>(scope, waitId, ref.owner, () => null, db);
     const request = current.value;
-    if (request?.kind !== 'input' || request.state !== 'answered' ||
+    if (!request || !inScope(ref, request) || request.kind !== 'input' || request.state !== 'answered' ||
       (typeof eventId === 'number' ? request.answerEventId : request.answerMessageId) !== eventId) return;
     await this.documents.write(scope, waitId, ref.owner, current.revision, { ...request, state: 'invalidated', invalidated: reason }, db);
   }
@@ -206,7 +214,7 @@ export class DeferredRequests {
       const index = await this.documents.readForUpdate<string[]>(indexScope, workRef, ref.owner, () => [], db);
       for (const waitId of index.value) {
         const current = await this.documents.readForUpdate<DeferredRequest | null>(scope, waitId, ref.owner, () => null, db);
-        if (!current.value || !['open', 'approved', 'answered'].includes(current.value.state)) continue;
+        if (!current.value || !inScope(ref, current.value) || !['open', 'approved', 'answered'].includes(current.value.state)) continue;
         if (openInputOnly && (current.value.kind !== 'input' || current.value.state !== 'open')) continue;
         await this.documents.write(scope, waitId, ref.owner, current.revision, { ...current.value, state: 'invalidated' as const, invalidated: reason }, db);
       }

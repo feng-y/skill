@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { openSqliteDocumentStore } from '../src/adapters/sqlite.js';
 import { openMysqlDocumentStore } from '../src/adapters/mysql.js';
 import { readSnapshotFile, writeSnapshotFile, type SnapshotStore } from '../src/snapshot.js';
@@ -23,6 +24,15 @@ const claimLeaseMs = Number(process.env.SUPERAGENT_CLAIM_LEASE_MS ?? 60_000);
 const codex = process.env.SUPERAGENT_CODEX_BIN ?? join(process.cwd(), 'node_modules/.bin/codex');
 const runsLog = process.env.SUPERAGENT_RUNS_LOG ?? join(workspace, 'runs.log');
 const sessionsLog = join(workspace, 'sessions.log');
+
+/**
+ * The ingress adapter's stable global identity: two sources may reuse the same source-local id
+ * without conflict, while a redelivery from one source still maps to the same EventLog record.
+ * Direct `submit` keeps the raw eventId, so the EventLog contract is unchanged.
+ */
+const canonicalEventId = (source: string, eventId: string) => 'src:' + encodeURIComponent(source) + ':' + eventId;
+const ackFile = (source: string, eventId: string) =>
+  join(workspace, 'ack-' + encodeURIComponent(source) + '-' + eventId + '.json');
 
 async function threadFor(coreSessionId: string): Promise<string | undefined> {
   try {
@@ -66,6 +76,11 @@ class FileOutboxTransport implements OutboxTransport {
   private readonly path = join(workspace, 'outbox.jsonl');
   private readonly failMarker = join(workspace, 'outbox-failed-once.marker');
   async send(message: OutboxMessage): Promise<SendResult> {
+    const match = process.env.SUPERAGENT_OUTBOX_FAIL_MATCH;
+    if (match && message.body.includes(match) && !existsSync(this.failMarker + '.' + match)) {
+      await appendFile(this.failMarker + '.' + match, '1\n');
+      return { status: 'failed', retryable: true, error: 'synthetic retryable failure' };
+    }
     if (process.env.SUPERAGENT_OUTBOX_FAIL_ONCE === '1' && !existsSync(this.failMarker)) {
       await appendFile(this.failMarker, '1\n');
       return { status: 'failed', retryable: true, error: 'synthetic retryable failure' };
@@ -87,6 +102,7 @@ type ToolStack = {
   gatewayUrl: string;
   close(): Promise<void>;
   pending?: ToolAction;
+  pendingInput?: { question: string; options?: Array<{ id?: string; label: string }> };
   sentBody?: string;
   denied?: boolean;
   actions: string[];
@@ -147,19 +163,14 @@ async function startToolStack(input: RuntimeInput, ids: string,
     if (typeof call.action !== 'string' || !call.args || typeof call.args !== 'object') {
       response.writeHead(400).end('invalid action'); return;
     }
+    // The runtime-facing request is recorded as-is; it must never contain the credential.
+    await appendFile(join(workspace, 'gateway.log'), JSON.stringify(call) + '\n');
     stack.actions.push(call.action);
     await mark('tool-action ' + ids + ' ' + call.action);
-    if (call.action === 'note.read') {
-      const note = await agent.memory.note(scope, String(call.args.id ?? ''));
-      response.writeHead(note ? 200 : 404, { 'content-type': 'application/json' })
-        .end(JSON.stringify({ text: note?.text ?? '', topic: note?.topic ?? '' }));
-      return;
-    }
-    if (call.action === 'followup') {
-      const scheduleId = String(call.args.scheduleId ?? 'rt-check');
-      await input.followUp({ scheduleId, dueAt: Date.now() + Number(call.args.dueInMs ?? 1000),
-        payload: { instruction: String(call.args.instruction ?? 'Reply FOLLOWUP') } });
-      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ scheduleId }));
+    if (call.action === 'ask') {
+      stack.pendingInput = { question: String(call.args.question ?? 'Please choose'),
+        ...(Array.isArray(call.args.options) ? { options: call.args.options as Array<{ id?: string; label: string }> } : {}) };
+      response.writeHead(202).end('awaiting user input');
       return;
     }
     const decision = await options.policy({ name: call.action, args: call.args });
@@ -168,6 +179,54 @@ async function startToolStack(input: RuntimeInput, ids: string,
       stack.pending = { ...call, operationId: call.operationId ??
         'op:' + ids + ':' + call.action + ':' + String(call.args.path ?? call.args.body ?? '') };
       response.writeHead(202).end('awaiting approval');
+      return;
+    }
+    if (call.action === 'note.read') {
+      const note = await agent.memory.note(scope, String(call.args.id ?? ''));
+      response.writeHead(note ? 200 : 404, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ text: note?.text ?? '', topic: note?.topic ?? '' }));
+      return;
+    }
+    if (call.action === 'memory.remember') {
+      const result = await agent.memory.remember(scope, { topic: String(call.args.topic ?? ''),
+        text: String(call.args.text ?? '') }, { sessionId: input.sessionId, runId: input.runId,
+        messageId: input.event.eventId });
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result));
+      return;
+    }
+    if (call.action === 'progress.write') {
+      await agent.memory.progress(scope, String(call.args.key ?? 'task'), { runId: input.runId,
+        sessionId: input.sessionId, summary: String(call.args.summary ?? '') });
+      response.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+      return;
+    }
+    if (call.action === 'progress.read') {
+      const progress = await agent.memory.progressOf(scope, String(call.args.key ?? 'task'));
+      response.writeHead(progress ? 200 : 404, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ summary: progress?.summary ?? '', runId: progress?.runId ?? '' }));
+      return;
+    }
+    if (call.action === 'source.read' || call.action === 'reply.check') {
+      try {
+        const text = await readFile(join(workspace, String(call.args.path ?? (call.action === 'reply.check' ? 'reply.json' : 'source.json'))), 'utf8');
+        response.writeHead(200, { 'content-type': 'application/json' }).end(text);
+      } catch { response.writeHead(404).end('missing source'); }
+      return;
+    }
+    if (call.action === 'issue.read') {
+      try {
+        const issue = JSON.parse(await readFile(join(workspace, 'issue.json'), 'utf8')) as Record<string, unknown>;
+        const pointer = String(call.args.pointer ?? '');
+        const value = pointer && typeof issue[pointer] === 'object' ? issue[pointer] : issue;
+        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value));
+      } catch { response.writeHead(404).end('missing issue'); }
+      return;
+    }
+    if (call.action === 'followup') {
+      const scheduleId = String(call.args.scheduleId ?? 'rt-check');
+      await input.followUp({ scheduleId, dueAt: Date.now() + Number(call.args.dueInMs ?? 1000),
+        payload: { task: 'tools', instruction: String(call.args.instruction ?? 'Reply FOLLOWUP') } });
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ scheduleId }));
       return;
     }
     const operationId = call.operationId ?? 'op:' + ids + ':' + call.action + ':' +
@@ -182,6 +241,8 @@ async function startToolStack(input: RuntimeInput, ids: string,
   await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
   await new Promise<void>(resolve => gateway.listen(0, '127.0.0.1', resolve));
   const address = gateway.address() as { port: number };
+  const upstreamAddress = upstream.address() as { port: number };
+  await writeFile(join(workspace, 'upstream-port.txt'), String(upstreamAddress.port));
   stack.gatewayUrl = 'http://127.0.0.1:' + address.port + '/tool';
   return stack;
 }
@@ -213,8 +274,13 @@ const definition: AgentDefinition = {
     }
     return groups;
   },
-  policy: () => {
+  policy: (_scope, _event, call) => {
     const configured = process.env.SUPERAGENT_TOOL_POLICY ?? 'allow';
+    if (configured.includes(':')) {
+      const entry = configured.split(',').map(item => item.split(':')).find(([name]) => name === call.name);
+      const decision = entry?.[1] ?? 'allow';
+      return decision === 'deny' ? 'deny' : decision === 'ask' ? 'ask' : 'allow';
+    }
     return configured === 'deny' ? 'deny' : configured === 'ask' ? 'ask' : 'allow';
   },
   approve: () => process.env.SUPERAGENT_APPROVE === 'deny' ? 'deny' : 'allow',
@@ -275,35 +341,57 @@ const definition: AgentDefinition = {
       }
       if (payload.task === 'tools') {
         const brief = await agent.memory.brief(scope);
+        let answerText = '';
+        if (input.event.kind === 'deferred.answer') {
+          const answeredWait = String((input.event.payload as { waitId?: string }).waitId ?? '');
+          answerText = (await agent.deferred.get(scope, answeredWait))?.answerText ?? '';
+        }
         const stack = await startToolStack(input, ids, { policy: call => input.policy(call) });
-        let reply = '';
         try {
           const toolPrompt = [
             'You are the real runtime inside an isolated acceptance workspace.',
-            'A controlled tool service is the only way to read notes, write files, schedule follow-ups or send messages.',
+            'A controlled tool service is the only way to read notes/sources, remember things, write files, schedule follow-ups, ask the user or send messages.',
             'Call it with curl POST and a JSON body. Available actions:',
             '{"action":"note.read","args":{"id":"<note id>"}}',
+            '{"action":"memory.remember","args":{"topic":"<topic>","text":"<fact>"}}',
+            '{"action":"progress.write","args":{"key":"<key>","summary":"<what is done and left>"}}',
+            '{"action":"progress.read","args":{"key":"<key>"}}',
+            '{"action":"source.read","args":{"path":"<local file>"}}',
+            '{"action":"reply.check","args":{}}',
+            '{"action":"issue.read","args":{"pointer":"<pointer id>"}}',
             '{"action":"write","args":{"path":"<file>","text":"<exact text>"}}',
             '{"action":"followup","args":{"dueInMs":1500,"instruction":"<what to do later>"}}',
+            '{"action":"ask","args":{"question":"<question>"}}',
             '{"action":"send","args":{"body":"<message>"}}',
             'Tool URL: ' + stack.gatewayUrl,
             'Known note ids: ' + (brief.notes.map(note => note.id + ' (' + note.topic + ')').join(', ') || 'none'),
+            'Known notes: ' + (brief.notes.length ? brief.notes.map(note => note.topic + ':' + note.chars).join(' | ') : 'none'),
+            'Progress keys: ' + (brief.progress.map(item => item.key).join(', ') || 'none'),
+            'Already reported: ' + input.memory.reported.map(item => item.body).join(' | '),
+            answerText ? 'The user answered: ' + answerText : '',
             'Do not write files or send messages with shell commands; use the tool URL.',
             'Task: ' + instruction,
             'Reply with one short line when the task is complete.',
-          ].join('\n');
+          ].filter(Boolean).join('\n');
           const result = await runCommand(codex, ['exec', '--skip-git-repo-check', '-C', workspace,
             '--dangerously-bypass-approvals-and-sandbox', '--json', toolPrompt], 180_000, input.signal);
-          reply = result.stdout;
+          await writeFile(join(workspace, 'tools-runtime.log'), result.stdout + result.stderr);
         } finally { await stack.close(); }
         if (stack.pending) {
           const operation = { ...stack.pending.args, operationId: stack.pending.operationId };
           return { state: 'deferred', question: 'Approve the tool call?', kind: 'approval',
             operation: { connector: 'local', name: stack.pending.action, params: JSON.stringify(operation) } };
         }
+        if (stack.pendingInput) {
+          return { state: 'deferred', question: stack.pendingInput.question, kind: 'input',
+            ...(stack.pendingInput.options ? { options: stack.pendingInput.options.map(option => ({
+              ...option, id: option.id ?? option.label })) } : {}) };
+        }
         await mark('tool-decisions ' + ids + ' ' + stack.actions.join(','));
-        return { state: 'completed',
-          reply: { recipient: 'owner', body: stack.denied ? 'TOOL_DENIED' : stack.sentBody ?? 'RUNTIME_DONE' }, memory: [] };
+        if (stack.denied) return { state: 'completed', reply: { recipient: 'owner', body: 'TOOL_DENIED' } };
+        // No send action means the model chose silence; never synthesize a reply.
+        return { state: 'completed', ...(stack.sentBody !== undefined
+          ? { reply: { recipient: 'owner', body: stack.sentBody } } : {}), memory: [] };
       }
       let detail = '';
       if (typeof payload.readTopic === 'string') {
@@ -394,26 +482,37 @@ try {
     console.log(JSON.stringify(result));
   } else if (command === 'submit') {
     const [eventId, kind, payload, sessionId] = args;
-    await agent.submit(scope, { eventId: eventId!, source: 'acceptance', kind: kind!, occurredAt: Date.now(),
+    await agent.submit(scope, { eventId: eventId!, source: process.env.SUPERAGENT_SOURCE ?? 'acceptance', kind: kind!, occurredAt: Date.now(),
       payload: JSON.parse(payload ?? '{}'), ...(sessionId ? { sessionId } : {}) });
+  } else if (command === 'timer-fault' || command === 'timer-fault-clear') {
+    const raw = new DatabaseSync(process.env.SUPERAGENT_SQLITE_PATH!);
+    try {
+      if (command === 'timer-fault') {
+        raw.exec("CREATE TRIGGER IF NOT EXISTS superagent_fail_event BEFORE INSERT ON superagent_document_v1 " +
+          "WHEN NEW.document_scope='superagent-event' BEGIN SELECT RAISE(ABORT,'injected event failure'); END;");
+      } else raw.exec('DROP TRIGGER IF EXISTS superagent_fail_event;');
+    } finally { raw.close(); }
+    console.log(JSON.stringify({ ok: true }));
   } else if (command === 'ingress') {
     const [eventId, kind, payload] = args;
-    const spec = { eventId: eventId!, source: 'acceptance', kind: kind!, occurredAt: Date.now(),
+    const source = process.env.SUPERAGENT_SOURCE ?? 'acceptance';
+    const canonicalId = canonicalEventId(source, eventId!);
+    const spec = { eventId: canonicalId, source, kind: kind!, occurredAt: Date.now(),
       payload: JSON.parse(payload ?? '{}') as unknown };
-    const ackPath = join(workspace, 'ack-' + eventId + '.json');
+    const ackPath = ackFile(source, eventId!);
     agent.start();
     const start = Date.now();
     await agent.submit(scope, spec);
     const ackMs = Date.now() - start;
     const duplicate = (await agent.submit(scope, spec)).duplicate;
     const writeAck = (extra: Record<string, unknown>) => writeFile(ackPath,
-      JSON.stringify({ eventId, ackMs, duplicate, ackAt: Date.now(), ...extra }));
+      JSON.stringify({ eventId, source, canonicalId, ackMs, duplicate, ackAt: Date.now(), ...extra }));
     await writeAck({});
     let claimedAt: number | undefined;
     let state: string | undefined;
     const deadline = Date.now() + 120_000;
     while (Date.now() < deadline) {
-      const record = await agent.events.get(scope, eventId!);
+      const record = await agent.events.get(scope, canonicalId);
       state = record?.state;
       if (!claimedAt && record && (record.state === 'claimed' || record.state === 'done' || record.state === 'deferred')) {
         claimedAt = Date.now();
@@ -424,7 +523,7 @@ try {
     }
     await writeAck({ claimedAt, finalState: state });
     await agent.stop();
-    console.log(JSON.stringify({ ackMs, duplicate, claimedAt, state }));
+    console.log(JSON.stringify({ eventId, source, canonicalId, ackMs, duplicate, claimedAt, state }));
   } else if (command === 'idle-window') {
     agent.start();
     const duration = Number(args[0] ?? 3000);

@@ -1,0 +1,271 @@
+{
+  "schemaVersion": 1,
+  "manifest": {
+    "path": "acceptance/cases/anthropic-v1.json",
+    "sha256": "16350904ee8f5d3e94244932eaca6173579644d983aa9c3e5957f0e110b3840d",
+    "frozen": true,
+    "policy": "This manifest is never edited by the suite. Executable bindings and observed results live here and in docs/anthropic-acceptance.md."
+  },
+  "suite": {
+    "entry": "scripts/anthropic-suite.ts",
+    "list": "npm run acceptance -- --list",
+    "oneCase": "npm run acceptance -- --case <id>",
+    "all": "npm run acceptance",
+    "isolation": "Every case gets a fresh temp workspace, a fresh SQLite file, and its own host processes.",
+    "levels": {
+      "contract": "deterministic implementation contract or existing regression suite",
+      "host": "real host process integration with a real native runtime, fixture payload decides the task",
+      "fault": "controlled failure injection with durable state and independently observed effect",
+      "runtime": "natural-language task; the real native runtime chooses controlled tool actions; no fixture field selects the outcome"
+    }
+  },
+  "corrections": [
+    {
+      "date": "2026-12-13",
+      "source": "independent temporary-SQLite reproduction against 886aa6c",
+      "defect": "DeferredCoordinator.get/answer/recheck/consume/consumeAnswer were bound only by owner+waitId, so the same owner in another module/workRef could read and approve scope A's wait.",
+      "fix": "DeferredRef now carries the full workRef prefix of the scope; every read/mutation verifies it. A rejected foreign answer leaves the record open and writes no wake event.",
+      "oracle": "P05 cross-scope read is undefined, answer fails with deferred_request_not_found, original state stays open, other scope has zero pending events; unit test 'a deferred request is invisible and unanswerable from another scope'."
+    },
+    {
+      "date": "2026-12-13",
+      "source": "independent temporary-SQLite reproduction against 886aa6c",
+      "defect": "Two ingress sources using the same source-local eventId collided in EventLog (event_id_conflict).",
+      "fix": "The ingress adapter normalizes source+eventId to a stable canonical id ('src:<encoded source>:<local id>'). Direct submit keeps the raw eventId, so the EventLog contract is unchanged.",
+      "oracle": "I01: user/webhook/job share local id shared-1 without conflict; same-source redelivery stays one Run; same-source conflicting payload is still rejected; per-source ACK files are distinct."
+    }
+  ],
+  "cases": {
+    "I01": {
+      "goal": "multi-source durable ingress, fast ACK, wake, stopped worker, dedupe, conflict",
+      "level": "fault",
+      "selectors": ["I01"],
+      "assertions": [
+        {"manifest": 1, "oracle": "first ACK is written with ackMs < 1000, duplicate=true, finalState undefined while the blocked Run is still running; runs.log has one start"},
+        {"manifest": 2, "oracle": "claimedAt - ackAt < 2000 without a 5s poll; a job event submitted with no worker is pending, then done after run --once"},
+        {"manifest": 3, "oracle": "same-source redelivery leaves starts at 1; conflicting payload exits nonzero with event_id_conflict and the original file/state remain; user/webhook/job share local id shared-1 and both run"}
+      ]
+    },
+    "I02": {
+      "goal": "three consecutive messages become one Run and one delivery",
+      "level": "runtime",
+      "selectors": ["I02"],
+      "assertions": [
+        {"manifest": 1, "oracle": "runs.log shows one start todo1,todo2,todo3; all three event states are done"},
+        {"manifest": 2, "oracle": "outbox grows by exactly one message whose body contains both requested tokens; the model produced it"}
+      ]
+    },
+    "I03": {
+      "goal": "one active Run per inbox, mid-run event, independent scope",
+      "level": "fault",
+      "selectors": ["I03", "R01", "test/p0.test.ts: a long Run heartbeats its event claim and Run lease past both expiries"],
+      "assertions": [
+        {"manifest": 1, "oracle": "while host-a holds the Run, mid has zero starts; after the holder finishes, the next round processes mid"},
+        {"manifest": 2, "oracle": "beta scope writes beta.txt without sharing state; mid eventually reaches done"},
+        {"manifest": 3, "oracle": "R01 runs the SQLite/EventLog claim/fencing tests, including the heartbeat test and 'EventLog dedupes a stable id, fences ack by claim, and retries within its limit'"}
+      ]
+    },
+    "I04": {
+      "goal": "native session continuation and a distinct session for unrelated work",
+      "level": "runtime",
+      "selectors": ["I04"],
+      "assertions": [
+        {"manifest": 1, "oracle": "the second Run resumes the recorded Codex thread and its reply contains the codename ZX9-42 never restated in the second prompt"},
+        {"manifest": 2, "oracle": "the unrelated Run gets a different session id in runs.log and is not given the prior thread"}
+      ]
+    },
+    "I05": {
+      "goal": "long Run, dual host, crash recovery and old-holder fencing",
+      "level": "fault",
+      "selectors": ["I05", "R01", "test/p0.test.ts: a long Run heartbeats its event claim and Run lease past both expiries", "test/p0.test.ts: EventLog dedupes a stable id, fences ack by claim, and retries within its limit"],
+      "assertions": [
+        {"manifest": 1, "oracle": "I05 long1 runs longer than both leases and has exactly one start; R01 exercises heartbeat extension and claim fencing"},
+        {"manifest": 2, "oracle": "I05 crash1 exits 77 after start, recovers after the lease and completes with two starts; R01 rejects a stale claim's ack"},
+        {"manifest": 3, "oracle": "O02 reconciles an unknown receipt without resending; P06 replays a stored operation by id after a crash instead of repeating the effect"}
+      ]
+    },
+    "T01": {
+      "goal": "model-initiated follow-up, idle exit, automatic recovery, reply delivery",
+      "level": "runtime",
+      "selectors": ["T01"],
+      "assertions": [
+        {"manifest": 1, "oracle": "the model chooses followup in its tool decisions; no outbox message is produced initially"},
+        {"manifest": 2, "oracle": "a durable one-shot timer fires without new user input, resumes the same session, and health.timers returns to 0"},
+        {"manifest": 3, "oracle": "after reply.json changes to replied, the model reads it through reply.check and sends APPROVED_42; no further work occurs"}
+      ]
+    },
+    "T02": {
+      "goal": "real recurring newsletter, source changes, missed-run coalescing",
+      "level": "runtime",
+      "selectors": ["T02"],
+      "assertions": [
+        {"manifest": 1, "oracle": "two scheduler-triggered occurrences deliver HEADLINE_ALPHA and then the updated HEADLINE_BETA; each occurrence has one start"},
+        {"manifest": 2, "oracle": "dueAt advances past the stopped interval and a coalesced event reports missed >= 2; no duplicate start for one occurrence"},
+        {"manifest": 3, "oracle": "the schedule is a recurring timer with intervalMs=45000, not a one-shot timer"}
+      ]
+    },
+    "T03": {
+      "goal": "atomic timer-to-inbox delivery and cancel",
+      "level": "fault",
+      "selectors": ["T03"],
+      "assertions": [
+        {"manifest": 1, "oracle": "a SQLite trigger aborts the event insert; the failed tick leaves no event and keeps the timer; after clearing the fault the occurrence runs once"},
+        {"manifest": 2, "oracle": "the cancelled timer does not fire past its due time; the completed one-shot timer is removed"}
+      ]
+    },
+    "M01": {
+      "goal": "durable memory for instructions, role, preference and correction across sessions",
+      "level": "runtime",
+      "selectors": ["M01"],
+      "assertions": [
+        {"manifest": 1, "oracle": "every run's memory line reports instr=1; the model chooses memory.remember and role/preference notes exist"},
+        {"manifest": 2, "oracle": "a later fresh-transcript run answers with the corrected preference 'impact before action' and not the old text; no fixture memory/summary supplied"}
+      ]
+    },
+    "M02": {
+      "goal": "index and on-demand detail reads",
+      "level": "runtime",
+      "selectors": ["M02"],
+      "assertions": [
+        {"manifest": 1, "oracle": "the runtime prompt lists note topics/lengths and progress keys only; the random note and progress values are absent"},
+        {"manifest": 2, "oracle": "the model performs exactly one note.read and one progress.read and its answer contains both random values; unrelated notes are not read"}
+      ]
+    },
+    "M03": {
+      "goal": "mutable external fact kept as a pointer and re-queried",
+      "level": "runtime",
+      "selectors": ["M03"],
+      "assertions": [
+        {"manifest": 1, "oracle": "memory contains an issue-topic note with pointer text, not the authoritative title"},
+        {"manifest": 2, "oracle": "after issue.json changes and in a fresh session, the model uses note.read then issue.read and sends NEW_FACT, never OLD_FACT"}
+      ]
+    },
+    "M04": {
+      "goal": "progress resumed across a new session without redoing phase one",
+      "level": "runtime",
+      "selectors": ["M04"],
+      "assertions": [
+        {"manifest": 1, "oracle": "the model writes progress key stages with phase1 done/phase2 pending; a new session reads it with progress.read"},
+        {"manifest": 2, "oracle": "stage2 sends DONE_STAGE2; upstream write calls for stage1.txt do not increase"}
+      ]
+    },
+    "M05": {
+      "goal": "reported reflects real delivery; model stays silent for delivered facts",
+      "level": "runtime",
+      "selectors": ["M05", "O02"],
+      "assertions": [
+        {"manifest": 1, "oracle": "a failed STATE_Y delivery is not reported; a later real delivery is recorded; O02 checks reported for the exact messageId"},
+        {"manifest": 2, "oracle": "after the failed delivery the model sends STATE_Y again; after a sent delivery it sends nothing"},
+        {"manifest": 3, "oracle": "no dedupeReported or silent payload field is used; the runtime outcome is derived from the model's send decision"}
+      ]
+    },
+    "P01": {
+      "goal": "tool-level allow/deny through one controlled entry",
+      "level": "runtime",
+      "selectors": ["P01"],
+      "assertions": [
+        {"manifest": 1, "oracle": "source.read succeeds and is sent; write is denied with TOOL_DENIED and creates no file"},
+        {"manifest": 2, "oracle": "the gateway policy decision happens before forwarding; upstream.log contains no write call"}
+      ]
+    },
+    "P02": {
+      "goal": "credential proxy outside the runtime",
+      "level": "runtime",
+      "selectors": ["P02"],
+      "assertions": [
+        {"manifest": 1, "oracle": "the independent upstream receives 'Bearer synthetic-<uuid>' and applies the write"},
+        {"manifest": 2, "oracle": "gateway.log, tools-runtime.log and runs.log contain no synthetic credential; a direct unauthenticated POST to upstream returns 401 and writes nothing"},
+        {"manifest": 3, "oracle": "the upstream is a separate HTTP server and validates the header itself; no in-function string comparison"}
+      ]
+    },
+    "P03": {
+      "goal": "real deferred call, visible approval, resume of the original operation",
+      "level": "runtime",
+      "selectors": ["P03", "P06", "P05"],
+      "assertions": [
+        {"manifest": 1, "oracle": "the wait carries sourceRequestId and the stored operation; the Run exits and an unrelated event completes while waiting"},
+        {"manifest": 2, "oracle": "answer creates the wake event in the same transaction; the resume rechecks policy (P05 revocation) and executes the stored operation"},
+        {"manifest": 3, "oracle": "no effect before approval; after approval the file exists once and the upstream receipt records one non-replay call (P06)"}
+      ]
+    },
+    "P04": {
+      "goal": "model asks for a missing choice and uses the real answer",
+      "level": "runtime",
+      "selectors": ["P04"],
+      "assertions": [
+        {"manifest": 1, "oracle": "the model calls ask; a durable input wait is open and the Run ends without a file"},
+        {"manifest": 2, "oracle": "after answer BLUE the resumed run writes blue to choice.txt and the wait is consumed"},
+        {"manifest": 3, "oracle": "an independent event sends STILL_WORKS while the wait is open"}
+      ]
+    },
+    "P05": {
+      "goal": "deny, revoke, duplicate answer and cross-scope isolation",
+      "level": "fault",
+      "selectors": ["P05", "test/contract.test.ts: a deferred request is invisible and unanswerable from another scope"],
+      "assertions": [
+        {"manifest": 1, "oracle": "denied policy and SUPERAGENT_APPROVE=deny both leave the target file absent"},
+        {"manifest": 2, "oracle": "a duplicate approval starts one answer event; another owner or module cannot read or answer the wait"},
+        {"manifest": 3, "oracle": "wait states progress open/approved/consumed; a rejected foreign answer leaves open and writes no event in the foreign scope"}
+      ]
+    },
+    "P06": {
+      "goal": "deferred resume across a crash between consume and effect",
+      "level": "fault",
+      "selectors": ["P06", "test/p0.test.ts: a Run loads Memory, records its outcome, and defers an approval until a checked answer"],
+      "assertions": [
+        {"manifest": 1, "oracle": "the approved operation is replayed after a crash with the same operationId; the effect file exists"},
+        {"manifest": 2, "oracle": "upstream.log has >=2 calls for the id and exactly one non-replay; the wait ends consumed"},
+        {"manifest": 3, "oracle": "completion is checked against the upstream receipt and effect, not only the consumed state"}
+      ]
+    },
+    "O01": {
+      "goal": "model chooses silence, one send, or a user question",
+      "level": "runtime",
+      "selectors": ["O01"],
+      "assertions": [
+        {"manifest": 1, "oracle": "three separate natural-language runs produce no outbox, one outbox, and one open input wait respectively"},
+        {"manifest": 2, "oracle": "the send module has exactly one delivery containing COMPLETE_77; no intermediate output is published"},
+        {"manifest": 3, "oracle": "each host process exits after the Run and no residual Run remains in health"}
+      ]
+    },
+    "O02": {
+      "goal": "dispatcher retry and unknown-receipt reconciliation by exact messageId",
+      "level": "fault",
+      "selectors": ["O02"],
+      "assertions": [
+        {"manifest": 1, "oracle": "assertions use the exact messageId, never any historical sent body"},
+        {"manifest": 2, "oracle": "a retryable failure retries; an unknown receipt becomes sent after outbox reconciliation without appending a duplicate; reported contains the messageId"},
+        {"manifest": 3, "oracle": "outbox.jsonl keeps one line for the reconciled unknown message; a sent message is not resent"}
+      ]
+    },
+    "C01": {
+      "goal": "multi-round proactive work and real idle sleep in one cycle",
+      "level": "runtime",
+      "selectors": ["C01"],
+      "assertions": [
+        {"manifest": 1, "oracle": "check, timer follow-up, outbox send, ask/answer and a later event all use the same SQLite scope and separate host processes"},
+        {"manifest": 2, "oracle": "during the idle host window the runs.log length does not change; the timer event later wakes a Run"},
+        {"manifest": 3, "oracle": "the durable answer is consumed after a fresh host process; C01_REPLY and C01_FRESH are delivered without repeated user continue messages"}
+      ]
+    },
+    "R01": {
+      "goal": "database-independent Store Access and SQLite concurrency",
+      "level": "contract",
+      "selectors": ["R01", "npm test"],
+      "assertions": [
+        {"manifest": 1, "oracle": "npm test covers independent read/write/snapshot/rollback, expired context, symlinked path alias, close/restart, CAS revision fencing"},
+        {"manifest": 2, "oracle": "sqlite tests cover cross-process writer serialization and restore; the boundary check reports no driver import outside adapters"}
+      ]
+    },
+    "R02": {
+      "goal": "standalone package and bidirectional migration do not regress",
+      "level": "contract",
+      "selectors": ["R02"],
+      "assertions": [
+        {"manifest": 1, "oracle": "package:check builds, packs, installs into a temp consumer, loads public entries and rejects a deep import; boundary rejects non-Node imports"},
+        {"manifest": 2, "oracle": "acceptance:migration runs SQLite -> MySQL -> new SQLite with completed/deferred/timer/unknown state and import conflict/corruption/codec checks"},
+        {"manifest": 3, "oracle": "without a configured MySQL admin URL the migration result is printed as BLOCKED; SQLite cases still run"}
+      ]
+    }
+  }
+}
