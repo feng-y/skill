@@ -9,8 +9,8 @@ import { resolveSession } from './session.js';
 import type { SessionResolver } from './session.js';
 import { readEvents, bounded } from './transcript.js';
 import { observations } from './observation.js';
-import { InteractionClaims, parsePrompt, requestId, inputKey } from './interaction.js';
-import type { InteractionCard, InteractionAction, InteractionReceipt, Answer } from './interaction.js';
+import { InteractionClaims, parsePrompt, requestId, claimKey, inputSteps, textKeys } from './interaction.js';
+import type { InteractionCard, InteractionAction, InteractionReceipt, Answer, InputStep, Prompt, StepExpect, NativeResult, Parsed } from './interaction.js';
 
 export interface InspectOptions {cursor?: unknown; limit?: number}
 export interface SendReceipt {
@@ -25,6 +25,15 @@ export interface HerdrOptions {hc?: HcCall; resolve?: SessionResolver; claimsDir
 function split(addr: string): {machine?: string; local: string} {
   const a = address(addr), i = a.indexOf('/');
   return i < 0 ? {local: a} : {machine: a.slice(0, i), local: a.slice(i + 1)};
+}
+type ReadyCard = Extract<InteractionCard, {state: 'ready'}>;
+type CapturedReady = {card: ReadyCard; claim: string; ref?: SessionRef; binding?: RecordValue; parsed?: Parsed};
+const nativeCallOf = (prompt: Prompt): string | null => prompt.native_call_id ?? null;
+function stepMatches(prompt: Prompt, expect: StepExpect): boolean {
+  if (expect.stage === 'same') return true;
+  if (prompt.kind !== 'question') return false;
+  if (expect.stage === 'review') return prompt.stage === 'review';
+  return prompt.stage === 'question' && expect.stage === 'question' && prompt.current === expect.current;
 }
 async function logIdentity(ref: SessionRef): Promise<string> {
   const s = await stat(ref.path, {bigint: true});
@@ -96,7 +105,7 @@ export class HerdrClient implements HerdrReader {
       native: {state: 'resolved', session: ref.session, source: ref.source, binding: sendToken(binding, ref)},
       ...page, observation: obs, pending};
   }
-  private async captureCard(local: string): Promise<{card: InteractionCard; claim?: string}> {
+  private async captureCard(local: string): Promise<{card: InteractionCard; claim?: string; ref?: SessionRef; binding?: RecordValue; parsed?: Parsed}> {
     const t = await this.hc.terminal(local);
     if (statusOf(t).state !== 'blocked') return {card:{state:'none',reason:'Agent is not reporting a blocked request'}};
     const id = await this.hc.identity(t,local);
@@ -127,11 +136,35 @@ export class HerdrClient implements HerdrReader {
     const parsed=parsePrompt(id.app,screen.text,page.events,str(obj(now.status).kind));
     if(!parsed) return {card:{state:'unsupported',reason:'no complete supported request on the current screen'}};
     const request_id=requestId(token,turn,statusMs,parsed);
-    // One response per native question or blocked episode, even if focus or
-    // line wrapping changes. Request identity also binds the exact content.
-    const native=parsed.prompt.kind==='question' ? parsed.prompt.native_call_id : null;
-    const claim=digest(native ? {binding:token,native} : {binding:token,turn,statusMs,kind:parsed.prompt.kind});
-    return {card:{state:'ready',request_id,binding:token,prompt:parsed.prompt},claim};
+    // One response per native question or blocked episode, even if focus, the
+    // current question or line wrapping changes. Request identity binds content.
+    const claim=claimKey(token,turn,statusMs,parsed);
+    return {card:{state:'ready',request_id,binding:token,prompt:parsed.prompt},claim,ref,binding,parsed};
+  }
+  private async matchStepRequest(local: string, request: string, binding: string, expect: StepExpect) {
+    const deadline=Date.now()+3000;
+    for(;;){
+      let captured:Awaited<ReturnType<HerdrClient['captureCard']>>|null=null, error:unknown=null;
+      try {captured=await this.captureCard(local);}
+      catch(e){error=e;}
+      if(captured?.card.state==='ready' && captured.card.request_id===request && captured.card.binding===binding && captured.claim &&
+         stepMatches(captured.card.prompt,expect)) return captured;
+      if(Date.now()>=deadline) throw error ?? new HerdrError('changed','native request did not reach the expected step');
+      await new Promise(r=>setTimeout(r,100));
+    }
+  }
+  private async nativeResult(ref: SessionRef|undefined, binding: RecordValue|undefined, callId: string|null|undefined): Promise<NativeResult> {
+    if(!callId || !ref || !binding) return 'unknown';
+    // The runtime appends its result a moment after the picker closes.
+    for(let i=0;i<6;i++){
+      try {
+        const page=await readEvents(ref,binding,undefined,MAX_EVENTS);
+        const results=page.events.filter(e=>e.kind==='tool_result' && e.call_id===callId);
+        if(results.length) return results.at(-1)!.is_error===true ? 'declined' : 'confirmed';
+      } catch { return 'unknown'; }
+      if(i<5) await new Promise(r=>setTimeout(r,200));
+    }
+    return 'pending';
   }
   async card(addr: string): Promise<InteractionCard> {
     const {machine,local}=split(addr);
@@ -156,37 +189,71 @@ export class HerdrClient implements HerdrReader {
         throw new HerdrError('unconfirmed','remote interaction receipt malformed');
       return v as unknown as InteractionReceipt;
     }
-    const checked=async()=>{
+    const checked=async():Promise<CapturedReady>=>{
       const captured=await this.captureCard(local);
       if(captured.card.state!=='ready' || captured.card.request_id!==request || captured.card.binding!==binding || !captured.claim)
         throw new HerdrError('changed','the current native request is not the one inspected');
-      return {claim:captured.claim,key:inputKey(captured.card.prompt,action)};
+      return captured as CapturedReady;
     };
     const first=await checked();
+    // Validate the whole action before claiming: a bad answer leaves no claim.
+    const steps=inputSteps(first.card.prompt,action);
     const result=(submission:InteractionReceipt['submission'], duplicate=false):InteractionReceipt=>({
       request_id:request,action:action.kind,submission,native_delivery:'unconfirmed',
-      atomic_session_check:false,prompt_state:'unknown',duplicate});
+      atomic_session_check:false,prompt_state:'unknown',duplicate,
+      steps_sent:0,steps_total:steps.length,stopped:null,native_result:'unknown'});
     if(!await this.claims.claim(first.claim,request,binding,action))
       return result('already_claimed',true);
     let fresh:Awaited<ReturnType<typeof checked>>;
     try {
       fresh=await checked();
-      if(fresh.claim!==first.claim || fresh.key!==first.key)
+      const again=inputSteps(fresh.card.prompt,action);
+      if(fresh.claim!==first.claim || JSON.stringify(again)!==JSON.stringify(steps))
         throw new HerdrError('changed','native request changed before dispatch');
     }catch(e){
       // This owner has not attempted a key, so this claim can be released.
       await this.claims.release(first.claim);
       throw e;
     }
-    let receipt:InteractionReceipt;
-    try{
-      await this.hc.call(['keys','--json',local,fresh.key],15000);
-      receipt=result('hc_returned');
-    }catch{
-      // HC may still deliver the key. Retain the claim indefinitely rather than
-      // turning a transport failure into an automatic retry.
-      receipt=result('unconfirmed');
+    let receipt=result('hc_returned');
+    let ref=fresh.ref, sessionBinding=fresh.binding;
+    let sent=0;
+    try {
+      for (const step of steps) {
+        // Every key is preceded by a fresh terminal/session/screen check.
+        const stepCard=await this.matchStepRequest(local,request,binding,step.expect);
+        ref=stepCard.ref; sessionBinding=stepCard.binding;
+        const keys=step.kind==='text' ? textKeys(step.text) : step.keys;
+        if(!keys.length) throw new HerdrError('invalid','empty input step');
+        try {
+          await this.hc.call(['keys','--json',local,...keys],15000);
+        }catch(e){
+          // HC may still deliver the keys. Retain the claim rather than retrying.
+          receipt.submission='unconfirmed';
+          receipt.stopped='unconfirmed';
+          throw e;
+        }
+        sent++;
+      }
+    }catch(e){
+      if(receipt.stopped!=='unconfirmed'){
+        receipt.stopped=e instanceof HerdrError && e.code==='unconfirmed' ? 'unconfirmed' : 'changed';
+      }
+      // No key left this process and none is known to be in flight: safe to release.
+      if(sent===0 && receipt.stopped!=='unconfirmed'){ await this.claims.release(first.claim); throw e; }
+      receipt.steps_sent=sent;
+      receipt.native_result=await this.nativeResult(ref,sessionBinding,nativeCallOf(first.card.prompt));
+      try {
+        const after=await this.captureCard(local);
+        if(after.card.state==='none' || (after.card.state==='ready' && after.card.request_id!==request))
+          receipt.prompt_state='changed';
+        else if(after.card.state==='ready' && after.card.request_id===request)
+          receipt.prompt_state='still_pending';
+      }catch{ /* a failed read is not a confirmed prompt transition */ }
+      await this.claims.finish(first.claim,receipt).catch(()=>{});
+      return receipt;
     }
+    receipt.steps_sent=sent;
     try {
       const after=await this.captureCard(local);
       if(after.card.state==='none' || (after.card.state==='ready' && after.card.request_id!==request))
@@ -195,6 +262,7 @@ export class HerdrClient implements HerdrReader {
         receipt.prompt_state='still_pending';
     }catch{ /* a failed read is not a confirmed prompt transition */ }
     // A prompt transition does not prove the native result or model reply.
+    receipt.native_result=await this.nativeResult(ref,sessionBinding,nativeCallOf(first.card.prompt));
     await this.claims.finish(first.claim,receipt).catch(()=>{});
     return receipt;
   }
