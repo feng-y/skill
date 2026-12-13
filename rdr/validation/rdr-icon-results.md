@@ -42,8 +42,12 @@
 ## 4. 部署与回滚
 
 - 变更只在 Gateway 与 SDK 元数据，四台常驻设备的 Relay/Runtime 不需要为本图标升级。
-- 候选 wheel 从合入后的 `main` 构建，部署前核对 SHA256。Gateway 保留旧 venv 和 unit
-  备份，按现有 `deploy_gateway.sh` / `rollback_gateway.sh` 契约执行；回滚后重启旧 unit。
+- 本地候选 wheel 从本分支构建：SHA256
+  `e28caac35e988ab380ca5a96389c841bf7e29d79d27757c63375d0e54233d3e5`；已确认 wheel 内含
+  `rdr/icon.svg`（667 字节），并在安装后的 wheel 上通过图标 wire test。部署前仍须重新
+  核对 SHA256；若合入后重建，以实际制品 SHA 为准。
+- Gateway 保留旧 venv 和 unit 备份，按现有 `deploy_gateway.sh` / `rollback_gateway.sh`
+  契约执行；回滚后重启旧 unit。
 - 部署后只读核对：
   1. `GET https://<public-origin>/rdr-icon.svg` 返回 200 和 `image/svg+xml`；
   2. `initialize` 的 `serverInfo.icons` 与 `tools/list` 的 tool icons 仍为上述值；
