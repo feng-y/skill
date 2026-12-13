@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {HoopoePush} from '../dist/index.js';
 const snap=(...events)=>({complete:true,events});
-const e=(id,kind='decision')=>({id,kind,thread:'test-thread'});
+const e=(id,kind='decision',thread='test-thread')=>({id,kind,thread});
 const sub=(name='phone')=>{
   const k=createECDH('prime256v1');k.generateKeys();
   return {endpoint:'https://web.push.apple.com/'+name,keys:{p256dh:k.getPublicKey().toString('base64url'),auth:randomBytes(16).toString('base64url')}};
@@ -53,7 +53,26 @@ test('completion burst coalesces; decisions still get individual notices',async 
   const events=snap(e('d1'),e('d2'),...Array.from({length:8},(_,i)=>e('c'+i,'completed')));
   for(let i=0;i<3;i++)await p.sync(events);
   assert.equal(f.notices.length,3);assert.match(f.notices[2].title,/8/);
-  assert.equal(f.notices[2].thread,null);
+  assert.equal(f.notices[2].thread,'test-thread');
+});
+test('two accepted Todos group by Thread; mixed Threads open the workbench; decisions stay single',async t=>{
+  const same=await setup(t),p1=same.create();
+  await p1.subscribe(sub(),snap());
+  await p1.sync(snap(e('a','completed','thread-a'),e('b','completed','thread-a')));
+  assert.equal(same.notices.length,1);assert.match(same.notices[0].title,/2 项任务已验收/);
+  assert.equal(same.notices[0].thread,'thread-a');
+
+  const mixed=await setup(t),p2=mixed.create();
+  await p2.subscribe(sub(),snap());
+  await p2.sync(snap(e('c','completed','thread-a'),e('d','completed','thread-b')));
+  assert.equal(mixed.notices.length,1);assert.equal(mixed.notices[0].thread,null);
+
+  const single=await setup(t),p3=single.create();
+  await p3.subscribe(sub(),snap());
+  await p3.sync(snap(e('decision','decision'),e('e','completed','thread-a'),e('f','completed','thread-a')));
+  assert.equal(single.notices.length,1);assert.equal(single.notices[0].thread,'test-thread');
+  await p3.sync(snap(e('decision','decision'),e('e','completed','thread-a'),e('f','completed','thread-a')));
+  assert.equal(single.notices.length,2);assert.equal(single.notices[1].thread,'thread-a');
 });
 test('invalid external endpoints and corrupt state cannot be used or overwritten',async t=>{
   const f=await setup(t),p=f.create(),s=sub();

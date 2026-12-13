@@ -174,9 +174,16 @@ export class HoopoePush {
         const decisions=pending.filter(e=>e.kind==='decision').slice(0,1);
         const completions=pending.filter(e=>e.kind==='completed');
         const batches:{events:PushEvent[];notice:PushNotice}[]=decisions.map(e=>({events:[e],notice:notice(e)}));
-        if(completions.length>6)batches.push({events:completions,notice:{title:'Hoopoe · '+completions.length+' 项任务已验收',
-          body:'打开工作台查看交付结果',tag:'hoopoe-completed-'+digest(completions.map(e=>e.id).sort().join(':')),thread:null}});
-        else batches.push(...completions.map(e=>({events:[e],notice:notice(e)})));
+        // Two or more accepted Todos in one tick are one completion event.
+        // A single Thread keeps its Thread deep link; a mixed batch opens the
+        // workbench result overview instead of choosing one Thread.
+        if(completions.length>=2){
+          const threads=new Set(completions.map(e=>e.thread)),thread=threads.size===1?completions[0]!.thread:null;
+          batches.push({events:completions,notice:{title:'Hoopoe · '+completions.length+' 项任务已验收',
+            body:thread??'打开工作台查看交付结果',
+            tag:'hoopoe-completed-'+digest([...threads].sort().join(':')+':'+completions.map(e=>e.id).sort().join(':')),
+            thread}});
+        }else if(completions.length===1)batches.push({events:[completions[0]!],notice:notice(completions[0]!)});
         for(const batch of batches.slice(0,1)){
           if(seen.size+batch.events.length>MAX_EVENTS)break;
           const result=await this.deliver(d.subscription,batch.notice,s.keys);
