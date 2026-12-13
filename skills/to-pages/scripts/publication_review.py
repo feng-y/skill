@@ -21,6 +21,41 @@ CREDENTIAL = re.compile(
 OPAQUE = re.compile(r"(?i)\bdata\s*:|<\s*(?:iframe|embed|object|canvas|video|audio)\b")
 
 
+# Syntactic signals only: bare names and unlabelled business values still
+# need human review. Keep placeholders explicit rather than exempting a report.
+DETAIL_VALUE = r"(?:[`\x22]?[a-z0-9_][a-z0-9_-]*[`\x22]?)(?:\s*\.\s*[`\x22]?[a-z0-9_][a-z0-9_-]*[`\x22]?){0,2}"
+LABELLED_DETAIL = re.compile(
+    r"(?i)(?<![\w-])(?:table[ _-]?name|dataset[ _-]?name|database[ _-]?name|user[ _-]?name|"
+    r"login[ _-]?name|account[ _-]?(?:name|id)|connector[ _-]?id|host[ _-]?name|"
+    r"表名|库名|数据集名|用户名|登录名|账号(?:名|ID)?|账户(?:名|ID)?|连接器\s*ID|主机名)"
+    r"(?:[`\x22\x27])?\s*[:：=]\s*[`\x22\x27]?(?P<value>" + DETAIL_VALUE.replace("[a-z0-9_][a-z0-9_-]*", r"[\w][\w-]*") + r")"
+)
+ACCOUNT_HANDLE = re.compile(r"(?i)(?<![\w-])u_[a-z][a-z0-9]*_[a-z0-9][a-z0-9_]*(?![\w-])")
+SQL_QUALIFIED = re.compile(
+    r"(?i)\b(?:from|join|into|update|(?:create|alter|drop|truncate)\s+table)\s+"
+    r"(?P<value>" + DETAIL_VALUE + r")"
+)
+SQL_QUERY = re.compile(
+    r"(?is)\bselect\s+(?:distinct\s+)?"
+    r"(?:\*|[a-z_][a-z0-9_]*\s*\([^;]{0,300}?\)|"
+    r"[a-z_][a-z0-9_.]*(?:\s*,\s*[a-z_][a-z0-9_.]*)*)"
+    r"\s+from\s+(?P<value>" + DETAIL_VALUE + r")"
+)
+SQL_WRITE = re.compile(
+    r"(?i)\b(?:insert\s+into|create\s+table|alter\s+table|drop\s+table|truncate\s+table|delete\s+from)\s+"
+    r"(?P<value>" + DETAIL_VALUE + r")"
+)
+TABLE_REFERENCE = re.compile(
+    r"(?i)(?:`|<code\b[^>]*>)\s*(?P<value>" + DETAIL_VALUE + r")\s*(?:`|</code>)"
+    r"\s*(?:(?:CK|ClickHouse|SQL|Hive|MySQL)\s*)?表"
+)
+SQL_BLOCK = re.compile(
+    r"(?is)(?P<fence>`{3,}|~{3,})[ \t]*(?:sql|clickhouse|postgresql|mysql|sqlite|bigquery)\b[^\n]*\n"
+    r"(?P<markdown>.*?)(?P=fence)|<code\b[^>]*\blanguage-sql\b[^>]*>(?P<html>.*?)</code>"
+)
+EXAMPLE_PART = re.compile(r"(?i)(?:example|sample|demo|placeholder)(?:_[a-z0-9]+)*|(?:db|schema|table|user|username|account|connector|dataset|host)_placeholder|已脱密|已隐藏|不展示|不显示|无")
+
+
 
 DEVELOPMENT_CATEGORY = "开发报告"
 # Match only base64 data URI payloads, including percent-encoded alphabet bytes.
@@ -76,7 +111,33 @@ def scan_development_report(files, metadata):
 
 
 
-def scan_text(text, location):
+def scan_details(text, location):
+    def non_example(raw):
+        parts = [part.strip(' `"').lower() for part in raw.split(".")]
+        return not all(EXAMPLE_PART.fullmatch(part) for part in parts)
+
+    def guarded(matches):
+        return any(non_example(match["value"]) for match in matches)
+
+    # Labelled attributes/comments/JSON and semantically visible text both matter.
+    # The opaque-media review separately covers encoded media bytes.
+    for decoded in {text, unquote(unescape(text)), unescape(unquote(text))}:
+        decoded = DATA_URI.sub(r"\g<1>MASKED", decoded)
+        if any(not EXAMPLE_PART.fullmatch(m.group()[2:]) for m in ACCOUNT_HANDLE.finditer(decoded)):
+            raise PagesError(f"Public preflight blocked: real account or connector identifier in {location}")
+        variants = {decoded, *(re.sub(r"<[^<>]*>", replacement, decoded) for replacement in ("", " "))}
+        for value in variants:
+            if (guarded(LABELLED_DETAIL.finditer(value)) or guarded(SQL_QUERY.finditer(value))
+                    or guarded(SQL_WRITE.finditer(value)) or guarded(TABLE_REFERENCE.finditer(value))):
+                raise PagesError(f"Public preflight blocked: real table, account or infrastructure identifier in {location}")
+            # A SQL fence permits narrower FROM/JOIN forms without flagging
+            # ordinary prose, imports or links outside the fence.
+            for body in SQL_BLOCK.finditer(value):
+                if guarded(SQL_QUALIFIED.finditer(body["markdown"] or body["html"] or "")):
+                    raise PagesError(f"Public preflight blocked: real table identifier in {location}")
+
+
+def scan_text(text, location, *, details_location=None):
     for value in {text, unquote(unescape(text))}:
         if CREDENTIAL.search(value):
             raise PagesError(f"Public preflight blocked: credential-like content in {location}")
@@ -86,6 +147,7 @@ def scan_text(text, location):
             domain = match.group().rsplit("@", 1)[1].lower()
             if domain not in {"example.com", "example.net", "example.org"} and not domain.endswith((".example", ".invalid", ".test")):
                 raise PagesError(f"Public preflight blocked: non-example email in {location}")
+    scan_details(text, details_location or location)
 
 
 def review_inputs(files, metadata, *, development_report=False):
@@ -105,7 +167,7 @@ def review_inputs(files, metadata, *, development_report=False):
             decoded = None
         text = decoded if decoded is not None and "\x00" not in decoded else None
         if text is not None:
-            scan_text(text, name)
+            scan_text(text, name, details_location="report content")
         if text is None or ext == ".svg" or OPAQUE.search(text):
             review[name] = hashlib.sha256(data).hexdigest()
     return review

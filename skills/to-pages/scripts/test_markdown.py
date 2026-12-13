@@ -126,6 +126,9 @@ class MarkdownTests(unittest.TestCase):
             path.write_text("~~~python\nendpoint = server."+"internal\n~~~",encoding="utf-8")
             with self.assertRaisesRegex(pages.PagesError,"internal hostname"):
                 pages.source_files(path)
+            path.write_text("~~~sql\nUPDATE warehouse.monthly_activity SET a = 1;\n~~~",encoding="utf-8")
+            with self.assertRaisesRegex(pages.PagesError, "identifier in Markdown source"):
+                pages.source_files(path)
             path.write_text("~~~python\na = 1\n~~~",encoding="utf-8")
             self.assertIn("index.html",pages.source_files(path))
         from publication_review import review_inputs

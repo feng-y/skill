@@ -142,6 +142,8 @@ class RepoPrepareTests(unittest.TestCase):
         data, tree = self.snapshot()
         with self.assertRaisesRegex(pages.PagesError, "internal hostname"):
             self.plan(data, tree, {"index.html": b"<p>service.internal</p>"})
+        with self.assertRaisesRegex(pages.PagesError, "identifier in report content"):
+            self.plan(data, tree, {"index.html": b"<code>SELECT id FROM warehouse.monthly_activity</code>"})
         self.metadata["category"] = "开发报告"
         with self.assertRaisesRegex(pages.PagesError, "development tracking information"):
             self.plan(data, tree, {"index.html": b"<p>MR #42</p>"})
@@ -608,6 +610,43 @@ class PublishTests(unittest.TestCase):
             self.source.write_text('<script>{"embedded":"data:image/png;base64,ZmFrZQ=="}</script>')
             with self.assertRaisesRegex(pages.PagesError, "assets require review"):
                 self.command("push")
+
+    def test_publication_blocks_internal_identifiers_without_echoing_them(self):
+        samples = (
+            "<code>SELECT account_id FROM inventory.monthly_activity</code>",
+            '<code class="language-sql">UPDATE monthly_activity SET x = 1</code>',
+            "<p>读取 <code>monthly_activity</code> CK 表。</p>",
+            "<p>用户名：示范甲</p>",
+            "<script>{\"username\":\"synthetic-operator-37\"}</script>",
+            "<p><code>u_operator37_database</code></p>",
+            "<p>表名&#58; archive.monthly_activity</p>",
+        )
+        with patch.object(pages, "checkout", side_effect=AssertionError("must not reach Git")):
+            for sample in samples:
+                self.source.write_text("<title>Report</title>" + sample)
+                for entry in ("preflight", "plan", "push", "publish"):
+                    with self.subTest(entry=entry, sample=sample):
+                        with self.assertRaisesRegex(pages.PagesError, r"^Public preflight blocked: real .* identifier in report content$"):
+                            self.command(entry, source=self.source)
+            self.source.write_text("<title>Report</title>")
+            with self.assertRaisesRegex(pages.PagesError, "publication metadata$"):
+                self.command("push", "--title", "username: synthetic-operator-37")
+            static = self.root / "account-asset"
+            static.mkdir()
+            (static / "index.html").write_text("<title>Report</title>")
+            (static / "u_operator37_database.svg").write_text("<svg></svg>")
+            with self.assertRaisesRegex(pages.PagesError, "asset filename$"):
+                self.command("preflight", source=static)
+        self.assertFalse((self.remote / "refs/heads/main").exists())
+
+    def test_publication_allows_examples_and_ordinary_prose(self):
+        self.source.write_text(
+            '<title>Report</title><p>GitHub documentation from docs.example.com</p>'
+            '<p>用户名：example_user；账号：[账号]</p>'
+            '<code>SELECT count(*) FROM example_schema.example_table</code>'
+            '<p><code>example_table</code> CK 表</p><code>u_example_connector</code>'
+        )
+        self.assertEqual(self.command("preflight", source=self.source), [{"reviewed_assets": {}}])
 
     def test_development_report_preflight_and_write_block_tracking_information(self):
         bad_contents = [
