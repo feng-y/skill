@@ -100,6 +100,24 @@ class HC:
             rows[address]={"app":app,"native_session":("claude" if app=="claude-code" else "codex")+":id:"+sid,"cwd":cwd}
         return rows
 
+    def herdr_read(self,*args):
+        """Read-only shared native observations; never dispatch through this route."""
+        if not args or args[0] not in ("list","inspect"):
+            raise HCError("unsupported Herdr read operation","invalid")
+        env=dict(os.environ,HERDR_HC=self.executable)
+        executable=os.environ.get("CHIEF_HERDR_TOOLS") or shutil.which("herdr-tools") or str(Path.home()/".local/bin/herdr-tools")
+        try:
+            p=subprocess.run([executable,*args],capture_output=True,text=True,timeout=100,env=env)
+            value=json.loads(p.stdout)
+            if value["protocol"]!=1:raise ValueError("protocol")
+            if not value["ok"]:
+                err=value["error"]
+                raise HCError(err["message"],err["code"])
+            if p.returncode or not isinstance(value["result"],dict):raise ValueError("result")
+            return value["result"]
+        except (OSError,ValueError,TypeError,KeyError,subprocess.TimeoutExpired) as e:
+            raise HCError("Herdr observation unavailable; install herdr-tools on the HC host","helper_unavailable") from e
+
     def locations(self):
         local=self.call("server","status")["core"]["id"]
         machines=self.call("machine","ls")["machines"]

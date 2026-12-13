@@ -826,22 +826,11 @@ POST = {"messages": ({"recipient": str, "body": str, "messageId": str}, post_mes
 
 def herdr_read(*args):
     """Global Herdr observation, not a Chief membership or dispatch operation."""
-    import subprocess
     try:
-        p = subprocess.run([os.environ.get("CHIEF_HERDR_TOOLS", "herdr-tools"), *args],
-                           capture_output=True, text=True, timeout=50)
-        value = json.loads(p.stdout)
-        if value["protocol"] != 1:
-            raise ValueError("protocol")
-        if not value["ok"]:
-            err = value["error"]
-            raise ApiError(409 if err["code"] in ("changed", "ambiguous", "not_agent") else 503,
-                           err["code"], err["message"])
-        if p.returncode:
-            raise ValueError("exit")
-        return value["result"]
-    except (OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired):
-        raise ApiError(503, "unavailable", "Herdr observation unavailable; install herdr-tools on the HC host")
+        return HC().herdr_read(*args)
+    except HCError as e:
+        raise ApiError(409 if e.kind in ("changed", "ambiguous", "not_agent") else 503,
+                       e.kind or "unavailable", str(e)) from e
 
 
 class Handler(BaseHTTPRequestHandler):
