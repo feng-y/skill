@@ -11,4 +11,14 @@ shared="$(node "$here/agent-release.mjs" path "$bundle" herdr_tools)"
 hoopoe="$(node "$here/agent-release.mjs" path "$bundle" hoopoe_core)"
 mkdir -p "$prefix"
 npm install --prefix "$prefix" --offline --ignore-scripts --no-audit --no-fund "$shared" "$hoopoe"
+node --input-type=module - "$bundle" "$prefix" <<'NODE'
+import {readFileSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+const [bundle,prefix]=process.argv.slice(2);
+const m=JSON.parse(readFileSync(join(bundle,'manifest.json'),'utf8'));
+const shared=JSON.parse(readFileSync(join(bundle,'herdr-tools/manifest.json'),'utf8'));
+writeFileSync(join(prefix,'.agent-release-node.json'),JSON.stringify({schema:1,sourceCommit:m.sourceCommit,
+  herdrProtocol:m.herdrProtocol,herdrVersion:shared.version,herdrSha256:m.artifacts.herdr_tools.sha256,
+  hoopoeSha256:m.artifacts.hoopoe_core.sha256},null,2)+'\n',{flag:'wx',mode:0o600});
+NODE
 printf 'CLI: %s/node_modules/.bin/herdr-tools\n' "$(cd "$prefix" && pwd)"

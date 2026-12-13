@@ -9,3 +9,4 @@ export type { ResourcePage } from './client.js';
 export type { RuntimeStatus, UsageFact, CapabilityInventory, CommandInfo, ModelInfo } from './metadata.js';
 export type { MediaRef } from './types.js';
 export type { PictureQuery, PictureResult } from './picture.js';
+export type { ResourceQuery, ResourceCheck } from './open-check.js';

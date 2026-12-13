@@ -60,7 +60,7 @@ export function HerdrMore({address,session}:{address:string;session:string}){
     if(next==='search'){controller.current?.abort();setLoading(false);return;}
     void load(next);
   }
-  const page=value&&'session' in value?value as Page:null;
+  const page=value&&mode!==null&&['history','search','resources'].includes(mode)&&'session' in value?value as Page:null;
   const status=mode==='status'?value as Status|null:null,commands=mode==='commands'?value as Commands|null:null,
     glance=mode==='glance'?value as Glance|null:null;
   return <section className="herdr-more">

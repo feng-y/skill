@@ -134,6 +134,7 @@ TOOL_ANNOTATIONS = {
     "list_agent_commands": _READ_ONLY,
     "get_agent_helper_version": _READ_ONLY,
     "get_agent_picture": _READ_ONLY,
+    "check_agent_resource": _READ_ONLY,
     "start_process": _EXECUTE,
     "read_process_output": _READ_ONLY,
     "interact_with_process": _EXECUTE,
@@ -1020,6 +1021,21 @@ def build_server(
             TextContent(type="text", text=json.dumps({"device": device, "terminal": terminal, "session": session,
                 "event_id": event_id, "sha256": sha256, "bytes": result["bytes"]})),
         ])
+
+    @tool()
+    async def check_agent_resource(device: str, terminal: str, session: str, resource_id: str,
+                                   source_event: str, page: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Check metadata for a file referenced in a specific native resource page; never opens or executes it."""
+        terminal = local_herdr_address(terminal)
+        if not re.fullmatch(r"[0-9a-f]{64}", resource_id) or not session or len(session) > 256 or not source_event or len(source_event) > 512:
+            raise ToolError("[invalid] exact native resource reference required")
+        ref = {"session": session, "resource_id": resource_id, "source_event": source_event}
+        if page is not None:
+            ref["page"] = page
+        encoded = json.dumps(ref, separators=(",", ":"))
+        if len(encoded.encode()) > 4096:
+            raise ToolError("[invalid] resource reference too large")
+        return await agent_read("check_agent_resource", device, ["open-check", terminal, "--ref=" + encoded])
 
     # -- processes -----------------------------------------------------------
 
