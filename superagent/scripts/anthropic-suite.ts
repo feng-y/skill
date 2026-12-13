@@ -1094,12 +1094,28 @@ add('R02', 'contract', async () => {
   const boundary = spawnSync('npm', ['run', 'boundary'], { cwd: root, encoding: 'utf8', timeout: 120_000 });
   assert.equal(boundary.status, 0, (boundary.stderr || boundary.stdout).slice(-3000));
   const migration = spawnSync('npm', ['run', 'acceptance:migration'], { cwd: root, encoding: 'utf8', timeout: 600_000 });
-  if (process.env.SUPERAGENT_MYSQL_ADMIN_URL) {
-    assert.equal(migration.status, 0, (migration.stderr || migration.stdout).slice(-3000));
-  } else if (migration.status !== 0) {
-    console.log('R02 mysql migration BLOCKED: ' + (migration.stderr || migration.stdout).slice(-500));
+  if (migration.status === 0) return;
+  // A failed migration is BLOCKED only when its external prerequisites are demonstrably
+  // absent. Once MySQL and Codex respond, the failure is a product failure, not a skip.
+  const mysqlUrl = process.env.SUPERAGENT_MYSQL_ADMIN_URL ??
+    'mysql://root@localhost/?socketPath=/run/mysqld/mysqld.sock';
+  let mysqlError: string | undefined;
+  try {
+    const mysql = await import('mysql2/promise') as { createPool(url: string): any };
+    const pool = mysql.createPool(mysqlUrl);
+    try { await pool.query('SELECT 1'); } finally { await pool.end().catch(() => {}); }
+  } catch (error) { mysqlError = error instanceof Error ? error.message : String(error); }
+  const codex = spawnSync(process.env.SUPERAGENT_CODEX_BIN ?? 'codex', ['--version'], { encoding: 'utf8', timeout: 30_000 });
+  if (!mysqlError && codex.status === 0) {
+    assert.fail((migration.stderr || migration.stdout).slice(-3000));
   }
+  throw new BlockedCase('mysql migration prerequisites unavailable: ' +
+    (mysqlError ? 'mysql=' + mysqlError : 'mysql reachable') +
+    (codex.status === 0 ? ', codex reachable' : ', codex missing') +
+    '; ' + (migration.stderr || migration.stdout).slice(-500));
 });
+
+class BlockedCase extends Error {}
 
 const argv = process.argv.slice(2);
 if (argv.includes('--list')) {
@@ -1117,6 +1133,8 @@ if (!selected.length) {
   process.exit(2);
 }
 let failures = 0;
+let blocked = 0;
+const skipped = 0;
 for (const item of selected) {
   const ctx = await makeCtx(item.id);
   const started = Date.now();
@@ -1124,11 +1142,18 @@ for (const item of selected) {
     await item.run(ctx);
     console.log('PASS ' + item.id + ' (' + item.level + ', ' + (Date.now() - started) + 'ms)');
   } catch (error) {
-    failures++;
-    console.error('FAIL ' + item.id + ' (' + item.level + '): ' + (error instanceof Error ? error.message : String(error)));
+    if (error instanceof BlockedCase) {
+      blocked++;
+      console.log('BLOCKED ' + item.id + ' (' + item.level + '): ' + error.message);
+    } else {
+      failures++;
+      console.error('FAIL ' + item.id + ' (' + item.level + '): ' + (error instanceof Error ? error.message : String(error)));
+    }
   } finally {
     if (!process.env.SUPERAGENT_KEEP_WORKSPACE) await rm(ctx.workspace, { recursive: true, force: true });
   }
 }
-console.log(JSON.stringify({ cases: selected.length, failures }));
-process.exit(failures ? 1 : 0);
+const passed = selected.length - failures - blocked - skipped;
+console.log(JSON.stringify({ cases: selected.length, passed, failures, blocked, skipped }));
+// BLOCKED is not success: it gets its own exit status so a wrapper cannot count it as PASS.
+process.exit(failures ? 1 : blocked ? 3 : 0);

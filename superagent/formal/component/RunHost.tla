@@ -64,6 +64,8 @@ Release(w, s, state) ==
      /\ run.state = "running"
      /\ run.claimWorker = w
      /\ run.claimGen = cur.gen
+     /\ run.claimUntil > clock
+     /\ cur.leaseUntil > clock
      /\ runs' = [runs EXCEPT ![s][runId] =
           [run EXCEPT !.state = state, !.claimUntil = 0]]
      /\ sessions' = [sessions EXCEPT ![s] =

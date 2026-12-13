@@ -85,7 +85,7 @@ export class SuperAgent {
         outbox: this.outbox, transport: options.outbox, instance: options.instanceId,
         scopes: this.scopes, clock: this.clock, logger: options.logger ?? { error: console.error },
         ...(options.outboxRetryDelayMs ? { retryDelayMs: options.outboxRetryDelayMs } : {}),
-        onSent: async (scope, message) => this.memory.recordReported(scope, { messageId: message.messageId, body: message.body }),
+        onSent: async (scope, message, db) => this.memory.recordReported(scope, { messageId: message.messageId, body: message.body }, db),
       });
     }
   }

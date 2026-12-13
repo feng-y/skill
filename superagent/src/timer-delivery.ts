@@ -63,7 +63,7 @@ export class TimerStore {
       : this.documents.read<Record<string, StoredTimer>>(timerScope, scopeId(scope), scope.owner, () => ({}), db, 'shared');
   }
 
-  async put(scope: Scope, timer: TimerSpec): Promise<void> {
+  async put(scope: Scope, timer: TimerSpec, connection?: TransactionContext): Promise<void> {
     checkedScope(scope);
     checkedTimer(timer);
     await this.documents.transaction(async db => {
@@ -72,7 +72,7 @@ export class TimerStore {
       const prior = value[key];
       value[key] = { ...timer, paused: prior?.paused ?? false, missed: prior?.missed ?? 0 };
       await this.documents.write(timerScope, scopeId(scope), scope.owner, revision, value, db, { clearPrevious: true });
-    });
+    }, connection);
   }
 
   async due(scope: Scope, now = this.clock()): Promise<Array<[string, StoredTimer]>> {

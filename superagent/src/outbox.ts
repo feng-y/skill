@@ -75,9 +75,14 @@ export class OutboxStore {
         if (claimed.length >= limit) break;
         const { revision, value } = await this.documents.readForUpdate<OutboxMessage | null>(outboxScope, indexId + ':' + messageId, scope.owner, () => null, db);
         if (!value) continue;
-        const expired = value.state === 'claimed' && !!value.claim && value.claim.until <= now;
-        const retryReady = value.state === 'pending' && value.dueAt <= now;
-        if (!(retryReady || expired)) continue;
+        if (value.state === 'claimed' && !!value.claim && value.claim.until <= now) {
+          // The old owner may have sent it. Keep the uncertainty visible; only status() may settle it.
+          await this.documents.write(outboxScope, indexId + ':' + messageId, scope.owner, revision, {
+            ...value, state: 'unconfirmed', claim: undefined, updatedAt: now,
+          }, db, { clearPrevious: true });
+          continue;
+        }
+        if (value.state !== 'pending' || value.dueAt > now) continue;
         const claim = { id: randomUUID(), instance: options.instance, until: now + leaseMs };
         const next: OutboxMessage = { ...value, state: 'claimed', claim, attempts: value.attempts + 1, updatedAt: now };
         await this.documents.write(outboxScope, indexId + ':' + messageId, scope.owner, revision, next, db, { clearPrevious: true });
@@ -87,11 +92,13 @@ export class OutboxStore {
     });
   }
 
-  async sent(scope: Scope, messageId: string, claimId: string, receipt?: unknown): Promise<boolean> {
-    return this.finish(scope, messageId, claimId, 'sent', { receipt });
+  async sent(scope: Scope, messageId: string, claimId: string, receipt?: unknown,
+    connection?: TransactionContext): Promise<boolean> {
+    return this.finish(scope, messageId, claimId, 'sent', { receipt }, connection);
   }
 
-  async failed(scope: Scope, messageId: string, claimId: string, retryable: boolean, error?: string, maxAttempts = 3, retryDelayMs = 300_000): Promise<OutboxState> {
+  async failed(scope: Scope, messageId: string, claimId: string, retryable: boolean, error?: string,
+    maxAttempts = 3, retryDelayMs = 300_000, connection?: TransactionContext): Promise<OutboxState> {
     checkedScope(scope);
     return this.documents.transaction(async db => {
       const now = this.clock();
@@ -107,15 +114,35 @@ export class OutboxStore {
         ...(error ?? value.error ? { error: error ?? value.error } : {}), updatedAt: now,
       }, db, { clearPrevious: true });
       return state;
-    });
+    }, connection);
   }
 
   /** The send may have happened. Never resend automatically; wait for reconciliation. */
   async unconfirmed(scope: Scope, messageId: string, claimId: string, error?: string): Promise<void> {
-    await this.finish(scope, messageId, claimId, 'unconfirmed', error ? { error } : {});
+    checkedScope(scope);
+    await this.documents.transaction(async db => {
+      const now = this.clock();
+      const indexId = scopeId(scope);
+      const { revision, value } = await this.documents.readForUpdate<OutboxMessage | null>(outboxScope, indexId + ':' + messageId, scope.owner, () => null, db);
+      if (!value) throw new SuperAgentError(409, 'outbox_claim_lost');
+      if (value.state === 'unconfirmed' || value.state === 'sent' || value.state === 'failed') return;
+      // The sender still reports on its own expired claim: the send outcome is unknown, not lost.
+      if (value.state !== 'claimed' || value.claim?.id !== claimId) {
+        throw new SuperAgentError(409, 'outbox_claim_lost');
+      }
+      await this.documents.write(outboxScope, indexId + ':' + messageId, scope.owner, revision, {
+        ...value, state: 'unconfirmed', claim: undefined, ...(error ? { error } : {}), updatedAt: now,
+      }, db, { clearPrevious: true });
+    });
   }
 
-  async resolve(scope: Scope, messageId: string, outcome: 'sent' | 'failed', receipt?: unknown): Promise<boolean> {
+  /** Joins the dispatcher's receipt and its report to one transaction. */
+  async transaction<T>(action: (db: TransactionContext) => Promise<T>): Promise<T> {
+    return this.documents.transaction(action);
+  }
+
+  async resolve(scope: Scope, messageId: string, outcome: 'sent' | 'failed', receipt?: unknown,
+    connection?: TransactionContext): Promise<boolean> {
     checkedScope(scope);
     return this.documents.transaction(async db => {
       const indexId = scopeId(scope);
@@ -125,10 +152,11 @@ export class OutboxStore {
         ...value, state: outcome, claim: undefined, receipt, updatedAt: this.clock(),
       }, db, { clearPrevious: true });
       return true;
-    });
+    }, connection);
   }
 
-  private async finish(scope: Scope, messageId: string, claimId: string, state: 'sent' | 'unconfirmed', extra: { receipt?: unknown; error?: string }): Promise<boolean> {
+  private async finish(scope: Scope, messageId: string, claimId: string, state: 'sent', extra: { receipt?: unknown; error?: string },
+    connection?: TransactionContext): Promise<boolean> {
     checkedScope(scope);
     return this.documents.transaction(async db => {
       const now = this.clock();
@@ -141,7 +169,7 @@ export class OutboxStore {
         ...value, state, claim: undefined, ...extra, updatedAt: now,
       }, db, { clearPrevious: true });
       return true;
-    });
+    }, connection);
   }
 
   async list(scope: Scope): Promise<OutboxMessage[]> {
@@ -166,8 +194,8 @@ export class OutboxDispatcher {
     clock?: Clock;
     logger?: Logger;
     retryDelayMs?: number;
-    /** Runs after the dispatcher observed a successful delivery. */
-    onSent?: (scope: Scope, message: OutboxMessage) => Promise<void> | void;
+    /** Runs inside the same transaction as the durable sent receipt. */
+    onSent?: (scope: Scope, message: OutboxMessage, db: TransactionContext) => Promise<void> | void;
   }) {}
 
   async dispatch(now = (this.options.clock ?? Date.now)()): Promise<void> {
@@ -183,10 +211,12 @@ export class OutboxDispatcher {
         try {
           const result = await this.options.transport.send(message);
           if (result.status === 'sent') {
-            await this.options.outbox.sent(scope, message.messageId, message.claim.id, result.receipt);
-            // The receipt is already durable; a bookkeeping failure must not turn it into "unknown".
-            try { await this.options.onSent?.(scope, message); }
-            catch (error) { (this.options.logger ?? console).error('superagent_outbox_on_sent_failed', error); }
+            // Receipt and report commit together: a failed report rolls the receipt back to the
+            // claim, which then expires into unconfirmed and is settled by status().
+            await this.options.outbox.transaction(async db => {
+              await this.options.outbox.sent(scope, message.messageId, message.claim.id, result.receipt, db);
+              await this.options.onSent?.(scope, message, db);
+            });
           } else await this.options.outbox.failed(scope, message.messageId, message.claim.id, result.retryable, result.error,
             3, this.options.retryDelayMs ?? 300_000);
         } catch (error) {
@@ -203,11 +233,15 @@ export class OutboxDispatcher {
       for (const message of (await this.options.outbox.list(scope)).filter(item => item.state === 'unconfirmed')) {
         const status = await this.options.transport.status(message);
         if (status === 'sent') {
-          // Resolution is a confirmed delivery, so it owes the same reported receipt as a direct send.
-          const resolved = await this.options.outbox.resolve(scope, message.messageId, 'sent');
-          if (resolved) {
-            try { await this.options.onSent?.(scope, message); }
-            catch (error) { (this.options.logger ?? console).error('superagent_outbox_on_sent_failed', error); }
+          // Resolution is a confirmed delivery, so it owes the same atomic report as a direct send.
+          try {
+            await this.options.outbox.transaction(async db => {
+              const resolved = await this.options.outbox.resolve(scope, message.messageId, 'sent', undefined, db);
+              if (resolved) await this.options.onSent?.(scope, message, db);
+            });
+          } catch (error) {
+            // Rolled back to unconfirmed; the next reconcile pass retries both writes together.
+            (this.options.logger ?? console).error('superagent_outbox_reconcile_failed', error);
           }
         } else if (status === 'failed') await this.options.outbox.resolve(scope, message.messageId, 'failed');
       }

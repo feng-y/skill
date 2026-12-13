@@ -18,7 +18,7 @@ CONSTANTS Scopes, Workers, Lease, MaxClock, MaxGen
 Events == {"e1", "tim"}
 Sessions == {"A", "B"}
 EventStates == {"absent", "pending", "claimed", "done"}
-OutboxStates == {"absent", "pending", "claimed", "sent", "unconfirmed", "failed"}
+OutboxStates == {"absent", "pending", "inflight", "sent", "unconfirmed", "failed"}
 TimerStates == {"absent", "due", "delivered"}
 
 VARIABLES clock, ev, run, mem, outbox, effects, timer, lastSession
@@ -27,7 +27,7 @@ vars == <<clock, ev, run, mem, outbox, effects, timer, lastSession>>
 
 AbsentEvent == [state |-> "absent", gen |-> 0, worker |-> "none", until |-> 0, session |-> "none"]
 IdleRun == [state |-> "idle", gen |-> 0, worker |-> "none", until |-> 0, session |-> "none", evGen |-> 0]
-AbsentOutbox == [state |-> "absent", reported |-> FALSE]
+AbsentOutbox == [state |-> "absent", reported |-> FALSE, delivered |-> FALSE]
 
 Init ==
   /\ clock = 0
@@ -48,7 +48,7 @@ TypeOK ==
        worker : (Workers \cup {"none"}), until : 0..MaxClock + Lease,
        session : (Sessions \cup {"none"}), evGen : 0..MaxGen]]
   /\ mem \in [Scopes -> [Events -> BOOLEAN]]
-  /\ outbox \in [Scopes -> [state : OutboxStates, reported : BOOLEAN]]
+  /\ outbox \in [Scopes -> [state : OutboxStates, reported : BOOLEAN, delivered : BOOLEAN]]
   /\ effects \in [Scopes -> 0..1]
   /\ timer \in [Scopes -> TimerStates]
   /\ lastSession \in [Scopes -> (Sessions \cup {"none"})]
@@ -139,27 +139,41 @@ Crash ==
             [e \in Events |-> IF ev[s][e].state = "claimed"
              THEN [ev[s][e] EXCEPT !.state = "pending", !.worker = "none", !.until = 0]
              ELSE ev[s][e]]]
-       /\ UNCHANGED <<clock, mem, outbox, effects, timer, lastSession>>
+       /\ outbox' = [outbox EXCEPT ![s] =
+            IF outbox[s].state = "inflight"
+            THEN [outbox[s] EXCEPT !.state = "unconfirmed"]
+            ELSE outbox[s]]
+       /\ UNCHANGED <<clock, mem, effects, timer, lastSession>>
 
-SendSent(s) ==
+SendExternal(s) ==
   /\ outbox[s].state = "pending"
-  /\ outbox' = [outbox EXCEPT ![s] = [outbox[s] EXCEPT !.state = "sent"]]
+  /\ ~outbox[s].delivered
+  /\ outbox' = [outbox EXCEPT ![s] = [outbox[s] EXCEPT !.state = "inflight", !.delivered = TRUE]]
   /\ effects' = [effects EXCEPT ![s] = effects[s] + 1]
   /\ UNCHANGED <<clock, ev, run, mem, timer, lastSession>>
+
+RecordSent(s) ==
+  /\ outbox[s].state = "inflight"
+  /\ outbox[s].delivered
+  /\ outbox' = [outbox EXCEPT ![s] = [outbox[s] EXCEPT !.state = "sent"]]
+  /\ UNCHANGED <<clock, ev, run, mem, effects, timer, lastSession>>
+
+RecordUnknown(s) ==
+  /\ outbox[s].state = "inflight"
+  /\ outbox[s].delivered
+  /\ outbox' = [outbox EXCEPT ![s] = [outbox[s] EXCEPT !.state = "unconfirmed"]]
+  /\ UNCHANGED <<clock, ev, run, mem, effects, timer, lastSession>>
 
 SendFailed(s) ==
   /\ outbox[s].state = "pending"
+  /\ ~outbox[s].delivered
   /\ outbox' = [outbox EXCEPT ![s] = [outbox[s] EXCEPT !.state = "failed"]]
   /\ UNCHANGED <<clock, ev, run, mem, effects, timer, lastSession>>
 
-SendUnknown(s) ==
-  /\ outbox[s].state = "pending"
-  /\ outbox' = [outbox EXCEPT ![s] = [outbox[s] EXCEPT !.state = "unconfirmed"]]
-  /\ effects' = [effects EXCEPT ![s] = effects[s] + 1]
-  /\ UNCHANGED <<clock, ev, run, mem, timer, lastSession>>
-
 Reconcile(s, outcome) ==
   /\ outbox[s].state = "unconfirmed"
+  /\ (outcome = "sent" => outbox[s].delivered)
+  /\ (outcome = "failed" => ~outbox[s].delivered)
   /\ outbox' = [outbox EXCEPT ![s] = [outbox[s] EXCEPT !.state = outcome]]
   /\ UNCHANGED <<clock, ev, run, mem, effects, timer, lastSession>>
 
@@ -186,9 +200,10 @@ Next ==
   \/ \E w \in Workers, s \in Scopes: Recover(w, s)
   \/ \E w \in Workers, s \in Scopes, e \in Events: Complete(w, s, e)
   \/ Crash
-  \/ \E s \in Scopes: SendSent(s)
+  \/ \E s \in Scopes: SendExternal(s)
+  \/ \E s \in Scopes: RecordSent(s)
+  \/ \E s \in Scopes: RecordUnknown(s)
   \/ \E s \in Scopes: SendFailed(s)
-  \/ \E s \in Scopes: SendUnknown(s)
   \/ \E s \in Scopes: Reconcile(s, "sent")
   \/ \E s \in Scopes: Reconcile(s, "failed")
   \/ \E s \in Scopes: Report(s)
@@ -238,8 +253,14 @@ ReportedOnlySent ==
 
 (* A pending or claimed outbox message never claims a receipt. *)
 NoEarlyReport ==
-  \A s \in Scopes: outbox[s].state \in {"pending", "claimed", "unconfirmed", "failed"} =>
+  \A s \in Scopes: outbox[s].state \in {"pending", "inflight", "unconfirmed", "failed"} =>
     ~outbox[s].reported
+
+SentHasEffect ==
+  \A s \in Scopes: outbox[s].state = "sent" => effects[s] = 1
+
+UnconfirmedKeepsEffect ==
+  \A s \in Scopes: outbox[s].state = "unconfirmed" => ~outbox[s].reported
 
 ClaimShape ==
   \A s \in Scopes, e \in Events:

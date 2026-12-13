@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import {
-  DeferredCoordinator, DeferredRequests, EventLog, MemoryStore, OutboxStore, RunHost, SuperAgent, TimerStore,
-  operationDigest, type AgentDefinition, type OutboxMessage, type Scope, type SendResult,
+  DeferredCoordinator, DeferredRequests, EventLog, MemoryStore, OutboxDispatcher, OutboxStore, RunHost, SuperAgent,
+  TimerStore, operationDigest, type AgentDefinition, type OutboxMessage, type Scope, type SendResult,
 } from '../src/index.js';
+import { SqliteDocumentStore } from '../src/adapters/sqlite.js';
 import { MemoryDocumentStore } from '../src/testing.js';
 
 /**
@@ -171,10 +175,11 @@ test('OutboxStore: claim fencing, retry backoff, terminal no-op and unknown reco
   const [first] = await outbox.claim(scope, { instance: 'h', leaseMs: 10 });
   assert.equal(first!.state, 'claimed');
   now += 11;
-  const [second] = await outbox.claim(scope, { instance: 'h', leaseMs: 10 });
-  assert.equal(second!.attempts, 2);
+  assert.deepEqual(await outbox.claim(scope, { instance: 'h', leaseMs: 10 }), [], 'an expired claim is not re-claimed');
+  assert.equal((await outbox.list(scope)).find(item => item.messageId === 'm1')?.state, 'unconfirmed');
+  assert.equal((await outbox.list(scope)).find(item => item.messageId === 'm1')?.attempts, 1);
   await assert.rejects(outbox.sent(scope, 'm1', first!.claim.id), { code: 'outbox_claim_lost' });
-  assert.equal(await outbox.sent(scope, 'm1', second!.claim.id), true);
+  assert.equal(await outbox.resolve(scope, 'm1', 'sent', { file: 'x' }), true);
   assert.equal((await outbox.claim(scope, { instance: 'h' })).length, 0, 'sent is terminal');
 
   await outbox.enqueue(scope, { messageId: 'm2', recipient: 'owner', body: 'retry' });
@@ -192,6 +197,107 @@ test('OutboxStore: claim fencing, retry backoff, terminal no-op and unknown reco
   assert.equal((await outbox.list(scope)).find(item => item.messageId === 'm3')?.state, 'unconfirmed');
   assert.equal(await outbox.resolve(scope, 'm3', 'sent', { file: 'x' }), true);
   assert.equal(await outbox.resolve(scope, 'm3', 'sent'), false, 'a resolved message is a no-op');
+});
+
+test('OutboxDispatcher: an expired claim becomes unconfirmed and is settled by status, never resent', async () => {
+  const store = new SqliteDocumentStore(join(mkdtempSync(join(tmpdir(), 'superagent-state-')), 'state.db'));
+  try {
+    let now = 1_000_000;
+    const outbox = new OutboxStore(store, () => now);
+    await outbox.enqueue(scope, { messageId: 'expired', recipient: 'owner', body: 'once' });
+    const [claimed] = await outbox.claim(scope, { instance: 'worker-1', leaseMs: 10 });
+    assert.equal(claimed!.attempts, 1);
+    // The first worker sent externally and died before committing the receipt.
+    now += 11;
+    let sends = 0;
+    let statuses = 0;
+    const dispatcher = new OutboxDispatcher({
+      outbox, instance: 'worker-2', scopes: async () => [scope], clock: () => now,
+      transport: {
+        async send() { sends++; return { status: 'sent' }; },
+        async status() { statuses++; return 'sent'; },
+      },
+    });
+    await dispatcher.dispatch();
+    assert.equal(sends, 0, 'an expired claim must not be sent again blindly');
+    assert.equal((await outbox.list(scope))[0]!.state, 'unconfirmed');
+    assert.equal((await outbox.list(scope))[0]!.attempts, 1);
+    await dispatcher.reconcile();
+    assert.equal(statuses, 1);
+    assert.equal((await outbox.list(scope))[0]!.state, 'sent');
+  } finally { store.close(); }
+});
+
+test('OutboxDispatcher: a send that outlives its lease records unknown and is settled once', async () => {
+  const store = new SqliteDocumentStore(join(mkdtempSync(join(tmpdir(), 'superagent-state-')), 'state.db'));
+  try {
+    let now = 1_000_000;
+    const outbox = new OutboxStore(store, () => now);
+    await outbox.enqueue(scope, { messageId: 'late', recipient: 'owner', body: 'late' });
+    let sends = 0;
+    let statuses = 0;
+    const dispatcher = new OutboxDispatcher({
+      outbox, instance: 'worker', scopes: async () => [scope], clock: () => now,
+      transport: {
+        async send() { sends++; now += 60_001; return { status: 'sent' }; },
+        async status() { statuses++; return 'sent'; },
+      },
+    });
+    await dispatcher.dispatch();
+    assert.equal(sends, 1);
+    assert.equal((await outbox.list(scope))[0]!.state, 'unconfirmed', 'the late receipt is not committed under an expired claim');
+    await dispatcher.reconcile();
+    assert.equal(statuses, 1);
+    assert.equal((await outbox.list(scope))[0]!.state, 'sent');
+    assert.equal(sends, 1, 'reconciliation never sends again');
+  } finally { store.close(); }
+});
+
+test('RunHost: an expired lease cannot release or settle work', async () => {
+  const store = new SqliteDocumentStore(join(mkdtempSync(join(tmpdir(), 'superagent-state-')), 'state.db'));
+  try {
+    let now = 1_000_000;
+    const host = new RunHost(store, () => now, 10);
+    const lease = await host.admit(scope, event('expired'));
+    now += 11;
+    assert.equal(await host.assertLease(scope, lease), false);
+    await assert.rejects(host.release(scope, lease, 'completed'), { code: 'run_claim_lost' });
+    const recovered = await host.recover(scope);
+    assert(recovered && recovered.runId === lease.runId);
+    await assert.rejects(host.release(scope, lease, 'completed'), { code: 'run_claim_lost' });
+    await host.release(scope, recovered!, 'completed');
+    assert.equal((await host.list(scope))[0]!.state, 'completed');
+  } finally { store.close(); }
+});
+
+test('OutboxDispatcher: receipt and report commit together and a failed report is recoverable', async () => {
+  const store = new SqliteDocumentStore(join(mkdtempSync(join(tmpdir(), 'superagent-state-')), 'state.db'));
+  try {
+    let now = 1_000_000;
+    let reportDown = true;
+    let callbackAttempts = 0;
+    const outbox = new OutboxStore(store, () => now);
+    const memory = new MemoryStore(store, () => now);
+    await outbox.enqueue(scope, { messageId: 'reported', recipient: 'owner', body: 'delivered' });
+    const dispatcher = new OutboxDispatcher({
+      outbox, instance: 'worker', scopes: async () => [scope], clock: () => now,
+      transport: { async send() { return { status: 'sent' }; }, async status() { return 'sent'; } },
+      onSent: async (target, message, db) => {
+        callbackAttempts++;
+        if (reportDown) throw new Error('report unavailable');
+        await memory.recordReported(target, { messageId: message.messageId, body: message.body }, db);
+      },
+    });
+    await dispatcher.dispatch();
+    assert.equal(callbackAttempts, 1);
+    assert.equal((await outbox.list(scope))[0]!.state, 'unconfirmed', 'the receipt rolled back with the report');
+    assert.deepEqual((await memory.context(scope)).reported, []);
+    reportDown = false;
+    await dispatcher.reconcile();
+    assert.equal(callbackAttempts, 2);
+    assert.equal((await outbox.list(scope))[0]!.state, 'sent');
+    assert.deepEqual((await memory.context(scope)).reported.map(item => item.messageId), ['reported']);
+  } finally { store.close(); }
 });
 
 test('SuperAgent: stop waits for the in-flight Run; an idle tick makes no model call; restart keeps durable work', async () => {

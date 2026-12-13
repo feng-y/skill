@@ -22,9 +22,9 @@ Positive models are finite and exhaustive. TLC is told the exact constants in ea
 | RunHost | 1 | 2 | 1 event | clock 3, 3 generations | one active Run, resume/recover, lease fencing |
 | Deferred | 2 | n/a | 1 wait/scope | n/a | answer/approve/deny/consume/invalidate, scope binding |
 | Memory | 2 | n/a | 2 source keys × 2 digests, 1 message | n/a | dedupe, reported only after sent |
-| Outbox | 2 | 2 | 1 message/scope | clock 3, attempts 2 | claim fencing, retry, unknown reconciliation, reported |
+| Outbox | 2 | 2 | 1 message/scope | clock 3, attempts 2 | claim fencing, effect vs receipt, expiry→unconfirmed, status reconciliation |
 | Lifecycle | n/a | n/a | 2 events, 1 timer, 1 message | n/a | start/stop/restart/wake, independent schedulers |
-| CompositionAtomic | 2 | 2 | work + timer event/scope | clock 1, 2 generations | X01/X03/X04/X05/X06 cross-boundary |
+| CompositionAtomic | 2 | 2 | work + timer event/scope | clock 1, 2 generations | X01/X03/X04/X05/X06 cross-boundary; effect vs receipt |
 | CompositionDeferred | 2 | 2 | work + answer event/scope | clock 1, 2 generations | X02 approval/consume/crash |
 
 `CompositionAtomic` and `CompositionDeferred` are split only to keep each exhaustive
@@ -32,9 +32,10 @@ state graph tractable. Together they cover the X01–X06 boundaries; the split i
 claim that the omitted feature is unverified in the other model.
 
 The negative controls under `formal/negative/` deliberately remove one guard each:
-scope-free event writes, resend from `unconfirmed`, foreign-scope answer, admit without
-the one-active-run guard, and delivery without advancing a timer. Their TLC logs contain
-the counterexample traces that the script requires.
+scope-free event writes, resend from `unconfirmed`, re-claim of an expired outbox lease,
+foreign-scope answer, admit without the one-active-run guard, release of an expired Run
+lease, and delivery without advancing a timer. Their TLC logs contain the counterexample
+traces that the script requires.
 
 ## Actions → implementation → tests
 
@@ -44,10 +45,10 @@ the counterexample traces that the script requires.
 | `EventLog.Submit` | `EventLog.submit/submitWithin` | per-scope event doc + index in one transaction; same-id no-op, conflict outside relation | EventLog test 1 |
 | `EventLog.Claim/Ack/Release/Extend` | `EventLog.claim/ack/release/extend` | claim generation/lease; terminal leaves index | EventLog tests 1–2 |
 | `TimerStore.Put/Pause/Resume/Cancel/Deliver` | `TimerStore.put/pause/resume/cancel/deliverDue` | occurrence event + timer advance in the same transaction | Timer test 3 |
-| `RunHost.Admit/Release/Extend/Recover` | `RunHost.admit/release/extend/recover` | run + session docs; one active Run per scope; new claim generation on resume | RunHost test 4 |
+| `RunHost.Admit/Release/Extend/Recover` | `RunHost.admit/release/extend/recover` | run + session docs; one active Run per scope; release requires live run and session leases; new claim generation on resume | RunHost test 4 |
 | `Deferred.Open/Answer/Consume/Recheck/Invalidate` | `DeferredRequests.*`, `DeferredCoordinator.*` | wait doc; immutable operation digest; answer and wake event share the caller transaction | Deferred tests 5–6 |
 | `Memory.Remember/Duplicate/Report` | `MemoryStore.remember/recordReported` | processed digest map; reported only after dispatcher success | Memory test 7 |
-| `Outbox.Enqueue/Claim/Sent/Failed/Unknown/Reconcile/Report` | `OutboxStore.*`, `OutboxDispatcher.*` | message doc + index; fenced claim; unknown blocks resend | Outbox test 8 |
+| `Outbox.Enqueue/Claim/SendExternal/RecordSent/RecordUnknown/RecordFailed/Expire/Crash/Reconcile/Report` | `OutboxStore.*`, `OutboxDispatcher.*` | message doc + index; fenced claim; external send is a separate step from the receipt; expired claim becomes `unconfirmed` and never resends blindly | Outbox test 8 |
 | `Lifecycle.Start/Begin/Finish/DeliverTimer/SendOutbox/Stop/Restart` | `SuperAgent.start/stop/tick/restart`, `RunScheduler`/`TimerScheduler` | durable work outlives stop; in-flight Run is awaited | SuperAgent test 9 |
 | `CompositionAtomic.*` | `RunPipeline.apply`, `SuperAgent.submit/schedule/answer`, `OutboxDispatcher` | event+memory+outbox+run release in one transaction; timer event+advance in one transaction | X01, X03, X04, X05, X06 |
 | `CompositionDeferred.*` | `RunPipeline.execute` deferred branch, `DeferredCoordinator.recheck/consume` | answer+wake atomic; consume before runtime; receipt dedupe | X02 |
@@ -70,31 +71,34 @@ substitute for the G1/G2 tests against the real `DocumentStore` and facade.
   bound, denied/invalidated have no effect, answer once.
 - `Memory`: no duplicate per source+digest, entry count matches processed, reported only
   after sent, scope structure.
-- `Outbox`: one external outcome per message, reported only on sent, settled lease free,
-  claim shape, retry/attempt bound, sent has an effect.
+- `Outbox`: one external send per message, reported only after a durable `sent` receipt,
+  settled lease free, claim shape, retry/attempt bound, sent implies an effect, an expired
+  or crashed inflight claim becomes `unconfirmed` and is resolved only by `status`.
 - `Lifecycle`: stopped has no in-flight Run, one Run at a time, event/timer/outbox custody,
   no double send/delivery.
 - `CompositionAtomic`: per-scope one Run, completed event implies memory/outbox, timer once
-  and session inheritance, `reported` only after `sent`, one effect, no early report.
+  and session inheritance, `reported` only after `sent`, one effect, no early report,
+  send effect and receipt are separate transitions so a crash between them is modeled.
 - `CompositionDeferred`: answer wakes with the waiting session, consume bound to the
   digest, denied/invalidated no effect, effect once after consume, done after receipt,
   one Run per scope.
 
 ## Explicit non-guarantees and assumptions
 
-- **External exactly-once is conditional.** The model proves at most one *send outcome*
-  per message and that `unconfirmed` is never retried by the dispatcher. A true external
-  exactly-once effect needs an idempotent receiver or a working `status()` query; the spec
-  represents that query as `Reconcile`. It does not prove the remote system is idempotent.
+- **External exactly-once is conditional.** The model proves at most one *send attempt
+  outcome* per message: a `pending` message may be sent once, an `inflight`/`unconfirmed`
+  message is never sent again and is resolved only by `status` (`Reconcile`). A true
+  external exactly-once effect still needs an idempotent receiver or a working `status()`
+  query; the spec does not prove the remote system is idempotent.
 - **Liveness is not absolute.** No `<>` property is claimed. Under a fair scheduler with
   no permanent `Stop` or permanent crash, pending events/timers/outbox work can progress;
   the models permit legal idle/stutter steps and a stopped owner, so an unfair or stopped
   deployment can leave durable work waiting. That is intentional, not a hidden deadlock.
 - **Crash atomicity stops at the DocumentStore API.** A transaction either commits all
-  modeled writes or none; torn storage, MySQL adapter divergence, and a crash between the
-  durable commit and an external side effect are represented as `Crash`/`Unknown`
-  transitions only at the component boundary. The MySQL contract is exercised by the
-  adapter tests, not by TLC.
+  modeled writes or none; torn storage and MySQL adapter divergence are outside TLC. The
+  crash window between an external send and its receipt is explicit: `SendExternal` sets
+  `delivered`, then `Crash` moves `inflight` to `unconfirmed` without undoing the effect.
+  The MySQL contract is exercised by the adapter tests, not by TLC.
 - **Time is logical.** TLC uses discrete clock ticks, not wall-clock scheduling. It does
   not model OS scheduling jitter; the real tests use fake clocks and barriers.
 - **Tool identity** (Java version, JAR SHA-256, TLC version) and per-spec generated /

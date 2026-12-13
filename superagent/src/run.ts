@@ -114,17 +114,33 @@ export class RunHost {
       const now = this.clock();
       const id = scopeId(scope);
       const run = await this.documents.readForUpdate<RunRecord | null>(runScope, id + ':' + lease.runId, scope.owner, () => null, db);
-      if (!run.value || run.value.claim.id !== lease.claimId) throw new SuperAgentError(409, 'run_claim_lost');
+      const session = await this.documents.readForUpdate<SessionRecord | null>(sessionScope, id, scope.owner, () => null, db);
+      // An expired owner must not settle or ack work another host may already own.
+      if (!run.value || run.value.state !== 'running' || run.value.claim.id !== lease.claimId || run.value.claim.until <= now ||
+        session.value?.activeRunId !== lease.runId || (session.value.leaseUntil ?? 0) <= now) {
+        throw new SuperAgentError(409, 'run_claim_lost');
+      }
       await this.documents.write(runScope, id + ':' + lease.runId, scope.owner, run.revision, {
         ...run.value, state, claim: { ...run.value.claim, until: 0 }, updatedAt: now,
         ...(outcome ? { outcome } : {}),
       }, db, { clearPrevious: true });
+      await this.documents.write(sessionScope, id, scope.owner, session.revision, {
+        ...session.value, activeRunId: undefined, leaseUntil: 0, updatedAt: now,
+      }, db, { clearPrevious: true });
+    }, connection);
+  }
+
+  /** True only while this exact run, claim, session, and both leases are still live. */
+  async assertLease(scope: Scope, lease: RunLease, connection?: TransactionContext): Promise<boolean> {
+    checkedScope(scope);
+    return this.documents.transaction(async db => {
+      const now = this.clock();
+      const id = scopeId(scope);
+      const run = await this.documents.readForUpdate<RunRecord | null>(runScope, id + ':' + lease.runId, scope.owner, () => null, db);
+      if (!run.value || run.value.state !== 'running' || run.value.claim.id !== lease.claimId ||
+        run.value.claim.until <= now) return false;
       const session = await this.documents.readForUpdate<SessionRecord | null>(sessionScope, id, scope.owner, () => null, db);
-      if (session.value?.activeRunId === lease.runId) {
-        await this.documents.write(sessionScope, id, scope.owner, session.revision, {
-          ...session.value, activeRunId: undefined, leaseUntil: 0, updatedAt: now,
-        }, db, { clearPrevious: true });
-      }
+      return session.value?.activeRunId === lease.runId && (session.value.leaseUntil ?? 0) > now;
     }, connection);
   }
 
@@ -371,7 +387,13 @@ export class RunPipeline {
       (await this.options.definition.policy?.(scope, event, call)) ?? 'deny';
     const followUp = async (request: FollowUpRequest): Promise<string> => {
       const scheduleId = request.scheduleId ?? 'follow-up:' + lease.runId + ':' + request.dueAt;
-      await this.options.timers.put(scope, { ...request, scheduleId, sessionId: lease.sessionId });
+      // The timer write is fenced: an expired Run cannot enqueue work for its old session.
+      await this.options.store.transaction(async db => {
+        if (!(await this.options.runs.assertLease(scope, lease, db))) {
+          throw new SuperAgentError(409, 'run_lease_lost');
+        }
+        await this.options.timers.put(scope, { ...request, scheduleId, sessionId: lease.sessionId }, db);
+      });
       return scheduleId;
     };
     // Keep every held claim and the Run lease alive while a long runtime works. If any is lost,
@@ -414,8 +436,17 @@ export class RunPipeline {
     }
   }
 
+  private async fence(scope: Scope, lease: RunLease): Promise<void> {
+    if (!(await this.options.runs.assertLease(scope, lease))) {
+      throw new SuperAgentError(409, 'run_lease_lost');
+    }
+  }
+
   private async apply(scope: Scope, records: EventRecord[], lease: RunLease, outcome: RuntimeOutcome): Promise<void> {
     const first = records[0]!;
+    // The host callback has no transaction hook of its own; gate it immediately before the
+    // attempt, and let release() revalidate in the terminal transaction.
+    await this.fence(scope, lease);
     if (outcome.state === 'completed') {
       await this.options.definition.onOutcome?.(scope, first, outcome);
       await this.options.store.transaction(async db => {

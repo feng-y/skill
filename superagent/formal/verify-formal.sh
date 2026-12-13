@@ -18,7 +18,7 @@ fi
 if [ ! -f "$JAR" ]; then echo "TLA2TOOLS jar not found; set TLA2TOOLS" >&2; exit 2; fi
 
 POSITIVE="component/DocumentStore component/EventLog component/TimerStore component/RunHost component/Deferred component/Memory component/Outbox component/Lifecycle composition/CompositionAtomic composition/CompositionDeferred"
-NEGATIVE="negative/EventLogScopeBug negative/OutboxResend negative/DeferredForeign negative/RunDouble negative/TimerDouble"
+NEGATIVE="negative/EventLogScopeBug negative/OutboxResend negative/OutboxExpiredReclaim negative/DeferredForeign negative/RunDouble negative/RunReleaseExpired negative/TimerDouble"
 
 "$JAVA" -version > "$EVIDENCE/toolchain.txt" 2>&1
 echo "tla2tools=$JAR" >> "$EVIDENCE/toolchain.txt"
