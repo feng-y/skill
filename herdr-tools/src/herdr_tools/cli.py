@@ -464,7 +464,12 @@ def send(addr, expected, message):
         raise Error("changed", "agent/session no longer matches inspected binding")
     # HC has an idle guard, but not an atomic native-session compare-and-send.
     # Do not use force or turn terminal keystrokes into approval actions.
-    if (t.get("status") or {}).get("state") != "idle":
+    latest = terminal(addr)
+    latest_ident = identity(latest, addr)
+    latest_ref = resolve(latest, latest_ident)
+    if digest({**latest_ident, "session": latest_ref["session"], "log": str(latest_ref["path"])}) != binding:
+        raise Error("changed", "agent/session changed before send")
+    if (latest.get("status") or {}).get("state") != "idle":
         raise Error("not_ready", "guarded send requires idle; inspect before another attempt")
     try:
         receipt = hc("send", "--json", "--if", "idle", addr, message, timeout=80)
@@ -489,15 +494,22 @@ def dispatch(args):
             if args.cursor:
                 argv += ["--cursor", args.cursor]
         else:
-            argv += ["--binding", args.binding, "--message", args.message]
+            argv += ["--binding=" + args.binding, "--message=" + args.message]
         remote = hc("exec", "--json", "--timeout", "90", "--on", machine, "--", *argv, timeout=95)
         import base64
-        if remote.get("code") != 0 or remote.get("truncated") or remote.get("timed_out"):
+        if remote.get("truncated") or remote.get("timed_out"):
             raise Error("unconfirmed" if op == "send" else "unavailable", "remote helper did not return a complete result")
-        result = json.loads(base64.b64decode(remote["stdout"]))
+        try:
+            result = json.loads(base64.b64decode(remote["stdout"]))
+        except (ValueError, KeyError, TypeError) as exc:
+            raise Error("unconfirmed" if op == "send" else "unavailable", "remote helper unavailable or incomplete") from exc
+        if result.get("protocol") != VERSION:
+            raise Error("unconfirmed" if op == "send" else "unavailable", "remote helper version mismatch")
         if not result.get("ok"):
             err = result.get("error") or {}
             raise Error(err.get("code", "unavailable"), err.get("message", "remote helper failed"))
+        if remote.get("code") != 0:
+            raise Error("unconfirmed" if op == "send" else "unavailable", "remote helper did not exit successfully")
         value = result["result"]
         if "agent" in value:
             value["agent"]["address"] = addr

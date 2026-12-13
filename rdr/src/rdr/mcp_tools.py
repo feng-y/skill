@@ -119,6 +119,9 @@ TOOL_ANNOTATIONS = {
     "get_account": _READ_ONLY,
     "get_usage_stats": _READ_ONLY,
     "get_recent_tool_calls": _READ_ONLY,
+    "list_agents": _READ_ONLY,
+    "inspect_agent": _READ_ONLY,
+    "send_agent_message": _EXECUTE,
     "start_process": _EXECUTE,
     "read_process_output": _READ_ONLY,
     "interact_with_process": _EXECUTE,
@@ -668,6 +671,46 @@ class RDRTools:
         return await self.helper(client, "info", path=path)
 
 
+async def herdr_call(client: RDRClient, args: list[str], *, mutating: bool = False) -> dict[str, Any]:
+    """Use the installed shared CLI on the selected device, not a gateway-local log."""
+    command = 'PATH="$HOME/.local/bin:$PATH"; export PATH; exec herdr-tools ' + shlex.join(args)
+    try:
+        result = await asyncio.wait_for(client.exec(command, timeout=90 if mutating else 45,
+                                                    capture_limit=4 * 1024 * 1024),
+                                        95 if mutating else 50)
+    except (RDRClientError, OSError, asyncio.TimeoutError) as exc:
+        if mutating:
+            raise RDRClientError("agent send outcome unknown; inspect before retrying", "unconfirmed") from exc
+        raise
+    if result.get("timed_out") or result.get("stdout_truncated"):
+        raise RDRClientError("Herdr helper returned incomplete output", "unconfirmed" if mutating else "unavailable")
+    try:
+        lines = result["stdout"].decode("utf-8").splitlines()
+        payload = json.loads(next(line for line in reversed(lines) if line.strip()))
+        if payload["protocol"] != 1:
+            raise ValueError("protocol")
+        if not payload["ok"]:
+            error = payload["error"]
+            raise RDRClientError(error["message"], error["code"])
+        if result.get("exit_code") != 0:
+            raise ValueError("exit")
+        value = payload["result"]
+        if not isinstance(value, dict):
+            raise ValueError("result")
+        return value
+    except (ValueError, KeyError, TypeError, StopIteration, UnicodeError) as exc:
+        raise RDRClientError("install/upgrade herdr-tools on the selected device; no complete helper result",
+                             "unconfirmed" if mutating else "unavailable") from exc
+
+
+def local_herdr_address(terminal: str) -> str:
+    # A selected RDR device must never route a typed Agent operation through HC
+    # to a different device.
+    if not re.fullmatch(r"t[0-9a-z]+", terminal):
+        raise ToolError("[invalid] use a local HC terminal on the selected device")
+    return terminal
+
+
 def build_server(
     tools: RDRTools,
     *,
@@ -787,6 +830,50 @@ def build_server(
             calls = [c for c in calls if c["at"] >= cutoff]
         limit = maxResults if maxResults is not None else limit
         return {"provider": "rdr", "calls": calls[-max(1, min(limit, 100)) :]}
+
+    # -- shared Herdr Agent operations ------------------------------------
+
+    @tool()
+    async def list_agents(device: str) -> dict[str, Any]:
+        """List live reporting Herdr Agents on this device, including unmanaged Agents."""
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return await herdr_call(client, ["list", "--local"])
+        return await tools.call("list_agents", device, work)
+
+    @tool()
+    async def inspect_agent(device: str, terminal: str, cursor: dict[str, Any] | None = None,
+                            limit: int = 80) -> dict[str, Any]:
+        """Read native Agent events, execution facts, pending evidence and session binding.
+        Pass the returned cursor for changes. Unknown identity is not an empty history.
+        """
+        terminal = local_herdr_address(terminal)
+        if not 1 <= limit <= 200:
+            raise ToolError("[invalid] limit must be 1–200")
+        args = ["inspect", terminal, "--limit", str(limit)]
+        if cursor is not None:
+            encoded = json.dumps(cursor, separators=(",", ":"))
+            if len(encoded) > 4096:
+                raise ToolError("[invalid] cursor too large")
+            args += ["--cursor=" + encoded]
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return await herdr_call(client, args)
+        return await tools.call("inspect_agent", device, work)
+
+    @tool()
+    async def send_agent_message(device: str, terminal: str, binding: str, message: str) -> dict[str, Any]:
+        """Submit a message to an inspected idle Agent. Use the exact native.binding.
+        No permission approval or force. Native delivery remains unconfirmed; inspect before retrying.
+        """
+        terminal = local_herdr_address(terminal)
+        if not re.fullmatch(r"[0-9a-f]{64}", binding) or not message.strip() or len(message.encode()) > 24000:
+            raise ToolError("[invalid] inspected binding and bounded message required")
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return await herdr_call(client, ["send", terminal, "--binding=" + binding, "--message=" + message],
+                                    mutating=True)
+        return await tools.call("send_agent_message", device, work)
 
     # -- processes -----------------------------------------------------------
 
