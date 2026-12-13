@@ -5,13 +5,18 @@
 
 ## 1. 生产观测（脱敏）
 
-- 控制链日志：主设备（下称 Mac）`gateway.device_offline` 48 次，其中 45 次原因为心跳
-  `TimeoutError`；`relay_sessions` 49。同一窗口另外三台约各 2 次，另一台 0 次。
-- Runtime epoch 在窗口内未变化，说明 Runtime 没有重启；Relay 每次掉线后都重新建立控制
-  连接（sessions = offline + 1）。
-- Mac 由 launchd 自动启动并保活，另有独立的 `caffeinate` assertion；本轮没有取得 Mac 侧
-  的 sleep/wake、网络切换或进程日志，不能证明 RDR 能管理该 assertion，也不修改全局电源
-  策略。
+**2026-12-13 用户事实修正。** Mac 的 48 次 offline 和 45 次心跳 `TimeoutError` 来自用户
+关机，是预期离线，不是 RDR P0 稳定性故障。没有逐事件映射，本文件不做逐次归因。长期运行
+设备是 `lemon_32t`、`lemon_hnsw`、`yhn`、`yhn2` 四台；Mac 的验收只要求开机/登录/网络
+恢复后自动接入并复用原设备身份，不要求关机期间在线，也不修改电源策略。
+
+- 控制链日志：Mac `gateway.device_offline` 48 次，其中 45 次原因为心跳 `TimeoutError`；
+  `relay_sessions` 49。同一窗口另外三台约各 2 次，另一台 0 次。这些数字保留为历史观测，
+  不再作为 RDR 稳定性故障证据。
+- Runtime epoch 在窗口内未变化；Relay 每次掉线后都重新建立控制连接
+  （sessions = offline + 1）。这与关机后重新开机再接入的顺序一致，但没有逐事件映射，
+  不据此断言每一次都是关机。
+- Mac 由 launchd 自动启动并保活，另有独立的 `caffeinate` assertion；不修改全局电源策略。
 
 ## 2. 机制判断
 
@@ -25,8 +30,9 @@ Gateway 的 `_control` 以 `3 × heartbeat`（默认 15 s）为静默窗口：�
    新建一个本地 client，最长等待 10 s；当它比 Gateway 静默窗口更慢时，控制连接仍然健康，
    设备却被判离线并反复重连。
 
-第 2 类已在本机复现。第 1 类无法从 Gateway 单侧日志区分，需要设备侧 sleep/wake 或网络
-日志；本轮没有取得。
+第 2 类已在本机复现，是独立于 Mac 的协议缺陷。Mac 的第 1 类已由用户确认为关机导致的预期
+离线；不再要求解释 Mac 的每一次 `TimeoutError`。四台常驻设备的异常掉线仍需要按同一机制
+区分预期维护重启/关机与异常断连。
 
 ## 3. 本地复现（修复前）
 
@@ -117,27 +123,27 @@ CI（`rdr-platforms`）四组 job 全部通过：Ubuntu 3.10/3.12（约 1m46s/1m
 
 ## 8. 未验证 / 边界
 
-- 没有 Mac 侧日志，无法证明 45 次 `TimeoutError` 的具体原因是休眠还是网络中断。本修复
-  不保证休眠主机保持在线；它消除的是“本地 probe 慢导致健康控制连接被判离线”这一类
-  误判，并让下次掉线事件能按 `beats` 与时长区分。
-- 没有在真实主设备执行修复后的 100 次无副作用短命令与断连注入；没有生产部署。
+- Mac 离线已由用户确认为关机。本修复不保证关机设备在线；它消除的是“本地 probe 慢导致
+  健康控制连接被判离线”这一类独立误判。Mac 只验收开机/登录/网络恢复后自动接入和身份
+  复用，不再做 Mac 网络根因专项。
+- 没有在四台常驻设备执行修复后的 100 次无副作用短命令与断连注入；没有生产部署。
 - 没有用真实 ChatGPT 会话验证 1/8/24 h token 过期、重新登录、刷新失败。
 - 生产观测里的 1037/1038 是 Gateway 请求层统计，不等于端到端 SLO。
 
 ## 9. 2026-12-13 追加诊断
 
-控制方通过现有 RDR 连接 macbook，执行只读 `pmset -g log` 的 sleep/wake 窄筛选，没有
-匹配。因此 45 次 `TimeoutError` 的休眠/网络成因仍未确认。本轮只补 Mac 侧缺失的诊断
-记录，不改变心跳间隔、认证、电源策略或控制连接。
+用户随后确认 Mac 的离线来自关机。第 9 节的诊断事件不再用于追查 Mac 网络根因，但作为
+四台常驻设备（`lemon_32t`、`lemon_hnsw`、`yhn`、`yhn2`）的异常掉线与预期维护重启区分
+工具保留。它们不改变心跳间隔、认证、电源策略或控制连接。
 
 ### 9.1 现有日志缺口
 
 - `relay.connected` 会记录控制连接建立。但 Gateway 正常关闭连接时，`_session` 捕获
-  `IncompleteReadError` 后直接返回，不写任何会话结束事件。Mac 只能看到“连接过”，
+  `IncompleteReadError` 后直接返回，不写任何会话结束事件。设备日志只能看到“连接过”，
   看不到“何时、为何结束”。
 - 没有每会话心跳数、最后一次心跳距结束的时间、心跳发送间隔的最大缺口。
 - 没有本地 readiness probe 的耗时和失败计数。慢 probe 在 #214 后不会再导致掉线，
-  但无法从 Mac 侧判断唤醒后 Runtime 是否迟迟不响应。
+  但无法从设备侧判断 runtime 是否迟迟不响应。
 - 没有事件循环整体停摆的证据。主机休眠或进程挂起时，Relay 无法执行任何代码，只能
   在恢复后通过前后两次日志的墙钟时间差看出来。
 
@@ -205,63 +211,60 @@ Relay 事件的 `at` 是 epoch 秒；Gateway `device_offline` 也带 `at`、`ses
   `.scratch/rdr-long-connection-recovery-20261213/dist/`，回滚沿用现有
   `deploy_gateway.sh` / `rollback_gateway.sh` 与设备脚本。
 
-## 10. 部署与真实设备验证准备（未执行）
+## 10. 四台常驻设备发布验收准备（2026-12-13 修正）
+
+目标设备：`lemon_32t`、`lemon_hnsw`、`yhn`、`yhn2`。Gateway 使用同一制品。Mac 不在
+本轮发布验收范围，只验收开机/登录/网络恢复后的自动接入与原设备身份复用。
 
 ### 10.1 候选制品
 
-- 源码：`origin/main` `823f417`（#214 + 本轮 Relay 诊断）。
+- 源码：`origin/main`，包含 #214 的心跳修复和 #215 的 Relay 诊断。
 - wheel：`rdr_runtime-1.1.0rc3-py3-none-any.whl`，SHA256
   `c9caafbc9118cbc1adc957e7c0667cb01b27fe830ff3c90f2fa78067973ae0d1`。
-- 版本字符串仍是 `1.1.0rc3`，与生产相同；部署和回滚都必须以 SHA256 识别制品，不能只看
-  版本号。
-- 本轮只改 Relay。Gateway 若要同时获得 #214 的 `beats` / `session_seconds` /
-  `last_seen_seconds`，需要同一个 wheel；只部署 Mac Relay 也能得到本轮新增的
-  `relay.session_closed` / `heartbeat_gap` / `probe_slow`。
+- 版本字符串仍是 `1.1.0rc3`，与生产相同；部署和回滚必须按 SHA256 识别，不能只看版本号。
+- 已核对 wheel 内的 `relay.py` 含 `relay.session_closed` / `heartbeat_gap` /
+  `probe_slow`，`gateway.py` 含 `session_seconds`。
 
-### 10.2 回滚准备
+### 10.2 部署与回滚
 
-Gateway（沿用既有脚本，实际执行前先确认 unit 与备份路径）：
+- Gateway 沿用 `deploy_gateway.sh` / `rollback_gateway.sh`，部署前确认 unit 和
+  `before-main-<commit>` 备份。
+- Linux 设备沿用 `deploy_fleet_device.sh` / `rollback_fleet_device.sh`，逐台记录旧
+  venv、unit、备份目录、当前 epoch 与 identity。不要覆盖旧 venv。
+- 生产切换由主控或现有授权通路执行。本会话没有直接 SSH/RDR 凭据，不把自身 SSH 缺失
+  当作全局阻塞，也不重复启动无意义的 Mac 实验。
 
-```bash
-bash deploy_gateway.sh <wheel> <sha256> <commit>   # 自动保存 unit 备份
-bash rollback_gateway.sh /var/backups/rdr-auth0/rdr-account-gateway.before-main-<commit>.service
-```
+### 10.3 发布验收
 
-设备（沿用 `deploy_fleet_device.sh` / `rollback_fleet_device.sh` 的同一契约）。Mac 使用
-launchd 时，回滚点是旧 venv 路径和旧 plist：
+**A. 连接与掉线分类。** 读取 Gateway 的 `device_online` / `device_offline` /
+`relay_sessions`，区分计划维护重启或关机与无计划异常掉线。每条异常掉线关联设备侧
+`relay.session_closed`、`relay.heartbeat_gap`、`relay.probe_slow`。预期维护事件单独记录，
+不混入异常掉线率。
 
-```bash
-# 部署前
-launchctl print gui/$(id -u)/<label> | grep -iE 'program|stdout|stderr'
-cp <plist> /var/backups/rdr-relay/<plist>.before-main-<commit>
-# 部署：新 venv 安装 wheel，plist 指向新 venv，kickstart
-# 回滚：恢复 plist，launchctl kickstart -k gui/$(id -u)/<label>
-```
+**B. 长空闲首次请求。** 四台设备分别在做完准备后空闲至少 5 分钟和 30 分钟，再执行一条
+无副作用 `start_process` + `read_process_output`。记录工具是否成功、`exit_code`、
+`eof`、`start_ack_ms`、首次输出时延和端到端时延。
 
-不要覆盖旧 venv。旧 venv 和旧 plist 备份是回滚依据。
+**C. 登录与 Token 续期。** 本地 `Account` 已用可控时钟覆盖 1/8/24 小时和并发过期。
+真实 ChatGPT 侧的过期、刷新和重新登录需要受控观察；不修改 Auth0、账号绑定或 scope。
 
-### 10.3 真实设备验证顺序（需 Mac 控制权）
+**D. 失败恢复。** 断连后按原 `execution_id` 与 epoch 查询。找到记录就继续使用；`not_found`
+只表示查询时刻无记录；epoch 改变或有副作用命令不盲目重放。
 
-1. 只读采集：按 9.3 读取当前 Relay 日志路径、已有 `relay.connected` /
-   `relay.disconnected`、`pmset` 与 `log show`；记录当前 `epoch`、`identity`。
-2. 计算并核对 wheel SHA256，不匹配就停止。
-3. 在非活跃窗口部署新 Relay，重启后确认 `online/ready`，执行一条无副作用
-   `start_process` + `read_process_output`，确认 `exit_code=0` 和完整输出。
-4. 等待一次自然空闲或休眠周期。读取 `relay.session_closed`、`relay.heartbeat_gap`、
-   `relay.probe_slow`，与 Gateway 的 `device_offline` 及 `pmset` / `log show` 对齐。
-5. 如需复测断连恢复：按原 `execution_id` 与 epoch 查询，不重发有副作用命令；确认
-   `not_found` 只表示查询时刻无记录。
-6. 回滚演练：恢复旧 plist，重启 Relay，确认 `online/ready` 和一条短命令通过。
+**E. HC 端到端。** 用现有只读 `hc ls --json`、`hc get`、`hc read`，以及隔离的 `send`
+和长任务 fixture，分别测原生 HC 与经 RDR 执行的耗时。记录工具成功、执行完成和端到端
+时延三项，不用工具成功代替业务完成。已有基线：原生 `hc ls --json` 4.3 ms、`get`
+1.7 ms、`read` 1.5 ms；`lemon_32t` 51 次 `start_process` p50 1202 ms、p95 1778 ms、
+p99 4351 ms，48 次读取 p50 361 ms、p95 1830 ms；超过 5 分钟空闲 6/6 成功，超过 30 分钟
+2/2 成功。
 
-### 10.4 当前阻塞与需要用户执行的动作
+**F. 调用历史。** 核对 `get_recent_tool_calls` 和本地调用历史在 Gateway 重启后的可见性、
+有限保留和关联字段。历史只记录工具名、设备、结果类别、耗时、`execution_id`、epoch 和
+关联 id；不记录命令、输出、文件内容或凭证。HTTP 200 和工具调用成功都不等于业务执行完成。
 
-- Gateway 主机拒绝本机和已接入设备的 SSH publickey，不能部署 Gateway 或读取其 journal。
-- 本会话没有 Mac 的 SSH 或 RDR account 凭据。当前持有 RDR 控制连接的一方需要执行 10.3
-  的只读步骤；部署步骤会短暂中断该控制连接，必须在允许中断的窗口执行。
-- 本轮没有部署、没有重启、没有修改电源策略，也没有绕过 SSH 拒绝。
+### 10.4 指标口径
 
-需要用户执行的最小动作：
-
-1. 通过当前 RDR 会话在 Mac 上运行 9.3 的只读命令，返回 Relay 日志路径和最近事件。
-2. 决定是否在受控窗口部署 10.1 的 wheel，并提供可用的传输/重启入口。
-3. 若希望同时更新 Gateway，提供 Gateway 的合法部署入口；否则只部署 Mac Relay。
+- 工具成功：MCP 调用返回非错误结果。
+- 执行完成：Runtime 记录 `exit_code`、`eof` 和完整输出。
+- 业务完成：目标任务实际达成，需要单独检查产物或副作用。
+- 所有比例都带样本量；小样本不作为 SLO 或 99.9% 可用性证明。
