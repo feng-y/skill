@@ -1318,6 +1318,12 @@ class Store:
             kind=None
             if status in ("done","blocked","error","finished","missing","identity_changed","unavailable"):
                 kind="worker."+status
+            elif status=="idle" and old is None:
+                # Existing workers may already be idle when management begins.
+                # Launch association can have emitted the same readiness event.
+                pending=self.rows("SELECT payload FROM inbox WHERE todo_id=? AND kind='worker.ready' AND settled=0",(todo_id,))
+                if not any((decode(r["payload"]) or {}).get("address")==address for r in pending):
+                    kind="worker.ready"
             elif status=="idle" and (old or {}).get("status")=="working":
                 # Idle after a working turn is also a turn end, not acceptance.
                 kind="worker.done"
@@ -1857,7 +1863,7 @@ class Store:
                 raise Conflict("unknown actions remain; reconcile or explicitly defer")
             # A turn end is not a disposition. Do not let a summary-only settle
             # or an unrelated action hide executable or unaccepted work.
-            turn_ends=self.rows("SELECT todo_id,kind,payload FROM inbox WHERE wake_id=? AND kind IN ('worker.done','worker.finished') AND todo_id IS NOT NULL",(wake_id,))
+            turn_ends=self.rows("SELECT todo_id,kind,payload FROM inbox WHERE wake_id=? AND kind IN ('worker.ready','worker.done','worker.finished','worker.blocked') AND todo_id IS NOT NULL",(wake_id,))
             for row in turn_ends:
                 todo_id=row["todo_id"]; event=todo_id+":"+row["kind"]
                 if self.row("SELECT id FROM actions WHERE todo_id=? AND state IN ('prepared','unknown') LIMIT 1",(todo_id,)):
@@ -1871,6 +1877,10 @@ class Store:
                     raise Conflict("turn end on "+event+" is blocked without a recovery condition")
                 payload=decode(row["payload"]) or {}
                 address=payload.get("address") if isinstance(payload,dict) else None
+                if row["kind"]=="worker.blocked" and address:
+                    observed=self.row("SELECT observed FROM workers WHERE todo_id=? AND address=?",(todo_id,address))
+                    if observed and (decode(observed["observed"]) or {}).get("status")=="working":
+                        continue # Actual recovery has already resumed execution.
                 replied=accepted=launched=False
                 for a in self.rows("SELECT kind,target FROM actions WHERE todo_id=? AND wake_id=? AND state='confirmed'",(todo_id,wake_id)):
                     target=decode(a["target"])

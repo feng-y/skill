@@ -159,6 +159,35 @@ class ChiefStateTests(unittest.TestCase):
         with self.assertRaises(Conflict):self.s.change_todo("a",1,generation=self.g,status="completed")
         self.s.change_todo("a",1,generation=self.g,status="completed",evidence=["test artifact"])
 
+    def test_first_observed_idle_worker_requires_a_disposition(self):
+        # A worker may have been idle for a long time before it was bound.
+        observed={"status":"idle","turn":7}
+        self.s.observe("a","t2",observed)
+        self.s.observe("a","t2",observed)
+        events=self.s.rows("SELECT * FROM inbox WHERE kind='worker.ready' AND todo_id='a'")
+        self.assertEqual(1,len(events))
+        self.assertEqual("t2",decode(events[0]["payload"])["address"])
+        wake=self.wake()
+        with self.assertRaisesRegex(Conflict,"no disposition"):
+            self.s.settle(wake,self.g,"already idle")
+        self.prepare(wake)
+        self.s.begin_action("act",self.g)
+        self.s.action_result("act","confirmed",{"started":True})
+        self.s.settle(wake,self.g,"dispatched actual work")
+        self.s.observe("a","t2",observed)
+        self.assertIsNone(self.s.prepare_wake(self.g))
+
+    def test_blocked_worker_requires_an_explicit_recovery_condition(self):
+        self.s.observe("a","t2",{"status":"blocked","turn":7})
+        wake=self.wake()
+        with self.assertRaisesRegex(Conflict,"no disposition"):
+            self.s.settle(wake,self.g,"worker is blocked")
+        self.s.change_todo("a",1,generation=self.g,status="blocked",next_action="inspect current facts")
+        with self.assertRaisesRegex(Conflict,"recovery condition"):
+            self.s.settle(wake,self.g,"still blocked")
+        self.s.change_todo("a",2,generation=self.g,next_action="await user's SSO login")
+        self.s.settle(wake,self.g,"blocked on the user's SSO login")
+
     def test_idle_after_working_is_a_turn_end_event(self):
         self.s.observe("a","t2",{"status":"working","turn":2})
         self.s.observe("a","t2",{"status":"idle","turn":2})
