@@ -202,8 +202,14 @@ export class OutboxDispatcher {
     for (const scope of await this.options.scopes()) {
       for (const message of (await this.options.outbox.list(scope)).filter(item => item.state === 'unconfirmed')) {
         const status = await this.options.transport.status(message);
-        if (status === 'sent') await this.options.outbox.resolve(scope, message.messageId, 'sent');
-        else if (status === 'failed') await this.options.outbox.resolve(scope, message.messageId, 'failed');
+        if (status === 'sent') {
+          // Resolution is a confirmed delivery, so it owes the same reported receipt as a direct send.
+          const resolved = await this.options.outbox.resolve(scope, message.messageId, 'sent');
+          if (resolved) {
+            try { await this.options.onSent?.(scope, message); }
+            catch (error) { (this.options.logger ?? console).error('superagent_outbox_on_sent_failed', error); }
+          }
+        } else if (status === 'failed') await this.options.outbox.resolve(scope, message.messageId, 'failed');
       }
     }
   }
