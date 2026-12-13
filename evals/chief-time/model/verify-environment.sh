@@ -4,7 +4,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 jar="${TLA2TOOLS:-/root/.local/share/to-pages/tla2tools-1.7.4.jar}"
 [ -f "$jar" ] || { echo "TLA2TOOLS jar not found; set TLA2TOOLS" >&2; exit 2; }
 out="${1:-$(mktemp -d /tmp/chief-environment-tlc-XXXXXX)}"
-models="${MODELS:-ChiefEnvironment ChiefRecovery ChiefArtifact}"
+models="${MODELS:-ChiefEnvironment ChiefRecovery ChiefArtifact ChiefPermission}"
 mkdir -p "$out"
 work="$(mktemp -d /tmp/chief-environment-work-XXXXXX)"
 for m in $models; do cp "$here/$m".tla "$here/$m".*cfg "$work/"; done
@@ -47,6 +47,12 @@ run ChiefArtifact ChiefArtifact.profileLock.cfg "Invariant OneWriter is violated
 run ChiefArtifact ChiefArtifact.textRefusal.cfg "Action property AbsentIsRefusal is violated"
 run ChiefArtifact ChiefArtifact.parentLock.cfg "Invariant WriterHoldsLock is violated"
 run ChiefArtifact ChiefArtifact.statusNoLock.cfg "Invariant StatusSeesQuietTarget is violated"
+run ChiefPermission ChiefPermission.cfg "No error has been found"
+run ChiefPermission ChiefPermission.noBeginRecheck.cfg "Invariant KeyUnderGrant is violated"
+run ChiefPermission ChiefPermission.staleGrant.cfg "Invariant KeyUnderGrant is violated"
+run ChiefPermission ChiefPermission.resendUnknown.cfg "Invariant AbsentMeansNoKey is violated"
+run ChiefPermission ChiefPermission.confirmOnChange.cfg "Invariant NoFalseConfirm is violated"
+run ChiefPermission ChiefPermission.absentOnUnconfirmed.cfg "Invariant AbsentMeansNoKey is violated"
 for m in $models; do
   echo "$m: $(grep -hoE '^[0-9]+ states generated, [0-9]+ distinct states found|depth of the complete state graph search is [0-9]+' "$out/$m.cfg.tlc.log" | paste -sd' ')"
 done

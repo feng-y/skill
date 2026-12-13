@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -145,8 +146,13 @@ def brief(req):
             ("status", ["git", "status", "--short"]), ("log", ["git", "log", "--oneline", "-5"]),
             ("diffstat", ["git", "diff", "--stat", "HEAD"]), ("diff", ["git", "diff", "HEAD"]))}
         workspaces.append({"address": w["address"], "cwd": cwd, **evidence})
-    environment_facts = grants(store, req["todo"]) if "environment" in store.todo(req["todo"])["authority"] else []
+    authority = store.todo(req["todo"])["authority"]
+    environment_facts = grants(store, req["todo"]) if "environment" in authority else []
+    permissions = store.rows("SELECT id,address,tool,command,decision,created FROM permission_grants WHERE todo_id=? AND revoked IS NULL"
+                             " AND id NOT IN (SELECT json_extract(target,'$.grant') FROM actions WHERE kind='permission' AND state IN ('unknown','confirmed'))",
+                             (req["todo"],)) if "permission" in authority else []
     return {"generation": store.profile()["generation"], "inspect": inspect_todo(store, req["todo"]), "environment": environment_facts,
+            "permissions": permissions,
             "replies": [{**r, "body": r["body"][-4000:]} for r in replies], "workspaces": workspaces}
 
 
@@ -163,6 +169,11 @@ def authorize(req):
         if "environment" not in t["authority"]:
             return {"decision": "deny", "reason": "Todo does not grant environment repair"}
         if not store.row("SELECT id FROM environment_grants WHERE id=? AND todo_id=? AND revoked IS NULL", (req["target"], t["id"])):
+            return {"decision": "deny", "reason": "no active user grant " + req["target"]}
+    if req["kind"] == "hoopoe.permission":
+        if "permission" not in t["authority"]:
+            return {"decision": "deny", "reason": "Todo does not grant native permission decisions"}
+        if not store.row("SELECT id FROM permission_grants WHERE id=? AND todo_id=? AND revoked IS NULL", (req["target"], t["id"])):
             return {"decision": "deny", "reason": "no active user grant " + req["target"]}
     return {"decision": "allow", "revision": t["revision"]}
 
@@ -294,6 +305,76 @@ def repair_status(req):
         return {"status": "unknown", "action": aid}
 
 
+DENIED = re.compile(r"the user doesn't want to proceed|aborted by user|user rejected|rejected by user", re.I)
+
+
+def decided_as_granted(g, native_result):
+    return native_result == ("confirmed" if g["decision"] == "allow_once" else "declined")
+
+
+def permission(req):
+    store = managed_store(req["root"])
+    g = store.row("SELECT * FROM permission_grants WHERE id=?", (req["target"],))
+    if not g:
+        return {"status": "failed", "retryable": False, "error": "unknown permission grant"}
+    aid, generation = action_id(req["operationId"]), store.profile()["generation"]
+    a = store.row("SELECT state,receipt FROM actions WHERE id=?", (aid,))
+    if a and a["state"] == "confirmed":
+        return {"status": "confirmed", "receipt": decode(a["receipt"])}
+    if a and a["state"] == "unknown":
+        raise HCError("action " + aid + ": an earlier decision may have reached the terminal; never sent again", "unconfirmed")
+    try:
+        card = HC().herdr_read("card", g["address"])
+    except HCError as e:
+        return {"status": "failed", "retryable": True, "error": "no current card: " + str(e)}
+    try:
+        store.prepare_action(generation, req["todo"], req["revision"], aid, "permission",
+                             {"grant": g["id"], "address": g["address"], "request_id": g["request_id"]},
+                             {"decision": g["decision"], "operation": req["operationId"]})
+        store.begin_action(aid, generation, card)
+    except Conflict as e:
+        store.cancel_action(aid, str(e))
+        return {"status": "failed", "retryable": False, "error": str(e), "action": aid}
+    try:
+        receipt, refused = HC().herdr_approve(g["address"], g["binding"], g["request_id"], g["decision"])
+    except HCError as e:
+        store.action_result(aid, "unknown", {"action": aid, "error": e.kind})
+        raise HCError("action " + aid + ": " + str(e), "unconfirmed")
+    if refused:
+        store.action_result(aid, "absent", {"action": aid, "refused": refused})
+        return {"status": "failed", "retryable": False, "error": "herdr-tools refused before any key: " + refused, "action": aid}
+    receipt = {"action": aid, **receipt}
+    if receipt.get("submission") == "hc_returned" and decided_as_granted(g, receipt.get("native_result")):
+        store.action_result(aid, "confirmed", receipt)
+        return {"status": "confirmed", "receipt": receipt}
+    store.action_result(aid, "unknown", receipt)
+    raise HCError("action " + aid + ": the native decision is not proven", "unconfirmed")
+
+
+def permission_status(req):
+    store = managed_store(req["root"])
+    aid = action_id(req["operationId"])
+    store.cancel_action(aid, "SuperAgent status found no decision in flight")
+    a = store.row("SELECT state,target,receipt FROM actions WHERE id=? AND kind='permission'", (aid,))
+    if not a or a["state"] in ("cancelled", "absent"):
+        return {"status": "absent"}
+    if a["state"] == "confirmed":
+        return {"status": "confirmed", "receipt": decode(a["receipt"])}
+    g = store.row("SELECT * FROM permission_grants WHERE id=?", (decode(a["target"])["grant"],))
+    try:
+        events = HC().herdr_read("history", g["address"], "--limit=200")["events"]
+    except HCError:
+        return {"status": "unknown", "action": aid}
+    results = [e for e in events if e.get("kind") == "tool_result" and e.get("call_id") == g["native_call_id"]]
+    if results:
+        declined = results[-1].get("is_error") is True or bool(DENIED.search(str(results[-1].get("text", ""))))
+        if decided_as_granted(g, "declined" if declined else "confirmed"):
+            receipt = {"action": aid, "settled": "native tool_result", "call_id": g["native_call_id"], "declined": declined}
+            store.action_result(aid, "confirmed", receipt)
+            return {"status": "confirmed", "receipt": receipt}
+    return {"status": "unknown", "action": aid}
+
+
 def update(req):
     store = managed_store(req["root"])
     wanted = {k: req[k] for k in ("status", "next_action", "evidence", "delivery") if req.get(k) is not None}
@@ -326,7 +407,8 @@ def check(req):
     return {"status": "confirmed", "receipt": {"argv": argv, **run(argv, cwd_of(w["address"]))}}
 
 
-OPS = {"poll": poll, "ack": ack, "brief": brief, "authorize": authorize, "send": send, "status": status, "repair": repair, "repair_status": repair_status, "update": update, "ask": ask, "check": check}
+OPS = {"poll": poll, "ack": ack, "brief": brief, "authorize": authorize, "send": send, "status": status, "repair": repair, "repair_status": repair_status,
+       "permission": permission, "permission_status": permission_status, "update": update, "ask": ask, "check": check}
 
 
 def main():

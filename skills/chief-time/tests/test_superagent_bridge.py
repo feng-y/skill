@@ -245,6 +245,193 @@ class SuperAgentEngineTests(unittest.TestCase):
 COMPONENT=Path(__file__).resolve().parents[3]/"superagent"/"environment"/"agent_environment.py"
 
 
+def card(request="r1",command="touch /tmp/sa-p2-x/ok",call_id="toolu_1",**prompt):
+    return {"state":"ready","request_id":request,"binding":"B1",
+            "prompt":{"kind":"approval","tool":"Bash","command":command,"native_call_id":call_id,"actions":["allow_once","deny"],**prompt}}
+
+
+def receipt(submission="hc_returned",native_result="confirmed"):
+    return {"submission":submission,"native_result":native_result,"atomic_session_check":False,"native_delivery":"unconfirmed"},None
+
+
+class PermissionTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.root=str(Path(self.tmp.name)/"chief")
+        self.store=Store(self.root)
+        for todo,address in (("todo-a","t1"),("todo-b","t2")):
+            self.store.create_todo(todo,"goal","acceptance",["send","permission"],auto=True)
+            self.store.bind(todo,{"address":address,"core":"c","created_ms":1,"pid":1,"foreground_pid":1,"app":"w","session":None})
+        (Path(self.root)/"engine.json").write_text(json.dumps({"engine":"superagent"}))
+        self.store.engage_superagent()
+        self.card=card()
+        self.history=[]
+        reads={"card":lambda: self.card,"history":lambda: {"events":self.history}}
+        self.read=mock.patch.object(superagent_bridge.HC,"herdr_read",side_effect=lambda op,*a: reads[op]())
+        self.read.start()
+
+    def tearDown(self):
+        self.read.stop();self.store.close();self.tmp.cleanup()
+
+    def grant(self,decision="allow_once",todo="todo-a",address="t1"):
+        return self.store.grant_permission(todo,address,self.card,decision)["id"]
+
+    def permission(self,grant,operation="op-p1",todo="todo-a"):
+        return call({"op":"permission","root":self.root,"todo":todo,"target":grant,"operationId":operation,
+                     "revision":self.store.todo(todo)["revision"]})
+
+    def status(self,operation="op-p1"):
+        return call({"op":"permission_status","root":self.root,"operationId":operation})[1]["status"]
+
+    def state(self,operation="op-p1"):
+        return self.store.row("SELECT state FROM actions WHERE id=?",(superagent_bridge.action_id(operation),))["state"]
+
+    def test_an_allow_once_is_delivered_once_and_confirmed_by_the_native_result(self):
+        g=self.grant()
+        with mock.patch.object(superagent_bridge.HC,"herdr_approve",return_value=receipt()) as approve:
+            code,reply=self.permission(g)
+            self.assertEqual((code,reply["status"],reply["receipt"]["native_result"]),(0,"confirmed","confirmed"))
+            self.assertEqual(approve.call_args.args,("t1","B1","r1","allow_once"))
+            self.assertEqual(self.permission(g),(0,reply))
+            self.assertEqual(self.permission(g,"op-p2")[1]["error"],"this permission grant already decided once")
+            self.assertEqual(approve.call_count,1)
+        self.assertEqual((self.state(),self.status()),("confirmed","confirmed"))
+        with mock.patch.object(superagent_bridge,"cwd_of",side_effect=HCError("offline")):
+            self.assertEqual(call({"op":"brief","root":self.root,"todo":"todo-a"})[1]["permissions"],[])
+
+    def test_a_deny_is_confirmed_only_by_a_declined_native_result(self):
+        g=self.grant("deny")
+        with mock.patch.object(superagent_bridge.HC,"herdr_approve",return_value=receipt(native_result="declined")) as approve:
+            self.assertEqual(self.permission(g)[1]["status"],"confirmed")
+        self.assertEqual(approve.call_args.args[3],"deny")
+
+    def test_only_an_exact_pending_request_bound_to_one_native_call_can_be_granted(self):
+        for wrong in ({**card(),"state":"none"},card(kind="question"),card(tool="Write"),card(call_id=None)):
+            self.card=wrong
+            with self.assertRaisesRegex(Exception,"only a ready approval bound to one native call"):
+                self.grant()
+        self.card=card()
+        with self.assertRaisesRegex(Exception,"worker is not bound to this todo"):
+            self.grant(address="t2")
+        with self.assertRaisesRegex(Exception,"allow_once or deny"):
+            self.grant("allow_always")
+
+    def test_a_replaced_or_changed_request_never_receives_the_old_decision(self):
+        g=self.grant()
+        with mock.patch.object(superagent_bridge.HC,"herdr_approve") as approve:
+            for i,changed in enumerate((card(request="r2"),card(command="touch /tmp/other"),card(call_id="toolu_2"),{"state":"none"})):
+                self.card=changed
+                reply=self.permission(g,"op-c%d"%i)[1]
+                self.assertEqual((reply["status"],reply["retryable"]),("failed",False))
+                self.assertEqual(self.state("op-c%d"%i),"cancelled")
+            self.assertEqual(approve.call_count,0)
+
+    def test_authority_revocation_and_another_todos_grant_make_no_call(self):
+        g=self.grant()
+        authorize={"op":"authorize","root":self.root,"kind":"hoopoe.permission","todo":"todo-a","target":g}
+        self.assertEqual(call(authorize)[1]["decision"],"allow")
+        self.assertEqual(call({**authorize,"todo":"todo-b"})[1]["decision"],"deny")
+        with mock.patch.object(superagent_bridge.HC,"herdr_approve") as approve:
+            self.store.revoke_permission(g)
+            self.assertEqual(call(authorize)[1]["decision"],"deny")
+            self.assertEqual(self.permission(g)[1]["error"],"permission decision is outside an active user grant")
+            self.assertEqual(self.permission(g,"op-p2",todo="todo-b")[1]["error"],"permission decision is outside an active user grant")
+            self.store.change_todo("todo-a",self.store.todo("todo-a")["revision"],authority=["send"])
+            self.assertEqual(call(authorize)[1]["decision"],"deny")
+            self.assertEqual(approve.call_count,0)
+
+    def test_only_a_structured_local_refusal_is_absent(self):
+        g=self.grant()
+        with mock.patch.object(superagent_bridge.HC,"herdr_approve",return_value=(None,"changed")):
+            reply=self.permission(g)[1]
+        self.assertEqual((reply["status"],reply["retryable"]),("failed",False))
+        self.assertEqual((self.state(),self.status()),("absent","absent"))
+
+    def test_an_unproven_decision_stays_unknown_and_is_never_sent_again(self):
+        outcomes=(HCError("herdr-tools approve outcome unknown","unconfirmed"),receipt("unconfirmed","unknown"),
+                  receipt("already_claimed","unknown"),receipt(native_result="pending"),receipt(native_result="declined"))
+        for i,outcome in enumerate(outcomes):
+            self.card=card(request="r%d"%i,call_id="toolu_%d"%i)
+            g=self.grant()
+            operation="op-u%d"%i
+            effect={"side_effect":outcome} if isinstance(outcome,Exception) else {"return_value":outcome}
+            with mock.patch.object(superagent_bridge.HC,"herdr_approve",**effect) as approve:
+                self.assertEqual(self.permission(g,operation)[0],3)
+                self.assertEqual((self.state(operation),self.status(operation)),("unknown","unknown"))
+                self.assertEqual(self.permission(g,operation)[0],3)
+                self.assertEqual(self.permission(g,operation+"b")[1]["error"],"another action on this todo remains unresolved")
+                self.assertEqual(approve.call_count,1)
+            self.store.action_result(superagent_bridge.action_id(operation),"absent",{"evidence":"reconciled in test"})
+
+    def test_status_settles_unknown_only_from_the_bound_native_tool_result(self):
+        g=self.grant()
+        with mock.patch.object(superagent_bridge.HC,"herdr_approve",return_value=receipt(native_result="pending")):
+            self.assertEqual(self.permission(g)[0],3)
+        self.history=[{"kind":"tool_call","call_id":"toolu_1"},{"kind":"tool_result","call_id":"toolu_9","text":"ok"}]
+        self.assertEqual(self.status(),"unknown")
+        self.history.append({"kind":"tool_result","call_id":"toolu_1","text":"The user doesn't want to proceed with this tool use."})
+        self.assertEqual((self.status(),self.state()),("unknown","unknown"))
+        self.history[-1]={"kind":"tool_result","call_id":"toolu_1","text":"","is_error":False}
+        self.assertEqual((self.status(),self.state()),("confirmed","confirmed"))
+
+    def test_a_deny_is_never_settled_by_a_tool_that_ran(self):
+        g=self.grant("deny")
+        with mock.patch.object(superagent_bridge.HC,"herdr_approve",return_value=receipt(native_result="pending")):
+            self.assertEqual(self.permission(g)[0],3)
+        self.history=[{"kind":"tool_result","call_id":"toolu_1","text":"done"}]
+        self.assertEqual(self.status(),"unknown")
+        self.history=[{"kind":"tool_result","call_id":"toolu_1","text":"denied","is_error":True}]
+        self.assertEqual(self.status(),"confirmed")
+
+    def test_a_crash_before_the_decision_is_absent_and_after_it_stays_unknown(self):
+        g=self.grant()
+        aid=superagent_bridge.action_id("op-p1");generation=self.store.profile()["generation"]
+        self.store.prepare_action(generation,"todo-a",self.store.todo("todo-a")["revision"],aid,"permission",
+                                  {"grant":g,"address":"t1","request_id":"r1"},{"decision":"allow_once","operation":"op-p1"})
+        self.assertEqual((self.status(),self.state()),("absent","cancelled"))
+        aid=superagent_bridge.action_id("op-p2")
+        self.store.prepare_action(generation,"todo-a",self.store.todo("todo-a")["revision"],aid,"permission",
+                                  {"grant":g,"address":"t1","request_id":"r1"},{"decision":"allow_once","operation":"op-p2"})
+        self.store.begin_action(aid,generation,self.card)
+        with mock.patch.object(superagent_bridge.HC,"herdr_approve") as approve:
+            self.assertEqual((self.status("op-p2"),self.permission(g,"op-p2")[0],approve.call_count),("unknown",3,0))
+
+    def test_another_todo_continues_while_one_decision_is_unknown(self):
+        g=self.grant()
+        with mock.patch.object(superagent_bridge.HC,"herdr_approve",side_effect=HCError("lost","unconfirmed")):
+            self.assertEqual(self.permission(g)[0],3)
+        other=self.grant(todo="todo-b",address="t2")
+        with mock.patch.object(superagent_bridge.HC,"herdr_approve",return_value=receipt()):
+            self.assertEqual(self.permission(other,"op-b1",todo="todo-b")[1]["status"],"confirmed")
+        with mock.patch.object(superagent_bridge.HC,"send",return_value={"started":True}):
+            reply=call({"op":"send","root":self.root,"todo":"todo-b","target":"t2","operationId":"op-b2",
+                        "revision":self.store.todo("todo-b")["revision"],"text":"go"})[1]
+        self.assertEqual((reply["status"],self.state()),("confirmed","unknown"))
+
+
+class HerdrApproveTests(unittest.TestCase):
+    def approve(self,stdout,exit_code=0,address="t1"):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp)/"out").write_text(stdout)
+            tool=Path(tmp)/"herdr-tools"
+            tool.write_text("#!/bin/sh\ncat %s/out\nexit %d\n" % (tmp,exit_code))
+            tool.chmod(0o755)
+            with mock.patch.dict("os.environ",{"CHIEF_HERDR_TOOLS":str(tool)}):
+                return superagent_bridge.HC("hc").herdr_approve(address,"B1","r1","allow_once")
+
+    def test_only_a_local_structured_refusal_sent_no_key(self):
+        ok=json.dumps({"protocol":1,"ok":True,"result":{"submission":"hc_returned"}})
+        self.assertEqual(self.approve(ok),({"submission":"hc_returned"},None))
+        refused=json.dumps({"protocol":1,"ok":False,"error":{"code":"changed","message":"request changed"}})
+        self.assertEqual(self.approve(refused,1),(None,"changed"))
+        unconfirmed=json.dumps({"protocol":1,"ok":False,"error":{"code":"unconfirmed","message":"hc keys failed"}})
+        for stdout,code,address in ((unconfirmed,1,"t1"),(refused,1,"mac/t1"),(refused,0,"t1"),("not json",1,"t1"),
+                                    (json.dumps({"protocol":2,"ok":True,"result":{}}),0,"t1")):
+            with self.assertRaises(HCError) as e:
+                self.approve(stdout,code,address)
+            self.assertEqual(e.exception.kind,"unconfirmed")
+
+
 class EnvironmentRepairTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()

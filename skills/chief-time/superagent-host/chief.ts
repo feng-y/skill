@@ -9,7 +9,7 @@ import type { BridgeReply } from './host.ts';
 
 export type Bridge = (request: Record<string, unknown>) => Promise<BridgeReply>;
 
-type ActionKind = 'send' | 'check' | 'update' | 'ask' | 'followup' | 'repair';
+type ActionKind = 'send' | 'check' | 'update' | 'ask' | 'followup' | 'repair' | 'permission';
 export type Action = {
   kind: ActionKind; target: string | null; text: string | null; argv: string[] | null; status: string | null;
   nextAction: string | null; evidence: string[] | null; delivery: string | null; question: string | null; basis: string | null;
@@ -27,7 +27,7 @@ export const DECISION_SCHEMA = {
       type: 'object', additionalProperties: false,
       required: ['kind', 'target', 'text', 'argv', 'status', 'nextAction', 'evidence', 'delivery', 'question', 'basis', 'options', 'seconds'],
       properties: {
-        kind: { type: 'string', enum: ['send', 'check', 'update', 'ask', 'followup', 'repair'] },
+        kind: { type: 'string', enum: ['send', 'check', 'update', 'ask', 'followup', 'repair', 'permission'] },
         target: nullable({ type: 'string' }), text: nullable({ type: 'string' }), argv: nullable(strings),
         status: nullable({ type: 'string', enum: ['active', 'reviewing', 'blocked', 'completed'] }),
         nextAction: nullable({ type: 'string' }), evidence: nullable(strings), delivery: nullable({ type: 'string' }), question: nullable({ type: 'string' }),
@@ -148,6 +148,8 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
         intents.push({ operationId, kind: 'hoopoe.check', target: action.target, input: { todo, argv: action.argv }, authorization });
       } else if (action.kind === 'repair' && action.target) {
         intents.push({ operationId, kind: 'hoopoe.environment', target: action.target, input: { todo, revision }, authorization });
+      } else if (action.kind === 'permission' && action.target) {
+        intents.push({ operationId, kind: 'hoopoe.permission', target: action.target, input: { todo, revision }, authorization });
       } else if (action.kind === 'update') {
         intents.push({ operationId, kind: 'hoopoe.update', target: todo, authorization, input: { todo, revision,
           status: action.status, next_action: action.nextAction, evidence: action.evidence, delivery: action.delivery } });
@@ -203,6 +205,7 @@ export function hoopoeExecutors(bridge: Bridge, agent: () => SuperAgent): Record
   return {
     'hoopoe.send': { idempotent: false, authorize, execute: viaBridge(bridge, 'send'), status: probe(bridge, 'status') },
     'hoopoe.environment': { idempotent: true, authorize, execute: viaBridge(bridge, 'repair'), status: probe(bridge, 'repair_status') },
+    'hoopoe.permission': { idempotent: false, authorize, execute: viaBridge(bridge, 'permission'), status: probe(bridge, 'permission_status') },
     'hoopoe.update': { idempotent: true, authorize, execute: viaBridge(bridge, 'update') },
     'hoopoe.ask': { idempotent: true, authorize, execute: viaBridge(bridge, 'ask') },
     'hoopoe.check': { idempotent: true, authorize, execute: viaBridge(bridge, 'check') },

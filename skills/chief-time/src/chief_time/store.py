@@ -15,7 +15,9 @@ class Conflict(RuntimeError):
 
 
 # rook: create/link/update the Rook Task and its collaboration writes; accept: Rook accept/return.
-AUTHORITY={"send","launch","worktree","merge","rook","accept","retire","environment"}
+AUTHORITY={"send","launch","worktree","merge","rook","accept","retire","environment","permission"}
+# herdr-tools binds these approvals to one native tool call by exact command.
+PERMISSION_TOOLS=("Bash","exec")
 GRANT_TARGET=("host","runtime","home","claude_dir","operation")
 
 # v10 has no decision-kind column. Every new Ask carries an invisible Markdown
@@ -119,6 +121,11 @@ CREATE TABLE IF NOT EXISTS environment_grants (
   id TEXT PRIMARY KEY, todo_id TEXT NOT NULL REFERENCES todos(id), host TEXT NOT NULL, runtime TEXT NOT NULL,
   home TEXT NOT NULL, claude_dir TEXT NOT NULL, operation TEXT NOT NULL, version TEXT NOT NULL,
   fingerprint TEXT NOT NULL, created REAL NOT NULL, revoked REAL
+);
+CREATE TABLE IF NOT EXISTS permission_grants (
+  id TEXT PRIMARY KEY, todo_id TEXT NOT NULL REFERENCES todos(id), address TEXT NOT NULL, binding TEXT NOT NULL,
+  request_id TEXT NOT NULL, native_call_id TEXT NOT NULL, tool TEXT NOT NULL, command TEXT NOT NULL,
+  decision TEXT NOT NULL CHECK(decision IN ('allow_once','deny')), created REAL NOT NULL, revoked REAL
 );
 CREATE TABLE IF NOT EXISTS outbox (
   id TEXT PRIMARY KEY, todo_id TEXT REFERENCES todos(id),
@@ -1607,6 +1614,43 @@ class Store:
             raise Conflict("current environment evidence differs from the grant")
         return g
 
+    def grant_permission(self, todo_id, address, card, decision):
+        if decision not in ("allow_once","deny"):
+            raise Conflict("a permission grant decides allow_once or deny")
+        prompt=card.get("prompt") or {}
+        if card.get("state")!="ready" or prompt.get("kind")!="approval" or prompt.get("tool") not in PERMISSION_TOOLS or not prompt.get("native_call_id"):
+            raise Conflict("only a ready approval bound to one native call can be granted")
+        with self.tx():
+            self.todo(todo_id)
+            if not self.row("SELECT 1 FROM workers WHERE todo_id=? AND address=? AND route_state='bound'",(todo_id,address)):
+                raise Conflict("worker is not bound to this todo")
+            gid=uuid.uuid4().hex
+            self.db.execute("INSERT INTO permission_grants(id,todo_id,address,binding,request_id,native_call_id,tool,command,decision,created)"
+                            " VALUES(?,?,?,?,?,?,?,?,?,?)",(gid,todo_id,address,card["binding"],card["request_id"],prompt["native_call_id"],
+                                                            prompt["tool"],prompt["command"],decision,now()))
+        return self.row("SELECT * FROM permission_grants WHERE id=?",(gid,))
+
+    def revoke_permission(self, grant_id):
+        with self.tx():
+            if not self.db.execute("UPDATE permission_grants SET revoked=? WHERE id=? AND revoked IS NULL",(now(),grant_id)).rowcount:
+                raise Conflict("no active permission grant "+grant_id)
+
+    def permission_scope(self, a, card):
+        target=decode(a["target"])
+        g=self.row("SELECT * FROM permission_grants WHERE id=? AND revoked IS NULL",(target.get("grant"),))
+        if not g or g["todo_id"]!=a["todo_id"] or decode(a["intent"]).get("decision")!=g["decision"]:
+            raise Conflict("permission decision is outside an active user grant")
+        if self.row("SELECT id FROM actions WHERE kind='permission' AND json_extract(target,'$.grant')=? AND id<>? AND state IN ('prepared','unknown','confirmed') LIMIT 1",
+                    (g["id"],a["id"])):
+            raise Conflict("this permission grant already decided once")
+        if not self.row("SELECT 1 FROM workers WHERE todo_id=? AND address=? AND route_state='bound'",(a["todo_id"],g["address"])):
+            raise Conflict("worker is not bound to this todo")
+        prompt=card.get("prompt") or {}
+        if (card.get("state"),card.get("request_id"),card.get("binding"),prompt.get("kind"),prompt.get("tool"),prompt.get("command"),prompt.get("native_call_id"))!=\
+           ("ready",g["request_id"],g["binding"],"approval",g["tool"],g["command"],g["native_call_id"]):
+            raise Conflict("the pending native request is not the granted one")
+        return g
+
     def recheck_environment(self, action_id, generation, evidence):
         with self.tx():
             self.check_generation(generation)
@@ -1633,6 +1677,8 @@ class Store:
                     raise Conflict("action lost its wake")
             if a["kind"]=="environment":
                 self.environment_scope(a,evidence or {})
+            if a["kind"]=="permission":
+                self.permission_scope(a,evidence or {})
             if a["kind"]=="send":
                 target=decode(a["target"])
                 bound=self.row("SELECT binding FROM workers WHERE todo_id=? AND address=? AND route_state='bound'",(a["todo_id"],target["address"]))
