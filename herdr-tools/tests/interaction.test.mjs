@@ -137,6 +137,29 @@ test('real permission boxes allow one-time allow or deny, never a persistent gra
   assert.equal(parsePrompt('claude-code', bash.split('\n').slice(3).join('\n'), [], 'permission'), null);
 });
 
+test('Claude 2.1.329 Bash approval binds the exact command in its projected permission pane', () => {
+  const command = 'printf x > /tmp/parity/perm.txt';
+  const left = ['old output', bar, ' Bash command',
+    ' Tip: auto mode handles these prompts for you — choose "switch to auto mode" below',
+    ' Write approval marker file', dash, ' ' + command, dash,
+    ' Do you want to proceed?', ' ❯ 1. Yes',
+    '   2. Yes, and always allow access to /tmp/parity from this project',
+    '   3. Yes, and switch to auto mode · auto mode handles these prompts for you',
+    '   4. No', '', ' Esc to cancel · Tab to amend', '', ''];
+  const screen = left.map((x, i) => x.padEnd(100) + '│' + (legacySide[i] ?? '')).join('\n');
+  const pending = call('Bash', 'legacy_bash', {command});
+  const p = parsePrompt('claude-code', screen, [pending], 'permission');
+  assert.equal(p.prompt.native_call_id, 'legacy_bash');
+  assert.equal(p.prompt.command, command);
+  assert.deepEqual(inputSteps(p.prompt, {kind: 'approval', decision: 'allow_once'}).map(s => s.keys), [['1']]);
+  assert.deepEqual(inputSteps(p.prompt, {kind: 'approval', decision: 'deny'}).map(s => s.keys), [['esc']]);
+  assert.equal(parsePrompt('claude-code', screen, [], 'permission'), null);
+  assert.equal(parsePrompt('claude-code', screen, [call('Bash', 'different', {command: command + 'x'})], 'permission'), null);
+  assert.equal(parsePrompt('claude-code', screen, [pending, call('Bash', 'duplicate', {command})], 'permission'), null);
+  assert.equal(parsePrompt('claude-code', screen.replace('agent  steps  hit', 'agent  counts hit'), [pending], 'permission'), null);
+  assert.equal(parsePrompt('claude-code', screen.replace('❯ 1. Yes', '❯ 1. Yes, and tell Claude what to do'), [pending], 'permission'), null);
+});
+
 test('Claude pickers are bound to the outstanding native question and its options', () => {
   const p = parsePrompt('claude-code', claudeSingle, [claudeQuestion()], 'question');
   assert.equal(p.prompt.kind, 'question');
@@ -169,9 +192,9 @@ test('Claude 2.1.329 single-select projects the fixed sidebar and ignores Chat',
   assert.deepEqual(p.prompt.questions[0].options.map(o => o.label), ['Blue', 'Green']);
   assert.deepEqual(inputSteps(p.prompt, {kind: 'question', answers: [{question_id: 'q0', picks: [1]}]})
     .map(s => s.keys), [['2']]);
-  assert.deepEqual(inputSteps(p.prompt, {kind: 'question',
-    answers: [{question_id: 'q0', picks: [], other: 'teal'}]})
-    .map(s => s.kind === 'text' ? s.text : s.keys.join(' ')), ['3', 'teal', 'enter']);
+  assert.equal(p.prompt.supports_other, false);
+  assert.throws(() => inputSteps(p.prompt, {kind: 'question',
+    answers: [{question_id: 'q0', picks: [], other: 'teal'}]}), isCode('unsupported'));
   // One question is still screen-only without the log.
   assert.equal(parsePrompt('claude-code', claudeLegacy, [], 'question').prompt.native_call_id, null);
   // The `│` projection needs both stats headers; a pipe alone is not proof.

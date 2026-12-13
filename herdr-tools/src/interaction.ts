@@ -144,22 +144,28 @@ function claudeWebSearch(ls: string[], ask: number, events: NativeEvent[]): Pars
 }
 
 function claudeApproval(screen: string, events: NativeEvent[]): Parsed | null {
-  const ls = textLines(screen), foot = last(ls);
-  if (!permissionFooter(ls[foot])) return null;
+  const raw = textLines(screen), projected = projectFixedSidebar(raw);
+  // The observed 2.1.329 Bash permission pane reverses the footer hints.
+  // Only the evidenced stats projection may opt into this legacy layout.
+  const legacy = projected !== null && /^esc to cancel · tab to amend$/i.test(flat(projected[last(projected)] ?? ''));
+  const ls = legacy ? projected! : raw, foot = last(ls);
+  if (!legacy && !permissionFooter(ls[foot])) return null;
   const ask = ls.findLastIndex((x, i) => i < foot && /^Do you want to .+\?$/.test(x.trim()));
   if (ask < 0) return null;
   const rows = approvalRows(ls, ask, foot);
   if (!rows || !claudeOptions(rows)) return null;
-  const fetch = claudeFetch(ls, ask, events);
-  if (fetch) return fetch;
-  const search = claudeWebSearch(ls, ask, events);
-  if (search) return search;
+  if (!legacy) {
+    const fetch = claudeFetch(ls, ask, events);
+    if (fetch) return fetch;
+    const search = claudeWebSearch(ls, ask, events);
+    if (search) return search;
+  }
   const top = ls.findLastIndex((x, i) => i < ask && solid(x));
   if (top < 0) return null;
   const body = ls.slice(top + 1, ask).map(x => x.trim()).filter(x => x && !x.startsWith('Tip:') && !x.startsWith('⚠'));
   const title = body[0];
   const tool = title ? PERMISSION_TOOLS[title] : undefined;
-  if (!title || !tool) return null; // unverified layout stays unsupported
+  if (!title || !tool || (legacy && tool !== 'Bash')) return null; // unverified layout stays unsupported
   const rules = body.map((x, i) => dashed(x) ? i : -1).filter(i => i >= 0);
   if (rules.length !== 2) return null;
   const target = body[1] ?? '';
@@ -174,11 +180,14 @@ function claudeApproval(screen: string, events: NativeEvent[]): Parsed | null {
     if (c.tool !== tool) return false;
     const input = inputOf(c.text);
     if (!input) return false;
-    if (tool === 'Bash') return flat(str(input.command) ?? '') === flat(guttered.join('\n'));
+    if (tool === 'Bash') return legacy
+      ? guttered.length === 1 && str(input.command) === command
+      : flat(str(input.command) ?? '') === flat(guttered.join('\n'));
     const path = str(input.file_path) ?? str(input.path) ?? '';
     const name = path.split('/').filter(Boolean).at(-1) ?? '';
     return !!name && flat(command).includes(flat(name));
   });
+  if (legacy && candidates.length !== 1) return null;
   return {prompt: {kind: 'approval', title, tool, command, display, actions: ['allow_once', 'deny'],
     native_call_id: candidates.length === 1 ? candidates[0]!.call_id : null},
   stable: {kind: 'approval', title, command, body, labels: rows.map(x => x.label)}};
@@ -335,7 +344,7 @@ function claudePicker(screen: string, events: NativeEvent[]): Parsed | null {
     if (matches.length !== 1) return null;
     const {q, k} = matches[0]!;
     return {prompt: {kind: 'question', agent: 'claude', questions: bound.questions, native_call_id: bound.call_id, display,
-      supports_other: true, current: k, stage: 'question'},
+      supports_other: !legacy, current: k, stage: 'question'},
     stable: {kind: 'question', native_call_id: bound.call_id, questions: bound.questions}};
   }
   // Screen-only: one question is all this screen can prove.
@@ -343,7 +352,7 @@ function claudePicker(screen: string, events: NativeEvent[]): Parsed | null {
   const q: Question = {id: 'q0', header: headers[0]!, text,
     options: options.map((o, i) => ({index: i, label: o.label, description: o.description})), multi_select: isMulti};
   return {prompt: {kind: 'question', agent: 'claude', questions: [q], native_call_id: null, display,
-    supports_other: true, current: 0, stage: 'question'},
+    supports_other: !legacy, current: 0, stage: 'question'},
   stable: {kind: 'question', questions: [q]}};
 }
 
@@ -571,6 +580,8 @@ export function inputSteps(prompt: Prompt, action: InteractionAction): InputStep
   }
   if (prompt.kind === 'question' && action.kind === 'question') {
     if (prompt.stage === 'review') throw new HerdrError('changed', 'the request is on its review screen');
+    if (!prompt.supports_other && action.answers.some(a => a.other?.trim()))
+      throw new HerdrError('unsupported', 'this question layout has no verified free-text input');
     return prompt.agent === 'codex' ? codexSteps(prompt, action.answers) : claudeSteps(prompt, action.answers);
   }
   throw new HerdrError('invalid', 'invalid interaction action');
