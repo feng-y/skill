@@ -184,7 +184,9 @@ export class OutboxDispatcher {
           const result = await this.options.transport.send(message);
           if (result.status === 'sent') {
             await this.options.outbox.sent(scope, message.messageId, message.claim.id, result.receipt);
-            await this.options.onSent?.(scope, message);
+            // The receipt is already durable; a bookkeeping failure must not turn it into "unknown".
+            try { await this.options.onSent?.(scope, message); }
+            catch (error) { (this.options.logger ?? console).error('superagent_outbox_on_sent_failed', error); }
           } else await this.options.outbox.failed(scope, message.messageId, message.claim.id, result.retryable, result.error,
             3, this.options.retryDelayMs ?? 300_000);
         } catch (error) {

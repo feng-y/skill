@@ -286,6 +286,35 @@ test('a batch of messages becomes one Run with one reply and fresh sessions per 
   assert.equal(seen[2]!.sessionId, seen[1]!.sessionId, 'a follow-up continues its session');
 });
 
+test('stop waits for an in-flight Outbox send', async () => {
+  const store = new MemoryDocumentStore();
+  let release!: () => void;
+  let entered!: () => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let delivered = false;
+  const agent = new SuperAgent({
+    store, instanceId: 'host-a', scopes: [scope],
+    definition: { instructions: () => 'x', runtime: () => ({ async run() { return { state: 'completed' as const }; } }) },
+    outbox: {
+      async send(): Promise<SendResult> { entered(); await gate; delivered = true; return { status: 'sent', receipt: {} }; },
+      async status(): Promise<'unknown'> { return 'unknown'; },
+    },
+  });
+  await agent.outbox.enqueue(scope, { messageId: 'm-stop', recipient: 'owner', body: 'x' });
+  const sending = agent.dispatchOutbox();
+  await started;
+  let stopped = false;
+  const stopping = agent.stop().then(() => { stopped = true; });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(stopped, false, 'stop is still waiting for the send');
+  release();
+  await stopping;
+  await sending;
+  assert.equal(delivered, true);
+  assert.equal((await agent.outbox.list(scope))[0]?.state, 'sent');
+});
+
 test('a Run sets a durable follow-up that wakes the same session after the Run ends', async () => {
   const store = new MemoryDocumentStore();
   const sessions: Array<{ kind: string; sessionId: string }> = [];

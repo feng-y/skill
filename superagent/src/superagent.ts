@@ -127,16 +127,20 @@ export class SuperAgent {
   async tick(now = this.clock()): Promise<void> {
     await this.timerScheduler.tick(now);
     await this.runScheduler.tick();
-    await this.dispatchOutbox(now);
+    await this.runOutbox(now, false);
   }
 
   async dispatchOutbox(now = this.clock()): Promise<void> {
-    if (!this.dispatcher) return;
+    return this.runOutbox(now, true);
+  }
+
+  private runOutbox(now: number | undefined, reconcile: boolean): Promise<void> {
+    if (!this.dispatcher) return Promise.resolve();
     if (this.outboxRunning) return this.outboxRunning;
     this.outboxRunning = (async () => {
       await this.dispatcher!.dispatch(now)
         .catch(error => (this.options.logger ?? console).error('superagent_outbox_failed', error));
-      await this.dispatcher!.reconcile()
+      if (reconcile) await this.dispatcher!.reconcile()
         .catch(error => (this.options.logger ?? console).error('superagent_outbox_reconcile_failed', error));
     })().finally(() => { this.outboxRunning = undefined; });
     return this.outboxRunning;
