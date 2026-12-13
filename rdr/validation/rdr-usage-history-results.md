@@ -37,11 +37,16 @@
 
 ## 3. 制品
 
-- 统计口径修复后必须从合入的 `main` 重新构建 `rdr_runtime-1.1.0rc3-py3-none-any.whl`。
+- 统计口径修复后从合入的 `main` 重新构建：
+  `rdr_runtime-1.1.0rc3-py3-none-any.whl`，SHA256
+  `53e199fbb3a9fabc56960129011b8907c11e5d26903c0fadff8b34fe75a29273`。
+- 已确认 wheel 内含 `_uncount`/`_valid`；安装后的 wheel 上
+  `tests/test_usage_history.py` 6 passed。
 - 原 #223 制品 SHA256
   `52dff999e339ce83b8db58a4b5c28a783c7dffae4926af3457319ee03d7181fe` 带有旧的累计
-  计数缺陷，**不得直接部署**；部署前以修复合入后重新构建并核对的 SHA 为准。
-- 版本字符串仍与生产相同，必须按 SHA 和 `COMMIT` 识别，不能只看版本号。
+  计数缺陷，**不得直接部署**。
+- 版本字符串仍与生产相同，必须按 SHA 和 `COMMIT` 识别，不能只看版本号；部署前以实际
+  制品 SHA 为准。
 
 ## 4. Gateway 独立部署
 
