@@ -1,8 +1,8 @@
 import { open } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
-import { digest, int, obj, HerdrError, MAX_READ, MAX_LINE, MAX_EVENTS } from './types.js';
+import { digest, int, obj, HerdrError, MAX_READ, MAX_LINE, MAX_EVENTS, structuredRuntime } from './types.js';
 import type { NativeEvent, SessionRef } from './types.js';
-import { readSlice, anchor, byteSize, piRows, parseRecord } from './transcript.js';
+import { readSlice, anchor, byteSize, structuredRows, parseRecord } from './transcript.js';
 
 const PAGE_BYTES = 240_000;
 export type HistoryDirection = 'older' | 'newer';
@@ -62,11 +62,11 @@ export async function readHistory(ref:SessionRef,binding:unknown,options:History
   try{
     const st=await f.stat({bigint:true}),inode=st.dev+':'+st.ino,size=Number(st.size);
     if(!Number.isSafeInteger(size))throw new HerdrError('limit','native file too large');
-    if(ref.format==='pi'){
-      if(size>MAX_READ)throw new HerdrError('limit','Pi branch exceeds bounded history read');
+    if(structuredRuntime(ref.format)){
+      if(size>MAX_READ)throw new HerdrError('limit','structured native session exceeds bounded history read');
       const data=await readSlice(f,0,size);
       if(data.length!==size)fail('Pi log changed during history read');
-      const rows=piRows(data,ref),token=digest({binding,leaf:ref.leaf??null});
+      const rows=structuredRows(data,ref,inode),token=digest({binding,leaf:ref.leaf??null});
       const at=cursorPosition(options.cursor,token,inode,rows.length);
       const prefix=(n:number)=>digest(rows.slice(0,n));
       if(at!==undefined&&options.cursor?.anchor!==prefix(at))fail('Pi branch changed; restart history');

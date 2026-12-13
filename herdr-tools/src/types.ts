@@ -6,7 +6,9 @@ export const MAX_LINE = 1024 * 1024;
 export const MAX_BODY = 4000;
 export const MAX_EVENTS = 200;
 export type RecordValue = Record<string, unknown>;
-export type Runtime = 'claude' | 'codex' | 'pi';
+export type Runtime = 'claude' | 'codex' | 'pi' | 'omp' | 'grok' | 'cursor' | 'agy';
+export const isTreeRuntime = (r: Runtime): boolean => r==='pi'||r==='omp';
+export const structuredRuntime = (r:Runtime):boolean => isTreeRuntime(r)||r==='grok'||r==='agy';
 export class HerdrError extends Error {
   readonly code: string;
   constructor(code: string, message: string) {
@@ -54,7 +56,7 @@ export interface AgentInfo {
 }
 export interface SessionRef {
   format: Runtime; session: string; path: string;
-  source: 'claude_registry' | 'open_file' | 'pid_bound_label' | 'pi_live_ref' | 'codex_rollout_start';
+  source: 'claude_registry' | 'open_file' | 'pid_bound_label' | 'pi_live_ref' | 'codex_rollout_start' | 'grok_active_registry' | 'agy_presence' | 'omp_session_start';
   leaf?: string | null;
 }
 export interface MediaRef { index: number; sha256: string; mime: 'image/png'|'image/jpeg'|'image/gif'|'image/webp'; bytes: number }

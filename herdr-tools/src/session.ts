@@ -5,10 +5,11 @@ import { basename, dirname, extname, isAbsolute, join, relative } from 'node:pat
 import { homedir } from 'node:os';
 import { HerdrError, MAX_LINE, UUID, obj, str } from './types.js';
 import type { Identity, RecordValue, Runtime, SessionRef } from './types.js';
+import { extendedSession } from './extended-session.js';
 
 const exec = promisify(execFile);
 const APPS: Readonly<Record<string, Runtime>> = {'claude-code': 'claude', claude: 'claude', codex: 'codex', pi: 'pi'};
-const ENV_KEYS = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'PI_CODING_AGENT_DIR', 'CHIEF_PI_SESSION_REF'] as const;
+const ENV_KEYS = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'PI_CODING_AGENT_DIR', 'CHIEF_PI_SESSION_REF','GROK_HOME','TMPDIR'] as const;
 export type RuntimeEnv = Partial<Record<typeof ENV_KEYS[number], string>>;
 
 export async function processEnv(pid: number): Promise<RuntimeEnv> {
@@ -159,9 +160,11 @@ async function openNames(pids: number[]): Promise<string[]> {
 export type SessionResolver = (t: RecordValue, ident: Identity) => Promise<SessionRef>;
 export const resolveSession: SessionResolver = async (t, ident) => {
   const fmt = APPS[ident.app];
-  if (!fmt) throw new HerdrError('unsupported', 'runtime has no native parser');
+  const extended = ['omp','oh-my-pi','grok','grok-build','cursor','cursor-agent','agy','antigravity','antigravity-cli'].includes(ident.app);
+  if (!fmt&&!extended) throw new HerdrError('unsupported', 'runtime has no native parser');
   const pids = await processTree(ident.foreground_pid);
   const envs = new Map(await Promise.all(pids.map(async pid => [pid, await processEnv(pid)] as const)));
+  if(!fmt)return extendedSession(ident,t,pids,envs,await openNames(pids));
   const bases = [...new Set(pids.map(pid => root(fmt, envs.get(pid) ?? {})))];
   if (!bases.length) bases.push(root(fmt, {}));
   if (fmt === 'pi') {

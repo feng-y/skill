@@ -135,6 +135,7 @@ TOOL_ANNOTATIONS = {
     "get_agent_helper_version": _READ_ONLY,
     "get_agent_picture": _READ_ONLY,
     "check_agent_resource": _READ_ONLY,
+    "prepare_agent_attachments": _EXECUTE,
     "start_process": _EXECUTE,
     "read_process_output": _READ_ONLY,
     "interact_with_process": _EXECUTE,
@@ -1037,6 +1038,26 @@ def build_server(
         if len(encoded.encode()) > 4096:
             raise ToolError("[invalid] resource reference too large")
         return await agent_read("check_agent_resource", device, ["open-check", terminal, "--ref=" + encoded])
+
+    @tool()
+    async def prepare_agent_attachments(device: str, terminal: str, binding: str,
+                                        message: str, files: list[str]) -> dict[str, Any]:
+        """Stage explicitly named files on the selected Agent host via HC.
+        This does not type a message. Use the returned prepared_message with
+        send_agent_message and the same binding; reuse it when reconciling a lost receipt.
+        Paths are on the selected device; use the existing RDR file transfer first
+        when the file is on a different host.
+        """
+        terminal = local_herdr_address(terminal)
+        if not re.fullmatch(r"[0-9a-f]{64}", binding) or not files or len(files) > 8 or len(message.encode()) > 24000:
+            raise ToolError("[invalid] inspected binding and bounded explicit attachments required")
+        if any(not isinstance(path, str) or not path.startswith("/") or len(path.encode()) > 4096 or "\0" in path for path in files):
+            raise ToolError("[invalid] attachment paths must be absolute on the selected device")
+        args = ["attach", terminal, "--binding=" + binding, "--message=" + message] + ["--file=" + path for path in files]
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return await herdr_call(client, args, mutating=True)
+        return await tools.call("prepare_agent_attachments", device, work)
 
     # -- processes -----------------------------------------------------------
 

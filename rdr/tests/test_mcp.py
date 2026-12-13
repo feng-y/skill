@@ -130,6 +130,7 @@ class StdioMCPTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(by_name["get_agent_helper_version"].annotations.readOnlyHint)
             self.assertTrue(by_name["get_agent_picture"].annotations.readOnlyHint)
             self.assertTrue(by_name["check_agent_resource"].annotations.readOnlyHint)
+            self.assertFalse(by_name["prepare_agent_attachments"].annotations.readOnlyHint)
             self.assertTrue(all(tool.meta is None for tool in listed))
             self.assertTrue(by_name["read_image"].annotations.readOnlyHint)
             self.assertTrue(by_name["write_file"].annotations.destructiveHint)

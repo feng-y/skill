@@ -20,6 +20,8 @@ import type { RuntimeStatus, CapabilityInventory } from './metadata.js';
 import { readPicture, validPictureQuery } from './picture.js';
 import type { PictureQuery, PictureResult } from './picture.js';
 import { readFile } from 'node:fs/promises';
+import { stageFiles, validateAttachmentInput } from './attachments.js';
+import type { AttachmentPreparation } from './attachments.js';
 import { InteractionClaims, SendClaims, parsePrompt, requestId, claimKey, inputSteps, textKeys, nativeAnswers, answersMatch } from './interaction.js';
 import type { InteractionCard, InteractionAction, InteractionReceipt, Answer, InputStep, Prompt, StepExpect, NativeResult, Parsed } from './interaction.js';
 
@@ -84,7 +86,7 @@ export class HerdrClient implements HerdrReader {
   async version(){
     const packageInfo=obj(JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')));
     return {protocol:PROTOCOL,version:str(packageInfo.version)??null,
-      commands:['version','doctor','list','inspect','history','search','glance','resources','status','commands','picture','open-check','card','answer','approve','send']};
+      commands:['version','doctor','list','inspect','history','search','glance','resources','status','commands','picture','open-check','attach','card','answer','approve','send']};
   }
   async doctor() { return {...await this.version(), core: await this.hc.core()}; }
   listAgents(options: {local?: boolean} = {}) { return this.hc.listAgents(options.local); }
@@ -440,6 +442,23 @@ export class HerdrClient implements HerdrReader {
       throw new HerdrError('invalid','bounded structured answers required');
     return this.respond(addr,binding,request,{kind:'question',answers});
   }
+  async attach(addr:string,binding:string,message:string,files:string[]):Promise<AttachmentPreparation>{
+    address(addr);validateAttachmentInput(binding,message,files);
+    const check=async()=>{
+      const snap=await this.inspect(addr,{limit:1});
+      if(snap.native.state!=='resolved'||snap.native.binding!==binding)
+        throw new HerdrError('changed','attachment target is not the inspected live session');
+      if(!['claude','claude-code','codex','pi'].includes(snap.agent.app??''))
+        throw new HerdrError('unsupported','attachment send not verified for this runtime');
+      if(snap.native.source==='pid_bound_label'||(snap.agent.app==='pi'&&snap.native.source!=='pi_live_ref'))
+        throw new HerdrError('unresolved','live session evidence required for attachments');
+    };
+    await check();
+    // Preparation and delivery are separate. If a send is unconfirmed, reuse
+    // the exact prepared message with the existing send receipt/idempotency
+    // semantics; do not stage again and silently create another input.
+    return stageFiles(this.hc.call,addr,binding,message,files,check);
+  }
   private async delivered(ref: SessionRef, binding: RecordValue, message: string, started: number): Promise<boolean> {
     const flat = (s: string) => s.trim().replace(/\s+/g, ' ');
     const needle = flat(message.slice(0, 3500));
@@ -473,6 +492,7 @@ export class HerdrClient implements HerdrReader {
     }
     const check = async (): Promise<string> => {
       const t = await this.hc.terminal(local), id = await this.hc.identity(t, local), ref = await this.resolve(t, id);
+      if(!['claude','codex','pi'].includes(ref.format))throw new HerdrError('unsupported','native send not yet verified for this runtime');
       if (ref.source === 'pid_bound_label' || (ref.format === 'pi' && ref.source !== 'pi_live_ref'))
         throw new HerdrError('unresolved', 'native send requires live session evidence');
       if (sendToken(await bound(id, ref), ref) !== expected)
