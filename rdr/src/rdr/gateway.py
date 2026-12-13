@@ -909,7 +909,7 @@ async def serve(args: argparse.Namespace) -> None:
     scheme = "https" if http_tls else "http"
     public_url = args.public_url or f"{scheme}://{http_host}:{http_port}/mcp"
 
-    usage = Usage(scoped=account_mode)
+    usage = Usage(scoped=account_mode, path=args.usage_history)
     devices = RelayDevices(Registry(Path(args.registry).resolve()), usage, heartbeat=args.heartbeat)
     settings: dict[str, Any] = {"host": http_host, "port": http_port}
     required_scopes = set(args.required_scope or ())
@@ -1053,6 +1053,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--no-auth", action="store_true", help="no bearer auth; loopback HTTP only")
     run.add_argument("--heartbeat", type=float, default=5.0, help="agent heartbeat seconds (offline after 3 missed)")
     run.add_argument("--registry-poll", type=float, default=1.0, help="seconds between registry reloads")
+    run.add_argument("--usage-history", metavar="PATH",
+                     help="bounded JSONL call history that survives a restart; no commands or output")
     run.add_argument("-v", "--verbose", action="store_true")
 
     dev = sub.add_parser("device", help="register, list or revoke devices")

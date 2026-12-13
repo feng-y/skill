@@ -258,9 +258,13 @@ Relay 事件的 `at` 是 epoch 秒；Gateway `device_offline` 也带 `at`、`ses
 p99 4351 ms，48 次读取 p50 361 ms、p95 1830 ms；超过 5 分钟空闲 6/6 成功，超过 30 分钟
 2/2 成功。
 
-**F. 调用历史。** 核对 `get_recent_tool_calls` 和本地调用历史在 Gateway 重启后的可见性、
-有限保留和关联字段。历史只记录工具名、设备、结果类别、耗时、`execution_id`、epoch 和
-关联 id；不记录命令、输出、文件内容或凭证。HTTP 200 和工具调用成功都不等于业务执行完成。
+**F. 调用历史。** Gateway 新增 `--usage-history PATH`。启动时回载最近 1000 条，运行中
+追加 JSONL，文件达到 2× 保留数时原子压缩；文件以 `0600` 创建。历史只记录工具名、设备、
+时间、结果类别、耗时、字节数和 timings，不记录命令、输出、文件内容、token 或凭证。
+`get_recent_tool_calls` 仍最多返回 100 条，`get_usage_stats` 的 `since` 改为保留历史的
+最早时间。部署时在 Gateway unit 的 `ExecStart` 增加 `--usage-history <服务用户可写路径>`，
+例如 `/var/lib/rdr-gateway/usage.jsonl`，并确认重启后历史仍可见。`reconnects` 仍是进程内
+计数，不跨重启。HTTP 200 和工具调用成功都不等于业务执行完成。
 
 ### 10.4 指标口径
 

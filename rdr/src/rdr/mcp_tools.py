@@ -187,25 +187,103 @@ class Devices(Protocol):
 
 
 class Usage:
-    """In-memory call observability. Records names, sizes and timings only."""
+    """Call observability. Records names, sizes and timings only.
 
-    def __init__(self, recent: int = 100, *, scoped: bool = False) -> None:
+    With ``path`` the newest entries survive a gateway restart as bounded
+    JSONL. The file holds at most twice the retained count and never contains
+    tool arguments, command output, file contents, tokens or credentials.
+    """
+
+    def __init__(self, recent: int = 1000, *, scoped: bool = False,
+                 path: str | Path | None = None) -> None:
         self.started_at = time.time()
         self.scoped = scoped
         self.calls: Counter[tuple[str | None, str]] = Counter()
         self.failures: Counter[tuple[str | None, str]] = Counter()
         self.reconnects: Counter[str] = Counter()
         self.recent: deque[dict[str, Any]] = deque(maxlen=recent)
+        self.path = Path(path).expanduser() if path is not None else None
+        self._line_count = 0
+        self._load()
 
     def record(self, entry: dict[str, Any]) -> None:
         logger.info("rdr.mcp.call %s", json.dumps(entry, sort_keys=True))
         device = entry["device"] if self.scoped else None
         if self.scoped and (device is None or entry["error"] == "denied"):
             return
+        self._count(entry)
+        self.recent.append(entry)
+        self._append(entry)
+
+    def _count(self, entry: dict[str, Any]) -> None:
+        device = entry["device"] if self.scoped else None
         self.calls[device, entry["tool"]] += 1
         if not entry["ok"]:
             self.failures[device, f"{entry['tool']}:{entry['error']}"] += 1
-        self.recent.append(entry)
+
+    def _load(self) -> None:
+        if self.path is None:
+            return
+        lines = 0
+        try:
+            with open(self.path, encoding="utf-8") as source:
+                for line in source:
+                    lines += 1
+                    try:
+                        entry = json.loads(line)
+                    except ValueError:
+                        continue  # a torn append is not a reason to lose the rest
+                    if (isinstance(entry, dict) and isinstance(entry.get("tool"), str)
+                            and isinstance(entry.get("at"), (int, float)) and "ok" in entry):
+                        self.recent.append(entry)
+            self._line_count = lines
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            logger.warning("rdr.mcp.usage_history_load_failed path=%s error=%s",
+                           self.path, type(exc).__name__)
+            return
+        for entry in self.recent:
+            self._count(entry)
+        if self.recent:
+            self.started_at = float(self.recent[0]["at"])
+
+    @staticmethod
+    def _line(entry: dict[str, Any]) -> bytes:
+        return (json.dumps(entry, sort_keys=True, separators=(",", ":")) + "\n").encode()
+
+    def _append(self, entry: dict[str, Any]) -> None:
+        if self.path is None:
+            return
+        try:
+            data = self._line(entry)
+            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            try:
+                os.fchmod(fd, 0o600)
+                os.write(fd, data)
+            finally:
+                os.close(fd)
+            self._line_count += 1
+            limit = self.recent.maxlen
+            if limit and self._line_count >= limit * 2:
+                self._rewrite()
+        except OSError as exc:
+            logger.warning("rdr.mcp.usage_history_write_failed path=%s error=%s",
+                           self.path, type(exc).__name__)
+
+    def _rewrite(self) -> None:
+        if self.path is None:
+            return
+        temp = self.path.with_name(self.path.name + ".tmp")
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            for entry in self.recent:
+                os.write(fd, self._line(entry))
+        finally:
+            os.close(fd)
+        os.replace(temp, self.path)
+        self._line_count = len(self.recent)
 
     def stats(self, allowed: Callable[[str], bool]) -> dict[str, Any]:
         def counts(counter: Counter[tuple[str | None, str]]) -> dict[str, int]:
@@ -599,7 +677,7 @@ def build_server(
 
     @tool()
     async def get_usage_stats(deviceId: str | None = None) -> dict[str, Any]:
-        """Call counts, failures by category and reconnects since the adapter started."""
+        """Call counts and failures over retained history; reconnects since process start."""
         return tools.usage.stats(tools.allowed)
 
     @tool()
@@ -608,7 +686,7 @@ def build_server(
         since: str | None = None, toolName: str | None = None,
         deviceId: str | None = None,
     ) -> dict[str, Any]:
-        """Recent calls: tool, device, ok/error category, elapsed_ms, bytes, first_output_ms."""
+        """Recent retained calls: tool, device, ok/error category, elapsed_ms, bytes, first_output_ms."""
         calls = [c for c in tools.usage.recent if c["device"] is None or tools.allowed(c["device"])]
         if toolName is not None:
             calls = [c for c in calls if c["tool"] == toolName]
