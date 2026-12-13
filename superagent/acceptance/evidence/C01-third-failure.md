@@ -54,4 +54,14 @@ Do not rerun C01 until one of these is chosen; each is a test-mechanism change, 
 - **B. Change the scenario.** Set the follow-up due after a known external reply deadline and document the deadline as part of the fixture. This is the smallest timing change but is still a fixed wait.
 - **C. Classify as an environment limitation.** Leave C01 FAIL in the ledger, exclude it from a 24/24 claim, and keep the 23 other cases as the accepted set.
 
-The three other strengthened cases (M05/P01/P02/P04) passed in this batch; their strengthened oracles are committed separately. No product change is proposed for C01 based on this evidence.
+## Resolution (after joint evaluation)
+
+The user chose the controlled logical-clock mechanism. The acceptance host now accepts a test-only
+`SUPERAGENT_CLOCK_FILE`; C01 writes a base value, the initial Run schedules `dueAt = base + 5000`,
+the idle host is asserted while the timer is not due, the independent actor writes `reply.json`,
+and the fixture advances the shared clock to `base + 5000`. The real timer scheduler then delivered
+one occurrence, the same session ran `reply.check` and `send`, and `C01_REPLY` was delivered.
+
+Targeted result: `PASS C01 (runtime, 109652ms)` on the working tree committed as `ef48c63`. The
+three earlier failures remain historical evidence; they are not reclassified as product defects.
+No product clock default or frozen manifest changed.

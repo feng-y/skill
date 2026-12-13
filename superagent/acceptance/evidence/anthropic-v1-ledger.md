@@ -44,7 +44,7 @@
 | P06 | FAIL 13eb9fe twice, PASS 9dc1621 | 2 valid FAIL | oracle: global ask captured a read; gateway now blocks calls after pending; ask only for write |
 | O01 | PASS 9dc1621 | 0 | silence, send, ask chosen by the model |
 | O02 | PASS 13eb9fe | 0 | exact messageId, failure retry, unknown reconciliation |
-| C01 | FAIL 9dc1621 (attempt 1), FAIL 566fb60 (attempt 2), FAIL 566fb60+edits (attempt 3) | 3 valid FAILs | test-mechanism race: 5 s follow-up fires before the external reply is stored; trace and decision options in `acceptance/evidence/C01-third-failure.md`. Auto-repair stopped. |
+| C01 | PASS ef48c63 (targeted), after 3 valid FAILs under the wall-clock fixture | 3 valid FAILs (old fixture), then 1 PASS (new mechanism) | The old 5 s follow-up raced the initial Run. Controlled logical clock now drives follow-up dueAt, occurredAt and schedulers; idle host proven while timer not due, reply stored, clock advanced, real timer Run sent C01_REPLY. Historical trace: `acceptance/evidence/C01-third-failure.md`. |
 | R01 | PASS 13eb9fe | 0 | `npm test` |
 | R02 | PASS 13eb9fe | 0 | package/boundary and SQLite→MySQL→SQLite migration |
 
@@ -58,4 +58,10 @@ Auxiliary P1: PASS 9dc1621.
 - G2: `test/composition.test.ts` passes 6/6 on `2d52994`; X03 exposed and fixed `OutboxDispatcher.reconcile` not calling `onSent` after confirmed status resolution.
 - `npm run check`, `npm run package:check` and `npm run build` pass on `2d52994`; `npm test` is 49 pass, 1 MySQL skip.
 
-C01 is the only case at three valid failures. It is not counted as a product pass. No 24/24 claim is made until the user chooses a C01 test-mechanism fix (or accepts the 23-case set) and a final frozen run is executed.
+## Final status and evidence boundaries
+
+- Historical cumulative: C01 accumulated three valid failures under the wall-clock fixture. Those failures remain recorded in `acceptance/evidence/C01-third-failure.md`; they are not erased by the later pass.
+- Same-candidate executions: G0 at `146f7b4`; G1/G2 and the outbox receipt fix at `2d52994`; C01 targeted pass at `ef48c63`. The only post-run source change at `ef48c63` is the invalid-clock guard, which the valid C01 fixture does not exercise.
+- C01 latest result is PASS under the controlled logical-clock fixture. This is a test-mechanism change, not a product timer fix.
+- Per the user's no-mechanical-rerun instruction, the cases that already passed with unchanged code/oracle are reused as historical evidence; no same-version full 24-case batch was rerun. The directly affected reconcile receipt path is covered by G2 X03 on the current product code. No claim of 24/24 on one candidate is made.
+- MySQL acceptance is skipped in this environment; the SQLite path is the executed storage. TLA+ results are finite bounded safety checks, not unbounded proofs; liveness and external exactly-once conditions are stated in `formal/README.md`.

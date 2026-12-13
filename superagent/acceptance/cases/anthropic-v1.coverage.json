@@ -143,6 +143,14 @@
       "defect": "Test-mechanism race: the 5s follow-up fires before the external reply is stored; reply.check returned waiting and no C01_REPLY was sent. The durable timer/run flow behaved correctly.",
       "fix": "None applied automatically; three valid failures reached the joint-evaluation stop rule.",
       "oracle": "No product pass. Evidence and options A/B/C are in acceptance/evidence/C01-third-failure.md."
+    },
+    {
+      "date": "2026-12-13",
+      "source": "joint evaluation of the third C01 failure",
+      "case": "C01",
+      "defect": "The wall-clock 5s follow-up became due during the long initial Run, so the idle serve delivered it before the independent actor stored reply.json.",
+      "fix": "Test-only shared logical clock (SUPERAGENT_CLOCK_FILE) in the acceptance host: follow-up dueAt, event occurredAt and schedulers share it; C01 proves idle before due, writes the reply, then advances to dueAt. Invalid clocks fail fast. Production default unchanged.",
+      "oracle": "C01 targeted PASS on ef48c63: one timer occurrence in the original session, reply.check then send, C01_REPLY delivered; three prior failures remain historical."
     }
   ],
   "cases": {
@@ -646,6 +654,11 @@
       "candidate": "2d52994",
       "command": "npm test; npm run check; npm run package:check; npm run build",
       "result": "49 pass, 1 MySQL skip; typecheck/boundary/package/build pass"
+    },
+    "c01": {
+      "candidate": "ef48c63",
+      "command": "node --import tsx scripts/anthropic-suite.ts --case C01",
+      "result": "PASS (109652ms) under the controlled logical clock; prior three failures recorded as test-mechanism, not product pass"
     }
   }
 }

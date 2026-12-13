@@ -76,12 +76,15 @@ TLA+ models with 5 negative counterexamples (`npm run verify:formal`, evidence u
 `OutboxDispatcher.reconcile` confirmed delivery, now fixed. Full `npm test` is 49 pass and 1 MySQL
 skip; `npm run check`, package check and build pass.
 
-C01 reached three valid failures on the same frozen case: the 5 s follow-up fires before the
-external reply is stored, so `reply.check` sees `waiting`. The durable timer/run path was correct;
-the failure is a test-mechanism race. Auto-repair stopped per the three-failure rule; evidence and
-options are in `acceptance/evidence/C01-third-failure.md`. C01 is not a product PASS and no 24/24
-claim is made until the C01 mechanism (or the 23-case set) is chosen and a final frozen run is
-executed.
+C01 reached three valid failures under the old wall-clock fixture: the 5 s follow-up fired before
+the external reply was stored, so `reply.check` saw `waiting`. The durable timer/run path was
+correct; the user chose a controlled logical-clock fixture. C01 now schedules its follow-up on a
+shared `SUPERAGENT_CLOCK_FILE`, proves an idle host while the timer is not due, stores the
+independent reply, then advances the clock to the due time. A single targeted run passed on
+`ef48c63` (109652ms), with one real timer occurrence in the original session. The three historical
+failures remain in `acceptance/evidence/C01-third-failure.md`; they are not reclassified as product
+passes. Per the no-mechanical-rerun instruction, unchanged cases reuse prior evidence and no
+same-version 24/24 claim is made.
 
 Known PARTIAL boundaries kept explicit: tool permission is a host callback rather than a
 first-class Gate/Assessment record; external tool effects are deduped by operation id in the
