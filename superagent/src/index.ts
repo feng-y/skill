@@ -1,5 +1,6 @@
 export * from './errors.js';
 export * from './ports.js';
+export * from './snapshot.js';
 export * from './scope.js';
 export * from './event-inbox.js';
 export * from './event-log.js';

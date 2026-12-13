@@ -6,6 +6,18 @@ export interface TransactionContext {
   readonly handle: unknown;
 }
 
+export type DocumentCodec = {
+  /** Stable identity written into snapshots. Two stores may exchange content only with the same id. */
+  readonly id: string;
+  encode(value: unknown): string;
+  decode(text: string): unknown;
+};
+export const jsonDocumentCodec: DocumentCodec = {
+  id: 'json',
+  encode: value => JSON.stringify(value),
+  decode: text => JSON.parse(text),
+};
+
 export type DocumentReadLock = boolean | 'shared' | 'shared-nowait';
 export type ConfigurationDocument<T> = { revision: number; value: T };
 

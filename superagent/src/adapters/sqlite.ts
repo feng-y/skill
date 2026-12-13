@@ -1,11 +1,11 @@
-import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import type { ConfigurationDocument, DocumentReadLock, DocumentStore, TransactionContext } from '../ports.js';
-
-type Codec = { encode(value: unknown): string; decode(text: string): unknown };
-const jsonCodec: Codec = { encode: value => JSON.stringify(value), decode: text => JSON.parse(text) };
-const documentKey = (scope: string, id: string, owner: string) =>
-  createHash('sha256').update(scope + '\0' + id + '\0' + owner).digest('hex');
+import { SuperAgentError } from '../errors.js';
+import type { ConfigurationDocument, DocumentCodec, DocumentReadLock, TransactionContext } from '../ports.js';
+import { jsonDocumentCodec } from '../ports.js';
+import {
+  buildSnapshot, documentKey, sameDocuments, verifySnapshot,
+  type DocumentSnapshot, type SnapshotImportResult, type SnapshotStore,
+} from '../snapshot.js';
 // SQLite allows one writer. Serialize transactions per file in this process so a second
 // store on the same file waits in JavaScript instead of blocking the event loop in SQLITE_BUSY.
 const writeQueues = new Map<string, Promise<unknown>>();
@@ -14,15 +14,16 @@ const writeQueues = new Map<string, Promise<unknown>>();
  * The local default DocumentStore. It uses node:sqlite in WAL mode, a short BEGIN IMMEDIATE
  * transaction and revision compare-and-set, so several processes can share one database file.
  */
-export class SqliteDocumentStore implements DocumentStore {
+export class SqliteDocumentStore implements SnapshotStore {
   private readonly db: DatabaseSync;
   private readonly context: TransactionContext;
   private readonly select: ReturnType<DatabaseSync['prepare']>;
   private readonly insert: ReturnType<DatabaseSync['prepare']>;
   private readonly update: ReturnType<DatabaseSync['prepare']>;
+  private readonly selectAll: ReturnType<DatabaseSync['prepare']>;
   private depth = 0;
 
-  constructor(private readonly path: string, private readonly codec: Codec = jsonCodec) {
+  constructor(private readonly path: string, private readonly codec: DocumentCodec = jsonDocumentCodec) {
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA journal_mode = WAL');
     this.db.exec('PRAGMA synchronous = NORMAL');
@@ -43,6 +44,8 @@ export class SqliteDocumentStore implements DocumentStore {
       'INSERT INTO superagent_document_v1 (document_key,document_scope,document_id,owner_id,revision,content,updated_at) VALUES (?,?,?,?,?,?,?)');
     this.update = this.db.prepare(
       'UPDATE superagent_document_v1 SET revision=?,content=?,updated_at=? WHERE document_key=? AND revision=?');
+    this.selectAll = this.db.prepare(
+      'SELECT document_key,document_scope,document_id,owner_id,revision,content,updated_at FROM superagent_document_v1 ORDER BY document_key');
   }
 
   async transaction<T>(action: (db: TransactionContext) => Promise<T>, connection?: TransactionContext): Promise<T> {
@@ -113,6 +116,34 @@ export class SqliteDocumentStore implements DocumentStore {
     return { revision: expected + 1, value };
   }
 
+  async snapshot(): Promise<DocumentSnapshot> {
+    const rows = this.selectAll.all() as SnapshotRow[];
+    return buildSnapshot(this.codec.id, rows.map(row => ({
+      key: row.document_key, scope: row.document_scope, id: row.document_id, ownerId: row.owner_id,
+      revision: Number(row.revision), content: row.content, updatedAt: Number(row.updated_at),
+    })));
+  }
+
+  async importSnapshot(snapshot: DocumentSnapshot): Promise<SnapshotImportResult> {
+    const documents = verifySnapshot(snapshot, this.codec.id);
+    return this.transaction(async () => {
+      const existing = (this.selectAll.all() as SnapshotRow[]).map(row => ({
+        key: row.document_key, scope: row.document_scope, id: row.document_id, ownerId: row.owner_id,
+        revision: Number(row.revision), content: row.content, updatedAt: Number(row.updated_at),
+      }));
+      if (existing.length) {
+        if (sameDocuments(existing, documents)) return { inserted: 0, skipped: documents.length };
+        throw new SuperAgentError(409, 'snapshot_target_conflict', undefined,
+          { cause: new Error('target already contains different documents') });
+      }
+      for (const document of documents) {
+        this.insert.run(document.key, document.scope, document.id, document.ownerId, document.revision,
+          document.content, document.updatedAt);
+      }
+      return { inserted: documents.length, skipped: 0 };
+    });
+  }
+
   reset(): void {
     this.db.exec('DELETE FROM superagent_document_v1');
   }
@@ -122,7 +153,12 @@ export class SqliteDocumentStore implements DocumentStore {
   }
 }
 
-export function openSqliteDocumentStore(path: string, codec: Codec = jsonCodec):
+type SnapshotRow = {
+  document_key: string; document_scope: string; document_id: string; owner_id: string;
+  revision: number; content: string; updated_at: number;
+};
+
+export function openSqliteDocumentStore(path: string, codec: DocumentCodec = jsonDocumentCodec):
 { store: SqliteDocumentStore; close(): void } {
   const store = new SqliteDocumentStore(path, codec);
   return { store, close: () => store.close() };

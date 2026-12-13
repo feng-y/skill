@@ -2,6 +2,8 @@ import { spawn } from 'node:child_process';
 import { appendFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { openSqliteDocumentStore } from '../src/adapters/sqlite.js';
+import { openMysqlDocumentStore } from '../src/adapters/mysql.js';
+import { readSnapshotFile, writeSnapshotFile, type SnapshotStore } from '../src/snapshot.js';
 import {
   SuperAgent, type AgentDefinition, type AgentEvent, type OutboxMessage, type OutboxTransport,
   type RuntimeInput, type RuntimeOutcome, type Scope, type SendResult,
@@ -103,8 +105,21 @@ const definition: AgentDefinition = {
   }),
 };
 
-const sqlitePath = process.env.SUPERAGENT_SQLITE_PATH ?? join(workspace, 'state.db');
-const { store, close } = openSqliteDocumentStore(sqlitePath);
+type HostStore = SnapshotStore & { reset(): void | Promise<void> };
+let store: HostStore;
+let close: () => void | Promise<void>;
+if (process.env.SUPERAGENT_STORE === 'mysql') {
+  const specifier = 'mysql2/promise';
+  const mysql = await import(specifier) as { createPool(url: string): any };
+  const opened = await openMysqlDocumentStore(mysql.createPool(process.env.SUPERAGENT_MYSQL_URL!));
+  store = opened.store;
+  close = opened.close;
+} else {
+  const sqlitePath = process.env.SUPERAGENT_SQLITE_PATH ?? join(workspace, 'state.db');
+  const opened = openSqliteDocumentStore(sqlitePath);
+  store = opened.store;
+  close = opened.close;
+}
 const agent = new SuperAgent({
   store, instanceId: hostId, scopes: [scope], definition,
   outbox: new FileOutboxTransport(), claimLeaseMs,
@@ -115,7 +130,14 @@ const agent = new SuperAgent({
 const [command, ...args] = process.argv.slice(2);
 try {
   if (command === 'reset') {
-    store.reset();
+    await store.reset();
+  } else if (command === 'snapshot') {
+    const snapshot = await store.snapshot();
+    await writeSnapshotFile(args[0]!, snapshot);
+    console.log(JSON.stringify({ codec: snapshot.codec, count: snapshot.count, checksum: snapshot.checksum }));
+  } else if (command === 'import') {
+    const result = await store.importSnapshot(await readSnapshotFile(args[0]!));
+    console.log(JSON.stringify(result));
   } else if (command === 'submit') {
     const [eventId, kind, payload] = args;
     await agent.submit(scope, { eventId: eventId!, source: 'acceptance', kind: kind!, occurredAt: Date.now(),

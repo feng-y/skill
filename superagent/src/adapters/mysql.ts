@@ -1,10 +1,10 @@
-import { createHash } from 'node:crypto';
-import type { ConfigurationDocument, DocumentReadLock, DocumentStore, TransactionContext } from '../ports.js';
-
-type Codec = { encode(value: unknown): string; decode(text: string): unknown };
-const jsonCodec: Codec = { encode: value => JSON.stringify(value), decode: text => JSON.parse(text) };
-const documentKey = (scope: string, id: string, owner: string) =>
-  createHash('sha256').update(scope + '\0' + id + '\0' + owner).digest('hex');
+import { SuperAgentError } from '../errors.js';
+import type { ConfigurationDocument, DocumentCodec, DocumentReadLock, TransactionContext } from '../ports.js';
+import { jsonDocumentCodec } from '../ports.js';
+import {
+  buildSnapshot, documentKey, sameDocuments, verifySnapshot,
+  type DocumentSnapshot, type SnapshotDocument, type SnapshotImportResult, type SnapshotStore,
+} from '../snapshot.js';
 
 export type MysqlRow = Record<string, unknown>;
 /** The small part of a mysql2 connection this adapter uses. The host creates the pool. */
@@ -26,8 +26,8 @@ export interface MysqlPool extends MysqlQueryable {
  * The optional MySQL DocumentStore. It owns its table and never reads an application business
  * table. The host passes a mysql2 pool, so this package does not depend on mysql2.
  */
-export class MysqlDocumentStore implements DocumentStore {
-  constructor(private readonly pool: MysqlPool, private readonly codec: Codec = jsonCodec) {}
+export class MysqlDocumentStore implements SnapshotStore {
+  constructor(private readonly pool: MysqlPool, private readonly codec: DocumentCodec = jsonDocumentCodec) {}
 
   async transaction<T>(action: (db: TransactionContext) => Promise<T>, connection?: TransactionContext): Promise<T> {
     if (connection) return action(connection);
@@ -104,6 +104,47 @@ export class MysqlDocumentStore implements DocumentStore {
     return { revision: expected + 1, value };
   }
 
+  async snapshot(): Promise<DocumentSnapshot> {
+    const [rows] = await this.pool.query(
+      'SELECT document_key,document_scope,document_id,owner_id,revision,content,updated_at FROM superagent_document_v1 ORDER BY document_key');
+    return buildSnapshot(this.codec.id, rows.map(row => ({
+      key: String(row.document_key), scope: String(row.document_scope), id: String(row.document_id),
+      ownerId: String(row.owner_id), revision: Number(row.revision), content: String(row.content),
+      updatedAt: Number(row.updated_at),
+    })));
+  }
+
+  async importSnapshot(snapshot: DocumentSnapshot): Promise<SnapshotImportResult> {
+    const documents = verifySnapshot(snapshot, this.codec.id);
+    return this.transaction(async db => {
+      const connection = this.connection(db);
+      const existing = await this.readAll(connection, true);
+      if (existing.length) {
+        if (sameDocuments(existing, documents)) return { inserted: 0, skipped: documents.length };
+        throw new SuperAgentError(409, 'snapshot_target_conflict', undefined,
+          { cause: new Error('target already contains different documents') });
+      }
+      for (const document of documents) {
+        await connection.query(
+          'INSERT INTO superagent_document_v1 (document_key,document_scope,document_id,owner_id,revision,content,updated_at) VALUES (?,?,?,?,?,?,?)',
+          [document.key, document.scope, document.id, document.ownerId, document.revision,
+            document.content, document.updatedAt]);
+      }
+      return { inserted: documents.length, skipped: 0 };
+    });
+  }
+
+  private async readAll(db: MysqlQueryable, lock: boolean): Promise<SnapshotDocument[]> {
+    const [rows] = await db.query(
+      'SELECT document_key,document_scope,document_id,owner_id,revision,content,updated_at FROM superagent_document_v1 ORDER BY document_key' +
+      (lock ? ' FOR UPDATE' : ''));
+    return rows.map(row => ({
+      key: String(row.document_key), scope: String(row.document_scope), id: String(row.document_id),
+      ownerId: String(row.owner_id), revision: Number(row.revision), content: String(row.content),
+      updatedAt: Number(row.updated_at),
+    }));
+  }
+
   async reset(): Promise<void> {
     await this.pool.query('DELETE FROM superagent_document_v1');
   }
@@ -121,7 +162,7 @@ export async function ensureMysqlSchema(pool: MysqlQueryable): Promise<void> {
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
 }
 
-export async function openMysqlDocumentStore(pool: MysqlPool, codec: Codec = jsonCodec):
+export async function openMysqlDocumentStore(pool: MysqlPool, codec: DocumentCodec = jsonDocumentCodec):
 Promise<{ store: MysqlDocumentStore; close(): Promise<void> }> {
   await ensureMysqlSchema(pool);
   return { store: new MysqlDocumentStore(pool, codec), close: () => pool.end() };

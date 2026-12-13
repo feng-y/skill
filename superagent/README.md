@@ -35,6 +35,24 @@ application store.
 `TransactionContext` is an opaque `{ handle }` produced by one store and passed back unchanged.
 Adapters interpret their own handle; core does not.
 
+### Offline migration between backends
+
+Both adapters implement `SnapshotStore`, so SQLite and MySQL can exchange durable state offline:
+
+```ts
+import { readSnapshotFile, writeSnapshotFile } from '@superagent/core';
+
+await writeSnapshotFile('superagent.snapshot.json', await source.snapshot());
+const snapshot = await readSnapshotFile('superagent.snapshot.json');
+await target.importSnapshot(snapshot); // empty target, or an exactly identical retry
+```
+
+The snapshot preserves every document's key, scope, id, owner, revision, content and timestamp,
+plus format version, count and checksum. It rejects a different codec id, changed checksum or key,
+and values that MySQL cannot store. Import is atomic, refuses a different non-empty target, and
+never recomputes revisions. See [docs/migration.md](docs/migration.md) for quiescing, in-flight
+leases, Outbox receipts, rollback and external boundaries.
+
 ## Quick start
 
 ```ts
@@ -72,7 +90,7 @@ src/adapters/        SQLite (default) and MySQL (optional) DocumentStore
 test/                core tests plus the shared store contract
 acceptance/host.ts   standalone host: real Codex runtime, file Outbox, crash switches
 scripts/             acceptance and boundary checks
-docs/                implementation status and evidence
+docs/                implementation status, migration procedure and boundaries
 ```
 
 ## Develop and verify
@@ -84,6 +102,7 @@ npm test                      # core tests; MySQL contract runs when SUPERAGENT_
 npm run build
 npm run boundary
 npm run acceptance            # real Codex runtime against SQLite
+npm run acceptance:migration  # SQLite -> isolated test MySQL -> SQLite, needs mysql2 and a MySQL admin URL
 ```
 
 `npm run acceptance` needs the Codex CLI on `PATH` (or `SUPERAGENT_CODEX_BIN`). It creates a

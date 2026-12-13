@@ -21,14 +21,33 @@ dependency is gone:
 ## Verified on this machine
 
 - `npm run typecheck` and `npm run build` pass for the standalone package.
-- `npm test` passes 13 tests: core primitives plus the shared store contract on SQLite,
-  including two store instances on one file and concurrent stale writers.
-- With `SUPERAGENT_TEST_MYSQL_URL` set, the same contract passes on MySQL. The original verification used a local MySQL instance and a host-provided
-  mysql2 3.24.6 driver; mysql2 is not a dependency of this package.
+- `npm test` passes 19 tests and skips the MySQL marker: core primitives, the shared store
+  contract on SQLite, and the shared snapshot contract on SQLite.
+- With `SUPERAGENT_TEST_MYSQL_URL` set, 25 tests pass: the same store and snapshot contracts also
+  run against MySQL. Verification uses a local isolated test database and a host-provided mysql2
+  3.24.6 driver; mysql2 is not a dependency of this package.
 - `npm run acceptance` passes the standalone scenarios below with the real Codex runtime and
   SQLite, including a real host process kill and two scopes running concurrently.
 
 Acceptance transcript: `acceptance/evidence/sqlite-20261212.log`.
+
+### Backend migration acceptance
+
+`npm run acceptance:migration` creates one uniquely named isolated MySQL test database, drives
+SQLite -> MySQL -> fresh SQLite with the real Codex runtime, and drops the database afterwards.
+It passed on 2026-12-13 with 28 snapshot records and 8 runs:
+
+1. Source SQLite holds completed, deferred, pending-timer, uncertain-Outbox and crashed-claim state.
+2. SQLite -> isolated test MySQL snapshot round-trip preserves count, checksum and every field;
+   the identical retry imports nothing.
+3. MySQL resumes the crashed claim, fires the pending timer, keeps the approval waiting, accepts
+   the answer, and reconciles the uncertain Outbox without a resend.
+4. New MySQL writes roll back into a fresh SQLite, and the target does not replay old work.
+5. Conflict, checksum tamper, codec mismatch and MySQL length/encoding violations are rejected
+   with no partial writes.
+
+Transcript: `acceptance/evidence/migration-20261213.log`. Procedure and boundaries:
+`docs/migration.md`.
 
 ### Acceptance scenarios
 
@@ -50,3 +69,7 @@ Acceptance transcript: `acceptance/evidence/sqlite-20261212.log`.
   optional driver is still open.
 - SQLite transactions are serialized per database file inside one process; across processes the
   adapter relies on `busy_timeout`. Long-running work stays outside the transaction.
+- Offline snapshots require a quiesced source and a single writer on the target. They cover
+  SuperAgent documents only; native runtime sessions, workspace files, credentials and transport
+  receipts are external. Changing codec ids requires an application-level re-encryption step.
+- Snapshot files contain durable business payloads and must not be committed or shared as evidence.

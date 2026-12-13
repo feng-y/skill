@@ -1,0 +1,170 @@
+$ SUPERAGENT_TEST_MYSQL_URL=mysql://root@localhost/sys?socketPath=/run/mysqld/mysqld.sock npm test
+
+> @superagent/core@0.1.0 test
+> node --import tsx --test test/*.test.ts
+
+TAP version 13
+# Subtest: the public entry exposes a durable work index that advances each key once
+ok 1 - the public entry exposes a durable work index that advances each key once
+  ---
+  duration_ms: 5.557468
+  type: 'test'
+  ...
+# Subtest: timers report due entries and advance overdue intervals without replaying every miss
+ok 2 - timers report due entries and advance overdue intervals without replaying every miss
+  ---
+  duration_ms: 1.100103
+  type: 'test'
+  ...
+# Subtest: deferred requests bind an immutable operation and answer once
+ok 3 - deferred requests bind an immutable operation and answer once
+  ---
+  duration_ms: 3.7326
+  type: 'test'
+  ...
+# Subtest: mysql: contract is skipped without SUPERAGENT_TEST_MYSQL_URL
+ok 4 - mysql: contract is skipped without SUPERAGENT_TEST_MYSQL_URL
+  ---
+  duration_ms: 1.139392
+  type: 'test'
+  ...
+# Subtest: mysql: revision compare-and-set rejects a stale writer
+ok 5 - mysql: revision compare-and-set rejects a stale writer
+  ---
+  duration_ms: 177.763326
+  type: 'test'
+  ...
+# Subtest: mysql: a failed transaction leaves the stored revision unchanged
+ok 6 - mysql: a failed transaction leaves the stored revision unchanged
+  ---
+  duration_ms: 18.625062
+  type: 'test'
+  ...
+# Subtest: mysql: concurrent stale writers cannot both commit
+ok 7 - mysql: concurrent stale writers cannot both commit
+  ---
+  duration_ms: 19.034401
+  type: 'test'
+  ...
+# Subtest: mysql snapshot: snapshot round-trip preserves every durable field
+ok 8 - mysql snapshot: snapshot round-trip preserves every durable field
+  ---
+  duration_ms: 36.528494
+  type: 'test'
+  ...
+# Subtest: mysql snapshot: a different non-empty target is rejected without overwriting
+ok 9 - mysql snapshot: a different non-empty target is rejected without overwriting
+  ---
+  duration_ms: 34.874524
+  type: 'test'
+  ...
+# Subtest: EventLog dedupes a stable id, fences ack by claim, and retries within its limit
+ok 10 - EventLog dedupes a stable id, fences ack by claim, and retries within its limit
+  ---
+  duration_ms: 6.975606
+  type: 'test'
+  ...
+# Subtest: timer delivery is atomic, coalesces missed occurrences, and honors cancel/pause
+ok 11 - timer delivery is atomic, coalesces missed occurrences, and honors cancel/pause
+  ---
+  duration_ms: 5.118231
+  type: 'test'
+  ...
+# Subtest: a Run loads Memory, records its outcome, and defers an approval until a checked answer
+ok 12 - a Run loads Memory, records its outcome, and defers an approval until a checked answer
+  ---
+  duration_ms: 19.282127
+  type: 'test'
+  ...
+# Subtest: Outbox treats an unknown send as unconfirmed and reconciles without resending
+ok 13 - Outbox treats an unknown send as unconfirmed and reconciles without resending
+  ---
+  duration_ms: 3.384679
+  type: 'test'
+  ...
+# Subtest: two scopes sharing one component keep events, timers, Memory and Runs separate
+ok 14 - two scopes sharing one component keep events, timers, Memory and Runs separate
+  ---
+  duration_ms: 6.727133
+  type: 'test'
+  ...
+# Subtest: RunHost recovers an expired lease for the same Session
+ok 15 - RunHost recovers an expired lease for the same Session
+  ---
+  duration_ms: 1.080723
+  type: 'test'
+  ...
+# (node:2867) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: sqlite snapshot: snapshot round-trip preserves every durable field
+ok 16 - sqlite snapshot: snapshot round-trip preserves every durable field
+  ---
+  duration_ms: 9.492143
+  type: 'test'
+  ...
+# Subtest: sqlite snapshot: a different non-empty target is rejected without overwriting
+ok 17 - sqlite snapshot: a different non-empty target is rejected without overwriting
+  ---
+  duration_ms: 5.222285
+  type: 'test'
+  ...
+# Subtest: snapshot: checksum, count, codec and MySQL limits are rejected before any write
+ok 18 - snapshot: checksum, count, codec and MySQL limits are rejected before any write
+  ---
+  duration_ms: 3.454981
+  type: 'test'
+  ...
+# Subtest: snapshot: documents from a store with another codec id are rejected
+ok 19 - snapshot: documents from a store with another codec id are rejected
+  ---
+  duration_ms: 4.367829
+  type: 'test'
+  ...
+# Subtest: snapshot: a conflicting import does not modify the target
+ok 20 - snapshot: a conflicting import does not modify the target
+  ---
+  duration_ms: 5.187199
+  type: 'test'
+  ...
+# Subtest: snapshot: file round-trip keeps the checksum and verifySnapshot accepts it
+ok 21 - snapshot: file round-trip keeps the checksum and verifySnapshot accepts it
+  ---
+  duration_ms: 23.975995
+  type: 'test'
+  ...
+# (node:2873) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: sqlite: revision compare-and-set rejects a stale writer
+ok 22 - sqlite: revision compare-and-set rejects a stale writer
+  ---
+  duration_ms: 5.822168
+  type: 'test'
+  ...
+# Subtest: sqlite: a failed transaction leaves the stored revision unchanged
+ok 23 - sqlite: a failed transaction leaves the stored revision unchanged
+  ---
+  duration_ms: 2.585715
+  type: 'test'
+  ...
+# Subtest: sqlite: concurrent stale writers cannot both commit
+ok 24 - sqlite: concurrent stale writers cannot both commit
+  ---
+  duration_ms: 2.764584
+  type: 'test'
+  ...
+# Subtest: sqlite: two store instances share one file and keep revision fencing
+ok 25 - sqlite: two store instances share one file and keep revision fencing
+  ---
+  duration_ms: 3.114839
+  type: 'test'
+  ...
+1..25
+# tests 25
+# suites 0
+# pass 25
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 465.022121
+[exit 0]
