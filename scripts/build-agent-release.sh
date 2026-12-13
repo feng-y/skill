@@ -46,6 +46,7 @@ echo "== RDR wheel (unchanged Python runtime dependency boundary) =="
 echo "== current Hoopoe Web/legacy host wheel (transition only) =="
 npm --prefix "$src/skills/chief-time/web" ci --no-audit --no-fund
 npm --prefix "$src/skills/chief-time/web" run typecheck
+npm --prefix "$src/skills/chief-time/web" test
 npm --prefix "$src/skills/chief-time/web" run build
 "$python" -m pip wheel --no-deps --wheel-dir "$bundle/hoopoe-legacy" "$src/skills/chief-time"
 
@@ -70,7 +71,7 @@ root=pathlib.Path(sys.argv[1])
 m=json.loads((root/"manifest.json").read_text())
 for role, required in {
     "rdr": ["rdr/mcp_tools.py", "rdr/server.py"],
-    "hoopoe_legacy": ["chief_time/web_api.py", "chief_time/web_dist/index.html"],
+    "hoopoe_legacy": ["chief_time/web_api.py", "chief_time/web_dist/index.html", "chief_time/web_dist/assets/hoopoe.webmanifest", "chief_time/web_dist/assets/hoopoe-pwa.svg"],
 }.items():
     with zipfile.ZipFile(root/m["artifacts"][role]["file"]) as z:
         missing=set(required)-set(z.namelist())
