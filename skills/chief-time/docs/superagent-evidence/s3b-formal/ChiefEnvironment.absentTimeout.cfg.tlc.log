@@ -1,6 +1,6 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 11 and seed -970720352849272947 with 4 workers on 48 cores with 27305MB heap and 64MB offheap memory [pid: 11344] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file /tmp/chief-environment-work-7TFmik/ChiefEnvironment.tla
+Running breadth-first search Model-Checking with fp 6 and seed 3542200137051247325 with 8 workers on 48 cores with 27305MB heap and 64MB offheap memory [pid: 25727] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/chief-environment-work-RrDLj1/ChiefEnvironment.tla
 Parsing file /tmp/Naturals.tla
 Parsing file /tmp/FiniteSets.tla
 Parsing file /tmp/Sequences.tla
@@ -8,9 +8,9 @@ Semantic processing of module Naturals
 Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module ChiefEnvironment
-Starting... (2026-12-13 10:11:22)
+Starting... (2026-12-13 14:32:34)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-13 10:11:22.
+Finished computing initial states: 1 distinct state generated at 2026-12-13 14:32:34.
 Error: Invariant NoFalseAbsent is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -127,7 +127,7 @@ State 6: <Result line 88, col 3 to line 97, col 58 of module ChiefEnvironment>
 /\ eg = [e1 |-> "ga", e2 |-> "ga"]
 /\ grant = [ga |-> "active", gb |-> "active"]
 
-1476 states generated, 774 distinct states found, 651 states left on queue.
-The depth of the complete state graph search is 6.
+1741 states generated, 944 distinct states found, 800 states left on queue.
+The depth of the complete state graph search is 7.
 The average outdegree of the complete state graph is 7 (minimum is 0, the maximum 18 and the 95th percentile is 15).
-Finished in 00s at (2026-12-13 10:11:22)
+Finished in 00s at (2026-12-13 14:32:34)

@@ -1,6 +1,6 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 75 and seed -2645628454641847739 with 4 workers on 48 cores with 27305MB heap and 64MB offheap memory [pid: 11503] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file /tmp/chief-environment-work-7TFmik/ChiefEnvironment.tla
+Running breadth-first search Model-Checking with fp 114 and seed -6626467453344541474 with 8 workers on 48 cores with 27305MB heap and 64MB offheap memory [pid: 26119] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/chief-environment-work-RrDLj1/ChiefEnvironment.tla
 Parsing file /tmp/Naturals.tla
 Parsing file /tmp/FiniteSets.tla
 Parsing file /tmp/Sequences.tla
@@ -8,9 +8,9 @@ Semantic processing of module Naturals
 Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module ChiefEnvironment
-Starting... (2026-12-13 10:11:24)
+Starting... (2026-12-13 14:32:36)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-13 10:11:24.
+Finished computing initial states: 1 distinct state generated at 2026-12-13 14:32:37.
 Error: Action property ConfirmedStays is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -146,7 +146,7 @@ State 7: <Result line 88, col 3 to line 97, col 58 of module ChiefEnvironment>
 /\ eg = [e1 |-> "ga", e2 |-> "ga"]
 /\ grant = [ga |-> "active", gb |-> "active"]
 
-7670 states generated, 2795 distinct states found, 2166 states left on queue.
+7671 states generated, 2832 distinct states found, 2202 states left on queue.
 The depth of the complete state graph search is 7.
-The average outdegree of the complete state graph is 4 (minimum is 0, the maximum 18 and the 95th percentile is 11).
-Finished in 00s at (2026-12-13 10:11:24)
+The average outdegree of the complete state graph is 5 (minimum is 0, the maximum 18 and the 95th percentile is 11).
+Finished in 00s at (2026-12-13 14:32:37)

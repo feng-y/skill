@@ -4,18 +4,27 @@ here="$(cd "$(dirname "$0")" && pwd)"
 jar="${TLA2TOOLS:-/root/.local/share/to-pages/tla2tools-1.7.4.jar}"
 [ -f "$jar" ] || { echo "TLA2TOOLS jar not found; set TLA2TOOLS" >&2; exit 2; }
 out="${1:-$(mktemp -d /tmp/chief-environment-tlc-XXXXXX)}"
+models="${MODELS:-ChiefEnvironment ChiefRecovery ChiefArtifact}"
 mkdir -p "$out"
 work="$(mktemp -d /tmp/chief-environment-work-XXXXXX)"
-cp "$here"/ChiefEnvironment*.tla "$here"/ChiefEnvironment*.cfg "$here"/ChiefRecovery*.tla "$here"/ChiefRecovery*.cfg "$work/"
+for m in $models; do cp "$here/$m".tla "$here/$m".*cfg "$work/"; done
 { java -version 2>&1; echo "tla2tools_sha256=$(sha256sum "$jar" | cut -d' ' -f1)"; } > "$out/toolchain.txt"
 failed=0
-for m in ChiefEnvironment ChiefRecovery; do
+for m in $models; do
   if (cd "$work" && java -cp "$jar" tla2sany.SANY "$m.tla") > "$out/$m.sany.log" 2>&1; then echo "PASS SANY $m"; else echo "FAIL SANY $m"; failed=1; fi
 done
+# TLC exits 12 on an invariant violation and 13 on a PROPERTY violation.
 run() {
-  local model="$1" cfg="$2" want="$3" got
-  got="$( (cd "$work" && java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -config "$cfg" -workers "${TLC_WORKERS:-4}" -metadir "$work/meta-$cfg" "$model.tla") 2>&1 \
-    | tee "$out/$cfg.tlc.log" | grep -oE 'No error has been found|(Invariant|Action property) [A-Za-z]+ is violated' | head -1)"
+  local model="$1" cfg="$2" want="$3" got code
+  case " $models " in *" $model "*) ;; *) return ;; esac
+  (cd "$work" && java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -config "$cfg" -workers "${TLC_WORKERS:-4}" -metadir "$work/meta-$cfg" "$model.tla") > "$out/$cfg.tlc.log" 2>&1
+  code=$?
+  got="$(grep -oE 'No error has been found|(Invariant|Action property) [A-Za-z]+ is violated' "$out/$cfg.tlc.log" | head -1)"
+  if [ "$want" = "No error has been found" ]; then
+    [ "$code" = 0 ] && grep -q 'depth of the complete state graph search is' "$out/$cfg.tlc.log" || got="$got (exit $code, search incomplete)"
+  else
+    case "$want" in Invariant*) [ "$code" = 12 ] ;; *) [ "$code" = 13 ] ;; esac || got="$got (exit $code)"
+  fi
   if [ "$got" = "$want" ]; then echo "PASS $cfg: $got"; else echo "FAIL $cfg: got [$got] want [$want]"; failed=1; fi
 }
 run ChiefEnvironment ChiefEnvironment.cfg "No error has been found"
@@ -31,8 +40,15 @@ run ChiefRecovery ChiefRecovery.parallelActions.cfg "Invariant OneUnresolved is 
 run ChiefRecovery ChiefRecovery.resendUnknown.cfg "Invariant NoBlindResend is violated"
 run ChiefRecovery ChiefRecovery.absentOnRetry.cfg "Invariant AbsentMeansUnwritten is violated"
 run ChiefRecovery ChiefRecovery.completeUnknown.cfg "Invariant NoUnknownCompletion is violated"
-for m in ChiefEnvironment ChiefRecovery; do
-  echo "$m: $(grep -hoE '[0-9]+ distinct states found|depth of the complete state graph search is [0-9]+' "$out/$m.cfg.tlc.log" | paste -sd' ')"
+run ChiefArtifact ChiefArtifact.cfg "No error has been found"
+run ChiefArtifact ChiefArtifact.reresolve.cfg "Invariant RunsGrantedBytes is violated"
+run ChiefArtifact ChiefArtifact.labelOnly.cfg "Invariant RunsGrantedBytes is violated"
+run ChiefArtifact ChiefArtifact.profileLock.cfg "Invariant OneWriter is violated"
+run ChiefArtifact ChiefArtifact.textRefusal.cfg "Action property AbsentIsRefusal is violated"
+run ChiefArtifact ChiefArtifact.parentLock.cfg "Invariant WriterHoldsLock is violated"
+run ChiefArtifact ChiefArtifact.statusNoLock.cfg "Invariant StatusSeesQuietTarget is violated"
+for m in $models; do
+  echo "$m: $(grep -hoE '^[0-9]+ states generated, [0-9]+ distinct states found|depth of the complete state graph search is [0-9]+' "$out/$m.cfg.tlc.log" | paste -sd' ')"
 done
 echo "logs $out"
 exit $failed

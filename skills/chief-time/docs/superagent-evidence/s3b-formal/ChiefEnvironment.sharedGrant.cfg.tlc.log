@@ -1,6 +1,6 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 118 and seed -1880553380006245897 with 4 workers on 48 cores with 27305MB heap and 64MB offheap memory [pid: 10995] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file /tmp/chief-environment-work-7TFmik/ChiefEnvironment.tla
+Running breadth-first search Model-Checking with fp 16 and seed -6184649562451539998 with 8 workers on 48 cores with 27305MB heap and 64MB offheap memory [pid: 25288] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/chief-environment-work-RrDLj1/ChiefEnvironment.tla
 Parsing file /tmp/Naturals.tla
 Parsing file /tmp/FiniteSets.tla
 Parsing file /tmp/Sequences.tla
@@ -8,9 +8,9 @@ Semantic processing of module Naturals
 Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module ChiefEnvironment
-Starting... (2026-12-13 10:11:19)
+Starting... (2026-12-13 14:32:32)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-13 10:11:20.
+Finished computing initial states: 1 distinct state generated at 2026-12-13 14:32:32.
 Error: Invariant InstallScoped is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -70,7 +70,7 @@ State 3: <Begin line 44, col 3 to line 53, col 35 of module ChiefEnvironment>
 /\ eg = [e1 |-> "ga", e2 |-> "ga"]
 /\ grant = [ga |-> "active", gb |-> "active"]
 
-68 states generated, 66 distinct states found, 57 states left on queue.
-The depth of the complete state graph search is 5.
-The average outdegree of the complete state graph is 13 (minimum is 11, the maximum 16 and the 95th percentile is 16).
-Finished in 00s at (2026-12-13 10:11:20)
+129 states generated, 121 distinct states found, 106 states left on queue.
+The depth of the complete state graph search is 6.
+The average outdegree of the complete state graph is 13 (minimum is 10, the maximum 18 and the 95th percentile is 18).
+Finished in 00s at (2026-12-13 14:32:32)

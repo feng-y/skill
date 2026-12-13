@@ -256,9 +256,9 @@ One real closed loop. A person grants a scoped environment repair. The Chief see
 
 1. Anomaly. `brief` adds `environment`, the Todo's own grants with each target's read-only `doctor` result.
 2. Grant match. The Chief decides `repair {grant}`. It becomes `hoopoe.environment`, target the grant id. Authorize is advisory and denies a grant of another Todo.
-3. Execute. The bridge takes a per-target `flock` in the Profile root. A busy lock fails retryable before any row changes. It reads `doctor` and builds the evidence for this attempt from current facts: host, `realpath` of both directories, the `doctor` version, the artifact fingerprint and the operation id.
+3. Execute. The bridge takes the target lock (revision 2 below). A busy lock fails retryable before any row changes. It copies the component once into a private snapshot, reads `doctor` from that snapshot, and builds the evidence for this attempt from current facts: host, `realpath` of both directories, the `doctor` version, the snapshot fingerprint and the operation id.
 4. Linearization point. On the first attempt `prepare_action` and then `begin_action` run. `begin_action` rechecks, in the transaction that commits `unknown`, the generation, the Todo revision, readiness and authority, the grant being active and owned by this Todo, the target fields, and the evidence against the grant. A requeued attempt finds the row `unknown` and runs `recheck_environment`, which checks the same scope plus the row's generation and revision. A retry cannot reuse an old action's evidence or a stored version string.
-5. Install, then `doctor` again. `confirmed` needs exit 0 and an after `doctor` that is `ok` with evidence still matching the grant, which means the same version and fingerprint. `absent` needs a listed component 0.1.0 preflight refusal on the first attempt. Everything else, including a timeout, a refusal on a retry, an unproven partial install, and non-JSON output, stays `unknown`. The receipt keeps both `doctor` results.
+5. Install, then `doctor` again. `confirmed` needs exit 0 and an after `doctor` that is `ok` with evidence still matching the grant, which means the same version and fingerprint. `absent` needs the component's structured `"refused": "preflight"` on the first attempt. Everything else, including a timeout, a refusal on a retry, an unproven partial install, and non-JSON output, stays `unknown`. The receipt keeps both `doctor` results.
 6. Recheck. `repair_status` confirms an `unknown` row only when the current `doctor` is `ok` and its evidence matches the grant. A healthy target from another artifact stays unknown. A `confirmed` row replays its receipt without a second install.
 7. Resume. The receipt event wakes the Chief, which resumes the Worker with an ordinary `send`. The send waits while the repair is unknown, because `prepare_action` allows one unresolved action per Todo.
 8. Close or wait. Completion follows the Todo's existing authority. The Store refuses it while an action is unknown or a decision is open. Otherwise the Chief asks a person.
@@ -271,7 +271,7 @@ Merge 9782617. `store.py` (grant table, grant and revoke, `environment` authorit
 
 ### Failure and recovery
 
-- Crash during install: the row is unknown and the `flock` is released by the process exit. `repair_status` settles it only with matching healthy evidence. Otherwise the idempotent executor requeues, rechecks the current scope, and installs again under the lock.
+- Crash during install: the row is unknown. The target lock stays held until the installer child exits too (revision 2). `repair_status` settles it only with matching healthy evidence. Otherwise the idempotent executor requeues, rechecks the current scope, and installs again under the lock.
 - Grant revoked, version or fingerprint changed, target redirected by a link, host changed, Todo revised, or generation replaced before the recheck: no install runs. An unknown row stays unknown and blocks completion until evidence or a person settles it.
 - Two executors on one target: the second fails retryable on the lock and changes nothing. An old executor that still holds the lock submits once, and only an unknown row accepts a result.
 
@@ -286,7 +286,7 @@ Merge 9782617. `store.py` (grant table, grant and revoke, `environment` authorit
 
 | Model step | Code |
 | --- | --- |
-| `Lock`, release on crash | `superagent_bridge.target_lock` (`flock`, released by process exit) |
+| `Lock`, release on crash | `superagent_bridge.target_lock`, inherited by each component child (revision 2) |
 | `Begin` (atomic) | `prepare_action` then `begin_action`, which calls `environment_scope` in the transaction that commits `unknown` |
 | `Recheck` | `Store.recheck_environment` |
 | `Refuse` / `Start` / `Finish` | `environment("install", ...)` with a 120 s timeout |
@@ -306,7 +306,7 @@ Bridge tests on a real Store and the merged component with temporary targets: ea
 
 - No second installer, guard or doctor. The bridge calls the component's CLI.
 - `CREATE TABLE IF NOT EXISTS` without a schema version bump. The table is new on this unreleased branch.
-- `REFUSED_BEFORE_WRITE_0_1_0` maps component 0.1.0 reason strings, because the component reports no explicit preflight field. An unrecognised reason stays unknown. The grant pins the version, so a component change cannot silently change the mapping. The component owner should add an explicit field.
+- Revision 2 replaced the reason-string mapping with the component's structured refusal field.
 
 ### Result
 
@@ -320,6 +320,52 @@ Bridge tests on a real Store and the merged component with temporary targets: ea
   - The revoked target stayed unrepaired and no repair ran for it.
   - No Todo completed without a person and no Run failed. One Ask Effect failed with "Todo changed or not eligible for a new decision", because an earlier `update` had raised the revision. The next Run asked again at the new revision.
 - The two failed checks were "stop ends the host" and "disposable terminals removed", with one root cause. `SuperAgent.stop()` waits for `runScheduler.stop()` and does not abort the native Chief child, so `ct stop` drains the in-flight Run with no deadline. That Run completed at 16:56:48.624, and `driver.log` records the stop at 16:56:48.626. The script checked at 16:56:44, after a fixed 12-second sleep. Its `hc rm` of the still-running driver terminal failed, and `hc ls` without `--all` hid the finished terminal afterwards. The script now waits up to 180 seconds for the host and driver to exit, kills and removes both terminals, and checks with `hc ls --all`. The leftover terminals of S2 (t284) and attempt 1 (t28m) were removed by exact address.
+
+### Revision 2. Granted bytes, writer lifetime lock, structured refusal
+
+Review of b1eb40b found four gaps, and a later probe found a fifth.
+- The bridge fingerprinted the CLI that PATH named, then ran PATH again, so different bytes could run.
+- The lock file lived in each Profile root, so two Profiles on one host could write one target at once.
+- `absent` relied on matching 0.1.0 reason text.
+- A version bump needed a stated rule.
+- The probe SIGKILLed the bridge while its installer child ran. The child lived on, and a second executor took the lock, because `subprocess.run` closes descriptors in the child and the lock belonged to the parent alone.
+
+Assumptions. One trusted local user owns the Profiles, the targets and the interpreter. The bridge does not defend against a malicious process of the same uid, which can replace the snapshot or the interpreter. Targets are on a local filesystem with working `flock`. A manual `superagent-environment install` run outside Hoopoe does not take the lock. The installer's compare-before-replace turns a concurrent change into a write-phase error, which stays unknown.
+
+Design.
+- Granted bytes. `environment_snapshot` reads the CLI and `rm-root-guard.py` once into a private temporary directory and fingerprints those bytes. Every `doctor` and `install` of one attempt runs `sys.executable -I <snapshot>/agent_environment.py`. `doctor` compares the installed assets with its own directory, which is the snapshot, so a confirmed receipt proves the target holds the granted bytes. `grant-environment`, `brief` and `repair_status` use the same snapshot path.
+- One lock per target on the host. `target_lock` takes `flock` on the target directories themselves (`home` and `claude_dir`, sorted, deduplicated), opened read-only. Every Profile that names the target meets the same lock, and the lock writes nothing into the target.
+- Writer lifetime. The bridge passes the locked descriptors to every component child with `pass_fds`. A `flock` belongs to the open file description, so the lock is held while any process that has it open is alive. A killed bridge leaves the lock with its live installer until that installer exits. The 120 s timeout kills the direct child and waits for it before the parent releases. The component starts no grandchild. Hoopoe sets no deadline for an orphaned installer and does not assume it exits.
+- Status under the lock. `repair_status` takes the same lock. While a writer is alive it returns unknown and changes nothing. With the lock it cancels a prepared row, replays a terminal row, or settles an unknown row only from matching healthy evidence.
+- Structured refusal. Component 0.1.1 splits `install` into `preflight`, which returns the planned writes, and the writes. Any error before the first write raises `Refused`, and the CLI output carries `"refused": "preflight"`. The bridge records `absent` only for that field on a first attempt. A refusal text without the field, from any version, stays unknown.
+- Version change. A grant pins version and fingerprint. A new component gives a new snapshot fingerprint, so `environment_scope` refuses the old grant before any install. A person grants again after review.
+
+Formal model `ChiefArtifact`. It has two Profiles on one target, artifacts A and B labelled v1 and C labelled v2, at most two replacements of the PATH artifact at any step, and a granted A at v1. Each Profile has a parent and at most one writer. The parent can crash at any step, the writer then keeps running until it exits, and a new parent can start at once. It covers snapshot, check, run, writer exit, timeout, finish, crash and lock-guarded status. Invariants are `RunsGrantedBytes`, `OneWriter` (at most one live installer, whoever its parent was), `WriterHoldsLock`, `StatusSeesQuietTarget` and the action property `AbsentIsRefusal`. Negative controls are `reresolve`, `labelOnly`, `profileLock`, `textRefusal`, `parentLock` (the lock dies with the parent) and `statusNoLock`.
+
+| Model step | Code |
+| --- | --- |
+| `Lock`, `Held`, `Free` | `target_lock` on the target directories |
+| `Snapshot`, `Check` | `environment_snapshot`, then `environment_scope` with the snapshot fingerprint |
+| `Run`, `WriterExit` | `environment(script, "install", ..., lock=lock)` with `pass_fds` |
+| `Timeout` | `subprocess.run(timeout=120)` kills and waits for the child |
+| `Finish` | `repair`: `refused == "preflight"` on a first attempt is absent, else unknown or confirmed |
+| `Crash` | bridge killed; the child keeps the inherited descriptors |
+| `Status` | `repair_status` under `target_lock` |
+
+The gate checks the TLC exit code as well as the named outcome. A positive case needs exit 0 and the complete-search line. An invariant violation needs exit 12 and a PROPERTY violation exit 13. CI runs `ChiefArtifact` in `chief-time-eval.yml` on every change. `ChiefEnvironment` and `ChiefRecovery` run in `chief-time-formal.yml` when a model changes, on dispatch and weekly. Both use the pinned tla2tools 1.7.4 with its SHA-256.
+
+## Evidence provenance
+
+Runs before revision 2 executed on an uncommitted tree over a base commit and did not record a tree hash. Each row names that base and the commit that landed the tree. Equality of the run tree and the landed commit is not proven for those rows. Every acceptance script now prints `candidate <HEAD> uncommitted <n> diff-sha256 <hash>` as its first line.
+
+| Log | Base | Landed in | Outcome |
+| --- | --- | --- | --- |
+| `s1-20261213.log` | f9ef9cf | 82fe04c | 16/16 |
+| `s2-20261213.log` | 82fe04c | 372bc89 | 8/9 on the run. The ninth check miscounted a one-line list and passes when re-read from the preserved run dir. |
+| `s3-20261213.log` | 372bc89 | 1f2ae75 | Run 1 (lower block) failed 2 checks and is history. Run 2 (upper block) passed 11/11. |
+| `s3b-20261213.log` | b0a39bb | bef30ae | 7/9, history, superseded by the design in b1eb40b |
+| `s3b-run2-20261213.log` | bef30ae | b1eb40b | 9/9, superseded by revision 2 |
+| `s3b-formal/` | revision 2 tree | revision 2 commit | 20/20 under the exit-code gate |
 
 ## S3c. Request-scoped native permission (blocked)
 

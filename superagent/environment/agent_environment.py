@@ -9,7 +9,7 @@ import shlex
 import sys
 import tempfile
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 SCHEMA = 1
 HERE = Path(__file__).resolve().parent
 GUARD = "rm-root-guard.py"
@@ -107,7 +107,7 @@ def doctor(claude, home):
             "ok": bool(checks) and all(c["ok"] for c in checks.values()), "checks": checks}
 
 
-def install(home, claude, adopt_sha256=None):
+def preflight(home, claude, adopt_sha256):
     data, executable, hook, settings_path = paths(home, claude)
     if data.is_symlink() or (data.exists() and not data.is_dir()):
         raise ValueError("unmanaged environment directory: " + str(data))
@@ -146,28 +146,41 @@ def install(home, claude, adopt_sha256=None):
         settings.setdefault("hooks", {}).setdefault("PreToolUse", []).append(
             {"matcher": "Bash", "hooks": [{"type": "command", "command": command}]})
 
-    # Preflight is complete. Never rewrite unrelated settings if the existing
-    # registration already matches. Keep the replaced guard by content hash.
-    if hook_before is not None and hook_before != payload[GUARD]:
+    writes = []
+    adopted = old_hash if hook_before is not None and hook_before != payload[GUARD] else None
+    if adopted:
         backup = data / "backups" / (old_hash + ".py")
         current = read_file(backup)
         if current is not None and current != hook_before:
             raise ValueError("backup digest collision")
-        write_atomic(backup, hook_before, 0o600, current)
-    for name, body in payload.items():
-        write_atomic(data / name, body, 0o755 if name == CLI else 0o644, previous[name])
-    write_atomic(hook, payload[GUARD], 0o644, hook_before)
+        writes.append((backup, hook_before, 0o600, current))
+    writes += [(data / name, body, 0o755 if name == CLI else 0o644, previous[name]) for name, body in payload.items()]
+    writes.append((hook, payload[GUARD], 0o644, hook_before))
     if not existing:
-        write_atomic(settings_path, json_bytes(settings), 0o600, settings_before)
+        writes.append((settings_path, json_bytes(settings), 0o600, settings_before))
+    manifest = {"component": "superagent-environment", "schema": SCHEMA, "version": VERSION,
+                "files": {name: digest(body) for name, body in payload.items()}}
+    return writes, executable, data, (manifest_path, json_bytes(manifest), 0o600, old_manifest_body), adopted
+
+
+class Refused(ValueError):
+    pass
+
+
+def install(home, claude, adopt_sha256=None):
+    try:
+        writes, executable, data, manifest, adopted = preflight(home, claude, adopt_sha256)
+    except (OSError, ValueError, TypeError, AttributeError) as e:
+        raise Refused(str(e) if type(e) is ValueError else type(e).__name__) from e
+    for write in writes:
+        write_atomic(*write)
     executable.parent.mkdir(parents=True, exist_ok=True)
     if not executable.is_symlink():
         executable.symlink_to(data / CLI)
-    manifest = {"component": "superagent-environment", "schema": SCHEMA, "version": VERSION,
-                "files": {name: digest(body) for name, body in payload.items()}}
-    write_atomic(manifest_path, json_bytes(manifest), 0o600, old_manifest_body)
+    write_atomic(*manifest)
     result = doctor(claude, home)
     result["executable"] = str(executable)
-    result["adopted_sha256"] = old_hash if hook_before is not None and hook_before != payload[GUARD] else None
+    result["adopted_sha256"] = adopted
     return result
 
 
@@ -193,7 +206,9 @@ def main():
         # Installer errors contain only local paths / owned rule diagnostics.
         # Do not emit the contents of unrelated native runtime configuration.
         result = {"schema": SCHEMA, "runtime": "claude-code", "version": VERSION,
-                  "ok": False, "reason": str(e) if type(e) is ValueError else type(e).__name__}
+                  "ok": False, "reason": str(e) if isinstance(e, ValueError) else type(e).__name__}
+        if isinstance(e, Refused):
+            result["refused"] = "preflight"
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result["ok"] else 1
 

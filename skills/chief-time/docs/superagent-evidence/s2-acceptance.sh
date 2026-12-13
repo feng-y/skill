@@ -1,6 +1,7 @@
 #!/bin/bash
 set -u
 repo=$(cd "$(dirname "$0")/../../../.." && pwd)
+echo "candidate $(git -C "$repo" rev-parse HEAD) uncommitted $(git -C "$repo" status --porcelain -- superagent skills evals | wc -l) diff-sha256 $(git -C "$repo" diff HEAD -- superagent skills evals | sha256sum | cut -c1-16)"
 T=$(mktemp -d /tmp/sa-p2-s2-XXXXXX); R=$T/profile; mkdir -m 700 "$R"
 export PYTHONDONTWRITEBYTECODE=1 CHIEF_TIME_CATALOG=$T/goals PYTHONPATH=$repo/skills/chief-time/src
 ct() { python3 -m chief_time --root "$R" "$@"; }

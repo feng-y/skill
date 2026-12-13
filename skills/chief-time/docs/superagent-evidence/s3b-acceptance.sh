@@ -1,6 +1,7 @@
 #!/bin/bash
 set -u
 repo=$(cd "$(dirname "$0")/../../../.." && pwd)
+echo "candidate $(git -C "$repo" rev-parse HEAD) uncommitted $(git -C "$repo" status --porcelain -- superagent skills evals | wc -l) diff-sha256 $(git -C "$repo" diff HEAD -- superagent skills evals | sha256sum | cut -c1-16)"
 T=$(mktemp -d /tmp/sa-p2-s3b-XXXXXX); R=$T/profile; mkdir -m 700 "$R"
 component=$repo/superagent/environment/agent_environment.py
 export PYTHONDONTWRITEBYTECODE=1 CHIEF_TIME_CATALOG=$T/goals PYTHONPATH=$repo/skills/chief-time/src CHIEF_SUPERAGENT_ENVIRONMENT=$component
@@ -61,6 +62,8 @@ check "the Chief repaired the granted target through a confirmed Effect and doct
   "$([ -n "$repaired" ] && echo yes) $(q "SELECT state FROM actions WHERE kind='environment' AND json_extract(target,'\$.grant')='$G1'" | tr ' ' '\n' | sort -u) $(healthy granted)" "yes confirmed True"
 check "the repair receipt holds doctor before and after" \
   "$(q "SELECT json_extract(receipt,'\$.before.ok'),json_extract(receipt,'\$.after.ok') FROM actions WHERE kind='environment' AND state='confirmed'" | cut -d' ' -f1-2)" "0 1"
+check "the install ran the granted snapshot bytes" \
+  "$(q "SELECT count(*) FROM actions a JOIN environment_grants g ON g.id=json_extract(a.target,'\$.grant') WHERE a.kind='environment' AND a.state='confirmed' AND json_extract(a.receipt,'\$.fingerprint')=g.fingerprint")" "1"
 check "the Worker was resumed by a send created after the repair confirmed" \
   "$(effects createdAt hoopoe.send "AND json_extract(content,'\$.state')='confirmed'" | tr ' ' '\n' | awk -v r="${repaired:-0}" '$1>=r' | head -1 | grep -c .) $(grep -c '\[chief-msg:' "$T/w.log" | grep -cv '^0$')" "1 1"
 check "the revoked target stays unrepaired and no repair ran for it" \

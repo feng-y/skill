@@ -1,12 +1,12 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 99 and seed 7298093993995213014 with 4 workers on 48 cores with 27305MB heap and 64MB offheap memory [pid: 39520] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file /tmp/chief-environment-work-7TFmik/ChiefRecovery.tla
+Running breadth-first search Model-Checking with fp 49 and seed -2414042856240814183 with 8 workers on 48 cores with 27305MB heap and 64MB offheap memory [pid: 41256] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/chief-environment-work-RrDLj1/ChiefRecovery.tla
 Parsing file /tmp/Naturals.tla
 Semantic processing of module Naturals
 Semantic processing of module ChiefRecovery
-Starting... (2026-12-13 10:15:10)
+Starting... (2026-12-13 14:34:37)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-13 10:15:10.
+Finished computing initial states: 1 distinct state generated at 2026-12-13 14:34:38.
 Error: Invariant OneUnresolved is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -94,7 +94,7 @@ State 5: <BeginSend line 62, col 3 to line 68, col 65 of module ChiefRecovery>
 /\ grant = [a |-> "active", b |-> "none"]
 /\ delivered = [a |-> FALSE, b |-> FALSE]
 
-1442 states generated, 777 distinct states found, 630 states left on queue.
+1393 states generated, 802 distinct states found, 658 states left on queue.
 The depth of the complete state graph search is 6.
-The average outdegree of the complete state graph is 5 (minimum is 0, the maximum 12 and the 95th percentile is 11).
-Finished in 00s at (2026-12-13 10:15:10)
+The average outdegree of the complete state graph is 6 (minimum is 1, the maximum 12 and the 95th percentile is 11).
+Finished in 00s at (2026-12-13 14:34:38)

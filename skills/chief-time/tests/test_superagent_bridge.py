@@ -3,8 +3,12 @@ import io
 import json
 import os
 import platform
+import shutil
+import signal
+import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 import unittest
 from unittest import mock
@@ -13,6 +17,16 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
 from chief_time import superagent_bridge
 from chief_time.bridge import HCError
 from chief_time.store import Store
+
+
+def alive(pid):
+    """kill(0) settles it where orphans are reaped; a Linux container without a reaping init leaves a zombie."""
+    try:
+        os.kill(pid,0)
+    except ProcessLookupError:
+        return False
+    stat=Path("/proc/%d/stat"%pid)
+    return not stat.exists() or stat.read_text().rsplit(") ",1)[1][0]!="Z"
 
 
 def call(request):
@@ -241,20 +255,37 @@ class EnvironmentRepairTests(unittest.TestCase):
         self.store.create_todo("todo-b","goal","acceptance",["send","environment"],auto=True)
         (Path(self.root)/"engine.json").write_text(json.dumps({"engine":"superagent"}))
         self.store.engage_superagent()
-        self.env=mock.patch.dict("os.environ",{"CHIEF_SUPERAGENT_ENVIRONMENT":str(COMPONENT)})
+        self.source=base/"component"
+        self.source.mkdir()
+        for name in ("agent_environment.py","rm-root-guard.py"):
+            (self.source/name).write_bytes((COMPONENT.parent/name).read_bytes())
+        self.env=mock.patch.dict("os.environ",{"CHIEF_SUPERAGENT_ENVIRONMENT":str(self.source/"agent_environment.py")})
         self.env.start()
         self.home,self.claude=str(base/"home"),str(base/"claude")
-        superagent_bridge.environment("install","--home",self.home,"--claude-dir",self.claude)
+        self.run_component("install","--home",self.home,"--claude-dir",self.claude)
         self.drift(managed=True)
         self.grant=self.grant_for()
 
     def tearDown(self):
         self.env.stop();self.store.close();self.tmp.cleanup()
 
+    def run_component(self,*args):
+        with superagent_bridge.environment_snapshot() as (script,fingerprint):
+            code,reply=superagent_bridge.environment(script,*args)
+        return code,reply,fingerprint
+
     def grant_for(self,todo="todo-a",**change):
+        _,doctor,fingerprint=self.run_component("doctor","--home",self.home,"--claude-dir",self.claude)
         args={"todo_id":todo,"host":platform.node(),"runtime":"claude-code","home":self.home,"claude_dir":self.claude,
-              "operation":"install","version":"0.1.0","fingerprint":superagent_bridge.fingerprint(),**change}
+              "operation":"install","version":doctor["version"],"fingerprint":fingerprint,**change}
         return self.store.grant_environment(**args)["id"]
+
+    def upgrade_source(self,marker=None):
+        cli=self.source/"agent_environment.py"
+        body=cli.read_text().replace('VERSION = "','VERSION = "9.')
+        if marker:
+            body=body.replace("def main():","def main():\n    open(%r,'w').close()" % marker)
+        cli.write_text(body)
 
     def drift(self,managed):
         hook=Path(self.claude)/"hooks"/"rm-root-guard.py"
@@ -266,7 +297,7 @@ class EnvironmentRepairTests(unittest.TestCase):
         manifest.write_text(json.dumps(data))
 
     def healthy(self):
-        return superagent_bridge.environment("doctor","--home",self.home,"--claude-dir",self.claude)[1]["ok"]
+        return self.run_component("doctor","--home",self.home,"--claude-dir",self.claude)[1]["ok"]
 
     def repair(self,operation="op-r1",target=None,todo="todo-a"):
         return call({"op":"repair","root":self.root,"todo":todo,"target":target or self.grant,"operationId":operation,
@@ -283,8 +314,8 @@ class EnvironmentRepairTests(unittest.TestCase):
         g=self.store.row("SELECT * FROM environment_grants WHERE id=?",(self.grant,))
         target={"grant":g["id"],**{k:g[k] for k in ("host","runtime","home","claude_dir","operation")}}
         self.store.prepare_action(generation,"todo-a",self.store.todo("todo-a")["revision"],aid,"environment",target,{"operation":operation})
-        doctor=superagent_bridge.environment("doctor","--home",self.home,"--claude-dir",self.claude)[1]
-        self.store.begin_action(aid,generation,superagent_bridge.evidence(g,doctor,operation))
+        _,doctor,fingerprint=self.run_component("doctor","--home",self.home,"--claude-dir",self.claude)
+        self.store.begin_action(aid,generation,superagent_bridge.evidence(g,doctor,fingerprint,operation))
 
     def test_a_granted_repair_fixes_managed_drift_and_its_status_confirms(self):
         self.assertFalse(self.healthy())
@@ -319,7 +350,7 @@ class EnvironmentRepairTests(unittest.TestCase):
         moved=self.home+"-moved"
         os.rename(self.home,moved);os.symlink(moved,self.home)
         self.assertEqual(self.repair()[1]["error"],"current environment evidence differs from the grant")
-        self.assertFalse(superagent_bridge.environment("doctor","--home",moved,"--claude-dir",self.claude)[1]["ok"])
+        self.assertFalse(self.run_component("doctor","--home",moved,"--claude-dir",self.claude)[1]["ok"])
 
     def test_only_a_first_attempt_preflight_refusal_is_absent(self):
         self.drift(managed=False)
@@ -333,20 +364,54 @@ class EnvironmentRepairTests(unittest.TestCase):
         self.assertEqual(self.repair("op-r2")[0],3)
         self.assertEqual((self.state("op-r2"),self.status("op-r2")),("unknown","unknown"))
 
+    def test_a_first_attempt_error_without_a_structured_refusal_stays_unknown(self):
+        real=superagent_bridge.environment
+        reasons=("unmanaged native hook; explicit --adopt-sha256 required after review","file changed during install: x")
+        for n,reason in enumerate(reasons):
+            def failed(script,*args,**kw):
+                return (1,{"ok":False,"version":"0.1.1","reason":reason}) if args[0]=="install" else real(script,*args,**kw)
+            with mock.patch.object(superagent_bridge,"environment",side_effect=failed):
+                self.assertEqual(self.repair("op-u%d"%n)[0],3)
+            self.assertEqual(self.state("op-u%d"%n),"unknown")
+            self.store.action_result(superagent_bridge.action_id("op-u%d"%n),"absent",{"reason":"test reset"})
+
     def test_a_timed_out_install_stays_unknown(self):
         real=superagent_bridge.environment
-        def timed_out(*args):
-            return (None,{"ok":False,"reason":"superagent-environment timed out"}) if args[0]=="install" else real(*args)
+        def timed_out(script,*args,**kw):
+            return (None,{"ok":False,"reason":"superagent-environment timed out"}) if args[0]=="install" else real(script,*args,**kw)
         with mock.patch.object(superagent_bridge,"environment",side_effect=timed_out):
             self.assertEqual(self.repair()[0],3)
         self.assertEqual((self.state(),self.status()),("unknown","unknown"))
 
     def test_status_confirms_only_health_from_the_granted_artifact(self):
         self.in_flight()
-        superagent_bridge.environment("install","--home",self.home,"--claude-dir",self.claude)
-        with mock.patch.object(superagent_bridge,"fingerprint",return_value="1"*64):
-            self.assertEqual(self.status(),"unknown")
+        self.run_component("install","--home",self.home,"--claude-dir",self.claude)
+        original=(self.source/"agent_environment.py").read_bytes()
+        self.upgrade_source()
+        self.assertEqual(self.status(),"unknown")
+        (self.source/"agent_environment.py").write_bytes(original)
         self.assertEqual(self.status(),"confirmed")
+
+    def test_an_upgraded_component_does_not_widen_the_old_grant(self):
+        self.upgrade_source()
+        self.assertEqual(self.repair()[1]["error"],"current environment evidence differs from the grant")
+        self.assertFalse(self.healthy())
+
+    def test_a_component_swapped_after_the_snapshot_never_runs(self):
+        marker=Path(self.home)/"swapped-artifact-ran"
+        original=(self.source/"agent_environment.py").read_bytes()
+        real=superagent_bridge.environment
+        def swap_then_run(script,*args,**kw):
+            if not marker.with_suffix(".swapped").exists():
+                marker.with_suffix(".swapped").touch()
+                self.upgrade_source(marker=str(marker))
+            return real(script,*args,**kw)
+        with mock.patch.object(superagent_bridge,"environment",side_effect=swap_then_run):
+            reply=self.repair()[1]
+        self.assertFalse(marker.exists())
+        self.assertEqual(reply["status"],"confirmed")
+        installed=Path(self.home)/".local/share/superagent/environment/agent_environment.py"
+        self.assertEqual(installed.read_bytes(),original)
 
     def test_a_retry_rechecks_the_current_scope(self):
         self.in_flight()
@@ -379,7 +444,59 @@ class EnvironmentRepairTests(unittest.TestCase):
 
     def test_a_second_executor_waits_for_the_target_lock(self):
         g=self.store.row("SELECT * FROM environment_grants WHERE id=?",(self.grant,))
-        with superagent_bridge.target_lock(self.store,g):
+        with superagent_bridge.target_lock(g) as locked:
+            self.assertTrue(locked)
             reply=self.repair()[1]
         self.assertEqual((reply["status"],reply["retryable"],self.healthy()),("failed",True,False))
         self.assertIsNone(self.store.row("SELECT id FROM actions WHERE kind='environment'"))
+
+    def test_a_killed_parent_leaves_its_writer_holding_the_target_lock(self):
+        pidfile=Path(self.home)/"writer.pid"
+        cli=self.source/"agent_environment.py"
+        cli.write_text(cli.read_text().replace("    write_atomic(*manifest)\n",
+            "    write_atomic(*manifest)\n    Path(%r).write_text('%%d %%s\\n' %% (os.getpid(), HERE))\n    __import__('time').sleep(3)\n" % str(pidfile)))
+        self.grant=self.grant_for()
+        src=str(Path(superagent_bridge.__file__).parents[1])
+        parent=subprocess.Popen([sys.executable,"-m","chief_time.superagent_bridge"],stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,
+                                env={**os.environ,"PYTHONPATH":src,"PYTHONDONTWRITEBYTECODE":"1"})
+        parent.stdin.write(json.dumps({"op":"repair","root":self.root,"todo":"todo-a","target":self.grant,"operationId":"op-r1",
+                                       "revision":self.store.todo("todo-a")["revision"]}).encode())
+        parent.stdin.close()
+        for _ in range(200):
+            if pidfile.exists() and pidfile.read_text().endswith("\n"):
+                break
+            time.sleep(0.05)
+        os.kill(parent.pid,signal.SIGKILL);parent.wait()
+        pid,snapshot=pidfile.read_text().split(" ",1)
+        writer,snapshot=int(pid),Path(snapshot.strip())
+        self.assertEqual((snapshot.parent,snapshot.name.startswith("hoopoe-environment-")),(Path(tempfile.gettempdir()),True))
+        self.addCleanup(shutil.rmtree,snapshot,True)
+        self.assertTrue(alive(writer))
+        g=self.store.row("SELECT * FROM environment_grants WHERE id=?",(self.grant,))
+        with superagent_bridge.target_lock(g) as lock:
+            self.assertIsNone(lock)
+        self.assertEqual((self.status(),self.state()),("unknown","unknown"))
+        reply=self.repair()[1]
+        self.assertEqual((reply["status"],reply["retryable"]),("failed",True))
+        for _ in range(400):
+            if not alive(writer):
+                break
+            time.sleep(0.05)
+        self.assertFalse(alive(writer))
+        self.assertEqual((self.status(),self.healthy()),("confirmed",True))
+
+    def test_another_profile_on_this_host_shares_the_target_lock(self):
+        other=Store(str(Path(self.root).with_name("other-chief")))
+        try:
+            other.create_todo("todo-o","goal","acceptance",["environment"],auto=True)
+            _,doctor,fingerprint=self.run_component("doctor","--home",self.home,"--claude-dir",self.claude)
+            same=other.grant_environment("todo-o",platform.node(),"claude-code",self.home,self.claude,"install",doctor["version"],fingerprint)
+            shared_claude={**same,"home":str(other.root)}
+            for held in (same,shared_claude):
+                with superagent_bridge.target_lock(held) as locked:
+                    self.assertTrue(locked)
+                    reply=self.repair()[1]
+                self.assertEqual((reply["status"],reply["retryable"]),("failed",True))
+            self.assertEqual(self.repair()[1]["status"],"confirmed")
+        finally:
+            other.close()

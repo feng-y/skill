@@ -85,7 +85,9 @@ class EnvironmentTest(unittest.TestCase):
             args = ("--home",str(home))
             refused = invoke(CLI, "install", *args)
             self.assertEqual(refused.returncode, 1)
+            self.assertEqual(json.loads(refused.stdout)["refused"], "preflight")
             self.assertEqual(hook.read_bytes(), previous)
+            self.assertFalse((home/".local").exists())
             adopted = invoke(CLI, "install", *args, "--adopt-sha256",hashlib.sha256(previous).hexdigest())
             self.assertEqual(adopted.returncode, 0, adopted.stdout+adopted.stderr)
             self.assertEqual((cfg/"settings.json").read_bytes(), raw)
@@ -108,6 +110,35 @@ class EnvironmentTest(unittest.TestCase):
             data=home/".local/share/superagent/environment"
             (data/"manifest.json").write_text("{}")
             self.assertEqual(invoke(installed,"doctor",*args,*extra).returncode,1)
+
+    def test_only_errors_before_the_first_write_are_refusals(self):
+        sys.path.insert(0, str(HERE))
+        import agent_environment as env
+        sys.path.remove(str(HERE))
+        with tempfile.TemporaryDirectory(prefix="sa-env-refusal-") as home:
+            home = Path(home)
+            cfg = home / ".claude"
+            (cfg / "settings.json").parent.mkdir()
+            (cfg / "settings.json").write_text('{"disableAllHooks": true}')
+            with self.assertRaises(env.Refused):
+                env.install(home, cfg)
+            self.assertEqual(sorted(p.name for p in home.rglob("*")), [".claude", "settings.json"])
+            (cfg / "settings.json").write_text("{}")
+            real = env.write_atomic
+            calls = []
+            def changed_after_first_write(path, body, mode, previous):
+                if calls:
+                    raise ValueError("file changed during install: " + str(path))
+                calls.append(path)
+                real(path, body, mode, previous)
+            env.write_atomic = changed_after_first_write
+            try:
+                with self.assertRaises(ValueError) as caught:
+                    env.install(home, cfg)
+            finally:
+                env.write_atomic = real
+            self.assertNotIsInstance(caught.exception, env.Refused)
+            self.assertTrue(calls[0].exists())
 
 
 if __name__ == "__main__":

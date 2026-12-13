@@ -1,12 +1,12 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 106 and seed 8721180914016613521 with 4 workers on 48 cores with 27305MB heap and 64MB offheap memory [pid: 40253] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file /tmp/chief-environment-work-7TFmik/ChiefRecovery.tla
+Running breadth-first search Model-Checking with fp 63 and seed 3911338724520841668 with 8 workers on 48 cores with 27305MB heap and 64MB offheap memory [pid: 41434] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/chief-environment-work-RrDLj1/ChiefRecovery.tla
 Parsing file /tmp/Naturals.tla
 Semantic processing of module Naturals
 Semantic processing of module ChiefRecovery
-Starting... (2026-12-13 10:15:12)
+Starting... (2026-12-13 14:34:39)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-13 10:15:12.
+Finished computing initial states: 1 distinct state generated at 2026-12-13 14:34:40.
 Error: Invariant AbsentMeansUnwritten is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -111,7 +111,7 @@ State 6: <RepairAbsent line 56, col 3 to line 58, col 85 of module ChiefRecovery
 /\ grant = [a |-> "active", b |-> "none"]
 /\ delivered = [a |-> FALSE, b |-> FALSE]
 
-6055 states generated, 2547 distinct states found, 1907 states left on queue.
-The depth of the complete state graph search is 7.
+9089 states generated, 3658 distinct states found, 2693 states left on queue.
+The depth of the complete state graph search is 8.
 The average outdegree of the complete state graph is 4 (minimum is 0, the maximum 12 and the 95th percentile is 9).
-Finished in 00s at (2026-12-13 10:15:12)
+Finished in 00s at (2026-12-13 14:34:40)

@@ -922,12 +922,12 @@ def main():
                 identity.reconcile(s,h)
         elif c=="grant-environment":
             import platform
-            from .superagent_bridge import environment,fingerprint
+            from .superagent_bridge import environment,environment_snapshot
             group_chat.human_only(s)
             home,claude_dir=os.path.realpath(a.home),os.path.realpath(a.claude_dir)
-            code,health=environment("doctor","--home",home,"--claude-dir",claude_dir)
+            with environment_snapshot() as (script,fingerprint):code,health=environment(script,"doctor","--home",home,"--claude-dir",claude_dir)
             if not health.get("version"):raise Conflict("superagent-environment did not report its version")
-            out({**s.grant_environment(a.todo,platform.node(),a.runtime,home,claude_dir,a.operation,health["version"],fingerprint()),"doctor":health})
+            out({**s.grant_environment(a.todo,platform.node(),a.runtime,home,claude_dir,a.operation,health["version"],fingerprint),"doctor":health})
         elif c=="revoke-environment":
             group_chat.human_only(s);s.revoke_environment(a.grant);out({"revoked":a.grant})
         elif c=="reconcile-action":
