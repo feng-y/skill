@@ -164,6 +164,8 @@ launchctl list | grep -i rdr
 launchctl print gui/$(id -u)/<label> | grep -iE 'program|stdout|stderr'
 tail -n 300 <StandardErrorPath>
 grep -E 'relay\.(connected|disconnected|session_closed|probe_slow|heartbeat_gap)' <log>
+# 若 launchd 没有配置 StandardErrorPath，改读统一日志：
+log show --last 24h --style compact --predicate 'process == "rdr-relay"' | tail -300
 ```
 
 休眠与网络事件使用更宽的只读筛选，不修改电源策略：
