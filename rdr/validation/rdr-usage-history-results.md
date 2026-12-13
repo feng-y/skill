@@ -30,8 +30,12 @@
 
 ## 3. 制品
 
-合入后从 `main` 构建 `rdr_runtime-1.1.0rc3-py3-none-any.whl`，部署前记录并核对实际
-SHA256。版本字符串仍与生产相同，必须按 SHA 和 `COMMIT` 识别，不能只看版本号。
+- 从合入后的 `main` 构建：`rdr_runtime-1.1.0rc3-py3-none-any.whl`，SHA256
+  `52dff999e339ce83b8db58a4b5c28a783c7dffae4926af3457319ee03d7181fe`。
+- 已确认 wheel 内的 `mcp_tools.py` 含 `_load`/持久化逻辑，`gateway.py` 含
+  `--usage-history`；安装后的 wheel 上 `tests/test_usage_history.py` 4 passed。
+- 版本字符串仍与生产相同，必须按 SHA 和 `COMMIT` 识别，不能只看版本号。部署前仍以实际
+  制品 SHA 为准。
 
 ## 4. Gateway 独立部署
 

@@ -151,7 +151,7 @@
 | R5 | 登录 / Token 续期 | partial | 本地 1/8/24 h 与并发过期已用可控时钟覆盖；真实 ChatGPT 侧未验证，不改 Auth0 |
 | R6 | 失败恢复 | done（沿用 #208） | 原 `execution_id` + epoch 查询；`not_found` 只表示查询时刻无记录；不跨 provider 盲重放 |
 | R7 | HC ls/get/read/send 端到端 | pending | 原生 HC 基线 4.3/1.7/1.5 ms；RDR 侧记录工具成功、执行完成、端到端时延三项 |
-| R8 | 调用历史持久化与统计 | in-progress（代码+测试） | 新增 `--usage-history PATH`，保留最近 1000 条，文件最多 2× 并回载；Gateway 重启集成测试通过。真实设备统计与请求↔连接↔执行关联仍待验收 |
+| R8 | 调用历史持久化与统计 | done（代码+测试已合入）；Gateway 部署待主控 | 新增 `--usage-history PATH`，保留最近 1000 条，文件最多 2× 并回载；4 项测试含真实 Gateway 重启集成测试通过；制品 SHA `52dff999…`。部署与回滚见 [`rdr-usage-history-results.md`](rdr-usage-history-results.md)；真实设备统计与请求↔连接↔执行关联仍待验收 |
 
 已提供基线：`lemon_32t` 51 次 `start_process` p50 1202 ms、p95 1778 ms、p99 4351 ms，
 48 次读取 p50 361 ms、p95 1830 ms；>5 分钟空闲 6/6 成功，>30 分钟 2/2 成功；#208
