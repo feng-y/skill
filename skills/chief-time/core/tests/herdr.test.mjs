@@ -71,3 +71,29 @@ test('default Hoopoe core uses the actual installed Herdr Tools package, not its
     assert.deepEqual(result.body,await new HerdrClient().listAgents());
   }finally{if(before===undefined)delete process.env.HERDR_HC;else process.env.HERDR_HC=before;}
 });
+
+test('new viewer routes are read-only, validate references and invoke the shared reader',async()=>{
+  const calls=[];
+  const reader={
+    listAgents:async()=>({agents:[],scope:'hc',partial:false}),
+    inspect:async()=>{throw new Error('not expected')},
+    history:async(address,options)=>{calls.push(['history',address,options]);return {session:'s',events:[]}},
+    search:async(address,query,options)=>{calls.push(['search',address,query,options]);return {session:'s',hits:[]}},
+    status:async(address)=>{calls.push(['status',address]);return {agent:{address},source:'hc_only'}},
+    picture:async(address,ref)=>{calls.push(['picture',address,ref]);return {session:'s',event_id:'e',sha256:ref.sha256}}
+  };
+  const core=new HoopoeHerdr(reader),route=(suffix,authenticated=true,method='GET')=>core.handle({method,authenticated,url:new URL('http://localhost/api/chief/v1/herdr/agents/'+suffix)});
+  assert.equal((await route('t1/history?limit=20')).status,200);
+  assert.equal(calls[0][2].limit,20);
+  assert.equal((await route('t1/search?query=needle')).status,200);
+  assert.equal(calls[1][2],'needle');
+  assert.equal((await route('t1/status')).status,200);
+  assert.equal((await route('t1/picture?session=s&event_id=e&sha256='+'a'.repeat(64))).status,200);
+  assert.equal((await route('t1/history?limit=0')).status,400);
+  assert.equal((await route('t1/search?query=x&query=y')).status,400);
+  assert.equal((await route('t1/picture?session=s&event_id=e&sha256=bad')).status,400);
+  assert.equal((await route('t1/answer')).status,404);
+  assert.equal((await route('t1/history',false)).status,401);
+  assert.equal((await route('t1/history',true,'POST')).status,404);
+  assert.equal(calls.length,4);
+});

@@ -5,13 +5,14 @@ import { basename, dirname, extname, isAbsolute, join, relative } from 'node:pat
 import { homedir } from 'node:os';
 import { HerdrError, MAX_LINE, UUID, obj, str } from './types.js';
 import type { Identity, RecordValue, Runtime, SessionRef } from './types.js';
+import { extendedSession } from './extended-session.js';
 
 const exec = promisify(execFile);
 const APPS: Readonly<Record<string, Runtime>> = {'claude-code': 'claude', claude: 'claude', codex: 'codex', pi: 'pi'};
-const ENV_KEYS = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'PI_CODING_AGENT_DIR', 'CHIEF_PI_SESSION_REF'] as const;
-type RuntimeEnv = Partial<Record<typeof ENV_KEYS[number], string>>;
+const ENV_KEYS = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'PI_CODING_AGENT_DIR', 'CHIEF_PI_SESSION_REF','GROK_HOME','TMPDIR'] as const;
+export type RuntimeEnv = Partial<Record<typeof ENV_KEYS[number], string>>;
 
-async function processEnv(pid: number): Promise<RuntimeEnv> {
+export async function processEnv(pid: number): Promise<RuntimeEnv> {
   const env: RuntimeEnv = {};
   try {
     const data = await readFile('/proc/' + pid + '/environ');
@@ -67,6 +68,36 @@ async function exact(fmt: Runtime, sid: string | undefined, base: string): Promi
     }
   } catch (e) { if (e instanceof HerdrError) throw e; }
   return found.values().next().value;
+}
+// Codex 0.173 keeps its rollout closed and reads it from state sqlite. Fall back
+// to the rollout whose header cwd matches the pane and that started after the
+// terminal; two candidates stay unresolved rather than guessing.
+async function codexRollouts(base: string, cwd: string, created: number): Promise<string[]> {
+  const out: string[] = [], lower = created - 2000, now = Date.now();
+  const want = await realpath(cwd).catch(() => cwd);
+  const day = new Date(lower);
+  day.setHours(0, 0, 0, 0);
+  for (let n = 0; day.getTime() <= now && n < 8; n++, day.setDate(day.getDate() + 1)) {
+    const dir = join(base, String(day.getFullYear()), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0'));
+    let names: string[];
+    try { names = await readdir(dir); } catch { continue; }
+    for (const name of names) {
+      if (!name.startsWith('rollout-') || !name.endsWith('.jsonl')) continue;
+      const path = join(dir, name);
+      try {
+        const st = await stat(path);
+        if (!st.isFile() || st.mtimeMs < lower - 60_000) continue;
+        const h = await first(path), p = obj(h.payload);
+        const metaCwd = str(p.cwd);
+        if (h.type !== 'session_meta' || !metaCwd || 'subagent' in obj(p.source)) continue;
+        const started = Date.parse(str(p.timestamp) ?? str(h.timestamp) ?? '');
+        if (!Number.isFinite(started) || started < lower ||
+            await realpath(metaCwd).catch(() => metaCwd) !== want) continue;
+        out.push(path);
+      } catch { /* unreadable candidate */ }
+    }
+  }
+  return out;
 }
 async function procStart(pid: number): Promise<string | undefined> {
   try {
@@ -129,9 +160,11 @@ async function openNames(pids: number[]): Promise<string[]> {
 export type SessionResolver = (t: RecordValue, ident: Identity) => Promise<SessionRef>;
 export const resolveSession: SessionResolver = async (t, ident) => {
   const fmt = APPS[ident.app];
-  if (!fmt) throw new HerdrError('unsupported', 'runtime has no native parser');
+  const extended = ['omp','oh-my-pi','grok','grok-build','cursor','cursor-agent','agy','antigravity','antigravity-cli'].includes(ident.app);
+  if (!fmt&&!extended) throw new HerdrError('unsupported', 'runtime has no native parser');
   const pids = await processTree(ident.foreground_pid);
   const envs = new Map(await Promise.all(pids.map(async pid => [pid, await processEnv(pid)] as const)));
+  if(!fmt)return extendedSession(ident,t,pids,envs,await openNames(pids));
   const bases = [...new Set(pids.map(pid => root(fmt, envs.get(pid) ?? {})))];
   if (!bases.length) bases.push(root(fmt, {}));
   if (fmt === 'pi') {
@@ -167,6 +200,11 @@ export const resolveSession: SessionResolver = async (t, ident) => {
       const p = await checkedPath(name, base, fmt);
       if (p && !found.has(p)) found.set(p, 'open_file');
     }
+  }
+  if (fmt === 'codex' && !found.size) {
+    const cwd = str(obj(t.foreground).cwd) ?? str(t.cwd);
+    const c = cwd ? (await Promise.all(bases.map(base => codexRollouts(base, cwd, ident.created_ms)))).flat() : [];
+    if (c.length === 1) found.set(c[0]!, 'codex_rollout_start');
   }
   const labels = obj(t.labels), label = str(labels['alma.session']) ?? '';
   if (labels['alma.session.fg'] === String(ident.foreground_pid) && label.startsWith(fmt + ':id:')) {

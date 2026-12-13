@@ -19,7 +19,8 @@
     "README.md"
   ],
   "dependencies": {
-    "@feng-y/herdr-tools": "0.1.0"
+    "@feng-y/herdr-tools": "0.1.0",
+    "web-push": "3.6.7"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -28,5 +29,11 @@
   "devDependencies": {
     "@types/node": "22.20.5",
     "typescript": "5.9.3"
+  },
+  "bundleDependencies": [
+    "web-push"
+  ],
+  "bin": {
+    "hoopoe-push": "./dist/push-cli.js"
   }
 }

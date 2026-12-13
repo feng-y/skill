@@ -25,3 +25,7 @@ Both the TS application and the CLI use the same installed `@feng-y/herdr-tools`
     node scripts/agent-release.mjs path /absolute/path/to/release hoopoe_legacy
 
 The installer creates a **new** prefix, uses only local tarballs, and never changes active services. Switch the deployment configuration after validation. Do not publish private profile data, credentials or native logs in this release. The complete Hoopoe runtime migration is separate; do not declare it complete on the basis of this observation module.
+
+## Inspect, upgrade and remove the shared helper
+
+`node scripts/agent-release-node.mjs status PREFIX` reports the installed package version, protocol and recorded Git/tarball provenance. An upgrade installs the newly verified release into a new prefix using the existing installer; switch the consumer's explicit path after verification. It never replaces the active prefix. On an authorized host, after consumers have switched away from the old prefix, `node scripts/agent-release-node.mjs remove PREFIX` uninstalls only the two managed Node packages; the prefix and unrelated files are retained. The removal refuses a prefix without the installer marker and refuses a different installed package version. Remote distribution uses RDR's existing file transfer and execution, not a new download service.

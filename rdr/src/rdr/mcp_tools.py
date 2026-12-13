@@ -15,6 +15,7 @@ import asyncio
 import base64
 import contextlib
 import contextvars
+import hashlib
 import json
 import logging
 import os
@@ -122,6 +123,22 @@ TOOL_ANNOTATIONS = {
     "list_agents": _READ_ONLY,
     "inspect_agent": _READ_ONLY,
     "send_agent_message": _EXECUTE,
+    "get_agent_card": _READ_ONLY,
+    "approve_agent_request": _EXECUTE,
+    "answer_agent_question": _EXECUTE,
+    "get_agent_history": _READ_ONLY,
+    "search_agent_history": _READ_ONLY,
+    "get_agent_glance": _READ_ONLY,
+    "get_agent_resources": _READ_ONLY,
+    "get_agent_status": _READ_ONLY,
+    "list_agent_commands": _READ_ONLY,
+    "get_agent_helper_version": _READ_ONLY,
+    "get_agent_picture": _READ_ONLY,
+    "check_agent_resource": _READ_ONLY,
+    "prepare_agent_attachments": _EXECUTE,
+    "get_agent_queue": _READ_ONLY,
+    "pull_agent_queue": _EXECUTE,
+    "get_agent_queue_receipt": _READ_ONLY,
     "start_process": _EXECUTE,
     "read_process_output": _READ_ONLY,
     "interact_with_process": _EXECUTE,
@@ -862,18 +879,221 @@ def build_server(
         return await tools.call("inspect_agent", device, work)
 
     @tool()
-    async def send_agent_message(device: str, terminal: str, binding: str, message: str) -> dict[str, Any]:
-        """Submit a message to an inspected idle Agent. Use the exact native.binding.
-        No permission approval or force. Native delivery remains unconfirmed; inspect before retrying.
+    async def send_agent_message(device: str, terminal: str, binding: str, message: str,
+                                 queue: bool = False, request_id: str | None = None) -> dict[str, Any]:
+        """Submit a message to an inspected idle or done Agent. Use the exact native.binding.
+        No permission approval or force. Delivery is confirmed only when the runtime log
+        shows the message; otherwise it stays unconfirmed, so inspect before retrying.
         """
         terminal = local_herdr_address(terminal)
         if not re.fullmatch(r"[0-9a-f]{64}", binding) or not message.strip() or len(message.encode()) > 24000:
             raise ToolError("[invalid] inspected binding and bounded message required")
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
-            return await herdr_call(client, ["send", terminal, "--binding=" + binding, "--message=" + message],
-                                    mutating=True)
+            args = ["send", terminal, "--binding=" + binding, "--message=" + message]
+            if queue:
+                args.append("--queue")
+            if request_id is not None:
+                if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", request_id):
+                    raise RDRClientError("invalid send request id", "invalid")
+                args.append("--request-id=" + request_id)
+            return await herdr_call(client, args, mutating=True)
         return await tools.call("send_agent_message", device, work)
+
+    @tool()
+    async def get_agent_card(device: str, terminal: str) -> dict[str, Any]:
+        """Read the exact live native request, if supported. Never answers it."""
+        terminal = local_herdr_address(terminal)
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return await herdr_call(client, ["card", terminal])
+        return await tools.call("get_agent_card", device, work)
+
+    def check_agent_request(binding: str, request_id: str) -> None:
+        if not re.fullmatch(r"[0-9a-f]{64}", binding) or not re.fullmatch(r"[0-9a-f]{64}", request_id):
+            raise ToolError("[invalid] exact binding and request id from get_agent_card required")
+
+    @tool()
+    async def approve_agent_request(device: str, terminal: str, binding: str, request_id: str,
+                                    decision: Literal["allow_once", "deny"]) -> dict[str, Any]:
+        """Apply an explicitly authorized response to one inspected native permission request.
+        Never grant persistent permission. On unconfirmed or already_claimed, inspect before any retry.
+        """
+        terminal = local_herdr_address(terminal)
+        check_agent_request(binding, request_id)
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return await herdr_call(client, ["approve", terminal, "--binding=" + binding,
+                                           "--request=" + request_id, "--decision=" + decision],
+                                    mutating=True)
+        return await tools.call("approve_agent_request", device, work)
+
+    @tool()
+    async def answer_agent_question(device: str, terminal: str, binding: str, request_id: str,
+                                    answers: list[dict[str, Any]]) -> dict[str, Any]:
+        """Submit explicitly chosen answers for the exact inspected native question.
+        Unsupported picker layouts refuse input; never replace a native picker with an ordinary message.
+        """
+        terminal = local_herdr_address(terminal)
+        check_agent_request(binding, request_id)
+        encoded = json.dumps(answers, ensure_ascii=False, separators=(",", ":"))
+        if not answers or len(encoded.encode()) > 24000:
+            raise ToolError("[invalid] bounded structured answers required")
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return await herdr_call(client, ["answer", terminal, "--binding=" + binding,
+                                           "--request=" + request_id, "--answers=" + encoded],
+                                    mutating=True)
+        return await tools.call("answer_agent_question", device, work)
+
+    def history_args(command: str, terminal: str, direction: str, limit: int,
+                     cursor: dict[str, Any] | None) -> list[str]:
+        terminal = local_herdr_address(terminal)
+        if direction not in ("older", "newer") or not 1 <= limit <= 200:
+            raise ToolError("[invalid] bounded history direction/limit required")
+        args = [command, terminal, "--direction=" + direction, "--limit=" + str(limit)]
+        if cursor is not None:
+            encoded = json.dumps(cursor, separators=(",", ":"))
+            if len(encoded.encode()) > 4096:
+                raise ToolError("[invalid] cursor too large")
+            args.append("--cursor=" + encoded)
+        return args
+
+    async def agent_read(name: str, device: str, args: list[str]) -> dict[str, Any]:
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return await herdr_call(client, args)
+        return await tools.call(name, device, work)
+
+    @tool()
+    async def get_agent_history(device: str, terminal: str, direction: Literal["older", "newer"] = "older",
+                                limit: int = 80, cursor: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Read a bounded page of the current native conversation. Use older_cursor or newer_cursor to continue."""
+        return await agent_read("get_agent_history", device, history_args("history", terminal, direction, limit, cursor))
+
+    @tool()
+    async def search_agent_history(device: str, terminal: str, query: str,
+                                   direction: Literal["older", "newer"] = "older", limit: int = 200,
+                                   cursor: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Search normalized user/assistant text in one bounded page, preserving event identities. Continue while more."""
+        if not query.strip() or len(query) > 512:
+            raise ToolError("[invalid] bounded nonempty search query required")
+        args = history_args("search", terminal, direction, limit, cursor)
+        return await agent_read("search_agent_history", device, args + ["--query=" + query])
+
+    @tool()
+    async def get_agent_resources(device: str, terminal: str, direction: Literal["older", "newer"] = "older",
+                                  limit: int = 80, cursor: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Read typed resource references from native events. References do not establish artifact correctness."""
+        return await agent_read("get_agent_resources", device, history_args("resources", terminal, direction, limit, cursor))
+
+    @tool()
+    async def get_agent_glance(device: str, terminal: str) -> dict[str, Any]:
+        """Read deterministic facts of the latest observed turn, not a task acceptance verdict."""
+        return await agent_read("get_agent_glance", device, ["glance", local_herdr_address(terminal)])
+
+    @tool()
+    async def get_agent_status(device: str, terminal: str) -> dict[str, Any]:
+        """Read HC state and available native model, effort, usage and context metadata."""
+        return await agent_read("get_agent_status", device, ["status", local_herdr_address(terminal)])
+
+    @tool()
+    async def list_agent_commands(device: str, terminal: str) -> dict[str, Any]:
+        """Discover runtime command, Skill and model candidates, including source and picker flags."""
+        return await agent_read("list_agent_commands", device, ["commands", local_herdr_address(terminal)])
+
+    @tool()
+    async def get_agent_helper_version(device: str) -> dict[str, Any]:
+        """Read installed shared helper protocol, version and commands on the selected device."""
+        return await agent_read("get_agent_helper_version", device, ["version"])
+
+    @tool()
+    async def get_agent_picture(device: str, terminal: str, session: str, event_id: str, sha256: str) -> CallToolResult:
+        """Return an embedded native conversation image by its exact history event and digest."""
+        terminal = local_herdr_address(terminal)
+        if not re.fullmatch(r"[0-9a-f]{64}", sha256) or not session or len(session) > 256 or not event_id or len(event_id) > 512:
+            raise ToolError("[invalid] bounded native image reference required")
+        encoded = json.dumps({"session": session, "event_id": event_id, "sha256": sha256}, separators=(",", ":"))
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            v = await herdr_call(client, ["picture", terminal, "--ref=" + encoded])
+            try:
+                data = base64.b64decode(v["data"], validate=True)
+                detected = image_format(data)
+                if (not detected or detected[0] != v["mime"] or len(data) != v["bytes"] or len(data) > 2 * 1024 * 1024
+                    or hashlib.sha256(data).hexdigest() != sha256 or v["sha256"] != sha256
+                    or v["session"] != session or v["event_id"] != event_id):
+                    raise ValueError("image mismatch")
+            except (ValueError, KeyError, TypeError) as exc:
+                raise RDRClientError("native picture reference/digest mismatch", "changed") from exc
+            return {"data": data, "mime": detected[0], "bytes": len(data), "_bytes": len(data)}
+        result = await tools.call("get_agent_picture", device, work)
+        return CallToolResult(content=[
+            ImageContent(type="image", data=base64.b64encode(result["data"]).decode("ascii"), mimeType=result["mime"]),
+            TextContent(type="text", text=json.dumps({"device": device, "terminal": terminal, "session": session,
+                "event_id": event_id, "sha256": sha256, "bytes": result["bytes"]})),
+        ])
+
+    @tool()
+    async def check_agent_resource(device: str, terminal: str, session: str, resource_id: str,
+                                   source_event: str, page: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Check metadata for a file referenced in a specific native resource page; never opens or executes it."""
+        terminal = local_herdr_address(terminal)
+        if not re.fullmatch(r"[0-9a-f]{64}", resource_id) or not session or len(session) > 256 or not source_event or len(source_event) > 512:
+            raise ToolError("[invalid] exact native resource reference required")
+        ref = {"session": session, "resource_id": resource_id, "source_event": source_event}
+        if page is not None:
+            ref["page"] = page
+        encoded = json.dumps(ref, separators=(",", ":"))
+        if len(encoded.encode()) > 4096:
+            raise ToolError("[invalid] resource reference too large")
+        return await agent_read("check_agent_resource", device, ["open-check", terminal, "--ref=" + encoded])
+
+    @tool()
+    async def prepare_agent_attachments(device: str, terminal: str, binding: str,
+                                        message: str, files: list[str]) -> dict[str, Any]:
+        """Stage explicitly named files on the selected Agent host via HC.
+        This does not type a message. Use the returned prepared_message with
+        send_agent_message and the same binding; reuse it when reconciling a lost receipt.
+        Paths are on the selected device; use the existing RDR file transfer first
+        when the file is on a different host.
+        """
+        terminal = local_herdr_address(terminal)
+        if not re.fullmatch(r"[0-9a-f]{64}", binding) or not files or len(files) > 8 or len(message.encode()) > 24000:
+            raise ToolError("[invalid] inspected binding and bounded explicit attachments required")
+        if any(not isinstance(path, str) or not path.startswith("/") or len(path.encode()) > 4096 or "\0" in path for path in files):
+            raise ToolError("[invalid] attachment paths must be absolute on the selected device")
+        args = ["attach", terminal, "--binding=" + binding, "--message=" + message] + ["--file=" + path for path in files]
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return await herdr_call(client, args, mutating=True)
+        return await tools.call("prepare_agent_attachments", device, work)
+
+    @tool()
+    async def get_agent_queue(device: str, terminal: str) -> dict[str, Any]:
+        """Read a working Agent's native queue; screen-only data is marked partial."""
+        return await agent_read("get_agent_queue", device, ["queue", local_herdr_address(terminal)])
+
+    @tool()
+    async def pull_agent_queue(device: str, terminal: str, binding: str, request_id: str) -> dict[str, Any]:
+        """Withdraw the exact inspected Claude queue into a recoverable receipt.
+        No submitting key is used; partial or unknown outcomes are never retried.
+        """
+        terminal = local_herdr_address(terminal)
+        check_agent_request(binding, request_id)
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return await herdr_call(client, ["pull-queue", terminal, "--binding=" + binding,
+                                           "--request=" + request_id], mutating=True)
+        return await tools.call("pull_agent_queue", device, work)
+
+    @tool()
+    async def get_agent_queue_receipt(device: str, terminal: str, binding: str, request_id: str) -> dict[str, Any]:
+        """Recover the saved withdrawal text and receipt after a lost response without sending keys."""
+        terminal = local_herdr_address(terminal)
+        check_agent_request(binding, request_id)
+        return await agent_read("get_agent_queue_receipt", device, ["queue-receipt", terminal,
+            "--binding=" + binding, "--request=" + request_id])
 
     # -- processes -----------------------------------------------------------
 
