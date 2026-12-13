@@ -3,6 +3,8 @@
 复核对象：Rook `f761bf8e`（`Merge branch 'release_fix/bot-thread-ask-chat-20261211' into 'main'`）。
 本文件只做复审与方案，不批准实现，不迁移生产 Hoopoe，不改生产 Profile、权限或部署。
 
+修订：2026-12-13。用户新增多模块复用要求后，第 5.2 节撤回“Rook 内 `src/superagent/` 子包”提案，改为带 `package.json`/`exports` 的 workspace package；第 6 节增加两个业务模块接同一公共 API 的验收，第 8 节调整最小顺序。完整设计见 [superagent-component-design.md](superagent-component-design.md)。
+
 ## 1. 结论
 
 Rook 已经有一套真实的 Always-on 运行代码，不是空壳，也不是只存在于测试里。它分布在：
@@ -161,7 +163,7 @@ Rook 已经有一套真实的 Always-on 运行代码，不是空壳，也不是�
 | `owner='default'` / partition | Inbox、Timers、Deferred、Outbox | 单租户假设 | 抽离时把 owner/partition 变成参数 |
 | `ChatError` | Deferred、Memory、Timers 调用方 | Chat 域错误 | 抽离时替换为通用错误码或适配 |
 | Chat Session/Run/Queue | MemoryJobs、Deferred continuation、Run 循环 | 业务域 | 定义 RunSource/RunHost port |
-| Rook Kanban 表与企微 | KanbanOutbox | 业务域 | 只做参考实现，通用 Outbox 重新抽象 |
+| Rook Kanban 表与企微 | KanbanOutbox | 业务域 | 复用其 pending/retry/unconfirmed 状态机；通用 Outbox 只保留 recipient/body/messageId，Kanban/企微作为 adapter |
 | Agents/grants | Deferred 审批、消费者 | 业务域 | 留在应用层 |
 | Rook server 进程 | `startTimer` | 部署形态 | 抽出可独立启动的 Scheduler |
 
@@ -177,24 +179,20 @@ Rook 已经有一套真实的 Always-on 运行代码，不是空壳，也不是�
 
 这不是按文件名推断，而是调用点证明的复用。
 
-### 5.2 包边界
+### 5.2 包边界（2026-12-13 修订）
 
-优先在 Rook 内建立 `src/superagent/` 子包（名字待 owner 定），先做**无行为变化的迁移**：
+用户新增要求：SuperAgent 必须是多模块可复用组件，不能只给 Rook 内部或 Hoopoe 使用，也不预设独立服务。因此**“在 `src/superagent/` 下移目录”不是可复用边界**，本文件不再采用该提案。
 
-```
-src/superagent/
-  event-inbox.ts      # 从 agent-event-inbox.ts 迁入
-  timers.ts           # 从 agent-timers.ts 迁入
-  deferred.ts         # 从 deferred-requests.ts 迁入
-  memory/             # core.ts, spaces.ts, jobs.ts
-  scheduler.ts        # 从 timer.ts 抽出，可独立启动
-  outbox.ts           # 新契约，KanbanOutbox 作为第一个 adapter
-  run-host.ts         # 新 port，ChatManager/ChatStore 作为第一个 adapter
-```
+修订后的边界：
 
-现有业务文件通过 re-export 或直接改 import 指向新路径；不改行为、不改表结构。这样能先证明“可抽离”，再谈补契约。
+- 在现有 Rook 仓库内建 workspace package `packages/superagent-core`，有独立 `package.json`、`exports`、`tsconfig`、版本号和构建产物。
+- 消费者只从 `@rook/superagent-core` 公共入口引用；不提供 deep import。
+- 组件只依赖 ports，不 import `src/kanban*`、`src/bot*`、`src/chat*`、`src/agent-*`、HC、Git 或应用类型。
+- 业务 adapter 在 package 外：Rook Bot/Work/Automation、Hoopoe 各自提供事件源、策略、runtime、存储/输出 adapter。
+- 可以共用一个宿主进程，也可以独立实例化；不要求独立服务。
+- Scope 为 `module + owner + workRef`；跨模块协作必须显式授权。
 
-不预设新仓库、新语言。唯一有证据的栈是 Rook 的 TypeScript/MySQL；如果 Rook owner 不接受在 Rook 内建子包，第二选项是使用现有仓库中已有的通用包，但目前没有找到这样的包，需要 owner 指定。
+完整方案见 [superagent-component-design.md](superagent-component-design.md)。若 Rook owner 不接受 workspace package，第二选项是独立 npm 包；这需要 owner 决定，不能退回“仅移目录”。
 
 ### 5.3 接口草案（只定语义，不定实现）
 
@@ -229,13 +227,15 @@ interface Outbox {
 }
 ```
 
-`RunHost` 需要覆盖：受理、领取、租约、恢复、释放；Memory 需要 `RunSource` port（sessionId/runId/messageId 由应用提供）。接口不要求照抄上面的形状，但必须让 Hoopoe 不依赖 Rook 的业务表。
+`RunHost` 需要覆盖：受理、领取、租约、恢复、释放；Memory 需要 `RunSource` port（sessionId/runId/messageId 由应用提供）。所有 port 的第一个业务参数是 `Scope`；接口不要求照抄上面的形状，但必须让任何业务模块都不依赖 Rook 的业务表，也让 Hoopoe 不依赖 Rook 的业务表。
 
-## 6. 独立应用验收方案（不依赖 Rook 业务、HC、Git）
+## 6. 验收方案（不依赖 Rook server、HC、Git）
 
-目标：用一个真实应用证明五构件和 Run/Session 循环，而不是只用 Rook 自己的测试。
+目标：用一个独立应用证明五构件和 Run/Session 循环，再用两个语义不同的业务模块证明同一公共 API 可复用，而不是只用 Rook 自己的测试。
 
-应用形态：一个独立的“研究助理”进程，只依赖抽离出的通用包与 MySQL；不启动 Rook server，不读写 Kanban/Bot 表，不调用 HC，不访问 Git。运行时只接一个原生适配器（优先复用 Rook 已有的 Pi/Codex/Claude Code 适配器，但不经过 Chat 业务层），工具集只有临时工作区的读文件/写文件。
+### 6.1 独立宿主应用
+
+应用形态：一个只 import `@rook/superagent-core` 的“研究助理”进程，只依赖组件包与 MySQL；不启动 Rook server，不读写 Kanban/Bot 表，不调用 HC，不访问 Git。运行时只接一个原生适配器（优先复用 Rook 已有的 Pi/Codex/Claude Code 适配器，但不经过 Chat 业务层），工具集只有临时工作区的读文件/写文件。
 
 真实工作流：
 
@@ -262,6 +262,30 @@ interface Outbox {
 
 验收物：应用源码、运行脚本、每个场景的脱敏轨迹（事件 id、Run id、timer occurrence id、outbox message id、退出码）、可重跑命令。不把 `.scratch` 本地未跟踪文件当作 PR 已包含验收。
 
+### 6.2 两个业务模块接同一公共 API
+
+选择两个语义不同的模块，例如 Rook Bot（对话事件）与 Rook Work（Task 指派），引用同一个 `@rook/superagent-core` 版本。
+
+必须真实验证：
+
+1. 两个模块各自提交事件、触发 timer、产生 Run。
+2. 两个模块使用不同的指令、工具策略、runtime 与存储 scope。
+3. A 的事件不进入 B 的 worker；A 的 timer 不触发 B 的 Run。
+4. A 的 Deferred 不能被 B 消费；A 的权限策略不应用到 B。
+5. A 的 Outbox 不能用 B 的 channel 发送。
+6. 两个模块共用同一套 Scheduler/Run recovery；计数上不出现第二套扫描器或重复 Run。
+7. 跨模块协作只在签发 `CollaborationGrant` 后发生；撤销后立即失效。
+
+通过标准：以上每条都有脱敏轨迹与可重跑断言，不是只断言“没有抛错”。
+
+### 6.3 无反向依赖与无重复机制
+
+- 组件源码 import 图不含 Rook 业务模块、HC、Git 或应用类型。
+- 消费者只能从 package 公共入口 import；deep import 必须失败。
+- 业务模块不自行创建 `setInterval` Scheduler、Inbox 存储或 Run 租约。
+- 共用实例时 scheduler 扫描计数与 Run 启动计数可对账；同一 occurrence 只产生一个 Run。
+- 停止组件后没有残留 timer 或未释放租约。
+
 ## 7. 迁移依据与不做的事
 
 迁移依据：
@@ -277,15 +301,16 @@ interface Outbox {
 - 不重建现有 Rook 业务界面、Kanban、Bot、Chat。
 - 不新建第三套 Scheduler/Inbox/Run recovery。
 - 不在 Phase 0 批准实现；本文件只给边界与验收方案。
-- 不预设新仓库或新语言；若 Rook owner 不接受在 Rook 内抽包，再由 owner 指定现有通用包。
+- 不把 SuperAgent 做成只有 Rook 或 Hoopoe 能用的底座；不预设独立服务、新仓库或新语言。
+- 若 Rook owner 不接受 workspace package，再由 owner 指定现有包或独立包，不能退回“仅移目录”。
 
 ## 8. 最小下一步
 
-1. **Rook 通用层 owner 确认包边界**：是否接受在 Rook 内建 `src/superagent/` 子包，先做无行为变化的文件迁移；以及 Event Inbox 是否补 per-event 记录/ack，还是明确以“key 工作索引 + 消费者自存事件”为契约。
-2. **一次无行为变化的抽离验证**：只移动/重导出上述文件，不改表结构、不改逻辑；在 Rook 的 MySQL 测试环境跑现有 `superagent-*`、`memory-*`、`deferred-requests`、`kanban-outbox`、`timer-slots` 回归，记录通过数。若迁移后回归通过，再讨论补契约。
-3. **独立应用的最小骨架**：只做“一个事件 → 一个 Run → 一个 Timer → 一个 Outbox 回执”的垂直切片，先证明不依赖 Rook server/HC/Git，再逐场景扩展。
-
-在这三步完成前，不宣布 Anthropic 五构件 P0 完成，也不开始 Hoopoe 迁移。
+1. **Rook 通用层 owner 确认组件边界**：是否接受 `packages/superagent-core` workspace package、`exports` 与依赖方向；以及 Event Inbox 是否补 per-event 记录/ack，还是明确以“key 工作索引 + 消费者自存事件”为契约。
+2. **一次无行为变化的包化验证**：建 package 元数据与导出，迁入/重导出上述文件，不改表结构、不改逻辑；加 import 边界检查；在 Rook 的 MySQL 测试环境跑现有 `superagent-*`、`memory-*`、`deferred-requests`、`kanban-outbox`、`timer-slots` 回归，记录通过数。
+3. **独立宿主垂直切片**：只做“一个事件 → 一个 Run → 一个 Timer → 一个 Outbox 回执”，证明不依赖 Rook server/HC/Git。
+4. **两个业务模块**：让 Bot 与 Work（或 Work 与故障处理）接同一 API，验证 scope/权限/Outbox 隔离与无第二套机制。
+5. 在这四步完成前，不宣布 Anthropic 五构件 P0 完成，也不开始 Hoopoe 迁移。
 
 ## 9. 复现与限制
 

@@ -1,7 +1,7 @@
 # SuperAgent 通用底座与 Hoopoe 应用建设方案
 
-版本：2026-12-13 v2.0（用户架构纠正，取代 v1.0）
-状态：方向与基础契约明确；通用底座代码归属需先核实 Rook 已有实现，再完成针对该实现的架构复审。未通过完整底座验收前，不进行 Hoopoe 的运行机制迁移。
+版本：2026-12-13 v2.1（用户新增多模块复用要求，修订 v2.0）
+状态：方向与组件边界已明确；通用底座代码归属需先核实 Rook 已有实现，再完成针对该实现的架构复审。未通过完整底座验收前，不进行 Hoopoe 的运行机制迁移。组件设计见 [superagent-component-design.md](superagent-component-design.md)。
 原实施记录：git 852a132 / 7a6414f；PR #213 保留现有 Hoopoe 应用修复与证据。
 
 ## 1. 架构决定
@@ -38,6 +38,20 @@ flowchart TD
 
 五项基础构件均是通用底座责任。Inbox Worker、Scheduler、Dispatcher 是各自独立的后台职责，不是三个 LLM，也不必各建一个微服务。运行器与持久状态、执行环境分离。Hoopoe 通过应用契约提供工作目标、监管工作方式、业务工具和业务权限；它的业务状态可以引用底座的 Event/Run/Session/Effect 标识。
 
+### 2.1 多模块复用与组件边界
+
+SuperAgent 必须是一个有独立公共 API 的可复用组件，不是只给 Rook 内部或 Hoopoe 使用的运行层，也不预设为独立服务。
+
+- **公共 API**：组件以 package 形式发布，声明 `package.json`、`exports` 与版本；消费者只从公共入口引用，不能 deep import 内部文件。只把文件移进 `src/superagent/` 不算边界。
+- **依赖方向**：业务模块（Rook Bot、Rook Work、Rook 故障处理、Rook Automation、Hoopoe）依赖组件；组件只依赖 ports，不反向依赖 Rook Kanban/Bot/Chat 业务表、HC、Git 或任何应用类型。
+- **Adapter 归业务**：业务提供事件源、指令/工具/权限策略、运行时、持久存储/输出 adapter；组件负责事件、Timer、Run、Deferred、Memory、Outbox 的通用生命周期。业务状态（Todo、Kanban、MR、HC 终端、监管判断）留在调用方。
+- **部署**：多个模块可共用一个宿主进程，也可各自独立实例化；不要求独立服务或网络 API。
+- **隔离**：以 `module + owner + workRef` 作为 scope，事件、Timer、Memory、Deferred、Outbox、Run 全部按 scope 隔离；跨模块协作必须显式授权，默认拒绝。
+- **普通 Chat**：保留现有约束，只有显式路由的 adapter 才把消息提交给 SuperAgent，不自动捕获全部 Chat。
+- **复用优先**：先提取现有 Rook 的 `AgentEventInbox`/`AgentTimers`/`DeferredRequests`/`Memory*`/Run 租约/Outbox 状态机，再补 port 和缺失契约，不新写第二套 Scheduler、Inbox、Run recovery 或 Outbox。
+
+详细 package/exports、ports、复用矩阵、验收与实施顺序见 [superagent-component-design.md](superagent-component-design.md)。
+
 ## 3. P0：完整复现 Anthropic 的机制
 
 | 基础构件 | 必须实现的契约 | 独立验收 |
@@ -72,13 +86,13 @@ Hoopoe 的 Soul/工作方式、用户目标管理、HC Agent 发现和接管、�
 
 ## 6. 实施、Review 与 Gate
 
-0. 先核实已有 Rook SuperAgent 的代码、包、运行入口、Anthropic 五构件与独立性；对照 chief-time 当前实现。明确可复用的通用 owner 与包边界，选定实现位置；不按文件名判断能力，不创建第三套重复机制。若 Rook 可独立提取，优先提取通用层；否则使用现有仓库中独立的通用包，Hoopoe 通过稳定接口依赖它。技术栈/仓库选择需有实际复用和迁移依据，不预设新仓库。
-1. 按 Anthropic 五构件和完整 Run/Session 循环实现通用 P0；先做一个不依赖 Hoopoe、HC、Git、Rook 的真实应用，通过明确用户指令、独立 Follow-up、周期 Schedule、跨 Session Memory、延期审批、可靠 Outbox 完成工作。优先利用原生运行时适配器和现有可复用代码。
-2. 用上述通用应用的真实轨迹验证 crash/restart、重复事件、权限延期、跨 session、Timer/Scheduler、Outbox 失败及恢复；全部五构件实证通过后再进入 P1。
+0. 先核实已有 Rook SuperAgent 的代码、包、运行入口、Anthropic 五构件与独立性；对照 chief-time 当前实现。明确可复用的通用 owner 与包边界，选定实现位置；不按文件名判断能力，不创建第三套重复机制。若 Rook 可独立提取，优先提取通用层；否则使用现有仓库中独立的通用包，Hoopoe 通过稳定接口依赖它。技术栈/仓库选择需有实际复用和迁移依据，不预设新仓库。边界必须是带 `package.json`/`exports` 的 package，不能只是目录；依赖方向、adapter 与部署/实例边界按 [superagent-component-design.md](superagent-component-design.md) 执行。
+1. 按 Anthropic 五构件和完整 Run/Session 循环实现通用 P0；先做一个不依赖 Hoopoe、HC、Git、Rook server 的真实应用，通过明确用户指令、独立 Follow-up、周期 Schedule、跨 Session Memory、延期审批、可靠 Outbox 完成工作。优先利用原生运行时适配器和现有可复用代码。
+2. 用上述通用应用的真实轨迹验证 crash/restart、重复事件、权限延期、跨 session、Timer/Scheduler、Outbox 失败及恢复；同时用两个语义不同的业务模块接同一公共 API，验证 scope/权限/Outbox 隔离、无反向依赖、无第二套运行机制。全部五构件与多模块实证通过后再进入 P1。
 3. 结合 DeepSeek 的具体代码和真实多任务反例，补足第 4 节必要增强，验证任务独立性、后台执行与回执恢复。
 4. Hoopoe 作为首个真实业务应用接入。对存量 Idle/Done/Blocked、CI 绿色但审查失败、MR 已合入仍 Working、原生 Session 恢复、用户草稿保护做端到端验收；至少三次独立轨迹含故障及多任务顺序，用户不需要反复发送继续。零丢失授权事件、零重复已确认操作、零无证据完成、零越权；可执行任务不无故超过已配置监管周期。保留真实用户/外部阻塞。独立记录 ChatGPT 代办与 Hoopoe 自主完成，不以单测、Prompt Eval 或 Working 数当最终验收。
 
-Review 修订：R1（职责）：用户明确 SuperAgent 是底座、Hoopoe 是应用，撤销 v1.0 将两者合一的判断。R2（实现依赖）：严格以 Anthropic 五构件先行，Timer/独立消费方/Dispatcher/Memory/延期权限完整验收，DeepSeek 必要能力后补。R3（工程复用）：当前 Rook 已发现 SuperAgent 相关测试，必须继续核实实际实现与通用性，先关闭 owner/包边界再批准通用实现；不把现有 Hoopoe 修复当作 P0 完成。代码级复审已完成，结论见 [superagent-phase0-review.md](superagent-phase0-review.md)：现有构件可抽离程度分层明确，但 Event Inbox 的 per-event 契约与独立 Scheduler owner 尚未由 Rook owner 确认。在 owner/包边界关闭前，不宣布设计全部实施通过，也不批准新实现。
+Review 修订：R1（职责）：用户明确 SuperAgent 是底座、Hoopoe 是应用，撤销 v1.0 将两者合一的判断。R2（实现依赖）：严格以 Anthropic 五构件先行，Timer/独立消费方/Dispatcher/Memory/延期权限完整验收，DeepSeek 必要能力后补。R3（工程复用）：当前 Rook 已发现 SuperAgent 相关测试，必须继续核实实际实现与通用性，先关闭 owner/包边界再批准通用实现；不把现有 Hoopoe 修复当作 P0 完成。代码级复审已完成，结论见 [superagent-phase0-review.md](superagent-phase0-review.md)：现有构件可抽离程度分层明确，但 Event Inbox 的 per-event 契约与独立 Scheduler owner 尚未由 Rook owner 确认。R4（复用边界）：用户明确 SuperAgent 必须做成多模块可复用的组件，不是 Rook 内部或 Hoopoe 专用底座，也不预设独立服务；仅移目录不构成边界，必须有 package/exports、稳定公共 API、明确依赖方向、adapter 与部署/实例边界。修订见 [superagent-component-design.md](superagent-component-design.md)。在 owner/包边界关闭前，不宣布设计全部实施通过，也不批准新实现。
 
 ## 7. 已有工作保留与当前状态
 
