@@ -135,7 +135,7 @@
 | L10 | 补低成本诊断事件 | done（代码+测试） | `relay.probe_slow`、`relay.heartbeat_gap`、`relay.session_closed`；不含命令/输出/凭据，不改变心跳与电源策略 |
 | L11 | Mac 网络事件关联专项 | closed | 用户已确认关机；不再投入无依据的 Mac 网络根因调查 |
 | L12 | #214/#215 制品核对 | done | wheel SHA `c9caafbc…`；已核对 Relay 诊断与 Gateway 字段均在制品内 |
-| L13 | 四台常驻设备可回滚发布验收 | prepared | 目标、回滚点、指标口径见 results 第 10 节；生产切换由主控/现有授权通路执行 |
+| L13 | 四台常驻设备可回滚发布验收 | in-progress（1/4） | 兼容性：Runtime 模块未变，Relay 只改心跳与日志。`yhn2` 已切换并验收，Runtime PID/epoch 未变；剩余三台由主控执行，回滚备份 `before-relay-main-334e96b` |
 
 ### 四台常驻设备主线（2026-12-13 起）
 
@@ -145,7 +145,7 @@
 | ID | 任务 | 状态 | 口径 / 证据 |
 |---|---|---|---|
 | R1 | 核对 #214/#215 制品 | done | wheel SHA `c9caafbc…`；Relay 诊断与 Gateway 字段已在制品内 |
-| R2 | 四台设备可回滚发布验收 | prepared | 旧 venv/unit 备份、SHA 校验、逐台 epoch/identity；切换由主控执行 |
+| R2 | 四台设备可回滚发布验收 | in-progress（1/4） | Relay-only：只改 Relay unit，保留旧 Runtime/epoch/进程。`yhn2` canary 完成：Relay PID `458239`，Runtime PID `425300`/epoch 未变，5/5 Ready，start 退出 0，`tool_total_ms` 96。剩余 `lemon_32t`、`lemon_hnsw`、`yhn`，由主控执行。详见 [`rdr-fleet-relay-upgrade-results.md`](rdr-fleet-relay-upgrade-results.md) |
 | R3 | 长连接与异常掉线区分 | pending | 区分计划维护重启/关机与无计划掉线；关联 `session_closed`、`heartbeat_gap`、`probe_slow` |
 | R4 | 长空闲首次请求 | pending | 空闲 ≥5 min 与 ≥30 min 后各执行无副作用 start/read；记录 `start_ack_ms`、首次输出、端到端 |
 | R5 | 登录 / Token 续期 | partial | 本地 1/8/24 h 与并发过期已用可控时钟覆盖；真实 ChatGPT 侧未验证，不改 Auth0 |
