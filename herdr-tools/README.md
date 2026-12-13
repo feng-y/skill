@@ -56,6 +56,16 @@ Reference: minchenlee/flockbook (MIT) for resolver, protocol and observation des
 
 Use [`scripts/build-agent-release.sh`](../scripts/README.md) for one committed release containing this package, RDR, the Hoopoe TypeScript observation module and the transitional current host. The joint installer installs the exact shared package without recompilation. `skills/chief-time/core` now imports the library directly; its authenticated route adapter and bound-worker observation are a migration slice, not yet the running Hoopoe host.
 
-## Flockbook capability alignment (in progress)
+## Flockbook capability alignment
 
-See [the full capability and acceptance plan](validation/flockbook-parity.md). The first interaction increment adds `card`, `approve`, and `answer` to the same library/CLI and corresponding device-scoped RDR MCP tools. The initial strict adapters cover known Claude Bash permission and Claude/Codex single-choice picker shapes; other forms remain explicit unsupported. Exact live runtime verification and full multi-question/free-text/approval/readback parity are still required. No automatic grants and no interaction controls on the global read-only Viewer.
+See [the full capability and acceptance plan](validation/flockbook-parity.md) and the [P0 real-environment verification](validation/flockbook-parity.md#p0-real-environment-verification). The same library/CLI and the device-scoped RDR MCP tools expose `card`, `approve`, and `answer`.
+
+Cards are read-only. A response is bound to the exact terminal, native session, blocked episode and native request; every key is preceded by a fresh screen check, and a host-local claim allows one writer across processes. Receipts report `submission`, `steps_sent`/`steps_total`, `stopped`, `prompt_state`, and a `native_result` readback (`confirmed`, `declined`, `pending`, `unknown`).
+
+Verified live on Claude Code 2.1.341 and Codex 0.173.0:
+
+- Claude: single/multi-question pickers, multi-select, Other free text, review/submit, and one-time `Bash command` / `Create file` / `Edit file` permission prompts (`1` allow once, `esc` deny).
+- Codex: Plan-mode `request_user_input` single/multi-question pickers and the notes row (free text).
+- Explicit unsupported: Pi native prompts (Pi has no question/approval UI and no installed extension), Claude multi-select with Other, Codex multi-select, Codex pick+notes, `request_user_input_async`, clipped permission boxes, unknown layouts, and non-printable free text. Unsupported requests never receive guessed keys and are never converted into ordinary messages.
+
+No automatic or persistent grants. The global read-only Viewer has no interaction controls.
