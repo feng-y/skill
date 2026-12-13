@@ -15,5 +15,6 @@ jobs:
         with:
           python-version: "3.11"
       - run: python3 skills/to-pages/scripts/test_private_verify.py -v
+      - run: python3 skills/to-pages/scripts/test_site_reader.py -v
       - run: python3 skills/to-pages/scripts/test_to_pages.py -v
       - run: python3 skills/to-pages/scripts/test_discovery.py -v

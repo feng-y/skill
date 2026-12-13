@@ -736,13 +736,14 @@ def emit(value):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=Path(os.environ.get(
-        "TO_PAGES_CONFIG", "~/.config/to-pages/config.json")).expanduser())
+    parser.add_argument("--config", type=Path, help="Override the command's default configuration file")
     commands = parser.add_subparsers(dest="command", required=True)
     doctor = commands.add_parser("doctor", help="Read authentication and repository metadata without writing")
     doctor.add_argument("--publish-ready", action="store_true",
                         help="Check local publish configuration only; no network or upload")
     commands.add_parser("catalog", help="Read the recorded topic and version metadata")
+    read = commands.add_parser("read", help="Read the private site catalogue or an exact report or attachment")
+    read.add_argument("path", nargs="?", help="Relative reports/ path; omit to read the live catalogue")
     preflight = commands.add_parser("preflight", help="Scan source and list assets requiring review; no Git/network")
     preflight.add_argument("source", type=Path)
     preflight.add_argument("--category", help="Report category; development reports receive additional tracking checks")
@@ -780,7 +781,14 @@ def main():
         emit({"reviewed_assets": review_inputs(source_files(args.source.expanduser()), (),
                                               development_report=args.category == DEVELOPMENT_CATEGORY)})
         return
-    config = load_config(args.config.expanduser())
+    if args.command == "read":
+        from site_reader import fetch_report
+        path = args.config or Path(os.environ.get(
+            "TO_PAGES_READER_CONFIG", "~/.config/to-pages/reader.json"))
+        sys.stdout.buffer.write(fetch_report(path.expanduser(), args.path))
+        return
+    path = args.config or Path(os.environ.get("TO_PAGES_CONFIG", "~/.config/to-pages/config.json"))
+    config = load_config(path.expanduser())
     if args.command == "doctor":
         if args.publish_ready:
             require_publish_ready(config)
