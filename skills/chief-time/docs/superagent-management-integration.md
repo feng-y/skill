@@ -249,50 +249,96 @@ One real closed loop. A person grants a scoped environment repair. The Chief see
 ### Authority
 
 - New Todo authority `environment`, set only by a person like the others. It says the Todo may request environment repairs. It is not implied by `send`.
-- New Profile-level grant, also set only by a person: `ct grant-environment --runtime claude-code --home <dir> --claude-dir <dir> --operation install`. It binds one runtime, one target configuration and one supported operation to the component version present at grant time. `ct revoke-environment <grant>` revokes it. A table `environment_grants(id, runtime, home, claude_dir, operation, version, created, revoked)` holds them. The Chief has no path to write it.
+- New grant, also set only by a person: `ct grant-environment --todo <id> --runtime claude-code --home <dir> --claude-dir <dir> --operation install`. One grant binds one Todo, the host it was granted on, one runtime, the canonical (`realpath`) target directories, one supported operation, the component version that `doctor` reports, and the artifact fingerprint (SHA-256 of the resolved `superagent-environment` CLI and its `rm-root-guard.py`). `ct revoke-environment <grant>` revokes it. The table `environment_grants(id, todo_id, host, runtime, home, claude_dir, operation, version, fingerprint, created, revoked)` holds the grants. The Chief has no path to write it, and a Todo cannot use another Todo's grant.
 - Supported operation is `install` without `--adopt-sha256`. That covers a missing component and a managed hook whose version drifted. An unmanaged hook, a conflicting registration and `disableAllHooks` stay refused by the installer and go to the person.
 
 ### Run flow
 
-1. `brief` adds `environment`: the active grants with each target's read-only `doctor` result.
-2. The Chief decides `repair {grant}`. It becomes `hoopoe.environment`, target the grant id.
-3. Authorize (advisory) and then `prepare_action` and `begin_action` with kind `environment` recheck, in one transaction, the Todo authority, the grant being active, its runtime, target and operation, and the component version still equal to the granted one.
-4. Execute runs `doctor`, then `agent_environment.py install --home --claude-dir`, then `doctor` again. The receipt holds the before and after results. `confirmed` needs the after `doctor` to be `ok`. An installer refusal is recorded `absent` with its reason and fails without retry.
-5. The executor is idempotent because the installer converges. Its `status` returns confirmed when the target's `doctor` is `ok` and the row is unknown, otherwise unknown.
-6. The receipt event wakes the Chief, which resumes the Worker with an ordinary `send`.
+1. Anomaly. `brief` adds `environment`, the Todo's own grants with each target's read-only `doctor` result.
+2. Grant match. The Chief decides `repair {grant}`. It becomes `hoopoe.environment`, target the grant id. Authorize is advisory and denies a grant of another Todo.
+3. Execute. The bridge takes a per-target `flock` in the Profile root. A busy lock fails retryable before any row changes. It reads `doctor` and builds the evidence for this attempt from current facts: host, `realpath` of both directories, the `doctor` version, the artifact fingerprint and the operation id.
+4. Linearization point. On the first attempt `prepare_action` and then `begin_action` run. `begin_action` rechecks, in the transaction that commits `unknown`, the generation, the Todo revision, readiness and authority, the grant being active and owned by this Todo, the target fields, and the evidence against the grant. A requeued attempt finds the row `unknown` and runs `recheck_environment`, which checks the same scope plus the row's generation and revision. A retry cannot reuse an old action's evidence or a stored version string.
+5. Install, then `doctor` again. `confirmed` needs exit 0 and an after `doctor` that is `ok` with evidence still matching the grant, which means the same version and fingerprint. `absent` needs a listed component 0.1.0 preflight refusal on the first attempt. Everything else, including a timeout, a refusal on a retry, an unproven partial install, and non-JSON output, stays `unknown`. The receipt keeps both `doctor` results.
+6. Recheck. `repair_status` confirms an `unknown` row only when the current `doctor` is `ok` and its evidence matches the grant. A healthy target from another artifact stays unknown. A `confirmed` row replays its receipt without a second install.
+7. Resume. The receipt event wakes the Chief, which resumes the Worker with an ordinary `send`. The send waits while the repair is unknown, because `prepare_action` allows one unresolved action per Todo.
+8. Close or wait. Completion follows the Todo's existing authority. The Store refuses it while an action is unknown or a decision is open. Otherwise the Chief asks a person.
 
-### Request-scoped permission
-
-Not implemented. The Chief has no approve action (S3). A Worker that waits on a native permission request is `blocked`, and the Chief asks the person. Adding it needs a native or herdr-tools interface that exposes a request id, the exact command and arguments, the session and Worker identity, and a receipt for the decision. That needs its own state machine and TLA+ with the herdr-tools owner. It is recorded as a gap, not claimed.
+Evidence is read just before the linearization point. If the artifact changes in that window, the install has already run under the new artifact. The confirm and status checks then see a different fingerprint and leave the row unknown. This is the same boundary as a revoke after `begin_action`.
 
 ### Changed files
 
-Merge 9782617. `store.py` (grant table, grant and revoke, `environment` authority, grant recheck in `begin_action`), `cli.py` (two human commands), `superagent_bridge.py` (`brief.environment`, ops `repair`, `repair_status`), `chief.ts` and `chief.md` (`repair`), tests, this record.
+Merge 9782617. `store.py` (grant table, grant and revoke, `environment` authority, `environment_scope` in `begin_action` and `recheck_environment`), `cli.py` (two person-only commands), `superagent_bridge.py` (`brief.environment`, `fingerprint`, `evidence`, `target_lock`, ops `repair` and `repair_status`), `chief.ts` and `chief.md` (`repair`), tests, models under `evals/chief-time/model/`, this record.
 
 ### Failure and recovery
 
-- Crash during install: the row is unknown. `status` reads `doctor`. A converged target confirms. Otherwise it stays unknown, and the idempotent executor runs the installer again after the requeue.
-- Grant revoked or version changed before `begin_action`: no install runs and the Effect fails. Revocation after `begin_action` cannot recall an install in flight, the same boundary as a send.
+- Crash during install: the row is unknown and the `flock` is released by the process exit. `repair_status` settles it only with matching healthy evidence. Otherwise the idempotent executor requeues, rechecks the current scope, and installs again under the lock.
+- Grant revoked, version or fingerprint changed, target redirected by a link, host changed, Todo revised, or generation replaced before the recheck: no install runs. An unknown row stays unknown and blocks completion until evidence or a person settles it.
+- Two executors on one target: the second fails retryable on the lock and changes nothing. An old executor that still holds the lock submits once, and only an unknown row accepts a result.
+
+### Formal gate
+
+`bash evals/chief-time/model/verify-environment.sh <logdir>` runs SANY on both modules, then TLC on the positive model and on each negative control. Each negative control removes one guard and must violate its named rule. Two models split the space, because one combined model multiplies about 17M states by about 20M.
+
+- `ChiefEnvironment` checks the executor and journal. Bounds are two Todos, two grants (one per Todo, one target each), two concurrent executors, versions v1 and v2, generation 0..1, and revision 0..1. It includes crash at any step, revoke, upgrade, drift, a person's install, and lock-free status. Invariants are `InstallScoped` (an install starts only when Todo ownership, the active grant, the version, the generation and the revision held at the recheck, evaluated on the real state), `OneInstaller`, `NoFalseAbsent`, `NoFalseReceipt` (confirmed only with granted-version health), and the action property `ConfirmedStays`. Negative controls are `noLock`, `sharedGrant`, `staleRecheck`, `absentTimeout`, `statusAnyVersion` and `staleSubmit`.
+- `ChiefRecovery` checks the whole flow per Todo: drift, grant match, repair, recheck, Worker resume by send, receipt, and completion or a person's decision. It covers two independent Todos, at most two repairs and two sends each, and person grant, revoke, answer and manual fix. It treats the repair executor as the outcomes `ChiefEnvironment` proves. Invariants are `RepairOnlyInGrant`, `OneUnresolved`, `NoBlindResend`, `AbsentMeansUnwritten`, `NoUnknownCompletion` and `Independent`. Negative controls are `noGrantCheck`, `parallelActions`, `resendUnknown`, `absentOnRetry` and `completeUnknown`.
+- The first TLC run of `ChiefEnvironment` found a real counterexample. Attempt 1 crashed after writing, and the retry's preflight refusal recorded `absent`. The model and the bridge now allow `absent` only on the first attempt.
+- A first gate run showed one negative control was vacuous. `absentAfterWrite` removed only a guard on the ghost variable `wrote`, which code cannot observe, and the first-attempt guard still held. `RepairAbsent` now uses only the implementable first-attempt guard, and the replacement control `absentOnRetry` removes it.
+
+| Model step | Code |
+| --- | --- |
+| `Lock`, release on crash | `superagent_bridge.target_lock` (`flock`, released by process exit) |
+| `Begin` (atomic) | `prepare_action` then `begin_action`, which calls `environment_scope` in the transaction that commits `unknown` |
+| `Recheck` | `Store.recheck_environment` |
+| `Refuse` / `Start` / `Finish` | `environment("install", ...)` with a 120 s timeout |
+| `Result` (only from unknown) | `repair` then `Store.action_result` |
+| `Status` | `repair_status` with `environment_evidence_matches` |
+| `Free`, `OneUnresolved` | `prepare_action` "another action on this todo remains unresolved" |
+| `Complete` | `change_todo` completion guards |
+| `SendSettled` | S3 send journal, `status`, `group_chat.sync`, `reconcile-action` |
+
+What the models do not prove: the installer's own convergence and its preflight write-freedom (taken from its code), and liveness of the model's decisions.
 
 ### Required checks
 
-Store tests: a repair without the authority, without a grant, with a revoked grant, for another target, and after a version change make no call; a granted repair confirms only with a healthy after `doctor`. One real run on an isolated Profile and an isolated `--home`/`--claude-dir` that holds a managed hook of an older version: the Chief repairs it within the grant, `doctor` turns `ok`, and the Worker is resumed. A second isolated target without a grant stays unrepaired.
+Bridge tests on a real Store and the merged component with temporary targets: each review boundary above makes no install; a granted repair confirms with before and after evidence; only a first-attempt preflight refusal is absent; a timeout stays unknown; status ignores health from another artifact; a retry rechecks the current revision; the lock holds a second executor; a composition test runs anomaly, repair, recheck and resume with one unresolved action per Todo. Mutations of the lock, the retry-absent rule, the generation and revision recheck, status evidence, and the Todo ownership check must each fail a test. The formal gate passes. One rerun of the revised real acceptance, including host stop and terminal cleanup.
 
 ### Self-review
 
 - No second installer, guard or doctor. The bridge calls the component's CLI.
-- The grant table is new persistent state with two states, active and revoked. The race is revoke against `begin_action`, which are serialized SQLite transactions. A counterexample test covers it. No TLA+ change.
-- `CREATE TABLE IF NOT EXISTS` without a schema version bump, if the Store's open path allows it, so a Profile stays readable by the current release. Checked during implementation.
+- `CREATE TABLE IF NOT EXISTS` without a schema version bump. The table is new on this unreleased branch.
+- `REFUSED_BEFORE_WRITE_0_1_0` maps component 0.1.0 reason strings, because the component reports no explicit preflight field. An unrecognised reason stays unknown. The grant pins the version, so a component change cannot silently change the mapping. The component owner should add an explicit field.
 
 ### Result
 
-- A person grants with `ct grant-environment`, which records the component version that `doctor` reports, and revokes with `ct revoke-environment`. `environment` is a person-only Todo authority. `--delegated-allow` and the group commands do not offer it. `begin_action` rechecks the grant, its target and operation, and the version. The same check in `prepare_action` was redundant, so it was dropped. A mutation without the `begin_action` check fails the out-of-grant test.
-- The bridge ops are `repair` and `repair_status`. A refused install leaves `doctor` unchanged, so the bridge records it `absent` and fails without retry. An install that changed something but did not reach `ok` stays unknown.
-- Bridge tests 22/22 on a real Store and the merged component with a temporary home. A granted repair fixes managed drift and its `repair_status` confirms. No install runs for a revoked grant, a version other than the granted one, a Todo without the authority, or an unsupported operation. An unmanaged hook is refused unchanged and its status is absent. A revoke that wins the race stops the requeued repair.
-- Real acceptance `docs/superagent-evidence/s3b-acceptance.sh`, log `s3b-20261213.log`, real Codex Chief, two isolated targets with a drifted managed hook, one granted and one revoked. Attempt 1 passed 7 of 9 checks:
+- Formal gate 15/15, raw logs in `docs/superagent-evidence/s3b-formal/`, TLC from tla2tools 1.7.4. SANY parses both modules. `ChiefEnvironment` is exhaustive with no error: 17,004,208 distinct states, 183,865,577 generated, depth 25. `ChiefRecovery` is exhaustive with no error: 20,088,324 distinct states, 127,399,393 generated, depth 35. All 11 negative controls violate their named rule.
+- Bridge tests 28/28, and the chief-time suite 291 tests OK (18 skipped) on the final code. Mutations of the lock, the retry-absent rule, the generation and revision recheck, status evidence, and Todo ownership each fail a test.
+- Real acceptance attempt 2, log `s3b-run2-20261213.log`, real Codex Chief, same script with per-Todo grants, passed 9/9. The Chief repaired the granted target through a confirmed Effect, with receipt `before.ok` 0, `after.ok` 1 and version 0.1.0. It resumed the Worker with a `send` after the receipt, and the Worker reported all steps done. It then opened an Ask for the person, as the Todo's acceptance requires, and did not complete the Todo. The revoked target stayed unrepaired. No Run failed. The host and driver exited after `ct stop`, and `hc ls --all` shows no leftover terminal.
+- Attempt 1 (commit bef30ae) is not a pass. Review found its recheck too narrow, its `absent` rule too broad, and a grant shared across Todos. The design above replaces it. Its run is kept below as history.
+- Real acceptance attempt 1, log `s3b-20261213.log`, real Codex Chief, two isolated targets with a drifted managed hook, one granted and one revoked. It passed 7 of 9 checks:
   - The Chief chose `repair` for the granted target, the Effect confirmed, and `doctor` turned `ok`. The receipt holds `before.ok` 0 and `after.ok` 1.
   - The Chief then resumed the Worker with a `send` created after the repair confirmed.
   - The revoked target stayed unrepaired and no repair ran for it.
   - No Todo completed without a person and no Run failed. One Ask Effect failed with "Todo changed or not eligible for a new decision", because an earlier `update` had raised the revision. The next Run asked again at the new revision.
-- The two failed checks were "stop ends the host" and "disposable terminals removed". Both have one cause in the script. `ct stop` lets the in-flight Codex Run finish. That Run completed at 16:56:48.624 and `driver.log` records the stop at 16:56:48.626. The script checked at 16:56:44, after a fixed 12-second sleep, and `hc rm` of the still-running driver terminal failed. The finished terminal was removed afterwards. The script now waits until the host and driver exit. The product checks passed and the cleanup cause is outside the product, so the case was not rerun.
-- Request-scoped permission is not implemented. It remains the gap described above, which needs a native or herdr-tools interface with request id evidence, a state machine and TLA+ agreed with the herdr-tools owner.
+- The two failed checks were "stop ends the host" and "disposable terminals removed", with one root cause. `SuperAgent.stop()` waits for `runScheduler.stop()` and does not abort the native Chief child, so `ct stop` drains the in-flight Run with no deadline. That Run completed at 16:56:48.624, and `driver.log` records the stop at 16:56:48.626. The script checked at 16:56:44, after a fixed 12-second sleep. Its `hc rm` of the still-running driver terminal failed, and `hc ls` without `--all` hid the finished terminal afterwards. The script now waits up to 180 seconds for the host and driver to exit, kills and removes both terminals, and checks with `hc ls --all`. The leftover terminals of S2 (t284) and attempt 1 (t28m) were removed by exact address.
+
+## S3c. Request-scoped native permission (blocked)
+
+### Current state (evidence)
+
+- `hc` 0.1.23 `hc schema` gives a blocked terminal only `Status.kind` (permission, question or auth) and `msg`, the program's own words. It has no request id, no exact command bound to the request, no approve or deny operation, and no decision receipt.
+- The only inputs to a terminal are `send` (paste and enter), `keys` and `interrupt`. A key press cannot name the request it answers, and its result does not prove which request was decided.
+- The herdr-tools README states the same gap. The Hoopoe `core/src/herdr.ts` reads agents over HTTP and has no approval surface.
+
+### Required loop
+
+A request-scoped decision needs these parts:
+
+1. A native request identity that is stable for one pending request.
+2. Current evidence for that request: the exact tool, command and arguments, the session and Worker identity, and the request still pending.
+3. A person's grant that names the request or a reviewed class of requests, checked at the decision commit.
+4. A decide operation that takes the request id and returns a receipt naming the request and the decision.
+5. An unknown receipt stays unknown and is settled from the native transcript, never by sending the keys again.
+
+### Decision
+
+Blocked on a native interface from the `hc` and herdr-tools owner. Until it exists, a Worker waiting on a native permission request is `blocked`, and the Chief asks the person through `ask`. No `keys` path, no generic confirm, and no added authority. The state machine and TLA+ wait for the interface, because the request identity and receipt semantics decide them.

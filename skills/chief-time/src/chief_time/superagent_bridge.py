@@ -2,20 +2,25 @@
 
 Exit 0 answers the request, 2 rejects it, 3 means the external outcome is unknown.
 """
+import fcntl
 import hashlib
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 from .bridge import HC, HCError
-from .store import Conflict, Store, decode, engine
+from .store import Conflict, Store, decode, engine, environment_evidence_matches
 
 CHECKS = (("git", "diff"), ("git", "log"), ("git", "status"), ("git", "show"), ("python3", "-m", "pytest"),
           ("python3", "-m", "unittest"), ("pytest",), ("node", "--test"), ("npm", "test"))
 TAIL = 6000
+REFUSED_BEFORE_WRITE_0_1_0 = ("unmanaged environment directory: ", "unmanaged environment manifest", "local/foreign environment asset: ",
+             "foreign executable: ", "unmanaged native hook; explicit --adopt-sha256 required after review",
+             "native hooks disabled by existing policy; not changing it", "conflicting native hook registration; not replacing it")
 
 
 class Rejected(Exception):
@@ -73,24 +78,44 @@ def run(argv, cwd, timeout=300):
         return {"exit": None, "tail": "timed out after {}s".format(timeout)}
 
 
-def environment(*args):
+def environment_executable():
     exe = os.environ.get("CHIEF_SUPERAGENT_ENVIRONMENT") or shutil.which("superagent-environment")
     if not exe:
         raise Rejected("superagent-environment is not installed")
-    p = subprocess.run([exe, *args], capture_output=True, text=True, timeout=120)
+    return exe
+
+
+def environment(*args):
+    try:
+        p = subprocess.run([environment_executable(), *args], capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        return None, {"ok": False, "reason": "superagent-environment timed out"}
     try:
         return p.returncode, json.loads(p.stdout)
     except ValueError:
         return p.returncode, {"ok": False, "reason": "superagent-environment returned no JSON", "tail": (p.stdout + p.stderr)[-TAIL:]}
 
 
+def fingerprint():
+    cli = Path(os.path.realpath(environment_executable()))
+    guard = cli.with_name("rm-root-guard.py")
+    if not guard.is_file():
+        return None
+    return hashlib.sha256(cli.read_bytes() + b"\0" + guard.read_bytes()).hexdigest()
+
+
 def target_of(g):
     return ["--home", g["home"], "--claude-dir", g["claude_dir"]]
 
 
-def grants(store):
+def evidence(g, doctor, operation=None):
+    return {"host": platform.node(), "home": os.path.realpath(g["home"]), "claude_dir": os.path.realpath(g["claude_dir"]),
+            "version": doctor.get("version"), "fingerprint": fingerprint(), "operation": operation}
+
+
+def grants(store, todo):
     return [{**g, "doctor": environment("doctor", *target_of(g))[1] if not g["revoked"] else None}
-            for g in store.rows("SELECT * FROM environment_grants ORDER BY created")]
+            for g in store.rows("SELECT * FROM environment_grants WHERE todo_id=? ORDER BY created", (todo,))]
 
 
 def brief(req):
@@ -111,7 +136,7 @@ def brief(req):
             ("status", ["git", "status", "--short"]), ("log", ["git", "log", "--oneline", "-5"]),
             ("diffstat", ["git", "diff", "--stat", "HEAD"]), ("diff", ["git", "diff", "HEAD"]))}
         workspaces.append({"address": w["address"], "cwd": cwd, **evidence})
-    environment_facts = grants(store) if "environment" in store.todo(req["todo"])["authority"] else []
+    environment_facts = grants(store, req["todo"]) if "environment" in store.todo(req["todo"])["authority"] else []
     return {"generation": store.profile()["generation"], "inspect": inspect_todo(store, req["todo"]), "environment": environment_facts,
             "replies": [{**r, "body": r["body"][-4000:]} for r in replies], "workspaces": workspaces}
 
@@ -128,7 +153,7 @@ def authorize(req):
     if req["kind"] == "hoopoe.environment":
         if "environment" not in t["authority"]:
             return {"decision": "deny", "reason": "Todo does not grant environment repair"}
-        if not store.row("SELECT id FROM environment_grants WHERE id=? AND revoked IS NULL", (req["target"],)):
+        if not store.row("SELECT id FROM environment_grants WHERE id=? AND todo_id=? AND revoked IS NULL", (req["target"], t["id"])):
             return {"decision": "deny", "reason": "no active user grant " + req["target"]}
     return {"decision": "allow", "revision": t["revision"]}
 
@@ -178,35 +203,54 @@ def status(req):
     return {"status": "unknown", "action": aid}
 
 
+def target_lock(store, g):
+    key = hashlib.sha256((g["home"] + "\0" + g["claude_dir"]).encode()).hexdigest()[:24]
+    f = open(store.root / ("environment-" + key + ".lock"), "a")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        f.close()
+        return None
+    return f
+
+
 def repair(req):
     store = managed_store(req["root"])
     g = store.row("SELECT * FROM environment_grants WHERE id=?", (req["target"],))
     if not g:
         return {"status": "failed", "retryable": False, "error": "unknown environment grant"}
-    aid, generation = action_id(req["operationId"]), store.profile()["generation"]
-    target = {"grant": g["id"], **{k: g[k] for k in ("runtime", "home", "claude_dir", "operation")}}
-    before = environment("doctor", *target_of(g))[1]
-    try:
-        if store.row("SELECT id FROM actions WHERE id=? AND state='unknown'", (aid,)):
-            store.recheck_environment(aid, generation)
-        else:
-            store.prepare_action(generation, req["todo"], req["revision"], aid, "environment", target,
-                                 {"version": before.get("version"), "operation": req["operationId"]})
-            store.begin_action(aid, generation)
-    except Conflict as e:
-        store.cancel_action(aid, str(e))
-        return {"status": "failed", "retryable": False, "error": str(e), "action": aid}
-    code, installed = environment("install", *target_of(g))
-    after = environment("doctor", *target_of(g))[1]
-    receipt = {"action": aid, "before": before, "install": installed, "after": after}
-    if code == 0 and after.get("ok"):
-        store.action_result(aid, "confirmed", receipt)
-        return {"status": "confirmed", "receipt": receipt}
-    if after == before:
-        store.action_result(aid, "absent", receipt)
-        return {"status": "failed", "retryable": False, "error": installed.get("reason") or "installer refused", "action": aid}
-    store.action_result(aid, "unknown", receipt)
-    raise HCError("action " + aid + ": the installer changed the target but it is not healthy", "environment_partial")
+    lock = target_lock(store, g)
+    if not lock:
+        return {"status": "failed", "retryable": True, "error": "another repair of this target is in flight"}
+    with lock:
+        aid, generation, op = action_id(req["operationId"]), store.profile()["generation"], req["operationId"]
+        a = store.row("SELECT state,receipt FROM actions WHERE id=?", (aid,))
+        if a and a["state"] == "confirmed":
+            return {"status": "confirmed", "receipt": decode(a["receipt"])}
+        before = environment("doctor", *target_of(g))[1]
+        retry = bool(a and a["state"] == "unknown")
+        try:
+            if retry:
+                store.recheck_environment(aid, generation, evidence(g, before, op))
+            else:
+                store.prepare_action(generation, req["todo"], req["revision"], aid, "environment",
+                                     {"grant": g["id"], **{k: g[k] for k in ("host", "runtime", "home", "claude_dir", "operation")}},
+                                     {"operation": op})
+                store.begin_action(aid, generation, evidence(g, before, op))
+        except Conflict as e:
+            store.cancel_action(aid, str(e))
+            return {"status": "failed", "retryable": False, "error": str(e), "action": aid}
+        code, installed = environment("install", *target_of(g))
+        after = environment("doctor", *target_of(g))[1]
+        receipt = {"action": aid, "before": before, "install": installed, "after": after}
+        if code == 0 and after.get("ok") and environment_evidence_matches(g, evidence(g, after)):
+            store.action_result(aid, "confirmed", receipt)
+            return {"status": "confirmed", "receipt": receipt}
+        if not retry and code == 1 and installed.get("version") == "0.1.0" and str(installed.get("reason", "")).startswith(REFUSED_BEFORE_WRITE_0_1_0):
+            store.action_result(aid, "absent", receipt)
+            return {"status": "failed", "retryable": False, "error": installed["reason"], "action": aid}
+        store.action_result(aid, "unknown", receipt)
+        raise HCError("action " + aid + ": the repair outcome is not proven", "environment_unproven")
 
 
 def repair_status(req):
@@ -218,8 +262,9 @@ def repair_status(req):
         return {"status": "absent"}
     if a["state"] == "confirmed":
         return {"status": "confirmed", "receipt": decode(a["receipt"])}
-    after = environment("doctor", *target_of(decode(a["target"])))[1]
-    if after.get("ok"):
+    g = store.row("SELECT * FROM environment_grants WHERE id=?", (decode(a["target"])["grant"],))
+    after = environment("doctor", *target_of(g))[1]
+    if after.get("ok") and environment_evidence_matches(g, evidence(g, after)):
         store.action_result(aid, "confirmed", {"action": aid, "after": after, "settled": "doctor"})
         return {"status": "confirmed", "receipt": {"action": aid, "after": after}}
     return {"status": "unknown", "action": aid}

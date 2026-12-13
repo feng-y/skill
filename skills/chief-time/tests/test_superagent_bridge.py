@@ -1,6 +1,8 @@
 import hashlib
 import io
 import json
+import os
+import platform
 import sys
 import tempfile
 from pathlib import Path
@@ -232,10 +234,11 @@ COMPONENT=Path(__file__).resolve().parents[3]/"superagent"/"environment"/"agent_
 class EnvironmentRepairTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
-        base=Path(self.tmp.name)
+        base=Path(os.path.realpath(self.tmp.name))
         self.root=str(base/"chief")
         self.store=Store(self.root)
         self.store.create_todo("todo-a","goal","acceptance",["send","environment"],auto=True)
+        self.store.create_todo("todo-b","goal","acceptance",["send","environment"],auto=True)
         (Path(self.root)/"engine.json").write_text(json.dumps({"engine":"superagent"}))
         self.store.engage_superagent()
         self.env=mock.patch.dict("os.environ",{"CHIEF_SUPERAGENT_ENVIRONMENT":str(COMPONENT)})
@@ -243,68 +246,140 @@ class EnvironmentRepairTests(unittest.TestCase):
         self.home,self.claude=str(base/"home"),str(base/"claude")
         superagent_bridge.environment("install","--home",self.home,"--claude-dir",self.claude)
         self.drift(managed=True)
-        self.grant=self.store.grant_environment("claude-code",self.home,self.claude,"install","0.1.0")["id"]
+        self.grant=self.grant_for()
 
     def tearDown(self):
         self.env.stop();self.store.close();self.tmp.cleanup()
+
+    def grant_for(self,todo="todo-a",**change):
+        args={"todo_id":todo,"host":platform.node(),"runtime":"claude-code","home":self.home,"claude_dir":self.claude,
+              "operation":"install","version":"0.1.0","fingerprint":superagent_bridge.fingerprint(),**change}
+        return self.store.grant_environment(**args)["id"]
 
     def drift(self,managed):
         hook=Path(self.claude)/"hooks"/"rm-root-guard.py"
         old=b"# an earlier managed guard\n"
         hook.write_bytes(old)
-        if managed:
-            manifest=Path(self.home)/".local/share/superagent/environment/manifest.json"
-            data=json.loads(manifest.read_text());data["files"]["rm-root-guard.py"]=hashlib.sha256(old).hexdigest()
-            manifest.write_text(json.dumps(data))
+        manifest=Path(self.home)/".local/share/superagent/environment/manifest.json"
+        data=json.loads(manifest.read_text())
+        data["files"]["rm-root-guard.py"]=hashlib.sha256(old if managed else b"something else").hexdigest()
+        manifest.write_text(json.dumps(data))
 
     def healthy(self):
         return superagent_bridge.environment("doctor","--home",self.home,"--claude-dir",self.claude)[1]["ok"]
 
-    def repair(self,operation="op-r1",target=None):
-        return call({"op":"repair","root":self.root,"todo":"todo-a","target":target or self.grant,"operationId":operation,
-                     "revision":self.store.todo("todo-a")["revision"]})
+    def repair(self,operation="op-r1",target=None,todo="todo-a"):
+        return call({"op":"repair","root":self.root,"todo":todo,"target":target or self.grant,"operationId":operation,
+                     "revision":self.store.todo(todo)["revision"]})
+
+    def status(self,operation="op-r1"):
+        return call({"op":"repair_status","root":self.root,"operationId":operation})[1]["status"]
+
+    def state(self,operation="op-r1"):
+        return self.store.row("SELECT state FROM actions WHERE id=?",(superagent_bridge.action_id(operation),))["state"]
+
+    def in_flight(self,operation="op-r1"):
+        aid=superagent_bridge.action_id(operation);generation=self.store.profile()["generation"]
+        g=self.store.row("SELECT * FROM environment_grants WHERE id=?",(self.grant,))
+        target={"grant":g["id"],**{k:g[k] for k in ("host","runtime","home","claude_dir","operation")}}
+        self.store.prepare_action(generation,"todo-a",self.store.todo("todo-a")["revision"],aid,"environment",target,{"operation":operation})
+        doctor=superagent_bridge.environment("doctor","--home",self.home,"--claude-dir",self.claude)[1]
+        self.store.begin_action(aid,generation,superagent_bridge.evidence(g,doctor,operation))
 
     def test_a_granted_repair_fixes_managed_drift_and_its_status_confirms(self):
         self.assertFalse(self.healthy())
         code,reply=self.repair()
         self.assertEqual((code,reply["status"],reply["receipt"]["before"]["ok"],reply["receipt"]["after"]["ok"]),(0,"confirmed",False,True))
         self.assertTrue(self.healthy())
-        self.assertEqual(call({"op":"repair_status","root":self.root,"operationId":"op-r1"})[1]["status"],"confirmed")
+        self.assertEqual(self.status(),"confirmed")
+        with mock.patch.object(superagent_bridge,"environment",side_effect=AssertionError("no second install")):
+            self.assertEqual(self.repair()[1]["status"],"confirmed")
 
     def test_no_repair_runs_outside_the_grant(self):
         request={"op":"authorize","root":self.root,"kind":"hoopoe.environment","todo":"todo-a","target":self.grant}
         self.assertEqual(call(request)[1]["decision"],"allow")
+        self.assertEqual(call({**request,"todo":"todo-b"})[1]["decision"],"deny")
+        self.assertEqual(self.repair("op-b",todo="todo-b")[1]["error"],"environment repair is outside an active user grant")
         self.store.revoke_environment(self.grant)
         self.assertEqual(call(request)[1]["decision"],"deny")
         self.assertEqual(self.repair()[1]["error"],"environment repair is outside an active user grant")
-        other=self.store.grant_environment("claude-code",self.home,self.claude,"install","0.0.9")["id"]
-        self.assertEqual(self.repair("op-r2",other)[1]["error"],"environment component version differs from the granted version")
-        current=self.store.grant_environment("claude-code",self.home,self.claude,"install","0.1.0")["id"]
+        for n,change in enumerate(({"version":"0.0.9"},{"fingerprint":"0"*64},{"host":"another-host"})):
+            self.assertEqual(self.repair("op-e%d"%n,self.grant_for(**change))[1]["error"],"current environment evidence differs from the grant")
+        current=self.grant_for()
         self.store.change_todo("todo-a",self.store.todo("todo-a")["revision"],authority=["send"])
         self.assertEqual(call({**request,"target":current})[1]["decision"],"deny")
         self.assertEqual(self.repair("op-r3",current)[1]["error"],"action not authorized for todo")
         self.assertFalse(self.healthy())
         with self.assertRaisesRegex(Exception,"only the claude-code install repair is supported"):
-            self.store.grant_environment("claude-code",self.home,self.claude,"adopt","0.1.0")
+            self.grant_for(operation="adopt")
+        with self.assertRaisesRegex(Exception,"canonical absolute target"):
+            self.grant_for(home=self.home+"/../home")
 
-    def test_an_unmanaged_hook_is_refused_without_change(self):
+    def test_a_target_redirected_by_a_link_is_outside_the_grant(self):
+        moved=self.home+"-moved"
+        os.rename(self.home,moved);os.symlink(moved,self.home)
+        self.assertEqual(self.repair()[1]["error"],"current environment evidence differs from the grant")
+        self.assertFalse(superagent_bridge.environment("doctor","--home",moved,"--claude-dir",self.claude)[1]["ok"])
+
+    def test_only_a_first_attempt_preflight_refusal_is_absent(self):
         self.drift(managed=False)
         hook=(Path(self.claude)/"hooks"/"rm-root-guard.py").read_bytes()
-        manifest=json.loads((Path(self.home)/".local/share/superagent/environment/manifest.json").read_text())
-        manifest["files"]["rm-root-guard.py"]=hashlib.sha256(b"something else").hexdigest()
-        (Path(self.home)/".local/share/superagent/environment/manifest.json").write_text(json.dumps(manifest))
         code,reply=self.repair()
         self.assertEqual((code,reply["status"],reply["retryable"]),(0,"failed",False))
         self.assertIn("--adopt-sha256",reply["error"])
         self.assertEqual((Path(self.claude)/"hooks"/"rm-root-guard.py").read_bytes(),hook)
-        self.assertEqual(call({"op":"repair_status","root":self.root,"operationId":"op-r1"})[1]["status"],"absent")
+        self.assertEqual((self.state(),self.status()),("absent","absent"))
+        self.in_flight("op-r2")
+        self.assertEqual(self.repair("op-r2")[0],3)
+        self.assertEqual((self.state("op-r2"),self.status("op-r2")),("unknown","unknown"))
+
+    def test_a_timed_out_install_stays_unknown(self):
+        real=superagent_bridge.environment
+        def timed_out(*args):
+            return (None,{"ok":False,"reason":"superagent-environment timed out"}) if args[0]=="install" else real(*args)
+        with mock.patch.object(superagent_bridge,"environment",side_effect=timed_out):
+            self.assertEqual(self.repair()[0],3)
+        self.assertEqual((self.state(),self.status()),("unknown","unknown"))
+
+    def test_status_confirms_only_health_from_the_granted_artifact(self):
+        self.in_flight()
+        superagent_bridge.environment("install","--home",self.home,"--claude-dir",self.claude)
+        with mock.patch.object(superagent_bridge,"fingerprint",return_value="1"*64):
+            self.assertEqual(self.status(),"unknown")
+        self.assertEqual(self.status(),"confirmed")
+
+    def test_a_retry_rechecks_the_current_scope(self):
+        self.in_flight()
+        self.store.change_todo("todo-a",self.store.todo("todo-a")["revision"],next_action="a person changed the Todo")
+        self.assertEqual(self.repair()[1]["error"],"environment repair lost authority")
+        self.assertEqual((self.state(),self.healthy()),("unknown",False))
 
     def test_a_revoke_that_wins_the_race_stops_the_requeued_repair(self):
-        aid=superagent_bridge.action_id("op-r1")
-        generation=self.store.profile()["generation"]
-        target={"grant":self.grant,"runtime":"claude-code","home":self.home,"claude_dir":self.claude,"operation":"install"}
-        self.store.prepare_action(generation,"todo-a",self.store.todo("todo-a")["revision"],aid,"environment",target,{"version":"0.1.0","operation":"op-r1"})
-        self.store.begin_action(aid,generation)
+        self.in_flight()
         self.store.revoke_environment(self.grant)
         self.assertEqual(self.repair()[1]["error"],"environment repair is outside an active user grant")
-        self.assertFalse(self.healthy())
+        self.assertEqual((self.state(),self.healthy()),("unknown",False))
+
+    def test_recovery_from_anomaly_to_receipt_holds_one_action_per_todo(self):
+        self.store.bind("todo-a",{"address":"t1","core":"c","created_ms":1,"pid":1,"foreground_pid":1,"app":"w","session":None})
+        brief=lambda:superagent_bridge.brief({"root":self.root,"todo":"todo-a"})["environment"]
+        self.assertEqual([(g["id"],g["doctor"]["ok"]) for g in brief()],[(self.grant,False)])
+        send=lambda op:call({"op":"send","root":self.root,"todo":"todo-a","target":"t1","operationId":op,
+                             "revision":self.store.todo("todo-a")["revision"],"text":"finish"})
+        self.in_flight()
+        with mock.patch.object(superagent_bridge.HC,"send",return_value={"started":True}) as sent:
+            self.assertEqual(send("op-s1")[1]["error"],"another action on this todo remains unresolved")
+            completed=call({"op":"update","root":self.root,"todo":"todo-a","revision":self.store.todo("todo-a")["revision"],
+                            "status":"completed","evidence":["tests"]})[1]
+            self.assertEqual(completed["error"],"reconcile unknown actions before completing the todo")
+            self.assertEqual(self.repair()[1]["status"],"confirmed")
+            self.assertEqual([(g["id"],g["doctor"]["ok"]) for g in brief()],[(self.grant,True)])
+            self.assertEqual(send("op-s2")[1]["status"],"confirmed")
+            self.assertEqual(sent.call_count,1)
+
+    def test_a_second_executor_waits_for_the_target_lock(self):
+        g=self.store.row("SELECT * FROM environment_grants WHERE id=?",(self.grant,))
+        with superagent_bridge.target_lock(self.store,g):
+            reply=self.repair()[1]
+        self.assertEqual((reply["status"],reply["retryable"],self.healthy()),("failed",True,False))
+        self.assertIsNone(self.store.row("SELECT id FROM actions WHERE kind='environment'"))

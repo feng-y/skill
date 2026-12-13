@@ -445,7 +445,7 @@ def parser():
     p=cmd("launch","id");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--cwd",required=True);p.add_argument("--on");p.add_argument("--intent-ref")
     group=p.add_mutually_exclusive_group(required=True);group.add_argument("--argv-json");group.add_argument("--profile")
     p=cmd("reconcile-action","action","state","evidence")
-    p=cmd("grant-environment");p.add_argument("--runtime",choices=["claude-code"],required=True);p.add_argument("--home",required=True);p.add_argument("--claude-dir",required=True);p.add_argument("--operation",choices=["install"],required=True)
+    p=cmd("grant-environment");p.add_argument("--todo",required=True);p.add_argument("--runtime",choices=["claude-code"],required=True);p.add_argument("--home",required=True);p.add_argument("--claude-dir",required=True);p.add_argument("--operation",choices=["install"],required=True)
     cmd("revoke-environment","grant")
     p=cmd("note","id","kind","scope","body","source");p.add_argument("--generation",type=int)
     p=cmd("notes");p.add_argument("--scope")
@@ -921,11 +921,13 @@ def main():
                 reconcile_launches(s,h)
                 identity.reconcile(s,h)
         elif c=="grant-environment":
-            from .superagent_bridge import environment
+            import platform
+            from .superagent_bridge import environment,fingerprint
             group_chat.human_only(s)
-            code,health=environment("doctor","--home",a.home,"--claude-dir",a.claude_dir)
+            home,claude_dir=os.path.realpath(a.home),os.path.realpath(a.claude_dir)
+            code,health=environment("doctor","--home",home,"--claude-dir",claude_dir)
             if not health.get("version"):raise Conflict("superagent-environment did not report its version")
-            out({**s.grant_environment(a.runtime,a.home,a.claude_dir,a.operation,health["version"]),"doctor":health})
+            out({**s.grant_environment(a.todo,platform.node(),a.runtime,home,claude_dir,a.operation,health["version"],fingerprint()),"doctor":health})
         elif c=="revoke-environment":
             group_chat.human_only(s);s.revoke_environment(a.grant);out({"revoked":a.grant})
         elif c=="reconcile-action":
