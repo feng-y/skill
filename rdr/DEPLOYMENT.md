@@ -619,3 +619,7 @@ staging 可以使用真实 IdP fixture，也可以使用 loopback signed test is
 3. 公开入口只转发经过认证的 HTTPS Gateway。不要让 legacy no-auth MCP 或 staging listener 暴露到公网。
 4. 在 staging 验证真实 IdP 登录、两个 owner 的隔离、未知账号拒绝、撤销和重连。获得明确批准后，再备份现有 registry 和服务配置，并为已确认身份的设备绑定 owner。
 5. 回退时先停止账号 Gateway，再恢复原服务配置及 legacy registry。恢复前核对备份后的撤销记录，避免重新启用已撤销的设备。账号模式新登记的设备留在账号 registry。
+
+## Herdr Tools 共享发布（可选）
+
+Agent 专用 MCP 工具在选定设备上调用共享 CLI；RDR Core 不依赖 Node 或 Herdr。采用[联合发布](../scripts/README.md)中的同一个 Herdr Tools tarball。设备安装后，通过目标服务环境 `RDR_HERDR_TOOLS` 指定已验证 CLI 的绝对路径，或将其加入 PATH。未安装共享 CLI 的设备仍保留原有 RDR 通用能力。

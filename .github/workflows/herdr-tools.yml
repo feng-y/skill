@@ -3,10 +3,14 @@ on:
   pull_request:
     paths:
       - 'herdr-tools/**'
+      - 'skills/chief-time/core/**'
+      - 'scripts/**'
       - '.github/workflows/herdr-tools.yml'
   push:
     paths:
       - 'herdr-tools/**'
+      - 'skills/chief-time/core/**'
+      - 'scripts/**'
       - '.github/workflows/herdr-tools.yml'
   workflow_dispatch:
 permissions:
@@ -14,25 +18,17 @@ permissions:
 jobs:
   package:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: bash herdr-tools/build-release.sh
-      - name: Verify installed package and CLI
-        run: |
-          set -eu
-          tarball="$(realpath "$(find herdr-tools/release -name '*.tgz' -type f -print -quit)")"
-          prefix="$(mktemp -d)"
-          npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund "$tarball"
-          "$prefix/node_modules/.bin/herdr-tools" --help
-          cd "$prefix"
-          node --input-type=module -e "import { HerdrClient, PROTOCOL } from '@feng-y/herdr-tools'; if (PROTOCOL !== 1 || typeof new HerdrClient().inspect !== 'function') process.exit(1)"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: bash scripts/build-agent-release.sh "$RUNNER_TEMP/agent-release"
       - uses: actions/upload-artifact@v4
         with:
-          name: herdr-tools-release
-          path: |
-            herdr-tools/release/*.tgz
-            herdr-tools/release/manifest.json
+          name: agent-release
+          path: ${{ runner.temp }}/agent-release

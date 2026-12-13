@@ -23,7 +23,7 @@ test('global viewer uses direct reader, includes unmanaged, and has no mutation 
     inspect: async (address, options) => { reads++; assert.equal(address,'remote/t1'); assert.equal(options.limit,80); return snapshot(); }
   });
   assert.equal((await core.handle(req('/api/chief/v1/herdr/agents',false))).status,401);
-  assert.equal((await core.handle(req('/api/chief/v1/herdr/agents','true','POST'))).status,404);
+  assert.equal((await core.handle(req('/api/chief/v1/herdr/agents',true,'POST'))).status,404);
   assert.equal((await core.handle(req('/api/chief/v1/herdr/agents/%2E%2E%2Fetc'))).status,404);
   assert.equal((await core.handle(req('/api/chief/v1/herdr/agents?force=1'))).status,404);
   const list = await core.handle(req('/api/chief/v1/herdr/agents'));

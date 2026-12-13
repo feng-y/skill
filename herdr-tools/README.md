@@ -51,3 +51,7 @@ Native tool result success is not work completion or independent verification. P
 - Independent verification and production deployment remain separate from unit tests.
 
 Reference: minchenlee/flockbook (MIT) for resolver, protocol and observation design. The implementation is independent. The validation report under validation/ is evidence for the initial Python baseline; not proof for the TS port. Only one maintained native-observation implementation remains in the final package.
+
+## Coordinated product release
+
+Use [`scripts/build-agent-release.sh`](../scripts/README.md) for one committed release containing this package, RDR, the Hoopoe TypeScript observation module and the transitional current host. The joint installer installs the exact shared package without recompilation. `skills/chief-time/core` now imports the library directly; its authenticated route adapter and bound-worker observation are a migration slice, not yet the running Hoopoe host.

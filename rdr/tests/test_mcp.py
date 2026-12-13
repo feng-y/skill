@@ -133,7 +133,7 @@ class StdioMCPTest(unittest.IsolatedAsyncioTestCase):
         client.exec.return_value = {"stdout": b'{"protocol":1,"ok":true,"result":{"agents":[]}}\n',
                                     "exit_code": 0}
         self.assertEqual(await herdr_call(client, ["list", "--local"]), {"agents": []})
-        self.assertIn("herdr-tools list --local", client.exec.call_args.args[0])
+        self.assertIn('"${RDR_HERDR_TOOLS:-herdr-tools}" list --local', client.exec.call_args.args[0])
         with self.assertRaises(ToolError):
             local_herdr_address("other/t1")
         client.exec.return_value = {"stdout": b'{"protocol":1,"ok":false,"error":{"code":"changed","message":"changed"}}\n',

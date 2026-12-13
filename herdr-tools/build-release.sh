@@ -7,7 +7,9 @@ out="$(cd "$out" && pwd)"
 npm ci --no-audit --no-fund
 npm test
 npm pack --ignore-scripts --pack-destination "$out" --json > "$out/pack.json"
-node --input-type=module - "$out" "$(git rev-parse HEAD)" <<'NODE'
+source_commit="${HERDR_TOOLS_SOURCE_COMMIT:-$(git rev-parse HEAD)}"
+[[ "$source_commit" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid source commit" >&2; exit 1; }
+node --input-type=module - "$out" "$source_commit" <<'NODE'
 import {readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';

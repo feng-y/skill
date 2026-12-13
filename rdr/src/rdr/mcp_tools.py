@@ -673,7 +673,7 @@ class RDRTools:
 
 async def herdr_call(client: RDRClient, args: list[str], *, mutating: bool = False) -> dict[str, Any]:
     """Use the installed shared CLI on the selected device, not a gateway-local log."""
-    command = 'PATH="$HOME/.local/bin:$PATH"; export PATH; exec herdr-tools ' + shlex.join(args)
+    command = 'PATH="$HOME/.local/bin:$PATH"; export PATH; exec "${RDR_HERDR_TOOLS:-herdr-tools}" ' + shlex.join(args)
     try:
         result = await asyncio.wait_for(client.exec(command, timeout=90 if mutating else 45,
                                                     capture_limit=4 * 1024 * 1024),
