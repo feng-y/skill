@@ -236,3 +236,29 @@ test('CLI uses the same library contract, including HC ls shape', async t => {
   const direct = await new HerdrClient({hc: (await import('../dist/hc.js')).hcCall(fake)}).listAgents({local: true});
   assert.deepEqual(result.result, direct);
 });
+
+test('send receipt uses only exact native input after cursor; retained claims prevent confirmed retry',async t=>{
+  const {dir,path,ref}=await fixture(t);
+  await writeFile(path,lines([{...claude('user','old','same text'),timestamp:new Date().toISOString()}]));
+  let sends=0,record=null,state='idle';
+  const c=new HerdrClient({hc:async args=>{
+    if(args[0]==='server')return {core:{id:'c'}};
+    if(args[0]==='get')return {state:'live',reported:true,created_ms:1,pid:11,foreground:{pid:12},status:{app:'claude-code',state}};
+    if(args[0]==='send'){sends++;if(record)await appendFile(path,lines([{...claude('user','new'+sends,record),timestamp:new Date().toISOString()}]));return {started:true};}
+    throw Error('unexpected call');
+  },resolve:async()=>ref,sendClaimsDir:join(dir,'send-claims')});
+  const binding=(await c.inspect('t1')).native.binding;
+  assert.equal((await c.send('t1',binding,'same text',{requestId:'old-not-proof'})).native_delivery,'unconfirmed');
+  record='prefix exact suffix';
+  assert.equal((await c.send('t1',binding,'exact',{requestId:'substring'})).native_delivery,'unconfirmed');
+  record='exact';
+  const sent=await c.send('t1',binding,'exact',{requestId:'exact'});
+  assert.equal(sent.delivery_stage,'accepted');
+  state='working';
+  const duplicate=await c.send('t1',binding,'exact',{requestId:'exact'});
+  assert.equal(duplicate.submission,'already_sent');assert.equal(duplicate.native_delivery,'confirmed');assert.equal(sends,3);
+  await assert.rejects(c.send('t1',binding,'other',{requestId:'exact'}),isCode('changed'));
+  state='idle';
+  const again=await c.send('t1',binding,'exact',{requestId:'deliberate-repeat'});
+  assert.equal(again.delivery_stage,'accepted');assert.equal(sends,4);
+});

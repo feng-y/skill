@@ -41,6 +41,14 @@ export function canonical(value: unknown): string {
 export function digest(value: unknown): string {
   return createHash('sha256').update(canonical(value)).digest('hex');
 }
+/** Native input digest is based on the complete normalized input, before
+ * display truncation. Strip only a complete HC envelope, never a substring. */
+export function inputDigest(text:string):string{
+  let value=text.replace(/\r\n/g,'\n').trim();
+  const wrapper=/^<hc(?:\s[^>]*)?>\s*([\s\S]*?)\s*<\/hc>$/.exec(value);
+  if(wrapper)value=wrapper[1]!.trim();
+  return digest(value);
+}
 export const ADDRESS = /^(?:[A-Za-z0-9][A-Za-z0-9_.-]*\/)?t[0-9a-z]+$/;
 export const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export function address(value: string): string {
@@ -63,7 +71,7 @@ export interface MediaRef { index: number; sha256: string; mime: 'image/png'|'im
 export interface NativeEvent {
   kind: 'user' | 'queued' | 'assistant' | 'tool_call' | 'tool_result' | 'boundary' | 'turn_end' | 'gap' | 'media';
   text: string; timestamp: string | null; native_id: string; truncated: boolean;
-  event_id?: string; call_id?: string | null; tool?: string | null; is_error?: boolean | null; media?: MediaRef;
+  event_id?: string; call_id?: string | null; tool?: string | null; is_error?: boolean | null; media?: MediaRef; input_sha256?: string;
 }
 export type Cursor =
   | {binding: string; inode: string; offset: number; anchor: string}

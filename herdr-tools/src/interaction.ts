@@ -622,44 +622,39 @@ export class InteractionClaims {
   }
 }
 
-/** Host-local send claims. A retry is refused while an earlier send with the
- * same binding and text is still in flight or its delivery is unconfirmed.
- * A confirmed delivery frees the claim, so the same text can be sent again. */
+/** A request is claimed before dispatch. Neither a crash, an unreadable claim,
+ * a timeout nor elapsed wall time authorizes another send. Retain the final
+ * delivery fact so a retry cannot turn a confirmed input into a second input. */
 export class SendClaims {
-  constructor(private readonly dir: string) {}
-  private path(id: string) {
-    if (!/^[0-9a-f]{64}$/.test(id)) throw new HerdrError('invalid', 'invalid send id');
-    return join(this.dir, id + '.json');
+  constructor(private readonly dir:string){}
+  private path(id:string){
+    if(!/^[0-9a-f]{64}$/.test(id))throw new HerdrError('invalid','invalid send id');
+    return join(this.dir,id+'.json');
   }
-  async claim(id: string): Promise<boolean> {
-    await mkdir(this.dir, {recursive: true, mode: 0o700});
-    for (let attempt = 0; attempt < 2; attempt++) {
-      let f;
-      try { f = await open(this.path(id), 'wx', 0o600); }
-      catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
-        let state: RecordValue = {};
-        try { state = obj(JSON.parse(await readFile(this.path(id), 'utf8'))); } catch { /* unreadable claim is stale */ }
-        const age = Date.now() - (int(state.at) ?? 0);
-        if ((state.state === 'unconfirmed' || state.state === 'sending') && age < 600_000) return false;
-        await unlink(this.path(id)).catch(() => {});
-        continue;
-      }
-      try {
-        await f.writeFile(JSON.stringify({state: 'sending', at: Date.now()}));
-        await f.sync();
-      } finally { await f.close(); }
-      return true;
+  async claim(id:string,payload:string):Promise<{claimed:boolean;stage:'accepted'|'queued'|'unknown'}>{
+    await mkdir(this.dir,{recursive:true,mode:0o700});
+    let f;
+    try{f=await open(this.path(id),'wx',0o600);}
+    catch(e){
+      if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e;
+      let state:RecordValue={};
+      try{state=obj(JSON.parse(await readFile(this.path(id),'utf8')));}catch{/* in-flight or crashed owner: refuse */}
+      if(typeof state.payload==='string'&&state.payload!==payload)
+        throw new HerdrError('changed','send request id reused with different input');
+      const stage=state.stage==='accepted'||state.stage==='queued'?state.stage:'unknown';
+      return {claimed:false,stage};
     }
-    return false;
+    try{await f.writeFile(JSON.stringify({state:'sending',payload,at:Date.now()}));await f.sync();}
+    finally{await f.close();}
+    return {claimed:true,stage:'unknown'};
   }
-  async finish(id: string): Promise<void> {
-    const path = this.path(id), temp = path + '.' + randomUUID();
-    try {
-      const f = await open(temp, 'wx', 0o600);
-      try { await f.writeFile(JSON.stringify({state: 'unconfirmed', at: Date.now()})); await f.sync(); } finally { await f.close(); }
-      await rename(temp, path);
-    } finally { await unlink(temp).catch(() => {}); }
+  async finish(id:string,payload:string,stage:'accepted'|'queued'|'unknown'):Promise<void>{
+    const path=this.path(id),temp=path+'.'+randomUUID();
+    try{
+      const f=await open(temp,'wx',0o600);
+      try{await f.writeFile(JSON.stringify({state:'finished',payload,stage,at:Date.now()}));await f.sync();}finally{await f.close();}
+      await rename(temp,path);
+    }finally{await unlink(temp).catch(()=>{});}
   }
-  async release(id: string): Promise<void> { await unlink(this.path(id)).catch(() => {}); }
+  async release(id:string):Promise<void>{await unlink(this.path(id));}
 }

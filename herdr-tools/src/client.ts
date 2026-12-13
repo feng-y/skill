@@ -1,8 +1,8 @@
 import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { address, digest, HerdrError, obj, str, int, PROTOCOL, MAX_EVENTS } from './types.js';
-import type { Identity, SessionRef, Snapshot, AgentInfo, Observation, Pending, RecordValue } from './types.js';
+import { address, digest, HerdrError, obj, str, int, PROTOCOL, MAX_EVENTS, inputDigest } from './types.js';
+import type { Identity, SessionRef, Snapshot, AgentInfo, Observation, Pending, RecordValue, Cursor } from './types.js';
 import { HcClient, describe, statusOf } from './hc.js';
 import type { HcCall } from './hc.js';
 import { resolveSession } from './session.js';
@@ -26,11 +26,12 @@ import { InteractionClaims, SendClaims, parsePrompt, requestId, claimKey, inputS
 import type { InteractionCard, InteractionAction, InteractionReceipt, Answer, InputStep, Prompt, StepExpect, NativeResult, Parsed } from './interaction.js';
 
 export interface InspectOptions {cursor?: unknown; limit?: number}
-export interface SendOptions {queue?: boolean}
+export interface SendOptions {queue?: boolean; requestId?: string}
 export interface SendReceipt {
   submission: 'hc_returned' | 'unconfirmed' | 'already_sent'; binding: string; receipt: RecordValue;
   native_delivery: 'confirmed' | 'unconfirmed'; atomic_session_check: false;
-  duplicate: boolean; queue: boolean;
+  duplicate: boolean; queue: boolean; request_id: string;
+  delivery_stage: 'accepted'|'queued'|'unknown';
 }
 export interface HerdrReader {
   listAgents(options?: {local?: boolean}): Promise<{agents: AgentInfo[]; scope: 'local' | 'hc'; partial: boolean}>;
@@ -459,71 +460,87 @@ export class HerdrClient implements HerdrReader {
     // semantics; do not stage again and silently create another input.
     return stageFiles(this.hc.call,addr,binding,message,files,check);
   }
-  private async delivered(ref: SessionRef, binding: RecordValue, message: string, started: number): Promise<boolean> {
-    const flat = (s: string) => s.trim().replace(/\s+/g, ' ');
-    const needle = flat(message.slice(0, 3500));
-    for (let i = 0; i < 5; i++) {
-      try {
-        const page = await readEvents(ref, binding, undefined, MAX_EVENTS);
-        const hit = page.events.some(e => {
-          if (e.kind !== 'user' && e.kind !== 'queued') return false;
-          if (!e.timestamp || Date.parse(e.timestamp) < started - 5000) return false;
-          return flat(e.text.replace(/^\s*<hc[^>]*>/, '').replace(/<\/hc>\s*$/, '')).includes(needle);
-        });
-        if (hit) return true;
-      } catch { return false; }
-      if (i < 4) await new Promise(r => setTimeout(r, 150));
+  private async delivered(local:string,before:{ref:SessionRef;binding:Awaited<ReturnType<typeof bound>>},cursor:Cursor,
+    message:string):Promise<'accepted'|'queued'|'unknown'>{
+    const needle=inputDigest(message);let stage:'queued'|'unknown'='unknown';
+    // Only records appended after the pre-dispatch cursor count. A rewritten
+    // history or replaced native conversation cannot confirm this input.
+    for(let i=0;i<5;i++){
+      try{
+        const t=await this.hc.terminal(local),id=await this.hc.identity(t,local),ref=await this.resolve(t,id);
+        if(digest(await bound(id,ref))!==digest(before.binding))return stage;
+        for(let j=0;j<4;j++){
+          const page=await readEvents(ref,before.binding,cursor,MAX_EVENTS);
+          if(page.reset)return stage;
+          for(const e of page.events){
+            if((e.kind!=='user'&&e.kind!=='queued')||
+              (e.input_sha256??(!e.truncated?inputDigest(e.text):''))!==needle)continue;
+            if(e.kind==='user')return 'accepted';
+            stage='queued';
+          }
+          const next=page.cursor;
+          if(digest(next)===digest(cursor))break;
+          cursor=next;
+          if(!page.more)break;
+        }
+        if(stage==='queued')return stage;
+      }catch{return stage;}
+      if(i<4)await new Promise(r=>setTimeout(r,150));
     }
-    return false;
+    return stage;
   }
   async send(addr: string, expected: string, message: string, options: SendOptions = {}): Promise<SendReceipt> {
-    const {machine, local} = split(addr);
-    const queue = options.queue === true;
-    if (typeof expected !== 'string' || !/^[0-9a-f]{64}$/.test(expected) || typeof message !== 'string' ||
-      !message.trim() || Buffer.byteLength(message) > 24000 || message.includes('\0') || message.startsWith('-'))
-      throw new HerdrError('invalid', 'binding and bounded nonempty message required');
-    if (machine) {
-      const args = ['send', local, '--binding=' + expected, '--message=' + message, ...(queue ? ['--queue'] : [])];
-      const v = await this.hc.remote(machine, args, true);
-      if (!['hc_returned', 'unconfirmed', 'already_sent'].includes(String(v.submission)) || v.binding !== expected ||
-          (v.native_delivery !== 'confirmed' && v.native_delivery !== 'unconfirmed'))
-        throw new HerdrError('unconfirmed', 'remote send receipt malformed; inspect before retrying');
+    const {machine,local}=split(addr),queue=options.queue===true,explicit=options.requestId;
+    if(typeof expected!=='string'||!/^[0-9a-f]{64}$/.test(expected)||typeof message!=='string'||
+      !message.trim()||Buffer.byteLength(message)>24000||message.includes('\0')||message.startsWith('-')||
+      (explicit!==undefined&&(typeof explicit!=='string'||!/^[A-Za-z0-9._:-]{1,128}$/.test(explicit))))
+      throw new HerdrError('invalid','binding, bounded nonempty message and valid request id required');
+    const key=explicit?digest({binding:expected,requestId:explicit}):digest({binding:expected,message});
+    const request_id=explicit??key,payload=digest({message,queue});
+    if(machine){
+      const args=['send',local,'--binding='+expected,'--message='+message,...(queue?['--queue']:[]),...(explicit?['--request-id='+explicit]:[])];
+      const v=await this.hc.remote(machine,args,true);
+      if(!['hc_returned','unconfirmed','already_sent'].includes(String(v.submission))||v.binding!==expected||
+        v.request_id!==request_id||!['accepted','queued','unknown'].includes(String(v.delivery_stage))||
+        (v.native_delivery!=='confirmed'&&v.native_delivery!=='unconfirmed'))
+        throw new HerdrError('unconfirmed','remote send receipt malformed or helper outdated; inspect before retrying');
       return v as unknown as SendReceipt;
     }
-    const check = async (): Promise<string> => {
-      const t = await this.hc.terminal(local), id = await this.hc.identity(t, local), ref = await this.resolve(t, id);
+    const check=async(ready:boolean)=>{
+      const t=await this.hc.terminal(local),id=await this.hc.identity(t,local),ref=await this.resolve(t,id);
       if(!['claude','codex','pi'].includes(ref.format))throw new HerdrError('unsupported','native send not yet verified for this runtime');
-      if (ref.source === 'pid_bound_label' || (ref.format === 'pi' && ref.source !== 'pi_live_ref'))
-        throw new HerdrError('unresolved', 'native send requires live session evidence');
-      if (sendToken(await bound(id, ref), ref) !== expected)
-        throw new HerdrError('changed', 'agent/session no longer matches inspected binding');
-      const state = statusOf(t).state ?? 'unknown';
-      // A finished turn (`done`) accepts the next message like an idle one.
-      if (state !== 'idle' && state !== 'done' && !(queue && state === 'working'))
-        throw new HerdrError('not_ready', queue ? 'queued send requires idle, done or working; inspect before another attempt'
-          : 'guarded send requires idle or done; inspect before another attempt');
-      return state;
+      if(ref.source==='pid_bound_label'||(ref.format==='pi'&&ref.source!=='pi_live_ref'))
+        throw new HerdrError('unresolved','native send requires live session evidence');
+      const binding=await bound(id,ref);
+      if(sendToken(binding,ref)!==expected)throw new HerdrError('changed','agent/session no longer matches inspected binding');
+      const state=statusOf(t).state??'unknown';
+      if(ready&&state!=='idle'&&state!=='done'&&!(queue&&state==='working'))
+        throw new HerdrError('not_ready',queue?'queued send requires idle, done or working':'guarded send requires idle or done');
+      return {state,ref,binding};
     };
-    await check();
-    const key = digest({binding: expected, message});
-    if (!await this.sendClaims.claim(key))
-      return {submission: 'already_sent', binding: expected, receipt: {}, native_delivery: 'unconfirmed',
-        atomic_session_check: false, duplicate: true, queue};
-    let state: string;
-    try { state = await check(); }
-    catch (e) { await this.sendClaims.release(key); throw e; }
-    let receipt: RecordValue;
-    const started = Date.now();
-    const ifArgs = state === 'working' ? ['--if', 'working'] : state === 'idle' ? ['--if', 'idle'] : [];
-    try { receipt = await this.hc.call(['send', '--json', ...ifArgs, local, message], 80000); }
-    catch { await this.sendClaims.finish(key).catch(() => {}); throw new HerdrError('unconfirmed', 'send outcome unknown; inspect before retrying'); }
-    let delivered = false;
-    try {
-      const t = await this.hc.terminal(local), id = await this.hc.identity(t, local);
-      delivered = await this.delivered(await this.resolve(t, id), {binding: expected}, message, started);
-    } catch { /* delivery stays unconfirmed and the claim is retained */ }
-    if (delivered) await this.sendClaims.release(key); else await this.sendClaims.finish(key);
-    return {submission: 'hc_returned', binding: expected, receipt, native_delivery: delivered ? 'confirmed' : 'unconfirmed',
-      atomic_session_check: false, duplicate: false, queue};
+    await check(false);
+    const claim=await this.sendClaims.claim(key,payload);
+    const result=(submission:SendReceipt['submission'],stage:SendReceipt['delivery_stage'],receipt:RecordValue={},duplicate=false):SendReceipt=>({
+      submission,binding:expected,receipt,native_delivery:stage==='unknown'?'unconfirmed':'confirmed',
+      atomic_session_check:false,duplicate,queue,request_id,delivery_stage:stage});
+    if(!claim.claimed)return result('already_sent',claim.stage,{},true);
+    let before:Awaited<ReturnType<typeof check>>,cursor:Cursor|undefined;
+    try{
+      before=await check(true);
+      const page=await readEvents(before.ref,before.binding,undefined,MAX_EVENTS);
+      // If the native file is not completely read, a later read cannot prove
+      // which input is new. Still allow the authorized send but not confirmation.
+      if(!page.more)cursor=page.cursor;
+      before=await check(true);
+    }catch(e){await this.sendClaims.release(key);throw e;}
+    const ifArgs=before.state==='working'?['--if','working']:before.state==='idle'?['--if','idle']:[];
+    let receipt:RecordValue={},submission:SendReceipt['submission']='hc_returned';
+    try{receipt=await this.hc.call(['send','--json',...ifArgs,local,message],80000);}
+    catch{submission='unconfirmed';}
+    const stage=cursor?await this.delivered(local,before,cursor,message):'unknown';
+    // The claim is retained even on a confirmed send. A caller deliberately
+    // repeating text must provide a new request id, not retry the old one.
+    await this.sendClaims.finish(key,payload,stage).catch(()=>{});
+    return result(submission,stage,receipt);
   }
 }

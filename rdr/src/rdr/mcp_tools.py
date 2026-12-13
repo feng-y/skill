@@ -876,7 +876,8 @@ def build_server(
         return await tools.call("inspect_agent", device, work)
 
     @tool()
-    async def send_agent_message(device: str, terminal: str, binding: str, message: str) -> dict[str, Any]:
+    async def send_agent_message(device: str, terminal: str, binding: str, message: str,
+                                 queue: bool = False, request_id: str | None = None) -> dict[str, Any]:
         """Submit a message to an inspected idle or done Agent. Use the exact native.binding.
         No permission approval or force. Delivery is confirmed only when the runtime log
         shows the message; otherwise it stays unconfirmed, so inspect before retrying.
@@ -886,8 +887,14 @@ def build_server(
             raise ToolError("[invalid] inspected binding and bounded message required")
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
-            return await herdr_call(client, ["send", terminal, "--binding=" + binding, "--message=" + message],
-                                    mutating=True)
+            args = ["send", terminal, "--binding=" + binding, "--message=" + message]
+            if queue:
+                args.append("--queue")
+            if request_id is not None:
+                if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", request_id):
+                    raise RDRClientError("invalid send request id", "invalid")
+                args.append("--request-id=" + request_id)
+            return await herdr_call(client, args, mutating=True)
         return await tools.call("send_agent_message", device, work)
 
     @tool()

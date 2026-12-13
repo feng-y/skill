@@ -1,7 +1,7 @@
 import { open } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { arr, obj, str, int, digest, HerdrError, MAX_READ, MAX_LINE, MAX_BODY, MAX_EVENTS, isTreeRuntime, structuredRuntime } from './types.js';
+import { arr, obj, str, int, digest, HerdrError, MAX_READ, MAX_LINE, MAX_BODY, MAX_EVENTS, isTreeRuntime, structuredRuntime, inputDigest } from './types.js';
 import type { RecordValue, Runtime, NativeEvent, EventPage, SessionRef } from './types.js';
 
 import { imagesInRecord } from './media.js';
@@ -19,7 +19,8 @@ function textOf(value: unknown): string {
     .map(x => str(x.text) ?? '').join('\n');
 }
 function event(kind: NativeEvent['kind'], body: unknown, at: unknown, rid: unknown, extra: Partial<NativeEvent> = {}): NativeEvent {
-  return {kind, ...bounded(body), timestamp: str(at) ?? null, native_id: str(rid) ?? '', ...extra};
+  return {kind, ...bounded(body), timestamp: str(at) ?? null, native_id: str(rid) ?? '',
+    ...((kind==='user'||kind==='queued')&&typeof body==='string'?{input_sha256:inputDigest(body)}:{}), ...extra};
 }
 function isError(v: unknown): boolean | null { return typeof v === 'boolean' ? v : null; }
 function blocks(msg: RecordValue, stamp: unknown, rid: unknown): NativeEvent[] {
