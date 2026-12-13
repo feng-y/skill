@@ -2,6 +2,7 @@ import { Menu, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { API_BASE } from '../../api/http.ts';
 import { Markdown } from '../../components/Markdown.tsx';
+import { HerdrMore } from './HerdrMore.tsx';
 
 type Agent = { address: string; app: string; status: string | null; title?: string | null; name?: string | null; cwd?: string | null; managed: boolean };
 type NativeEvent = { kind: string; native_id: string; event_id?: string; text: string; timestamp?: string | null; tool?: string; truncated: boolean; is_error?: boolean };
@@ -28,6 +29,7 @@ export function HerdrViewer({ onRail }: { onRail: () => void }) {
   const [detailError, setDetailError] = useState('');
   const [revision, refresh] = useState(0);
   const [filter, setFilter] = useState('');
+  const [needs, setNeeds] = useState(false);
   useEffect(() => {
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -59,7 +61,8 @@ export function HerdrViewer({ onRail }: { onRail: () => void }) {
     void load();
     return () => { abort.abort(); clearTimeout(timer); };
   }, [selected, revision]);
-  const visible = (agents ?? []).filter(a => [a.address, a.app, a.title, a.name, a.cwd].some(v => v?.toLowerCase().includes(filter.toLowerCase())));
+  const waiting = (agents ?? []).filter(a => ['blocked','waiting','needs_input','attention'].includes(a.status ?? ''));
+  const visible = (needs ? waiting : agents ?? []).filter(a => [a.address, a.app, a.title, a.name, a.cwd].some(v => v?.toLowerCase().includes(filter.toLowerCase())));
   const shown = snapshot?.agent.address === selected ? snapshot : null;
   return (
     <main className="herdr-viewer">
@@ -71,6 +74,7 @@ export function HerdrViewer({ onRail }: { onRail: () => void }) {
       <div className="herdr-columns">
         <aside className="herdr-list" aria-label="Herdr Agent 列表">
           <input type="search" placeholder="查找 Agent" aria-label="查找 Agent" value={filter} onChange={e => setFilter(e.target.value)} />
+          <label className="herdr-muted"><input type="checkbox" checked={needs} onChange={e=>setNeeds(e.target.checked)} /> 仅待处理（{waiting.length}）</label>
           {failure ? <p role="status">{failure}，正在重试</p> : !agents ? <p>读取 Agent…</p> : !visible.length ? <p>没有匹配的 Agent</p> : null}
           {visible.map(a => <button className="herdr-agent" key={a.address} aria-current={a.address === selected ? 'true' : undefined} onClick={() => setSelected(a.address)}>
             <b>{a.title || a.name || a.address}</b>
@@ -92,6 +96,7 @@ export function HerdrViewer({ onRail }: { onRail: () => void }) {
                   e.kind === 'assistant' || e.kind === 'user' ? <Markdown text={e.text} /> : <p>{e.text}</p>}
                 {e.truncated && <small>内容已截断</small>}
               </article>)}
+              <HerdrMore key={selected + ':' + (shown.native.session ?? '')} address={selected!} session={shown.native.session ?? ''}/>
               {!!shown.observation?.resources.length && <section><h3>会话提及的资源</h3>{shown.observation.resources.map(url => <p key={url}><a href={url} target="_blank" rel="noopener noreferrer">{url}</a></p>)}</section>}
             </>}
           </>}

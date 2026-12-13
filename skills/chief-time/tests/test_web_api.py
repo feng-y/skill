@@ -109,6 +109,8 @@ class WebApiTest(unittest.TestCase):
             reader.assert_called_with("search", "t1", "--direction=older", "--limit=200", "--query=needle")
             self.assertEqual(self.request("herdr/agents/t1/status")[0], 200)
             reader.assert_called_with("status", "t1")
+            self.assertEqual(self.request("herdr/agents/t1/picture?session=s&event_id=x&sha256=" + "a"*64)[0], 200)
+            self.assertEqual(self.request("herdr/agents/t1/picture?session=s&event_id=x&sha256=bad")[0], 400)
             self.assertEqual(self.request("herdr/agents/t1/approve")[0], 404)
             self.assertEqual(self.request("herdr/agents/t1/history?limit=0")[0], 400)
             self.assertEqual(self.request("herdr/agents/t1/history?query=unexpected")[0], 400)

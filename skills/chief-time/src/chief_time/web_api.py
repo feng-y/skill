@@ -889,6 +889,17 @@ class Handler(BaseHTTPRequestHandler):
                     operation = parts[3]
                     if operation in ("glance", "status", "commands") and not url.query:
                         return self.reply(200, herdr_read(operation, address))
+                    if operation == "picture":
+                        try:
+                            params = parse_qs(url.query, keep_blank_values=True, max_num_fields=3)
+                        except ValueError:
+                            raise ApiError(400, "invalid", "invalid picture reference")
+                        if set(params) != {"session", "event_id", "sha256"} or any(len(v) != 1 for v in params.values()):
+                            raise ApiError(400, "invalid", "invalid picture reference")
+                        ref = {key: values[0] for key, values in params.items()}
+                        if not ref["session"] or len(ref["session"]) > 256 or not ref["event_id"] or len(ref["event_id"]) > 512 or not re.fullmatch(r"[0-9a-f]{64}", ref["sha256"]):
+                            raise ApiError(400, "invalid", "invalid picture reference")
+                        return self.reply(200, herdr_read("picture", address, "--ref=" + json.dumps(ref, separators=(",", ":"))))
                     if operation in ("history", "search", "resources"):
                         try:
                             params = parse_qs(url.query, keep_blank_values=True, max_num_fields=4)

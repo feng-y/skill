@@ -87,6 +87,14 @@ export class HoopoeHerdr {
         if(request.url.search||!this.reader[operation])return error(404,'not_found');
         return {status:200,body:await this.reader[operation](addr)};
       }
+      if(operation==='picture'){
+        const session=params.get('session')??'',event_id=params.get('event_id')??'',sha256=params.get('sha256')??'';
+        const keys=['session','event_id','sha256'];
+        if([...params.keys()].some(k=>!keys.includes(k))||keys.some(k=>params.getAll(k).length!==1)||
+          !session||session.length>256||!event_id||event_id.length>512||!/^[0-9a-f]{64}$/.test(sha256))return error(400,'invalid');
+        if(!this.reader.picture)return error(404,'not_found');
+        return {status:200,body:await this.reader.picture(addr,{session,event_id,sha256})};
+      }
       if(operation!=='history'&&operation!=='search'&&operation!=='resources')return error(404,'not_found');
       const allowed=new Set(['direction','cursor','limit',...(operation==='search'?['query']:[])]);
       for(const key of params.keys())if(!allowed.has(key)||params.getAll(key).length!==1)return error(400,'invalid');
