@@ -83,6 +83,11 @@ export class HoopoeHerdr {
       if(!addressPattern.test(addr))return error(404,'not_found');
       if(parts.length===1)return request.url.search?error(404,'not_found'):{status:200,body:viewerSnapshot(await this.reader.inspect(addr,{limit:80}))};
       const operation=parts[1],params=request.url.searchParams;
+      if(operation==='queue'){
+        if(request.url.search||!this.reader.queue)return error(404,'not_found');
+        const q=await this.reader.queue(addr);
+        return {status:200,body:{...q,binding:null,request_id:null,pullable:false}};
+      }
       if(operation==='status'||operation==='glance'||operation==='commands'){
         if(request.url.search||!this.reader[operation])return error(404,'not_found');
         return {status:200,body:await this.reader[operation](addr)};

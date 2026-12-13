@@ -22,6 +22,8 @@ import type { PictureQuery, PictureResult } from './picture.js';
 import { readFile } from 'node:fs/promises';
 import { stageFiles, validateAttachmentInput } from './attachments.js';
 import type { AttachmentPreparation } from './attachments.js';
+import { readClaudeQueue, queueView, claudeBox, clearedRows, QueueClaims } from './queue.js';
+import type { QueueSnapshot, QueueReceipt } from './queue.js';
 import { InteractionClaims, SendClaims, parsePrompt, requestId, claimKey, inputSteps, textKeys, nativeAnswers, answersMatch } from './interaction.js';
 import type { InteractionCard, InteractionAction, InteractionReceipt, Answer, InputStep, Prompt, StepExpect, NativeResult, Parsed } from './interaction.js';
 
@@ -44,9 +46,10 @@ export interface HerdrReader {
   commands?(addr:string):Promise<CapabilityInventory>;
   picture?(addr:string,query:PictureQuery):Promise<PictureResult>;
   openCheck?(addr:string,query:ResourceQuery):Promise<ResourceCheck>;
+  queue?(addr:string):Promise<QueueSnapshot>;
 }
 export interface ResourcePage {session: string; resources: ResourceRef[]; older_cursor: HistoryPage['older_cursor']; newer_cursor: HistoryPage['newer_cursor']; has_older: boolean; has_newer: boolean;}
-export interface HerdrOptions {hc?: HcCall; resolve?: SessionResolver; claimsDir?: string; sendClaimsDir?: string}
+export interface HerdrOptions {hc?: HcCall; resolve?: SessionResolver; claimsDir?: string; sendClaimsDir?: string; queueClaimsDir?: string}
 function split(addr: string): {machine?: string; local: string} {
   const a = address(addr), i = a.indexOf('/');
   return i < 0 ? {local: a} : {machine: a.slice(0, i), local: a.slice(i + 1)};
@@ -77,17 +80,19 @@ export class HerdrClient implements HerdrReader {
   private readonly resolve: SessionResolver;
   private readonly claims: InteractionClaims;
   private readonly sendClaims: SendClaims;
+  private readonly queueClaims: QueueClaims;
   constructor(options: HerdrOptions = {}) {
     this.hc = new HcClient(options.hc);
     this.resolve = options.resolve ?? resolveSession;
     const state = process.env.XDG_STATE_HOME || join(homedir(), '.local/state');
     this.claims = new InteractionClaims(options.claimsDir ?? join(state, 'herdr-tools', 'interaction-claims'));
     this.sendClaims = new SendClaims(options.sendClaimsDir ?? join(state, 'herdr-tools', 'send-claims'));
+    this.queueClaims = new QueueClaims(options.queueClaimsDir ?? join(state,'herdr-tools','queue-claims'));
   }
   async version(){
     const packageInfo=obj(JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')));
     return {protocol:PROTOCOL,version:str(packageInfo.version)??null,
-      commands:['version','doctor','list','inspect','history','search','glance','resources','status','commands','picture','open-check','attach','card','answer','approve','send']};
+      commands:['version','doctor','list','inspect','history','search','glance','resources','status','commands','picture','open-check','attach','card','answer','approve','send','queue','pull-queue','queue-receipt']};
   }
   async doctor() { return {...await this.version(), core: await this.hc.core()}; }
   listAgents(options: {local?: boolean} = {}) { return this.hc.listAgents(options.local); }
@@ -95,7 +100,7 @@ export class HerdrClient implements HerdrReader {
     return {listAgents: options => this.listAgents(options), inspect: (addr, options) => this.inspect(addr, options),
       history: (addr, options) => this.history(addr, options), search: (addr, query, options) => this.search(addr, query, options),
       glance: addr => this.glance(addr), resources: (addr, options) => this.resources(addr, options),
-      status: addr=>this.status(addr),commands: addr=>this.commands(addr),picture:(addr,query)=>this.picture(addr,query),openCheck:(addr,query)=>this.openCheck(addr,query)};
+      status: addr=>this.status(addr),commands: addr=>this.commands(addr),picture:(addr,query)=>this.picture(addr,query),openCheck:(addr,query)=>this.openCheck(addr,query),queue:addr=>this.queue(addr)};
   }
   async history(addr: string, options: HistoryOptions = {}): Promise<HistoryPage> {
     const {machine,local}=split(addr), direction=options.direction??'older', limit=options.limit??80;
@@ -442,6 +447,153 @@ export class HerdrClient implements HerdrReader {
     if(!Array.isArray(answers) || !answers.length || Buffer.byteLength(JSON.stringify(answers))>24000)
       throw new HerdrError('invalid','bounded structured answers required');
     return this.respond(addr,binding,request,{kind:'question',answers});
+  }
+  private async queueCapture(local:string):Promise<{snapshot:QueueSnapshot;turn:number|null;ref?:SessionRef}>{
+    const t=await this.hc.terminal(local),id=await this.hc.identity(t,local),turn=int(t.turn)??null;
+    const empty=(state:'not_working'|'unsupported'|'unknown',reason:string):QueueSnapshot=>({
+      state,agent:id.app,session:null,binding:null,request_id:null,items:[],source:'none',
+      partial:true,pullable:false,pulls_all:false,reason});
+    if(statusOf(t).state!=='working')return {snapshot:empty('not_working','Agent is not working'),turn};
+    if(!['claude','claude-code','codex','grok','grok-build'].includes(id.app))
+      return {snapshot:empty('unsupported','native queue layout not supported'),turn};
+    let ref:SessionRef;
+    try{ref=await this.resolve(t,id);}catch(e){
+      if(e instanceof HerdrError&&['unresolved','ambiguous','unsupported'].includes(e.code))return {snapshot:empty('unknown',e.message),turn};
+      throw e;
+    }
+    if(ref.source==='pid_bound_label')return {snapshot:empty('unknown','live native session not verified'),turn};
+    const b=await bound(id,ref),token=sendToken(b,ref);
+    const log=ref.format==='claude'?await readClaudeQueue(ref):undefined;
+    if(log&&log.inode!==b.inode)throw new HerdrError('changed','native queue log inode changed');
+    const screen=await this.hc.call(['read','--json','--lines','0',local]);
+    const latest=await this.hc.terminal(local),now=await this.hc.identity(latest,local),next=await this.resolve(latest,now);
+    if(sendToken(await bound(now,next),next)!==token||statusOf(latest).state!=='working'||(int(latest.turn)??null)!==turn)
+      throw new HerdrError('changed','native queue target changed during read');
+    return {snapshot:queueView(id.app,ref.session,token,turn,screen.complete===true?str(screen.text)??'':'',log),turn,ref};
+  }
+  async queue(addr:string):Promise<QueueSnapshot>{
+    const {machine,local}=split(addr);
+    if(machine){
+      const v=await this.hc.remote(machine,['queue',local]);
+      if(!Array.isArray(v.items)||!['visible','empty','not_working','unknown','unsupported'].includes(String(v.state))||
+        typeof v.pullable!=='boolean')throw new HerdrError('unavailable','remote queue response malformed');
+      return v as unknown as QueueSnapshot;
+    }
+    return (await this.queueCapture(local)).snapshot;
+  }
+  async queueReceipt(addr:string,binding:string,request:string):Promise<QueueReceipt|null>{
+    const {machine}=split(addr);
+    if(!/^[0-9a-f]{64}$/.test(binding)||!/^[0-9a-f]{64}$/.test(request))
+      throw new HerdrError('invalid','exact queue binding and request id required');
+    if(machine){
+      const v=await this.hc.remote(machine,['queue-receipt',split(addr).local,'--binding='+binding,'--request='+request]);
+      const r=v.receipt;
+      if(r===null)return null;
+      const receipt=obj(r);
+      if(receipt.binding!==binding||receipt.request_id!==request)throw new HerdrError('unavailable','remote queue receipt malformed');
+      return receipt as unknown as QueueReceipt;
+    }
+    return this.queueClaims.get(request,binding);
+  }
+  async pullQueue(addr:string,binding:string,request:string):Promise<QueueReceipt>{
+    const {machine,local}=split(addr);
+    if(!/^[0-9a-f]{64}$/.test(binding)||!/^[0-9a-f]{64}$/.test(request))
+      throw new HerdrError('invalid','exact queue binding and request id required');
+    if(machine){
+      const v=await this.hc.remote(machine,['pull-queue',local,'--binding='+binding,'--request='+request],true);
+      if(v.binding!==binding||v.request_id!==request||!['pulling','pulled','partial','unconfirmed'].includes(String(v.state)))
+        throw new HerdrError('unconfirmed','remote queue withdrawal receipt malformed');
+      return v as unknown as QueueReceipt;
+    }
+    const prior=await this.queueClaims.get(request,binding);
+    if(prior)return prior; // Never re-send a withdrawal key after a lost reply.
+    const checked=async()=>{
+      const current=await this.queueCapture(local),q=current.snapshot;
+      if(!q.pullable||q.binding!==binding||q.request_id!==request||current.turn===null||!current.ref)
+        throw new HerdrError('changed','the exact withdrawable queue is no longer visible');
+      return current;
+    };
+    const first=await checked(),text=first.snapshot.items.map(x=>x.text!).join('\n');
+    const result:QueueReceipt={binding,request_id:request,state:'pulling',text,keys_sent:0,reason:null,atomic_session_check:false};
+    if(!await this.queueClaims.claim(result)){
+      const saved=await this.queueClaims.get(request,binding);
+      if(!saved)throw new HerdrError('unconfirmed','queue withdrawal already claimed');
+      return saved;
+    }
+    try{await checked();}catch(e){await this.queueClaims.release(request);throw e;}
+    const settle=()=>new Promise(r=>setTimeout(r,150));
+    const freshScreen=async()=>{
+      const verify=async()=>{
+        const t=await this.hc.terminal(local),id=await this.hc.identity(t,local),ref=await this.resolve(t,id);
+        if(sendToken(await bound(id,ref),ref)!==binding||statusOf(t).state!=='working'||int(t.turn)!==first.turn)
+          throw new HerdrError('changed','native queue target or turn changed');
+      };
+      await verify();
+      const s=await this.hc.call(['read','--json','--lines','0',local]);
+      await verify();
+      if(s.complete!==true||typeof s.text!=='string')throw new HerdrError('unavailable','visible input box unavailable');
+      return s.text;
+    };
+    const save=async(state:QueueReceipt['state'],reason:string|null)=>{
+      result.state=state;result.reason=reason;
+      await this.queueClaims.save(result);
+    };
+    const key=async(k:'up'|'ctrl+u')=>{
+      // Persist the attempted step first. Only these two non-submitting keys
+      // are used. A transport failure is not permission to repeat a key.
+      result.keys_sent++;
+      await this.queueClaims.save(result);
+      await this.hc.call(['keys','--json',local,k],12000);
+    };
+    let recovered=false;
+    try{
+      await key('up');
+      let rows:string[]|undefined;
+      for(let i=0;i<6;i++){
+        const s=await freshScreen(),box=claudeBox(s);
+        if(box&&box.rows.join('\n')===text&&!s.split('\n').some(l=>l.trim()==='ctrl+enter to send now')){rows=box.rows;break;}
+        if(box&&!box.rows.every(x=>!x.trim())&&box.rows.join('\n')!=='Press up to edit queued messages')
+          throw new HerdrError('changed','input box does not contain exactly the withdrawn text');
+        await settle();
+      }
+      if(!rows)throw new HerdrError('unconfirmed','queue did not return exact text to the input box');
+      recovered=true;
+      // Durable text already exists in the claim. Mark it recovered before
+      // clearing anything, so a caller can recover it even on transport loss.
+      await save('partial','exact queued text recovered; input not yet cleared');
+      const same=(a:string[],b:string[])=>digest(a)===digest(b);
+      for(let step=0;step<2*rows.length+4;step++){
+        const s=await freshScreen(),box=claudeBox(s);
+        if(!box||!same(box.rows,rows)||s.split('\n').some(l=>l.trim()==='ctrl+enter to send now'))
+          throw new HerdrError('changed','input or queue changed while clearing');
+        const next=clearedRows(rows);
+        await key('ctrl+u');
+        let transitioned=false;
+        for(let i=0;i<6;i++){
+          const s=await freshScreen(),box=claudeBox(s);
+          if(!box||s.split('\n').some(l=>l.trim()==='ctrl+enter to send now'))
+            throw new HerdrError('changed','queue or composer changed while clearing');
+          const empty=box.rows.every(x=>!x.trim())||box.rows.join('\n')==='Press up to edit queued messages';
+          if(!next.length&&empty){rows=[];transitioned=true;break;}
+          if(same(box.rows,next)){rows=next;transitioned=true;break;}
+          if(!same(box.rows,rows))throw new HerdrError('changed','input changed while clearing');
+          await settle();
+        }
+        if(!transitioned)throw new HerdrError('unconfirmed','input clear not confirmed');
+        if(!rows.length){
+          const log=await readClaudeQueue(first.ref!);
+          const original=new Set(first.snapshot.items.map(x=>x.event_id));
+          if(!log.complete||log.items.some(x=>original.has(x.event_id)))
+            throw new HerdrError('unconfirmed','native queue removal not confirmed in log');
+          await save('pulled',null);return result;
+        }
+      }
+      throw new HerdrError('unconfirmed','bounded input clear not completed');
+    }catch(e){
+      const reason=e instanceof HerdrError?e.message:'queue withdrawal outcome unknown';
+      await save(recovered?'partial':'unconfirmed',reason).catch(()=>{});
+      return result;
+    }
   }
   async attach(addr:string,binding:string,message:string,files:string[]):Promise<AttachmentPreparation>{
     address(addr);validateAttachmentInput(binding,message,files);

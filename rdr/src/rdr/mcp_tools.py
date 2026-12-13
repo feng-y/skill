@@ -136,6 +136,9 @@ TOOL_ANNOTATIONS = {
     "get_agent_picture": _READ_ONLY,
     "check_agent_resource": _READ_ONLY,
     "prepare_agent_attachments": _EXECUTE,
+    "get_agent_queue": _READ_ONLY,
+    "pull_agent_queue": _EXECUTE,
+    "get_agent_queue_receipt": _READ_ONLY,
     "start_process": _EXECUTE,
     "read_process_output": _READ_ONLY,
     "interact_with_process": _EXECUTE,
@@ -1065,6 +1068,32 @@ def build_server(
             assert client is not None
             return await herdr_call(client, args, mutating=True)
         return await tools.call("prepare_agent_attachments", device, work)
+
+    @tool()
+    async def get_agent_queue(device: str, terminal: str) -> dict[str, Any]:
+        """Read a working Agent's native queue; screen-only data is marked partial."""
+        return await agent_read("get_agent_queue", device, ["queue", local_herdr_address(terminal)])
+
+    @tool()
+    async def pull_agent_queue(device: str, terminal: str, binding: str, request_id: str) -> dict[str, Any]:
+        """Withdraw the exact inspected Claude queue into a recoverable receipt.
+        No submitting key is used; partial or unknown outcomes are never retried.
+        """
+        terminal = local_herdr_address(terminal)
+        check_agent_request(binding, request_id)
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return await herdr_call(client, ["pull-queue", terminal, "--binding=" + binding,
+                                           "--request=" + request_id], mutating=True)
+        return await tools.call("pull_agent_queue", device, work)
+
+    @tool()
+    async def get_agent_queue_receipt(device: str, terminal: str, binding: str, request_id: str) -> dict[str, Any]:
+        """Recover the saved withdrawal text and receipt after a lost response without sending keys."""
+        terminal = local_herdr_address(terminal)
+        check_agent_request(binding, request_id)
+        return await agent_read("get_agent_queue_receipt", device, ["queue-receipt", terminal,
+            "--binding=" + binding, "--request=" + request_id])
 
     # -- processes -----------------------------------------------------------
 

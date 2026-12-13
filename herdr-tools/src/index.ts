@@ -12,3 +12,4 @@ export type { PictureQuery, PictureResult } from './picture.js';
 export type { ResourceQuery, ResourceCheck } from './open-check.js';
 export { nativeAnswers, answersMatch } from './interaction.js';
 export type { AttachmentRef, AttachmentPreparation } from './attachments.js';
+export type { QueueItem, QueueSnapshot, QueueReceipt } from './queue.js';

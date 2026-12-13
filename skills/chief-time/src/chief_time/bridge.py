@@ -102,7 +102,7 @@ class HC:
 
     def herdr_read(self,*args):
         """Read-only shared native observations; never dispatch through this route."""
-        if not args or args[0] not in ("list","inspect","history","search","resources","glance","status","commands","picture"):
+        if not args or args[0] not in ("list","inspect","history","search","resources","glance","status","commands","picture","queue"):
             raise HCError("unsupported Herdr read operation","invalid")
         env=dict(os.environ,HERDR_HC=self.executable)
         executable=os.environ.get("CHIEF_HERDR_TOOLS") or shutil.which("herdr-tools") or str(Path.home()/".local/bin/herdr-tools")

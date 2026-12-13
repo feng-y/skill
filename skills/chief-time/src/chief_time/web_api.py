@@ -887,6 +887,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(200, herdr_read("inspect", address, "--limit", "80"))
                 if len(parts) == 4:
                     operation = parts[3]
+                    if operation == "queue" and not url.query:
+                        queue = herdr_read("queue", address)
+                        return self.reply(200, {**queue, "binding": None, "request_id": None, "pullable": False})
                     if operation in ("glance", "status", "commands") and not url.query:
                         return self.reply(200, herdr_read(operation, address))
                     if operation == "picture":
