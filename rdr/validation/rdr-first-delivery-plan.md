@@ -213,18 +213,22 @@
 
 本轮交付只读证据与文档候选。Chief 按项目门禁处理合入。生产 unit、设备升级、Gateway 切换及发布另行授权。
 
-### P2 非阻塞：ChatGPT 插件图标（低于 #208，不阻塞 P0）
+### 图标与真实调用标识（2026-12-13）
 
-状态：pending。仅记录，不中断 P0 稳定性，不为此重启生产、重连或卸载插件。
+主控已在插件编辑器发布过 1.1.0 的 `logo` / `composerIcon`，但实际调用区域仍显示通用
+connector 标识。插件品牌配置、插件 manifest、MCP `serverInfo` / `tools/list` icons 是
+不同层，不能用协议元数据推断 UI 已渲染。详见
+[`rdr-icon-results.md`](rdr-icon-results.md)。
 
-- 现状：`main` 的 `rdr` 目录无图标/manifest 资产；实际 ChatGPT 插件使用
-  `.codex-plugin/plugin.json`。官方 OpenAI 文档（plugins/deploy/submission#icons）要求
-  `interface.logo` / `composerIcon`，可选 dark variants，图片方形且 >=48px。
-- 目标：保留既有 app ID、OAuth 与 MCP URL；在已有插件的编辑/发布路径补齐本地图标资源；
-  验证列表、输入框与真实工具调用标识。若工具调用区仍为空，再核实 MCP `serverInfo`/
-  tool icons 与 ChatGPT 实际支持，不假设二者等价。
-- 约束：Mac 当前 RDR/RDC 均离线，不能声称已发布；不在 repo 提交凭证；图标工作完成前
-  不影响 #208 合入、部署或 P0 验收。
+| ID | 任务 | 状态 | 说明 |
+|---|---|---|---|
+| I1 | 128×128 SVG 资源入库 | done | 无外部引用；wheel 打包 `rdr/icon.svg` |
+| I2 | `serverInfo.icons` 声明 | done（代码+wire test） | Gateway 用公网源的 `/rdr-icon.svg`；stdio 用 data URI |
+| I3 | 现有工具 `tools/list` icons | done（代码+wire test） | 所有工具共享同一 Icon，不新增图标工具，不改 schema/auth |
+| I4 | 同源只读图标路由 | done（代码+测试） | `GET /rdr-icon.svg` 返回 `image/svg+xml`，不要求 bearer token |
+| I5 | 依赖兼容 | done | mcp 1.26.0 与 1.30.0 均支持 `icons`；按签名探测，不支持时不声明 |
+| I6 | Gateway 部署与公网只读核对 | pending | 由主控/现有授权通路执行；核对 200、MIME 和 wire metadata |
+| I7 | ChatGPT 执行区域真实渲染 | pending | 主控验收；若协议正确但 UI 仍不显示，记录为 ChatGPT 侧未使用该元数据，不虚报 |
 
 ### P0-0 ChatGPT 工具注册为 0（先于 33/33）
 

@@ -49,5 +49,8 @@ rdr-gateway = "rdr.gateway:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+rdr = ["icon.svg"]
+
 [tool.setuptools.dynamic]
 version = {attr = "rdr.__version__"}

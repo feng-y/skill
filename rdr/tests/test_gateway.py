@@ -425,6 +425,34 @@ class GatewayTest(GatewayFixture):
         self.assertIn("needs --http-tls-cert", refused.stderr)
 
 
+    async def test_server_and_tool_icons_and_route(self) -> None:
+        import xml.etree.ElementTree
+
+        from rdr.mcp_tools import icon_bytes
+
+        headers = {"Authorization": f"Bearer {self.issuer.token('rdr:device:*')}"}
+        async with streamablehttp_client(self.mcp_url, headers=headers) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                init = await session.initialize()
+                tools = (await session.list_tools()).tools
+        icons = init.serverInfo.icons
+        self.assertEqual(len(icons), 1, init.serverInfo)
+        self.assertEqual((icons[0].mimeType, icons[0].sizes), ("image/svg+xml", ["128x128"]))
+        self.assertTrue(icons[0].src.endswith("/rdr-icon.svg"))
+        self.assertTrue(tools)
+        self.assertTrue(all(tool.icons and tool.icons[0].src == icons[0].src for tool in tools))
+
+        base = self.mcp_url.rsplit("/mcp", 1)[0]
+        async with httpx.AsyncClient() as http:
+            response = await http.get(base + "/rdr-icon.svg")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"].split(";")[0], "image/svg+xml")
+        self.assertEqual(response.content, icon_bytes())
+        root = xml.etree.ElementTree.fromstring(response.content)
+        self.assertEqual((root.get("width"), root.get("height")), ("128", "128"))
+        self.assertNotIn(b"href=", response.content)
+
+
 class LoopbackGatewayTest(GatewayFixture):
     def gateway_auth(self) -> list[str]:
         return ["--no-auth"]
