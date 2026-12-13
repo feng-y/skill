@@ -1,4 +1,4 @@
-import { ArrowUp, Boxes, ChevronRight, Folder, LayoutDashboard, Menu, Paperclip, Plus, X } from 'lucide-react';
+import { Monitor, ArrowUp, Boxes, ChevronRight, Folder, LayoutDashboard, Menu, Paperclip, Plus, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { errorCode } from '../api/error.ts';
 import { goalCatalog } from '../api/http.ts';
@@ -7,6 +7,7 @@ import { ERROR_TEXT, label, stalledText } from '../components/ui.tsx';
 import { summaryText, threadName, workStatusText } from '../components/coreText.ts';
 import { ChiefModule, type ChiefTheme, type DraftStore, type ThreadRoute, type ThreadTab } from '../module/index.ts';
 import { draftKey, newMessageId, startKey } from '../module/send.ts';
+import { HerdrViewer } from '../features/agents/HerdrViewer.tsx';
 
 // localStorage can throw (private mode, blocked storage); drafts then live only for this page.
 function safeStorage(): Storage | null {
@@ -25,7 +26,7 @@ export const localDraftStore = (storage = safeStorage()): DraftStore => ({
 
 const catalog = goalCatalog();
 type Live = Extract<ThreadSummary, { unavailable?: false }>;
-type Page = { view: 'thread'; thread: string; route: ThreadRoute } | { view: 'overview' } | { view: 'new'; project: string };
+type Page = { view: 'thread'; thread: string; route: ThreadRoute } | { view: 'overview' } | { view: 'herdr' } | { view: 'new'; project: string };
 
 const wide = () => !window.matchMedia('(max-width: 900px)').matches;
 const TABS = new Set<ThreadTab>(['chat', 'progress', 'artifacts', 'management']);
@@ -41,6 +42,7 @@ function projectLabel(project: string): string {
 function readPage(): Page {
   const q = new URLSearchParams(location.search);
   const thread = q.get('thread');
+  if (q.get('view') === 'herdr') return { view: 'herdr' };
   if (q.get('view') === 'new') return { view: 'new', project: q.get('project') ?? '' };
   if (!thread) return { view: 'overview' };
   const tab = q.get('tab') as ThreadTab;
@@ -49,6 +51,7 @@ function readPage(): Page {
 
 function writePage(page: Page, push: boolean) {
   const q = new URLSearchParams();
+  if (page.view === 'herdr') q.set('view', 'herdr');
   if (page.view === 'new') { q.set('view', 'new'); if (page.project) q.set('project', page.project); }
   if (page.view === 'thread') {
     q.set('thread', page.thread);
@@ -129,6 +132,8 @@ export function StandaloneHost() {
   let content: ReactNode;
   if (error === 'unauthenticated' && !threads) {
     content = <Notice onRail={() => setRailOpen(true)}>未登录。请在本机打开 <code>chief-time serve</code> 打印的启动链接，再重新打开此链接。</Notice>;
+  } else if (page.view === 'herdr') {
+    content = <HerdrViewer onRail={() => setRailOpen(true)} />;
   } else if (page.view === 'overview') {
     content = <Overview threads={merged} loading={!threads} error={error} onRetry={() => reload(r => r + 1)} onOpen={openThread} onRail={() => setRailOpen(true)} />;
   } else if (page.view === 'new') {
@@ -147,7 +152,7 @@ export function StandaloneHost() {
   return (
     <div className="host" data-theme={theme} data-rail={railOpen || undefined}>
       <Rail threads={merged} error={error} page={page} onOverview={() => go({ view: 'overview' })}
-        onNew={project => go({ view: 'new', project })} onOpen={openThread} onClose={() => setRailOpen(false)} />
+        onHerdr={() => go({ view: 'herdr' })} onNew={project => go({ view: 'new', project })} onOpen={openThread} onClose={() => setRailOpen(false)} />
       {railOpen ? <div className="host-scrim" onClick={() => setRailOpen(false)} aria-hidden /> : null}
       <div className="host-module">{content}</div>
     </div>
@@ -162,9 +167,9 @@ function groups(threads: ThreadSummary[]) {
   return { projects, unavailable: threads.filter(t => t.unavailable) };
 }
 
-function Rail({ threads, error, page, onOverview, onNew, onOpen, onClose }: {
+function Rail({ threads, error, page, onOverview, onHerdr, onNew, onOpen, onClose }: {
   threads: ThreadSummary[]; error: ApiErrorCode | null; page: Page;
-  onOverview: () => void; onNew: (project: string) => void; onOpen: (thread: string, patch?: Partial<ThreadRoute>) => void; onClose: () => void;
+  onOverview: () => void; onHerdr: () => void; onNew: (project: string) => void; onOpen: (thread: string, patch?: Partial<ThreadRoute>) => void; onClose: () => void;
 }) {
   const { projects, unavailable } = groups(threads);
   const pending = [...projects.values()].flat().reduce((n, t) => n + t.counts.pending, 0);
@@ -177,6 +182,9 @@ function Rail({ threads, error, page, onOverview, onNew, onOpen, onClose }: {
       <button type="button" className="host-nav" aria-current={page.view === 'overview' ? 'page' : undefined} onClick={onOverview}
         title="全局概览">
         <span className="host-nav-label"><LayoutDashboard size={16} aria-hidden /> 工作台</span>{pending ? <span className="host-small host-orange">{pending} 待处理</span> : null}
+      </button>
+      <button type="button" className="host-nav" aria-current={page.view === 'herdr' ? 'page' : undefined} onClick={onHerdr}>
+        <span className="host-nav-label"><Monitor size={16} aria-hidden /> Herdr Agents</span>
       </button>
       <p className="host-section">项目</p>
       {error && error !== 'unauthenticated' ? <p className="host-small" role="status">列表读取失败，正在重试。</p> : null}

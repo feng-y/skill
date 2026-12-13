@@ -96,6 +96,25 @@ def collect(s,h,project=None):
                 if text:row["sources"].append(source(address,"screen",text[-7000:],
                     complete=bool(r.get("complete")) and len(text)<=7000,attribution="unparsed terminal output"))
             except HCError:row["limits"].append("terminal output unavailable")
+        # Shared Agent-facing evidence complements the original final-reply
+        # correlation. Only include evidence tied to the same HC process.
+        reader=getattr(h,"herdr_read",None)
+        if reader:
+            try:
+                data=reader("inspect",address,"--limit","40")
+                ident=data.get("identity") or {}
+                keys=("core","created_ms","pid","foreground_pid","app")
+                if any(ident.get(k)!=b.get(k) for k in keys):
+                    row["limits"].append("shared native observation identity mismatch")
+                elif (data.get("native") or {}).get("state")=="resolved":
+                    row["sources"].append(source(address,"native_execution",
+                        data.get("observation"),native=data["native"],
+                        pending=data.get("pending"),bounded=True,
+                        attribution="observed tool events; not work completion or independent verification"))
+                else:
+                    row["limits"].append("shared native execution observation unresolved")
+            except HCError:
+                row["limits"].append("shared native execution observation unavailable")
         if cwd:
             k=(machine,cwd)
             if k not in repo_cache:

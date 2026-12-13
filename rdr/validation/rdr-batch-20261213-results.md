@@ -14,10 +14,13 @@ RDR/RDC 独立通路执行；本文件不替代主控的维护窗口和回滚决
 ## 2. 最终制品
 
 - wheel：`rdr_runtime-1.1.0rc3-py3-none-any.whl`
-- SHA256：`8c592a038f35586032f36c207fa3c655acee912a8e722b33533a248c16f3d0c9`
-- 源码：`origin/main` `3693c55`（包含 #214/#215/#218/#225/#227/#229/#230）。
-- 安装后验证：`[mcp,system]` 环境中 RDC 10 项、usage history 6 项、login cache 11 项，
-  共 27 passed。
+- SHA256：`d6d605d7f23d7ba09b420bdc97fcf84129fe7e9ec26d871371af09da718b5558`
+- 源码：`origin/main` `be7d350`（包含 #214/#215/#218/#225/#227/#229/#230/#233 及已合入
+  的 #232 rdr 变更）。
+- #233 修复了行模式 `eof`/`start`/metadata、搜索 result 分页的提前 `finished`/整页
+  cursor、prompt 等待的 metadata/读取上限。
+- 安装后验证：`[mcp,system]` 环境中 RDC 11 项、usage history 6 项、login cache 11 项、
+  `test_mcp` 8 项，共 36 passed、1 skipped。
 - 各 PR 的四平台 CI 均通过；本 wheel 从合入后的 `main` 构建。
 
 ## 3. 变更分层

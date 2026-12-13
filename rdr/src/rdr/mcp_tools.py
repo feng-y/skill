@@ -119,6 +119,9 @@ TOOL_ANNOTATIONS = {
     "get_account": _READ_ONLY,
     "get_usage_stats": _READ_ONLY,
     "get_recent_tool_calls": _READ_ONLY,
+    "list_agents": _READ_ONLY,
+    "inspect_agent": _READ_ONLY,
+    "send_agent_message": _EXECUTE,
     "start_process": _EXECUTE,
     "read_process_output": _READ_ONLY,
     "interact_with_process": _EXECUTE,
@@ -668,6 +671,46 @@ class RDRTools:
         return await self.helper(client, "info", path=path)
 
 
+async def herdr_call(client: RDRClient, args: list[str], *, mutating: bool = False) -> dict[str, Any]:
+    """Use the installed shared CLI on the selected device, not a gateway-local log."""
+    command = 'PATH="$HOME/.local/bin:$PATH"; export PATH; exec "${RDR_HERDR_TOOLS:-herdr-tools}" ' + shlex.join(args)
+    try:
+        result = await asyncio.wait_for(client.exec(command, timeout=90 if mutating else 45,
+                                                    capture_limit=4 * 1024 * 1024),
+                                        95 if mutating else 50)
+    except (RDRClientError, OSError, asyncio.TimeoutError) as exc:
+        if mutating:
+            raise RDRClientError("agent send outcome unknown; inspect before retrying", "unconfirmed") from exc
+        raise
+    if result.get("timed_out") or result.get("stdout_truncated"):
+        raise RDRClientError("Herdr helper returned incomplete output", "unconfirmed" if mutating else "unavailable")
+    try:
+        lines = result["stdout"].decode("utf-8").splitlines()
+        payload = json.loads(next(line for line in reversed(lines) if line.strip()))
+        if payload["protocol"] != 1:
+            raise ValueError("protocol")
+        if not payload["ok"]:
+            error = payload["error"]
+            raise RDRClientError(error["message"], error["code"])
+        if result.get("exit_code") != 0:
+            raise ValueError("exit")
+        value = payload["result"]
+        if not isinstance(value, dict):
+            raise ValueError("result")
+        return value
+    except (ValueError, KeyError, TypeError, StopIteration, UnicodeError) as exc:
+        raise RDRClientError("install/upgrade herdr-tools on the selected device; no complete helper result",
+                             "unconfirmed" if mutating else "unavailable") from exc
+
+
+def local_herdr_address(terminal: str) -> str:
+    # A selected RDR device must never route a typed Agent operation through HC
+    # to a different device.
+    if not re.fullmatch(r"t[0-9a-z]+", terminal):
+        raise ToolError("[invalid] use a local HC terminal on the selected device")
+    return terminal
+
+
 def build_server(
     tools: RDRTools,
     *,
@@ -787,6 +830,50 @@ def build_server(
             calls = [c for c in calls if c["at"] >= cutoff]
         limit = maxResults if maxResults is not None else limit
         return {"provider": "rdr", "calls": calls[-max(1, min(limit, 100)) :]}
+
+    # -- shared Herdr Agent operations ------------------------------------
+
+    @tool()
+    async def list_agents(device: str) -> dict[str, Any]:
+        """List live reporting Herdr Agents on this device, including unmanaged Agents."""
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return await herdr_call(client, ["list", "--local"])
+        return await tools.call("list_agents", device, work)
+
+    @tool()
+    async def inspect_agent(device: str, terminal: str, cursor: dict[str, Any] | None = None,
+                            limit: int = 80) -> dict[str, Any]:
+        """Read native Agent events, execution facts, pending evidence and session binding.
+        Pass the returned cursor for changes. Unknown identity is not an empty history.
+        """
+        terminal = local_herdr_address(terminal)
+        if not 1 <= limit <= 200:
+            raise ToolError("[invalid] limit must be 1–200")
+        args = ["inspect", terminal, "--limit", str(limit)]
+        if cursor is not None:
+            encoded = json.dumps(cursor, separators=(",", ":"))
+            if len(encoded) > 4096:
+                raise ToolError("[invalid] cursor too large")
+            args += ["--cursor=" + encoded]
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return await herdr_call(client, args)
+        return await tools.call("inspect_agent", device, work)
+
+    @tool()
+    async def send_agent_message(device: str, terminal: str, binding: str, message: str) -> dict[str, Any]:
+        """Submit a message to an inspected idle Agent. Use the exact native.binding.
+        No permission approval or force. Native delivery remains unconfirmed; inspect before retrying.
+        """
+        terminal = local_herdr_address(terminal)
+        if not re.fullmatch(r"[0-9a-f]{64}", binding) or not message.strip() or len(message.encode()) > 24000:
+            raise ToolError("[invalid] inspected binding and bounded message required")
+        async def work(client: RDRClient | None) -> dict[str, Any]:
+            assert client is not None
+            return await herdr_call(client, ["send", terminal, "--binding=" + binding, "--message=" + message],
+                                    mutating=True)
+        return await tools.call("send_agent_message", device, work)
 
     # -- processes -----------------------------------------------------------
 
@@ -1025,26 +1112,32 @@ def build_server(
                     wait=max(0.0, min(effective_wait, 30.0)),
                     epoch=tools.epoch_for(device, execution_id, epoch),
                 )
-                page = _text(meta, data)
-                lines = page["text"].splitlines(keepends=True)
+                # Split raw bytes so invalid UTF-8 never shifts the byte offsets.
+                # Keep an incomplete trailing character for the next read unless
+                # the process has ended.
+                cut = 0 if meta["eof"] else _partial_tail(data)
+                window = data[: len(data) - cut]
+                lines = window.splitlines(keepends=True)
                 total = len(lines)
                 start_line = max(0, total + offset) if offset < 0 else min(offset, total)
                 end_line = total if length is None else min(total, start_line + length)
                 selected = lines[start_line:end_line]
-                before = "".join(lines[:start_line]).encode("utf-8")
-                body = "".join(selected).encode("utf-8")
-                start_byte = meta["start"] + len(before)
-                next_byte = start_byte + len(body)
+                start_byte = meta["start"] + sum(len(line) for line in lines[:start_line])
+                next_byte = start_byte + sum(len(line) for line in selected)
                 return {
-                    "text": "".join(selected),
-                    "start": meta["start"], "next": next_byte,
+                    "text": b"".join(selected).decode("utf-8", "replace"),
+                    "start": start_byte, "next": next_byte,
                     "earliest": meta["earliest"], "latest": meta["latest"],
-                    "truncated": meta["truncated"], "eof": meta["eof"],
+                    "truncated": meta["truncated"],
+                    "eof": bool(meta["eof"] and next_byte >= meta["latest"]),
+                    "epoch": meta.get("epoch"), "state": meta.get("state"),
+                    "exit_code": meta.get("exit_code"), "signal": meta.get("signal"),
+                    "execution_id": execution_id,
                     "offset": offset, "length": length,
                     "start_line": start_line, "total_lines": total,
                     "lines_complete": (not meta["truncated"]) and next_byte >= meta["latest"],
                     "mode": "lines",
-                    "_bytes": len(body),
+                    "_bytes": next_byte - start_byte,
                 }
             meta, data = await client.read_process(
                 execution_id,
@@ -1098,16 +1191,23 @@ def build_server(
                 return {**_text(meta, data), "_bytes": len(data)}
             deadline = time.monotonic() + max(0.0, min(effective_wait, 30.0))
             text, position, total_bytes, prompt_found, truncated = [], cursor, 0, False, False
+            state = epoch_value = exit_code = signal = None
             for _ in range(100):
+                if total_bytes >= MAX_READ_BYTES:
+                    break
                 remaining = max(0.0, deadline - time.monotonic())
                 meta, data = await client.read_process(
-                    execution_id, cursor=position, wait=remaining, epoch=bound
+                    execution_id, cursor=position,
+                    max_bytes=min(65536, MAX_READ_BYTES - total_bytes),
+                    wait=remaining, epoch=bound,
                 )
                 page = _text(meta, data)
                 text.append(page["text"])
                 position = page["next"]
                 total_bytes += len(data)
                 truncated = truncated or meta["truncated"]
+                state, epoch_value = meta.get("state"), meta.get("epoch")
+                exit_code, signal = meta.get("exit_code"), meta.get("signal")
                 if _prompt_at_end("".join(text)):
                     prompt_found = True
                     break
@@ -1117,6 +1217,8 @@ def build_server(
                 "text": "".join(text), "start": cursor, "next": position,
                 "earliest": meta["earliest"], "latest": meta["latest"],
                 "truncated": truncated, "eof": meta["eof"],
+                "epoch": epoch_value, "state": state, "exit_code": exit_code,
+                "signal": signal, "execution_id": execution_id,
                 "prompt_found": prompt_found, "_bytes": total_bytes,
             }
 
@@ -1750,8 +1852,12 @@ def build_server(
 
         RDC compatibility: sessionId aliases search_id. With `offset`/`length`,
         page through result objects from the retained stream; `next_offset`
-        continues the result walk. `cursor` and `offset`/`length` are mutually
-        exclusive; the byte cursor remains available for stream-style callers.
+        continues the result walk. In this mode `offset=0` is the first result
+        of the retained stream, including results already returned by
+        `start_search`; it is not a delta from the current page. `cursor` and
+        `offset`/`length` are mutually exclusive. Result mode returns
+        `next_cursor=None` because a whole-page byte cursor would skip
+        unreturned results; use `next_offset`.
         """
         search_id = search_id or sessionId
         if not search_id:
@@ -1776,7 +1882,7 @@ def build_server(
             position, collected, total_bytes = 0, [], 0
             summary = None
             truncated = finished = False
-            state = None
+            state = epoch_value = exit_code = signal = None
             for _ in range(100):
                 previous = position
                 page = await _page(client, search_id, position, wait_seconds, bound)
@@ -1785,7 +1891,8 @@ def build_server(
                 truncated = truncated or page["truncated"]
                 summary = page["summary"] or summary
                 finished = page["finished"]
-                state = page["state"]
+                state, epoch_value = page["state"], page["epoch"]
+                exit_code, signal = page["exit_code"], page["signal"]
                 position = page["next_cursor"]
                 if finished or (length is not None and len(collected) >= offset + length):
                     break
@@ -1793,14 +1900,17 @@ def build_server(
                     break
             end = None if length is None else offset + length
             selected = collected[offset:end]
-            tools.remember(device, {"execution_id": search_id, "epoch": page["epoch"]})
+            more = offset + len(selected) < len(collected)
+            tools.remember(device, {"execution_id": search_id, "epoch": epoch_value})
             return {
                 "search_id": search_id, "results": selected,
                 "offset": offset, "length": length,
                 "next_offset": offset + len(selected),
                 "total_results": len(collected),
-                "next_cursor": position, "truncated": truncated,
-                "finished": finished, "summary": summary, "state": state,
+                "next_cursor": None, "truncated": truncated,
+                "finished": bool(finished and not more),
+                "summary": summary, "state": state,
+                "epoch": epoch_value, "exit_code": exit_code, "signal": signal,
                 "_bytes": total_bytes,
             }
 
