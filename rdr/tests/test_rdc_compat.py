@@ -97,9 +97,11 @@ class RDCCompatTest(unittest.IsolatedAsyncioTestCase):
                 cursor=0, max_bytes=1024, timeout_ms=500,
             )
             self.assertIn("compat", output["text"])
-            self.assertIn("[unsupported]", await self.call_error(
+            line = await self.call(
                 mcp, "read_process_output", deviceId="lab", pid=pid, offset=0, length=10,
-            ))
+            )
+            self.assertEqual(line["text"], "compat")
+            self.assertTrue(line["lines_complete"])
             system = await self.call(mcp, "list_processes", deviceId="lab")
             self.assertEqual((system["provider"], system["scope"]), ("rdr", "system"))
             self.assertTrue(system["processes"])
@@ -174,12 +176,75 @@ class RDCCompatTest(unittest.IsolatedAsyncioTestCase):
             )
             self.assertTrue(page["search_id"])
             self.assertTrue(page["results"])
-            self.assertIn("[unsupported]", await self.call_error(
+            first = await self.call(
                 mcp, "get_more_search_results", deviceId="lab",
-                sessionId=page["search_id"], cursor=page["next_cursor"], offset=0,
+                sessionId=page["search_id"], offset=0, length=1, wait_seconds=1,
+            )
+            self.assertTrue(first["results"])
+            self.assertEqual(first["next_offset"], 1)
+            rest = await self.call(
+                mcp, "get_more_search_results", deviceId="lab",
+                sessionId=page["search_id"], offset=1, length=1, wait_seconds=1,
+            )
+            self.assertGreaterEqual(rest["total_results"], first["total_results"])
+            self.assertEqual(rest["results"], [])
+            self.assertIn("[invalid]", await self.call_error(
+                mcp, "get_more_search_results", deviceId="lab",
+                sessionId=page["search_id"], cursor=1, offset=0,
             ))
             listed = await self.call(mcp, "list_searches", deviceId="lab")
             self.assertIn(page["search_id"], [row["search_id"] for row in listed["searches"]])
+
+    async def test_read_process_line_pagination_and_cursor_coexist(self) -> None:
+        async with self.session() as mcp:
+            started = await self.call(
+                mcp, "start_process", deviceId="lab", execution_id="compat-lines",
+                command="printf 'one\\ntwo\\nthree\\n'", wait_seconds=2,
+            )
+            identity = {"deviceId": "lab", "execution_id": started["process"]["execution_id"]}
+            middle = await self.call(mcp, "read_process_output", **identity, offset=1, length=2)
+            self.assertEqual(middle["text"], "two\nthree\n")
+            self.assertEqual((middle["total_lines"], middle["start_line"]), (3, 1))
+            self.assertTrue(middle["lines_complete"])
+            tail = await self.call(mcp, "read_process_output", **identity, offset=-1, length=1)
+            self.assertEqual(tail["text"], "three\n")
+            full = await self.call(mcp, "read_process_output", **identity, offset=0)
+            self.assertEqual(full["text"], "one\ntwo\nthree\n")
+            self.assertEqual(full["total_lines"], 3)
+            rest = await self.call(
+                mcp, "read_process_output", **identity, cursor=tail["next"], max_bytes=1024,
+            )
+            self.assertEqual(rest["text"], "")
+            self.assertTrue(rest["eof"])
+            self.assertIn("[invalid]", await self.call_error(
+                mcp, "read_process_output", **identity, cursor=1, offset=0,
+            ))
+
+    async def test_interact_with_process_waits_for_prompt(self) -> None:
+        async with self.session() as mcp:
+            started = await self.call(
+                mcp, "start_process", deviceId="lab", execution_id="compat-prompt",
+                command="printf '$ '; read line; printf 'got:%s\\n' \"$line\"; printf '$ '",
+                stdin=True, wait_seconds=0,
+            )
+            identity = {"deviceId": "lab", "execution_id": started["process"]["execution_id"]}
+            page = await self.call(
+                mcp, "interact_with_process", **identity, input="hello\n",
+                wait_for_prompt=True, wait_seconds=1,
+            )
+            self.assertTrue(page["prompt_found"])
+            self.assertIn("$ ", page["text"])
+            no_prompt = await self.call(
+                mcp, "start_process", deviceId="lab", execution_id="compat-no-prompt",
+                command="read line; printf 'got:%s\\n' \"$line\"", stdin=True, wait_seconds=0,
+            )
+            identity = {"deviceId": "lab", "execution_id": no_prompt["process"]["execution_id"]}
+            page = await self.call(
+                mcp, "interact_with_process", **identity, input="hello\n",
+                wait_for_prompt=True, wait_seconds=1,
+            )
+            self.assertFalse(page["prompt_found"])
+            self.assertIn("got:hello", page["text"])
 
     async def test_compatibility_and_fail_closed_tools(self) -> None:
         async with self.session() as mcp:
