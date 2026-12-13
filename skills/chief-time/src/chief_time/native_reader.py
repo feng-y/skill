@@ -123,6 +123,26 @@ def exact(fmt,sid):
     paths=exact_paths(fmt,sid)
     return str(paths[0]) if len(paths)==1 else None
 
+def session_created(path,fmt):
+    try:
+        with path.open("rb") as f: d=json.loads(f.readline())
+    except (OSError,ValueError): return None
+    if not isinstance(d,dict): return None
+    if fmt=="codex":
+        return ts((d.get("payload") or {}).get("timestamp") or d.get("timestamp"))
+    return ts(d.get("timestamp"))
+
+def current(fmt,cwd,since):
+    """A single native transcript created for this terminal's launch, if provable."""
+    found=[]
+    for path in candidates(fmt,cwd,since):
+        created=session_created(path,fmt)
+        if created is None or created<since-2:continue
+        sid=session_id(path,fmt)
+        if sid:found.append({"session_id":sid,"path":str(path),"mtime":path.stat().st_mtime})
+    if len(found)!=1:return {"session_id":None,"candidates":found}
+    return found[0]
+
 
 def scan(fmt,cwd,joined,allowed):
     hits=[]

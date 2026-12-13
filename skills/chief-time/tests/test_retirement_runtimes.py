@@ -55,12 +55,18 @@ class RetirementRuntimeTests(unittest.TestCase):
         self.s.create_todo("work", "goal", "proof", ["send", "retire"], auto=True)
         self.records = [{"kind": "native_reply", "native_id": "reply-1", "session_id": SID,
                          "created": 1, "body": "done"}]
+        self.current_session = SID
 
-    def completed(self, app="claude-code", session=SID, label=SID):
+    def completed(self, app="claude-code", session=SID, label=SID, recorded=None, record_session=None):
         b = binding("w1", app, session=session)
         self.s.bind("work", b)
         worker = self.s.rows("SELECT * FROM workers WHERE todo_id='work'")[0]
+        if recorded:
+            self.s.db.execute("UPDATE workers SET native_session=? WHERE worker_id=?",
+                              (recorded, worker["worker_id"]))
+            worker = self.s.rows("SELECT * FROM workers WHERE todo_id='work'")[0]
         fmt = "claude" if app == "claude-code" else "codex"
+        sid = session if record_session is None else record_session
         self.s.db.execute(
             "INSERT INTO actions(id,todo_id,generation,revision,kind,target,intent,state,updated,created,sender,worker_id)"
             " VALUES('send1','work',?,1,'send',?,?,'confirmed',1,1,'chief',?)",
@@ -68,7 +74,7 @@ class RetirementRuntimeTests(unittest.TestCase):
         self.s.db.execute(
             "INSERT INTO group_native(id,member,todo_id,role,address,kind,body,source,relation,session_id,created,captured,worker_id)"
             " VALUES('r1',?, 'work','worker','w1','native_reply','done',?, 'chief-msg:send1',?,1,1,?)",
-            (worker["worker_id"], fmt + " native transcript / reply-1", session, worker["worker_id"]))
+            (worker["worker_id"], fmt + " native transcript / reply-1", sid, worker["worker_id"]))
         self.s.change_todo("work", 1, generation=self.g, status="completed",
                            evidence=["accepted delivery"], delivery="r1")
         self.retire = self.s.row("SELECT * FROM actions WHERE kind='retire'")
@@ -81,8 +87,11 @@ class RetirementRuntimeTests(unittest.TestCase):
 
     def advance(self, text, records=None):
         h = ExitHC(self.terminal, text)
-        with mock.patch.object(retirement.group, "native_request",
-                               return_value={"records": self.records if records is None else records}):
+        def native(h, address, req):
+            if req.get("op") == "current":
+                return {"session_id": self.current_session, "path": "/tmp/transcript"}
+            return {"records": self.records if records is None else records}
+        with mock.patch.object(retirement.group, "native_request", side_effect=native):
             retirement.advance(self.s, h)
         return h
 
@@ -113,6 +122,26 @@ class RetirementRuntimeTests(unittest.TestCase):
         self.advance("› Ask Codex to do anything")
         receipt = decode(self.s.row("SELECT receipt FROM actions WHERE kind='retire'")["receipt"])
         self.assertEqual(("codex", "codex:id:" + SID), (receipt["app"], receipt["session_id"]))
+
+    def test_codex_without_alma_session_uses_the_captured_transcript(self):
+        self.completed("codex", session=None, recorded="codex:id:" + SID, record_session=SID)
+        self.assertIsNotNone(self.s.row("SELECT * FROM actions WHERE kind='retire'"))
+        h = self.advance("› Ask Codex to do anything\n\n  GPT-6.2-Sol high · Ready\n  ← for agents")
+        self.assertEqual(["/quit"], h.sent)
+        self.finish()
+        self.advance("› Ask Codex to do anything")
+        receipt = decode(self.s.row("SELECT receipt FROM actions WHERE kind='retire'")["receipt"])
+        self.assertEqual(("codex", "codex:id:" + SID), (receipt["app"], receipt["session_id"]))
+        self.assertEqual("codex:id:" + SID,
+                         self.s.row("SELECT native_session FROM binding_history")["native_session"])
+        self.assertEqual([], self.s.workers(active_only=False))
+
+    def test_codex_current_transcript_must_match_the_accepted_session(self):
+        self.completed("codex", session=None, recorded="codex:id:" + SID, record_session=SID)
+        self.current_session = OTHER
+        h = self.advance("› Ask Codex to do anything\n\n  GPT-6.2-Sol high · Ready")
+        self.assertEqual([], h.sent)
+        self.assertEqual("prepared", self.s.row("SELECT state FROM actions WHERE kind='retire'")["state"])
 
     def test_codex_without_a_native_session_is_not_retired(self):
         self.completed("codex", session=None)

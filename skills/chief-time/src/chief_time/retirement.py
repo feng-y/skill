@@ -61,7 +61,16 @@ def _native_proof(h, terminal, binding, intent):
     reply = intent.get("reply")
     if not fmt or not session or not reply:
         raise Conflict("accepted reply has no verified native Session")
-    if group.native_label(terminal, fmt) != session:
+    if fmt == "codex":
+        # Codex has no alma.session label. The newest transcript for this
+        # working directory is the native Session the terminal is writing.
+        current = group.native_request(h, binding["address"],
+                                       {"op": "current", "format": fmt,
+                                        "cwd": intent.get("worktree") or "",
+                                        "since": binding.get("created_ms", 0) / 1000})
+        if not current or current.get("session_id") != session:
+            raise Conflict("current native Session is not the accepted Session")
+    elif group.native_label(terminal, fmt) != session:
         raise Conflict("current native Session is not the accepted Session")
     batch = group.native_request(h, binding["address"],
                                  {"op": "read", "format": fmt, "session_id": session})
@@ -100,13 +109,20 @@ def prepare(s, goal, generation, delivery):
         source = record["source"] or ""
         prefix = fmt + " native transcript / "
         session = record["session_id"]
-        if (not session or identity.canonical(binding.get("session")) != fmt + ":id:" + session or
+        want = fmt + ":id:" + (session or "")
+        bound = identity.canonical(binding.get("session"))
+        recorded = identity.canonical(worker["native_session"])
+        # A Codex terminal exposes no alma.session label. The accepted native
+        # reply and the member's captured transcript Session are the identity
+        # evidence; the current-Session proof is rechecked before exit.
+        if (not session or (bound != want if bound else recorded != want) or
                 not source.startswith(prefix) or not source.removeprefix(prefix)):
             # No auto-exit without an exact, recorded native Session.
             s._publish("retire-skip:" + delivery, goal["id"], "attention",
                        "Worker was not retired: accepted reply has no verified native Session")
             return
-        intent.update({"session": session, "reply": source.removeprefix(prefix)})
+        intent.update({"session": session, "reply": source.removeprefix(prefix),
+                       "worktree": worker["worktree"] or goal.get("project") or ""})
     else:
         raise Conflict("normal retirement requires a supported native runtime")
     key = action_key(goal["id"],goal["revision"],"retire",binding,intent)
@@ -158,11 +174,15 @@ def observe(s, h, action, binding):
         return
     if terminal.get("exit_code") != 0 or terminal.get("signal") or not terminal.get("finished_ms"):
         raise Conflict("native terminal did not exit normally")
-    # The HC readback is the receipt for every supported runtime. Claude keeps
-    # its native Session; Codex has none. Pi additionally keeps its Session file.
+    # The HC readback is the receipt for every supported runtime. Claude carries
+    # alma.session, Codex carries the admitted transcript Session in the intent,
+    # and Pi additionally keeps its Session file.
     receipt = {k: terminal.get(k) for k in ("address","created_ms","pid","state","exit_code","finished_ms")}
     receipt.update({"core": binding["core"], "app": binding["app"]})
     native_session = binding.get("pi_id") or binding.get("session")
+    intent = decode(action["intent"])
+    if not native_session and intent.get("session") and binding.get("app") in FORMAT:
+        native_session = FORMAT[binding["app"]] + ":id:" + intent["session"]
     if native_session:
         receipt["session_id"] = native_session
     if binding.get("pi_file"):
