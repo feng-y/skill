@@ -21,10 +21,10 @@ dependency is gone:
 ## Verified on this machine
 
 - `npm run typecheck` and `npm run build` pass for the standalone package.
-- `npm test` passes 35 tests (34 pass, 1 skipped MySQL marker): core primitives, batching,
+- `npm test` passes 50 tests (49 pass, 1 skipped MySQL marker): core primitives, batching,
   long-Run heartbeats, the shared store and snapshot contracts on SQLite, SQLite lifecycle
   cases, and cross-scope deferred isolation.
-- With `SUPERAGENT_TEST_MYSQL_URL` set, all 45 tests pass: both contracts also run against MySQL.
+- With `SUPERAGENT_TEST_MYSQL_URL` set, the same suites also run against an isolated MySQL test database; no MySQL run was made for this candidate.
   Verification uses a local isolated test database and a host-provided mysql2 3.24.6 driver;
   mysql2 is not a dependency of this package.
 - `npm run acceptance:legacy` recorded the historical linear scenarios with the real Codex runtime

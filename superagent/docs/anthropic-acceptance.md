@@ -66,9 +66,22 @@ additional mechanism checks; they do not substitute for a manifest binding.
 
 ## Status
 
-Test-suite construction is complete and frozen at the checkpoint commit. All statuses stay
-**BUILT** until execution on the exact candidate completes. No PASS is recorded from run 8 or from
-fixture-host runs.
+Test-suite construction is complete and frozen at the checkpoint commit. No PASS is recorded from
+run 8 or from fixture-host runs.
+
+Gate order is now G0 formal/state machine -> G1 real deterministic component tests -> G2 composition
+and fault recovery -> G3 Anthropic real Runtime. On candidate `146f7b4` G0 passes 10 bounded positive
+TLA+ models with 5 negative counterexamples (`npm run verify:formal`, evidence under `formal/`). On
+`2d52994` G1 passes 9/9 and G2 passes 6/6; X03 exposed a real missing `reported` receipt after
+`OutboxDispatcher.reconcile` confirmed delivery, now fixed. Full `npm test` is 49 pass and 1 MySQL
+skip; `npm run check`, package check and build pass.
+
+C01 reached three valid failures on the same frozen case: the 5 s follow-up fires before the
+external reply is stored, so `reply.check` sees `waiting`. The durable timer/run path was correct;
+the failure is a test-mechanism race. Auto-repair stopped per the three-failure rule; evidence and
+options are in `acceptance/evidence/C01-third-failure.md`. C01 is not a product PASS and no 24/24
+claim is made until the C01 mechanism (or the 23-case set) is chosen and a final frozen run is
+executed.
 
 Known PARTIAL boundaries kept explicit: tool permission is a host callback rather than a
 first-class Gate/Assessment record; external tool effects are deduped by operation id in the
