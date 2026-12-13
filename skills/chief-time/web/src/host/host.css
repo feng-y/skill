@@ -104,3 +104,9 @@ body { min-width: 320px; }
 .herdr-notify,.herdr-since button { border:1px solid var(--h-border); border-radius:6px; background:transparent; color:inherit; padding:5px 8px; cursor:pointer; }
 .herdr-since { border:1px solid var(--h-border); border-radius:8px; padding:10px; margin:12px 0; }
 .herdr-since p { margin:4px 0; }
+
+.host-push { padding: 3px 10px 7px; }
+.host-push .host-nav { width: 100%; }
+.host-push .host-small { display:block; padding: 2px 5px; line-height:1.5; overflow-wrap:anywhere; }
+.host-push-actions { display:flex; gap:8px; margin:5px; flex-wrap:wrap; }
+.host-push-actions button { color:inherit; background:transparent; border:1px solid var(--h-border); border-radius:6px; padding:4px 8px; cursor:pointer; }

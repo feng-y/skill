@@ -2,7 +2,7 @@
   "name": "Hoopoe",
   "short_name": "Hoopoe",
   "lang": "zh-CN",
-  "start_url": "../?view=herdr",
+  "start_url": "../?view=overview",
   "scope": "../",
   "display": "standalone",
   "background_color": "#ffffff",

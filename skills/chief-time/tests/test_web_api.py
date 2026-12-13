@@ -90,6 +90,51 @@ class WebApiTest(unittest.TestCase):
             with self.assertRaises(web_api.StartupError):
                 web_api.make_server(self.catalog)
 
+    def test_push_routes_use_existing_auth_and_server_event_source(self):
+        from unittest.mock import Mock
+        service = Mock()
+        service.enabled = True
+        service.call.return_value = {"enabled": True, "subscriptionIds": []}
+        service.subscribe.return_value = {"enabled": True}
+        self.server.push = service
+        self.assertEqual(self.request("push/status")[0], 401)
+        service.call.assert_not_called()
+        self.login()
+        self.assertEqual(self.request("push/status")[0], 200)
+        self.assertEqual(self.request("push/subscribe", {"subscription": {}}, origin="https://example.test")[0], 403)
+        self.assertEqual(self.request("push/subscribe", {"subscription": {}, "snapshot": {}})[0], 400)
+        self.assertEqual(self.request("push/subscribe", {"subscription": {"endpoint": "fixture"}})[0], 200)
+        service.subscribe.assert_called_once_with({"endpoint": "fixture"})
+        self.assertEqual(self.request("push/sync", {})[0], 404)
+        self.assertEqual(self.request("push/unsubscribe", {"endpoint": "fixture"})[0], 200)
+        service.call.assert_called_with("unsubscribe", {"endpoint": "fixture"})
+        self.assertEqual(self.request("push/test", {"endpoint": "fixture"})[0], 200)
+
+    def test_push_external_https_origin_explicitly_configured(self):
+        self.server.public_origin = "https://hoopoe.example.test"
+        status, _, cookie = self.request("session", {"capability": self.server.capability},
+                                        host="hoopoe.example.test", origin="https://hoopoe.example.test")
+        self.assertEqual(status, 200)
+        self.assertIn("; Secure", cookie)
+        self.cookie = cookie.split(";", 1)[0]
+        self.assertEqual(self.request("goals", host="hoopoe.example.test")[0], 200)
+        self.assertEqual(self.request("goals", host="other.example.test")[0], 403)
+        self.assertEqual(self.request("goals", {}, host="hoopoe.example.test", origin="http://hoopoe.example.test")[0], 403)
+        self.assertEqual(self.request("goals", host="127.0.0.1:9999")[0], 200)
+
+    def test_push_snapshot_uses_open_decisions_and_accepted_todos(self):
+        root = self.create()
+        self.assertEqual(web_api.push_snapshot(self.catalog), {"complete": True, "events": []})
+        # Exercise the projection against committed, real schema rows.
+        with closing(Store(root)) as s:
+            s.db.execute("UPDATE todos SET decision='private question',decision_id='ask-1' WHERE id='work'")
+        self.assertEqual(web_api.push_snapshot(self.catalog), {
+            "complete": True, "events": [{"id": "ask-1", "thread": "first", "kind": "decision"}]})
+        with closing(Store(root)) as s:
+            s.db.execute("UPDATE todos SET status='completed',decision=NULL,decision_id=NULL WHERE id='work'")
+        self.assertEqual(web_api.push_snapshot(self.catalog), {
+            "complete": True, "events": [{"id": "work", "thread": "first", "kind": "completed"}]})
+
     def test_global_herdr_viewer_is_authenticated_read_only_and_unmanaged(self):
         with patch.object(web_api, "herdr_read", return_value={"agents": [{"address": "remote/t1", "managed": False}]}) as reader:
             self.assertEqual(self.request("herdr/agents")[0], 401)

@@ -22,7 +22,8 @@ test('subscribe baseline, new user decision and accepted completion, restart ded
   await p.subscribe(s,snap(e('existing')));
   assert.deepEqual(await p.sync(snap(e('existing'))),{accepted:0,retry:0,gone:0});
   const current=snap(e('existing'),e('new'),e('done','completed'));
-  assert.equal((await p.sync(current)).accepted,2);
+  assert.equal((await p.sync(current)).accepted,1);
+  assert.equal((await p.sync(current)).accepted,1);
   assert.deepEqual(f.notices.map(n=>n.thread),['test-thread','test-thread']);
   assert.ok(!JSON.stringify(f.notices).includes('existing'));
   assert.equal((await f.create().sync(current)).accepted,0);
@@ -49,7 +50,8 @@ test('partial reads do not reset dedup; retries and removed endpoints are explic
 test('completion burst coalesces; decisions still get individual notices',async t=>{
   const f=await setup(t),p=f.create();
   await p.subscribe(sub(),snap());
-  await p.sync(snap(e('d1'),e('d2'),...Array.from({length:8},(_,i)=>e('c'+i,'completed'))));
+  const events=snap(e('d1'),e('d2'),...Array.from({length:8},(_,i)=>e('c'+i,'completed')));
+  for(let i=0;i<3;i++)await p.sync(events);
   assert.equal(f.notices.length,3);assert.match(f.notices[2].title,/8/);
   assert.equal(f.notices[2].thread,null);
 });

@@ -1,9 +1,9 @@
 import { Menu, RefreshCw } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { API_BASE } from '../../api/http.ts';
 import { Markdown } from '../../components/Markdown.tsx';
 import { HerdrMore } from './HerdrMore.tsx';
-import { agentOverview, agentBucket, newlyWaiting } from './herdr-activity.ts';
+import { agentOverview, agentBucket } from './herdr-activity.ts';
 import type { AgentBucket } from './herdr-activity.ts';
 import { HerdrSince } from './HerdrSince.tsx';
 
@@ -34,11 +34,6 @@ export function HerdrViewer({ onRail }: { onRail: () => void }) {
   const [filter, setFilter] = useState('');
   const [bucket,setBucket] = useState<AgentBucket|'all'>('all');
   const [partial,setPartial]=useState(false);
-  const [notify,setNotify]=useState(false);
-  const [notifyError,setNotifyError]=useState('');
-  const previous=useRef<Agent[]|null>(null);
-  const notifyRef=useRef(false);
-  notifyRef.current=notify;
   useEffect(() => {
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -47,16 +42,6 @@ export function HerdrViewer({ onRail }: { onRail: () => void }) {
         const result = await get<{ agents: Agent[]; partial?:boolean }>('agents', abort.signal);
         if (!abort.signal.aborted) {
           setAgents(result.agents); setFailure('');setPartial(result.partial===true);
-          if(!result.partial){
-            const changed=previous.current?newlyWaiting(previous.current,result.agents):[];
-            if(notifyRef.current&&document.visibilityState==='hidden'&&'Notification' in window&&Notification.permission==='granted'){
-              for(const agent of changed){
-                try{new Notification('Hoopoe：Agent 等待处理',{body:agent.title||agent.name||agent.address,tag:'herdr-'+agent.address});}
-                catch{setNotify(false);setNotifyError('当前浏览器不能显示页面通知。');break;}
-              }
-            }
-            previous.current=result.agents;
-          }
           setSelected(old => result.agents.some(a => a.address === old) ? old : result.agents[0]?.address ?? null);
         }
       } catch (e) { if (!abort.signal.aborted) setFailure(String(e)); }
@@ -84,15 +69,6 @@ export function HerdrViewer({ onRail }: { onRail: () => void }) {
   const visible=(agents??[]).filter(a=>(bucket==='all'||agentBucket(a.status)===bucket)&&
     [a.address,a.app,a.title,a.name,a.cwd].some(v=>v?.toLowerCase().includes(filter.toLowerCase())));
   const groups=new Map<string,Agent[]>();for(const a of visible){const m=a.address.includes('/')?a.address.split('/')[0]!:'本机';const group=groups.get(m)??[];group.push(a);groups.set(m,group);}
-  async function toggleNotifications(){
-    if(notify){setNotify(false);return;}
-    if(!('Notification' in window)){setNotifyError('当前浏览器不支持页面通知。');return;}
-    try{
-      if(Notification.permission==='granted'||await Notification.requestPermission()==='granted'){
-        setNotify(true);setNotifyError('');
-      }else setNotifyError('页面通知权限未授予。');
-    }catch{setNotifyError('当前浏览器不能显示页面通知。');}
-  }
   const shown = snapshot?.agent.address === selected ? snapshot : null;
   return (
     <main className="herdr-viewer">
@@ -110,8 +86,7 @@ export function HerdrViewer({ onRail }: { onRail: () => void }) {
               <button key={key} aria-pressed={bucket===key} onClick={()=>setBucket(key)}><b>{count}</b><span>{label}</span></button>)}
           </div>
           {partial&&<p className="herdr-muted">设备清单部分可用；计数仅包含本次发现的 Agent。</p>}
-          <button className="herdr-notify" onClick={()=>void toggleNotifications()} aria-pressed={notify}>{notify?'关闭页面通知':'开启页面通知'}</button>
-          <p className="herdr-muted">页面打开期间提示新增等待请求。</p>{notifyError&&<p role="status">{notifyError}</p>}
+          <p className="herdr-muted">需要用户决定或任务验收时，由 Hoopoe 后台推送。通知设置位于工作台侧栏。</p>
           {failure ? <p role="status">{failure}，正在重试</p> : !agents ? <p>读取 Agent…</p> : !visible.length ? <p>没有匹配的 Agent</p> : null}
           {[...groups].map(([machine,rows])=><div key={machine}><p className="herdr-machine">{machine} · {rows.length}</p>{rows.map(a => <button className="herdr-agent" key={a.address} aria-current={a.address === selected ? 'true' : undefined} onClick={() => setSelected(a.address)}>
             <b>{a.title || a.name || a.address}</b>

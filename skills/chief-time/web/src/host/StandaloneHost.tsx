@@ -8,6 +8,7 @@ import { summaryText, threadName, workStatusText } from '../components/coreText.
 import { ChiefModule, type ChiefTheme, type DraftStore, type ThreadRoute, type ThreadTab } from '../module/index.ts';
 import { draftKey, newMessageId, startKey } from '../module/send.ts';
 import { HerdrViewer } from '../features/agents/HerdrViewer.tsx';
+import { PushControl } from './PushControl.tsx';
 
 // localStorage can throw (private mode, blocked storage); drafts then live only for this page.
 function safeStorage(): Storage | null {
@@ -186,6 +187,7 @@ function Rail({ threads, error, page, onOverview, onHerdr, onNew, onOpen, onClos
       <button type="button" className="host-nav" aria-current={page.view === 'herdr' ? 'page' : undefined} onClick={onHerdr}>
         <span className="host-nav-label"><Monitor size={16} aria-hidden /> Herdr Agents</span>
       </button>
+      <PushControl />
       <p className="host-section">项目</p>
       {error && error !== 'unauthenticated' ? <p className="host-small" role="status">列表读取失败，正在重试。</p> : null}
       {[...projects].map(([project, list]) => {
