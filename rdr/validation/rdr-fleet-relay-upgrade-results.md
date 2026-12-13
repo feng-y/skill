@@ -18,14 +18,30 @@
     `fs.v1`、`process.v1`、`terminal.control.v1`、`terminal.query.v1`；
   - `/opt/rdr-fleet/venv-main-10ab85e` 和 `venv-main-24f64ec` 存在，当前 unit 使用
     `10ab85e`。
-- 主控已完成首台 `yhn2` 的 Relay-only 生产切换（2026-12-13）：
-  - wheel SHA256 `ca9ef80576268aaf557b31a696710450ddeac90f3ee14cedcab948fa02bbca86`；
-  - 25 个源码文件匹配，`pip check` 通过；
-  - Relay PID `458239`，Runtime PID `425300`、epoch
-    `1124d9f8e1ca440a9c0e9bda4865b849` 未变；
-  - 5/5 Ready，真实 RDR `start_process` 退出码 0，`tool_total_ms` 96；
-  - 回滚备份 `/var/backups/rdr-fleet/before-relay-main-334e96b/rdr-fleet-relay.service`。
-  - 这只证明首台切换、连接和控制路径成功，不代表业务完成或长期 SLO。
+### 1.1 四台 Relay-only 切换结果（主控执行，2026-12-13）
+
+四台均切换到 `334e96b`；`rdr/src/rdr/relay.py` SHA256 为
+`57d88f06d4d57bc64044057a6012ada8fd3f8fbaee55c15d01871e5481ab26db`，与本地 `334e96b`
+源码一致。wheel SHA256 为
+`ca9ef80576268aaf557b31a696710450ddeac90f3ee14cedcab948fa02bbca86`。四台均完成源码
+SHA 核对、`pip check` 和 CLI preflight；原 Runtime 保持 `10ab85e`，epoch 未变。
+
+| 设备 | Relay PID | Runtime PID | epoch（前 8 位） | 真实 RDR start/read | 备注 |
+|---|---:|---:|---|---|---|
+| `yhn2` | 458239 | 425300 | `1124d9f8` | 退出码 0 | `tool_total_ms` 96 |
+| `yhn` | 958375 | 915798 | `0b44861b` | 首段 117 ms，read EOF，exit 0 | |
+| `lemon_hnsw` | 219333 | 4193466 | `b4233df4` | 6948 ms | `connect_ms` 5278，首连耗时样本 |
+| `lemon_32t` | 27323 | 26437 | `1c288556` | 首段 2430 ms，read EOF，exit 0 | |
+
+- 只改 Relay 的启动命令路径；Runtime unit/进程、原命令参数、配置、认证和 epoch 不变。
+- 最终 5/5 Ready；Mac 未重启；HC `t26d` 仍在工作，不计入本次发布结果。
+- 回滚备份：两台 systemd 设备为
+  `/var/backups/rdr-fleet/before-relay-main-334e96b/rdr-fleet-relay.service`；两台
+  supervisor 设备为
+  `/var/backups/rdr-relay/before-relay-main-334e96b/supervisord.conf`。
+- RDC 只作为切换 Relay 自身的独立恢复通路；本次验收全部使用 RDR。
+- 这是切换后的即时验收。`lemon_hnsw` 的 6948 ms 包含首连 5278 ms，不作为稳态延迟；
+  没有长空闲、长期 SLO 或业务完成证明。
 - Gateway 已有含 #214/#215/#218 的 `334e96b` 制品（用户核实）。本会话没有 Gateway 的
   直接 SSH，需主控用当前实际 PID 再确认：
 
@@ -68,11 +84,11 @@ Gateway 的 `gateway.py` / `mcp_tools.py` 改动只影响 Gateway 侧，不随�
 - 新 venv 创建后先执行 `venv/bin/python -c "import rdr"` 和
   `venv/bin/rdr-relay --help`，确认服务账号可导入、入口可用，再改 unit。
 
-## 4. 逐台步骤（yhn2 已完成，其余三台继续）
+## 4. 逐台步骤（四台均已完成）
 
-`yhn2` 已由主控完成 canary 切换并通过上述验收。剩余顺序建议 `lemon_32t`、
-`lemon_hnsw`、`yhn`；主控可按实际维护窗口调整。每台重复以下步骤，一台验收通过后再开
-下一台。不要与本会话并发修改生产服务。
+四台已按“一台验收通过再开下一台”的顺序完成。下面是可复用的步骤，供回滚、复测或后续
+设备升级参考；不要与本会话并发修改生产服务。两台 systemd 设备使用 unit 路径切换，两台
+supervisor 设备使用 `supervisord.conf` 的 Relay command 路径切换。
 
 ### 4.1 部署前只读记录
 
@@ -121,8 +137,9 @@ bash deploy_relay_only.sh <wheel> ca9ef80576268aaf557b31a696710450ddeac90f3ee14c
 5. 记录升级前后 `get_recent_tool_calls`/`get_usage_stats` 的请求数，不把工具成功当作
    业务完成。
 
-`yhn2` 实测：5/5 Ready、`start_process` 退出码 0、`tool_total_ms` 96，Runtime PID
-`425300` 和 epoch 未变。其余三台按同一口径记录数值，不把 96 ms 当作端到端 SLO。
+四台实测见 1.1 表：全部 online/ready、`start_process`/`read_process_output` 退出码 0，
+Runtime PID 与 epoch 未变。`lemon_hnsw` 的 6948 ms 含首连 5278 ms；`lemon_32t` 首段
+2430 ms。这些是切换后的即时样本，不当作稳态或端到端 SLO。
 
 任何一项失败：立即用 4.4 回滚该台，停止其余三台。
 
@@ -137,6 +154,14 @@ systemctl daemon-reload
 systemctl restart rdr-fleet-relay.service
 ```
 
+supervisor 设备的回滚点：
+
+```text
+/var/backups/rdr-relay/before-relay-main-334e96b/supervisord.conf
+```
+
+恢复该文件后只重启对应的 Relay program，不改 Runtime 或 supervisor 的其他 program。
+
 `rollback_relay_only.sh` 的默认备份目录是 `relay-before-main-334e96b`；执行时以实际
 备份路径为准，不重新部署、不改 Runtime。
 
@@ -146,13 +171,13 @@ unit 恢复命令；不依赖新 Relay。
 
 ## 5. 结果与边界
 
-- 主控完成：`yhn2` Relay-only 切换（1/4），5/5 Ready，Runtime PID `425300` 和 epoch
-  未变，真实 RDR `start_process` 退出码 0，`tool_total_ms` 96；回滚备份已保留。
+- 主控完成：四台 Relay-only 切换（4/4），全部 `334e96b`，Runtime 保持 `10ab85e`，
+  PID/epoch 未变；四台真实 RDR start/read 退出码 0；最终 5/5 Ready；systemd 与
+  supervisor 的回滚备份均已保留。
 - 本会话完成：兼容性核实、制品、Relay-only 脚本、`yhn` 只读基线、focused tests
-  （12 passed）。
-- 本会话未执行：其余三台的实际 Relay 重启、Gateway 部署确认、逐台 MCP 级 start/read。
-  这些由主控通过现有授权通路执行；不把本会话 SSH 缺失当作全局阻塞，也不与主控并发
-  修改生产服务。
+  （12 passed）、切换后证据归档。
+- 未完成：长空闲、长期 SLO、业务完成和 HC 端到端性能仍待后续真实样本；R3/R4 不重复
+  无效测试，R7 后续推进。Gateway 的 R8 历史持久化发布另行准备。
 - 不重启 Runtime，不修改 Runtime epoch，不覆盖旧 venv，不修改设备 token、access
   config、CA 或 Gateway 地址。
 - 不新增 MCP 工具、协议或部署系统；`deploy_relay_only.sh` / `rollback_relay_only.sh`
