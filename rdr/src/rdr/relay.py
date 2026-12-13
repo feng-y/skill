@@ -138,6 +138,7 @@ class RelayAgent:
         reader, writer = await self._open_gateway()
         channels: set[asyncio.Task[None]] = set()
         beat: asyncio.Task[None] | None = None
+        prober: asyncio.Task[None] | None = None
         try:
             await write_frame(writer, self._hello("control"))
             header, _ = await asyncio.wait_for(read_frame(reader, max_payload_bytes=0), _CONNECT_TIMEOUT)
@@ -153,12 +154,29 @@ class RelayAgent:
             event("relay.connected", device=self.device, gateway=f"{self.gateway[0]}:{self.gateway[1]}",
                   heartbeat=interval)
 
-            async def heartbeat() -> None:
+            status: dict[str, Any] = {"ready": False, "error": "no probe yet"}
+            first_probe = asyncio.Event()
+
+            async def probe_loop() -> None:
+                nonlocal status
                 while True:
-                    await write_frame(writer, {"type": "relay.status", **await self.probe()})
+                    status = await self.probe()
+                    first_probe.set()
+                    await asyncio.sleep(interval)
+
+            async def heartbeat() -> None:
+                # Presence must not wait on the local handshake: a slow probe can
+                # outlive the gateway's silence window and flap the device offline.
+                try:
+                    await asyncio.wait_for(first_probe.wait(), interval)
+                except asyncio.TimeoutError:
+                    pass
+                while True:
+                    await write_frame(writer, {"type": "relay.status", **status})
                     await asyncio.sleep(interval)
 
             beat = asyncio.create_task(heartbeat())
+            prober = asyncio.create_task(probe_loop())
             while True:
                 read = asyncio.create_task(read_frame(reader, max_payload_bytes=0))
                 done, _ = await asyncio.wait({read, beat}, timeout=interval * 3,
@@ -181,9 +199,10 @@ class RelayAgent:
             # Clean close after the welcome: reconnect from the base delay.
             return beat is not None
         finally:
-            for task in (*channels, *([beat] if beat else [])):
+            tasks = (*channels, *([beat] if beat else []), *([prober] if prober else []))
+            for task in tasks:
                 task.cancel()
-            await asyncio.gather(*channels, *([beat] if beat else []), return_exceptions=True)
+            await asyncio.gather(*tasks, return_exceptions=True)
             writer.close()
 
     async def _channel(self, channel: str) -> None:
