@@ -80,3 +80,10 @@ export interface Pending {
 export type Snapshot =
   | ({agent: AgentInfo; identity: Identity; native: {state: 'resolved'; session: string; source: SessionRef['source']; binding: string}; observation: Observation; pending: Pending} & EventPage)
   | {agent: AgentInfo; identity: Identity; native: {state: 'unresolved' | 'ambiguous' | 'unsupported'; reason: string}; events: NativeEvent[]; observation: null; pending: Pending};
+
+// The resolved page carries its own cursor; the discriminant is nested under
+// native, so callers need a guard to reach it.
+export type ResolvedSnapshot = Extract<Snapshot, {native: {state: 'resolved'}}>;
+export function isResolved(snapshot: Snapshot): snapshot is ResolvedSnapshot {
+  return snapshot.native.state === 'resolved';
+}

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { HerdrClient } from '../dist/index.js';
+import { HerdrClient, isResolved } from '../dist/index.js';
 import { parseRecord, readEvents } from '../dist/transcript.js';
 import { observations } from '../dist/observation.js';
 import { HcClient } from '../dist/hc.js';
@@ -165,6 +165,12 @@ test('remote CLI protocol and unknown mutating transport outcome', async () => {
   assert.deepEqual((await remote.remote('other', ['inspect', 't2'])).events, []);
   fail = true;
   await assert.rejects(remote.remote('other', ['send', 't2'], true), isCode('unconfirmed'));
+});
+test('resolved snapshot guard reaches the cursor page', () => {
+  const resolved = {native: {state: 'resolved'}, events: [], cursor: {offset: 0}, reset: false, history_truncated: false, more: false};
+  const unresolved = {native: {state: 'unresolved'}, events: [], observation: null};
+  assert.equal(isResolved(resolved), true);
+  assert.equal(isResolved(unresolved), false);
 });
 test('CLI uses the same library contract, including HC ls shape', async t => {
   const {dir} = await fixture(t);
