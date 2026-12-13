@@ -123,3 +123,82 @@ CI（`rdr-platforms`）四组 job 全部通过：Ubuntu 3.10/3.12（约 1m46s/1m
 - 没有在真实主设备执行修复后的 100 次无副作用短命令与断连注入；没有生产部署。
 - 没有用真实 ChatGPT 会话验证 1/8/24 h token 过期、重新登录、刷新失败。
 - 生产观测里的 1037/1038 是 Gateway 请求层统计，不等于端到端 SLO。
+
+## 9. 2026-12-13 追加诊断
+
+控制方通过现有 RDR 连接 macbook，执行只读 `pmset -g log` 的 sleep/wake 窄筛选，没有
+匹配。因此 45 次 `TimeoutError` 的休眠/网络成因仍未确认。本轮只补 Mac 侧缺失的诊断
+记录，不改变心跳间隔、认证、电源策略或控制连接。
+
+### 9.1 现有日志缺口
+
+- `relay.connected` 会记录控制连接建立。但 Gateway 正常关闭连接时，`_session` 捕获
+  `IncompleteReadError` 后直接返回，不写任何会话结束事件。Mac 只能看到“连接过”，
+  看不到“何时、为何结束”。
+- 没有每会话心跳数、最后一次心跳距结束的时间、心跳发送间隔的最大缺口。
+- 没有本地 readiness probe 的耗时和失败计数。慢 probe 在 #214 后不会再导致掉线，
+  但无法从 Mac 侧判断唤醒后 Runtime 是否迟迟不响应。
+- 没有事件循环整体停摆的证据。主机休眠或进程挂起时，Relay 无法执行任何代码，只能
+  在恢复后通过前后两次日志的墙钟时间差看出来。
+
+### 9.2 新增的低成本事件（仅 Relay 侧）
+
+- `relay.probe_slow`：单次 probe 超过 1 秒时记录 `seconds`、`ready`、`error`。正常
+  本机 probe 在毫秒级，不会产生该事件。
+- `relay.heartbeat_gap`：相邻两次心跳的墙钟间隔超过 `2 × interval` 时记录
+  `gap_seconds`。进程被休眠、挂起或事件循环长时间停摆后，恢复时的第一次心跳会触发。
+- `relay.session_closed`：每个控制会话结束时记录 `reason`、`welcomed`、
+  `session_seconds`、`beats`、`last_beat_age_seconds`、`max_gap_seconds`、`probes`、
+  `probe_failures`、`max_probe_ms`、`last_ready`、`last_error`。正常关闭、Gateway
+  超时、网络异常和本地取消都会留下结束原因。
+
+这些事件只包含设备名、数值、异常类型和本地 runtime 错误；不记录命令、输出、文件
+内容、token 或凭据。
+
+### 9.3 只读采集与关联方法
+
+Mac 侧按 launchd 实际配置读取 Relay 的 stderr 日志：
+
+```bash
+launchctl list | grep -i rdr
+launchctl print gui/$(id -u)/<label> | grep -iE 'program|stdout|stderr'
+tail -n 300 <StandardErrorPath>
+grep -E 'relay\.(connected|disconnected|session_closed|probe_slow|heartbeat_gap)' <log>
+```
+
+休眠与网络事件使用更宽的只读筛选，不修改电源策略：
+
+```bash
+pmset -g log | grep -iE 'Sleep|Wake|DarkWake|Power|Network' | tail -n 200
+pmset -g assertions | grep -iE 'caffeinate|rdr|PreventUserIdleSystemSleep'
+log show --last 24h --style compact \
+  --predicate 'eventMessage CONTAINS[c] "sleep" OR eventMessage CONTAINS[c] "wake"' | tail -200
+log show --last 24h --style compact \
+  --predicate 'process == "configd" AND eventMessage CONTAINS[c] "network"' | tail -100
+```
+
+Relay 事件的 `at` 是 epoch 秒；Gateway `device_offline` 也带 `at`、`session_seconds`、
+`last_seen_seconds` 和 `beats`。用 Gateway 的 offline 时刻减去 `last_seen_seconds`
+得到最后一帧时间，再与 Mac 日志、`pmset` 和 `log show` 的同刻记录对齐。若
+`relay.heartbeat_gap` 出现在 offline 前，指向主机休眠或事件循环停摆；若日志显示心跳
+持续到 offline，而 Gateway 仍超时，指向网络路径或 Gateway 侧问题。
+
+### 9.4 测试与构建
+
+- `tests/test_relay_heartbeat.py` 扩展为同时断言 `relay.probe_slow`、
+  `relay.heartbeat_gap` 和 `relay.session_closed` 的字段；通过可控墙钟跳变模拟
+  3 秒事件循环停摆。该测试在本轮通过。
+- 全量本地测试（忽略已知环境差异 `test_rdc_compat.py`）：
+  `187 passed, 1 failed`。失败项为
+  `tests/test_process.py::ProcessRuntimeTest::test_stalled_attachment_does_not_block_terminal`，
+  单跑通过，属于高负载下的时序抖动，与本轮 Relay 改动无关；以 CI 四平台结果为准。
+
+### 9.5 部署阻塞
+
+- Gateway 主机从本机和一台已接入设备均返回 `Permission denied
+  (publickey,password)`，无法读取 journal、部署新 wheel 或重启 Gateway。
+- 本会话没有 macbook 的 SSH 或 RDR account 凭据；只能由当前持有 RDR 控制连接的一方
+  执行只读采集或受控重启。
+- 未部署、未重启任何生产进程，未修改电源策略。候选 wheel 与 SHA 记录在
+  `.scratch/rdr-long-connection-recovery-20261213/dist/`，回滚沿用现有
+  `deploy_gateway.sh` / `rollback_gateway.sh` 与设备脚本。

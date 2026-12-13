@@ -139,6 +139,15 @@ class RelayAgent:
         channels: set[asyncio.Task[None]] = set()
         beat: asyncio.Task[None] | None = None
         prober: asyncio.Task[None] | None = None
+        started = time.time()
+        status: dict[str, Any] = {"ready": False, "error": "no probe yet"}
+        beats = 0
+        last_beat: float | None = None
+        max_gap = 0.0
+        probes = 0
+        probe_failures = 0
+        max_probe = 0.0
+        reason = "closed"
         try:
             await write_frame(writer, self._hello("control"))
             header, _ = await asyncio.wait_for(read_frame(reader, max_payload_bytes=0), _CONNECT_TIMEOUT)
@@ -154,25 +163,44 @@ class RelayAgent:
             event("relay.connected", device=self.device, gateway=f"{self.gateway[0]}:{self.gateway[1]}",
                   heartbeat=interval)
 
-            status: dict[str, Any] = {"ready": False, "error": "no probe yet"}
             first_probe = asyncio.Event()
 
             async def probe_loop() -> None:
-                nonlocal status
+                nonlocal status, probes, probe_failures, max_probe
                 while True:
+                    probe_started = time.monotonic()
                     status = await self.probe()
+                    elapsed = time.monotonic() - probe_started
+                    probes += 1
+                    max_probe = max(max_probe, elapsed)
+                    if not status.get("ready"):
+                        probe_failures += 1
+                    if elapsed >= 1.0:
+                        event("relay.probe_slow", device=self.device, seconds=round(elapsed, 3),
+                              ready=bool(status.get("ready")),
+                              error=str(status.get("error"))[:200] if status.get("error") else None)
                     first_probe.set()
                     await asyncio.sleep(interval)
 
             async def heartbeat() -> None:
                 # Presence must not wait on the local handshake: a slow probe can
                 # outlive the gateway's silence window and flap the device offline.
+                nonlocal beats, last_beat, max_gap
                 try:
                     await asyncio.wait_for(first_probe.wait(), interval)
                 except asyncio.TimeoutError:
                     pass
+                last_send = time.time()
                 while True:
+                    now = time.time()
+                    if now - last_send > interval * 2:
+                        max_gap = max(max_gap, now - last_send)
+                        event("relay.heartbeat_gap", device=self.device,
+                              gap_seconds=round(now - last_send, 3))
                     await write_frame(writer, {"type": "relay.status", **status})
+                    beats += 1
+                    last_beat = time.monotonic()
+                    last_send = now
                     await asyncio.sleep(interval)
 
             beat = asyncio.create_task(heartbeat())
@@ -197,13 +225,31 @@ class RelayAgent:
                     raise Denied(header.get("error") or "revoked")
         except asyncio.IncompleteReadError:
             # Clean close after the welcome: reconnect from the base delay.
+            reason = "gateway closed"
             return beat is not None
+        except asyncio.CancelledError:
+            reason = "cancelled"
+            raise
+        except BaseException as exc:
+            reason = f"{type(exc).__name__}: {exc}"
+            raise
         finally:
             tasks = (*channels, *([beat] if beat else []), *([prober] if prober else []))
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             writer.close()
+            event("relay.session_closed", device=self.device, reason=reason,
+                  welcomed=beat is not None,
+                  session_seconds=round(time.time() - started, 3),
+                  beats=beats,
+                  last_beat_age_seconds=(round(time.monotonic() - last_beat, 3)
+                                         if last_beat is not None else None),
+                  max_gap_seconds=round(max_gap, 3),
+                  probes=probes, probe_failures=probe_failures,
+                  max_probe_ms=int(max_probe * 1000) if max_probe else None,
+                  last_ready=bool(status.get("ready")),
+                  last_error=status.get("error"))
 
     async def _channel(self, channel: str) -> None:
         local: tuple[asyncio.StreamReader, asyncio.StreamWriter] | None = None
