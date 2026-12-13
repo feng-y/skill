@@ -6,10 +6,9 @@ Agent-facing, low-change infrastructure shared by RDR and Hoopoe. One TypeScript
 
 Build once from the release commit used by RDR/Hoopoe:
 
-    cd herdr-tools
-    npm ci
-    npm test
-    npm pack
+    bash herdr-tools/build-release.sh
+
+The command produces the package and `manifest.json` in `herdr-tools/release/`. Use this build in the coordinated RDR/Hoopoe release pipeline; distribute the existing tarball instead of recompiling it on each device.
 
 The package tarball includes compiled JavaScript, declarations, and the CLI entry point. Install the **same tarball** into Hoopoe's Node package environment and on each Agent host that RDR/HC accesses:
 
