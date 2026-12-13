@@ -743,6 +743,8 @@ def main():
     doctor.add_argument("--publish-ready", action="store_true",
                         help="Check local publish configuration only; no network or upload")
     commands.add_parser("catalog", help="Read the recorded topic and version metadata")
+    read = commands.add_parser("read", help="Read the private site catalogue or an exact report or attachment")
+    read.add_argument("path", nargs="?", help="Relative reports/ path; omit to read the live catalogue")
     preflight = commands.add_parser("preflight", help="Scan source and list assets requiring review; no Git/network")
     preflight.add_argument("source", type=Path)
     preflight.add_argument("--category", help="Report category; development reports receive additional tracking checks")
@@ -779,6 +781,10 @@ def main():
     if args.command == "preflight":
         emit({"reviewed_assets": review_inputs(source_files(args.source.expanduser()), (),
                                               development_report=args.category == DEVELOPMENT_CATEGORY)})
+        return
+    if args.command == "read":
+        from site_reader import fetch_report
+        sys.stdout.buffer.write(fetch_report(args.config.expanduser(), args.path))
         return
     config = load_config(args.config.expanduser())
     if args.command == "doctor":
