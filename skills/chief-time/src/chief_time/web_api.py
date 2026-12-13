@@ -451,7 +451,7 @@ def push_snapshot(catalog):
     Never put question, conversation or artifact contents in push payloads.
     A failed Profile read cannot make other Profiles' notifications new.
     """
-    events = []
+    events, unavailable = [], []
     for candidate in goal_roots(catalog):
         try:
             root = goal_root(catalog, candidate.name)
@@ -460,13 +460,14 @@ def push_snapshot(catalog):
                 todos = {r["id"]: s.todo(r["id"]) for r in s.rows("SELECT id FROM todos")
                          if not s.transferred_out(r["id"])}
                 asks = open_asks(s, todos)
-                events.extend({"id": d["id"], "thread": root.name, "kind": "decision"}
-                              for d in asks if d["todo_id"] in todos and todos[d["todo_id"]]["status"] not in TERMINAL and d["id"])
-                events.extend({"id": t["id"], "thread": root.name, "kind": "completed"}
-                              for t in todos.values() if t["status"] == "completed")
+                current = [{"id": d["id"], "thread": root.name, "kind": "decision"}
+                           for d in asks if d["todo_id"] in todos and todos[d["todo_id"]]["status"] not in TERMINAL and d["id"]]
+                current.extend({"id": t["id"], "thread": root.name, "kind": "completed"}
+                               for t in todos.values() if t["status"] == "completed")
+                events.extend(current)
         except (ApiError, sqlite3.DatabaseError, OSError, ValueError, TypeError, KeyError, Conflict):
-            return {"complete": False, "events": []}
-    return {"complete": True, "events": events}
+            unavailable.append(candidate.name)
+    return {"complete": not unavailable, "events": events, **({"unavailableThreads": unavailable} if unavailable else {})}
 
 
 def list_threads(catalog):

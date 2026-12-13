@@ -64,3 +64,16 @@ test('invalid external endpoints and corrupt state cannot be used or overwritten
   await writeFile(path,'broken');
   await assert.rejects(p.status());assert.equal(await readFile(path,'utf8'),'broken');
 });
+
+test('unavailable Thread does not block healthy decisions or erase prior deduplication',async t=>{
+  const f=await setup(t),p=f.create(),s=sub();
+  const old={id:'existing',thread:'unavailable-thread',kind:'decision'};
+  await p.subscribe(s,snap(old));
+  const missing={complete:false,unavailableThreads:['unavailable-thread'],events:[e('healthy')]};
+  assert.equal((await p.sync(missing)).accepted,1);
+  assert.equal((await p.sync(snap(old,e('healthy')))).accepted,0);
+  const s2=sub('second');
+  await p.subscribe(s2,missing);
+  assert.equal((await p.sync(snap(old,e('healthy')))).accepted,0);
+  assert.equal(f.notices.length,1);
+});

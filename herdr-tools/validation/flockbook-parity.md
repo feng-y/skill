@@ -142,3 +142,7 @@ Extended runtimes:
 - `hc machine ls` is still empty; cross-host operation remains unverified.
 
 Tests at this head: `npm test` 55 passed (including the placeholder-only queue, paste-envelope digest, queue log and withdrawal contract tests).
+
+## Background Web Push (Hoopoe application owner)
+
+User confirmed background push is required. Implemented TypeScript `HoopoePush`, same-host compatibility bridge, opt-in per-device subscription, test notification, service worker and Thread deep link. Triggers are canonical user-facing decisions and accepted Todo completion, not each HC Agent done/blocked transition. Reuses existing Hoopoe Web host and exact configured HTTPS origin; retires the foreground raw-Agent notification. Private persistent subscription state, provider allowlist, event deduplication, completion grouping, retry and expired subscription cleanup; partial Profile reads do not block healthy Threads. Uses pinned Web Push package included in the same coordinated release. See [Core deployment and acceptance](../../skills/chief-time/core/README.md#background-web-push). Actual closed-page iPhone/Android delivery, HTTPS proxy and notification deep-link need real device verification. No production install yet.

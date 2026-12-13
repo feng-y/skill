@@ -4,14 +4,14 @@ import {mkdir,lstat,readFile,open,rename,unlink} from 'node:fs/promises';
 import {join} from 'node:path';
 
 export type PushEvent = {id:string;thread:string;kind:'decision'|'completed'};
-export interface PushSnapshot {events:PushEvent[];complete:boolean}
+export interface PushSnapshot {events:PushEvent[];complete:boolean;unavailableThreads?:string[]}
 export interface PushSubscription {endpoint:string;keys:{p256dh:string;auth:string}}
 export interface PushNotice {title:string;body:string;tag:string;thread:string|null}
 export interface PushStatus {enabled:true;publicKey:string;subscriptionIds:string[]}
 type DeliveryResult = 'accepted'|'gone'|'retry';
 export type PushDelivery = (subscription:PushSubscription, notice:PushNotice, keys:VapidKeys)=>Promise<DeliveryResult>;
 interface VapidKeys {publicKey:string;privateKey:string}
-interface Device {subscription:PushSubscription;seen:string[];retryAt:number}
+interface Device {subscription:PushSubscription;seen:string[];baselineThreads:string[];retryAt:number}
 interface State {schema:1;keys:VapidKeys;devices:Record<string,Device>}
 interface WebPush {
   generateVAPIDKeys():VapidKeys;
@@ -39,17 +39,22 @@ export function subscription(value:unknown):PushSubscription {
   ecdh.computeSecret(Buffer.from(value.keys.p256dh as string,'base64url'));
   return {endpoint:value.endpoint,keys:{p256dh:value.keys.p256dh as string,auth:value.keys.auth as string}};
 }
-function snapshot(value:PushSnapshot):PushEvent[]{
-  if(!object(value)||value.complete!==true||!Array.isArray(value.events)||value.events.length>MAX_EVENTS)
-    throw Error('complete bounded Hoopoe event snapshot required');
+function snapshot(value:PushSnapshot):{events:PushEvent[];unavailable:Set<string>}{
+  if(!object(value)||typeof value.complete!=='boolean'||!Array.isArray(value.events)||value.events.length>MAX_EVENTS||
+     (!value.complete&&!Array.isArray(value.unavailableThreads)))throw Error('bounded Hoopoe event snapshot required');
+  const missing=value.unavailableThreads??[];
+  if(!Array.isArray(missing)||missing.length>MAX_EVENTS||missing.some(t=>!threadName(t))||(value.complete&&missing.length))
+    throw Error('invalid partial snapshot scope');
+  const unavailable=new Set(missing);
   const found=new Map<string,PushEvent>();
   for(const e of value.events){
     if(!object(e)||typeof e.id!=='string'||!e.id||e.id.length>512||!threadName(e.thread)||
       (e.kind!=='decision'&&e.kind!=='completed'))throw Error('invalid Hoopoe event');
+    if(unavailable.has(e.thread))throw Error('event belongs to unreadable Thread');
     const id=digest(JSON.stringify([e.thread,e.kind,e.id]));
     found.set(id,{id,thread:e.thread,kind:e.kind});
   }
-  return [...found.values()];
+  return {events:[...found.values()],unavailable};
 }
 function notice(e:PushEvent):PushNotice{
   return {title:e.kind==='decision'?'Hoopoe · 需要你的决定':'Hoopoe · 任务已验收',
@@ -116,6 +121,7 @@ export class HoopoePush {
     for(const [id,d] of Object.entries(s.devices)){
       if(!object(d)||digest(subscription(d.subscription).endpoint)!==id||!Array.isArray(d.seen)||
         d.seen.length>MAX_EVENTS||d.seen.some(k=>typeof k!=='string'||!/^[0-9a-f]{64}$/.test(k))||
+        !Array.isArray(d.baselineThreads)||d.baselineThreads.length>MAX_EVENTS||d.baselineThreads.some(t=>!threadName(t))||
         !Number.isFinite(d.retryAt))throw Error('invalid push subscription state');
     }
     return s;
@@ -124,11 +130,11 @@ export class HoopoePush {
   status():Promise<PushStatus>{return this.run(async()=>this.statusOf(await this.load()));}
   subscribe(value:unknown,baseline:PushSnapshot):Promise<PushStatus>{
     return this.run(async()=>{
-      const sub=subscription(value),events=snapshot(baseline),s=await this.load(),id=digest(sub.endpoint);
+      const sub=subscription(value),{events,unavailable}=snapshot(baseline),s=await this.load(),id=digest(sub.endpoint);
       // Re-syncing an existing browser does not clear its unseen events.
       const previous=s.devices[id];
       if(!previous&&Object.keys(s.devices).length>=MAX_SUBS)throw Error('maximum subscribed devices reached');
-      s.devices[id]={subscription:sub,seen:previous?.seen??events.map(e=>e.id),retryAt:0};
+      s.devices[id]={subscription:sub,seen:previous?.seen??events.map(e=>e.id),baselineThreads:previous?.baselineThreads??[...unavailable],retryAt:0};
       await this.save(s);return this.statusOf(s);
     });
   }
@@ -150,12 +156,17 @@ export class HoopoePush {
   }
   sync(value:PushSnapshot):Promise<{accepted:number;retry:number;gone:number}>{
     return this.run(async()=>{
-      if(value.complete!==true)return {accepted:0,retry:0,gone:0}; // preserve state across partial catalog reads
-      const events=snapshot(value),s=await this.load(),active=new Set(events.map(e=>e.id));
+      if(value.complete!==true&&!Array.isArray(value.unavailableThreads))return {accepted:0,retry:0,gone:0};
+      const {events,unavailable}=snapshot(value),s=await this.load(),active=new Set(events.map(e=>e.id));
       let accepted=0,retry=0,gone=0;
       for(const [id,d] of Object.entries(s.devices)){
-        // Keep only live canonical event IDs; a reopened completed Todo is a new completion.
-        const seen=new Set(d.seen.filter(k=>active.has(k)));
+        // A failed Profile read must neither block healthy Threads nor erase
+        // prior deduplication marks. On a full read prune settled events.
+        const seen=new Set(value.complete?d.seen.filter(k=>active.has(k)):d.seen);
+        const baselined=new Set(d.baselineThreads.filter(t=>!unavailable.has(t)));
+        for(const e of events)if(baselined.has(e.thread))seen.add(e.id);
+        d.baselineThreads=d.baselineThreads.filter(t=>unavailable.has(t));
+        if(seen.size>MAX_EVENTS)throw Error('push history requires a complete snapshot to compact');
         d.seen=[...seen];
         if(d.retryAt>this.clock())continue;
         const pending=events.filter(e=>!seen.has(e.id));
@@ -167,6 +178,7 @@ export class HoopoePush {
           body:'打开工作台查看交付结果',tag:'hoopoe-completed-'+digest(completions.map(e=>e.id).sort().join(':')),thread:null}});
         else batches.push(...completions.map(e=>({events:[e],notice:notice(e)})));
         for(const batch of batches.slice(0,1)){
+          if(seen.size+batch.events.length>MAX_EVENTS)break;
           const result=await this.deliver(d.subscription,batch.notice,s.keys);
           if(result==='gone'){delete s.devices[id];gone++;await this.save(s);break;}
           if(result==='retry'){d.retryAt=this.clock()+60_000;retry++;await this.save(s);break;}

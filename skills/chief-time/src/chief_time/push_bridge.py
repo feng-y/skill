@@ -73,8 +73,8 @@ class PushBridge:
         # Baseline is produced on the server; the browser cannot acknowledge
         # another device's decisions or create artificial notification events.
         data = self.snapshot()
-        if not data.get("complete"):
-            raise PushUnavailable("complete goal snapshot unavailable")
+        if not data.get("complete") and not isinstance(data.get("unavailableThreads"), list):
+            raise PushUnavailable("goal snapshot unavailable")
         return self.call("subscribe", {"subscription": subscription, "snapshot": data})
 
     def tick(self):
