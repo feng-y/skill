@@ -101,14 +101,108 @@ class StdioMCPTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(base64.b64decode(image.data), data)
                 meta = json.loads(detail.text)
                 self.assertEqual((meta["format"], meta["bytes"]), (fmt, len(data)))
-            read = await self.call(mcp, "read_file", device="lab", path=str(self.root / "shot.png"))
-            self.assertTrue(read["binary"])
+            reply = await mcp.call_tool(
+                "read_file", {"device": "lab", "path": str(self.root / "shot.png")}
+            )
+            self.assertFalse(reply.isError, reply)
+            image, detail = reply.content
+            self.assertEqual((image.type, image.mimeType), ("image", "image/png"))
+            self.assertEqual(base64.b64decode(image.data), self.PNG)
+            meta = json.loads(detail.text)
+            self.assertEqual((meta["source"], meta["format"]), ("file", "png"))
             (self.root / "note.txt").write_text("hello")
+            read = await self.call(mcp, "read_file", device="lab", path=str(self.root / "note.txt"))
+            self.assertEqual((read["text"], read["start_line"]), ("hello", 0))
             self.assertIn("[unsupported]", await self.call_error(
                 mcp, "read_image", device="lab", path=str(self.root / "note.txt")))
             (self.root / "huge.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * (8 << 20))
             self.assertIn("[limit]", await self.call_error(
                 mcp, "read_image", device="lab", path=str(self.root / "huge.png")))
+
+    async def test_read_file_url_text_html_json_image_and_limits(self) -> None:
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        png = self.PNG
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == "/redirect":
+                    self.send_response(302)
+                    self.send_header("Location", "/text")
+                    self.end_headers()
+                    return
+                if self.path == "/text":
+                    body, content_type = b"hello\nworld\n", "text/plain"
+                elif self.path == "/html":
+                    body, content_type = b"<h1>hello</h1>\n", "text/html"
+                elif self.path == "/json":
+                    body, content_type = b'{"ok": true}\n', "application/json"
+                elif self.path == "/image.png":
+                    body, content_type = png, "image/png"
+                elif self.path == "/binary":
+                    body, content_type = b"a\0b", "application/octet-stream"
+                elif self.path == "/large":
+                    body, content_type = b"x" * ((8 << 20) + 1), "text/plain"
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+
+        async with self.session() as mcp:
+            for route, expected in (
+                ("/text", "hello\nworld\n"),
+                ("/html", "<h1>hello</h1>\n"),
+                ("/json", '{"ok": true}\n'),
+            ):
+                result = await self.call(
+                    mcp, "read_file", device="lab", path=base + route, isUrl=True,
+                )
+                self.assertEqual(result["text"], expected)
+                self.assertEqual((result["source"], result["status"]), ("url", 200))
+                self.assertIsNone(result["next_cursor"])
+            redirected = await self.call(
+                mcp, "read_file", device="lab", path=base + "/redirect", isUrl=True,
+            )
+            self.assertEqual(redirected["text"], "hello\nworld\n")
+            sliced = await self.call(
+                mcp, "read_file", device="lab", path=base + "/text", isUrl=True,
+                offset=1, length=1,
+            )
+            self.assertEqual(sliced["text"], "world\n")
+            reply = await mcp.call_tool(
+                "read_file", {"device": "lab", "path": base + "/image.png", "isUrl": True}
+            )
+            self.assertFalse(reply.isError, reply)
+            image, detail = reply.content
+            self.assertEqual((image.type, image.mimeType), ("image", "image/png"))
+            self.assertEqual(base64.b64decode(image.data), png)
+            self.assertEqual(json.loads(detail.text)["source"], "url")
+            self.assertIn("[limit]", await self.call_error(
+                mcp, "read_file", device="lab", path=base + "/large", isUrl=True))
+            self.assertIn("[unsupported]", await self.call_error(
+                mcp, "read_file", device="lab", path=base + "/binary", isUrl=True))
+            self.assertIn("[unavailable]", await self.call_error(
+                mcp, "read_file", device="lab", path=base + "/missing", isUrl=True))
+            self.assertIn("[invalid]", await self.call_error(
+                mcp, "read_file", device="lab", path="ftp://example.test/x", isUrl=True))
+            self.assertIn("[invalid]", await self.call_error(
+                mcp, "read_file", device="lab", path=base + "/text", isUrl=True, cursor=1))
 
     async def test_tool_metadata_for_direct_adapter(self) -> None:
         async with self.session() as mcp:

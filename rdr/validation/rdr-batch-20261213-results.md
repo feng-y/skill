@@ -63,7 +63,12 @@ RDR/RDC 独立通路执行；本文件不替代主控的维护窗口和回滚决
 
 - 文本 `read_file`：行 offset/length（含负 offset 尾部）、`lines`/`lines_complete`、
   mode、`next_cursor`；`lemon_32t` 真实 57 bytes、三行、offset/length、0600、清理通过。
-- `read_image`：PNG/JPEG/GIF/WebP，MIME 与字节校验；真实 CUA 截图仍外置。
+- 本地图片 `read_file`：PNG/JPEG/GIF/WebP 直接返回 MCP ImageContent + 元数据；
+  `read_image` 仍保留；超过 8 MiB 的二进制保留 metadata/明确错误。
+- URL `read_file(isUrl=true)`：所选设备原生 HTTP(S) GET，支持 text/HTML/JSON 与图片；
+  8 MiB 上限、重定向/超时/正常 TLS 校验；URL/凭据不回显；快照语义，cursor/revision
+  拒绝，offset/length 作用于本次响应。可控 fixture 覆盖 text/HTML/JSON、PNG、重定向、
+  超限、404、非法 scheme 和 binary。
 - `read_process_output`：行分页/tail 与字节 cursor 共存；cursor 与 offset 互斥。
 - `interact_with_process`：`wait_for_prompt` 有界等待，返回 `prompt_found`；提示符是
   启发式，不是 PTY 级 shell 解析。
@@ -75,8 +80,8 @@ RDR/RDC 独立通路执行；本文件不替代主控的维护窗口和回滚决
 
 明确未支持 / external：
 
-- PDF/Office/Excel/URL 读取和 `write_pdf`：没有可选 documents 依赖，不做 shell
-  workaround；标为 external。
+- PDF/Office/Excel 读取和 `write_pdf`：没有可选 documents 依赖，不做 shell
+  workaround；标为 external。URL 已支持，不再属于 external。
 - 搜索 `contextLines`、`earlyTermination`、`includeHidden`：Runtime 搜索 helper 不支持，
   失败关闭，不新增依赖。
 - `review_device_call` 宿主审批：不伪造；`shutdown`/`set_config_value` fail-closed。

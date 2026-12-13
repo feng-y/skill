@@ -149,8 +149,52 @@ def lint_process(source: str) -> list[str]:
     return errors
 
 
-def lint_sources(mcp_tools: str, process: str) -> list[str]:
-    return [*lint_mcp_tools(mcp_tools), *lint_process(process)]
+def lint_url_native(mcp_tools: str, fs_helper: str) -> list[str]:
+    """URL reads must run in the device helper, not in a Gateway HTTP client."""
+    errors: list[str] = []
+    try:
+        tools_tree = ast.parse(mcp_tools)
+        fs_tree = ast.parse(fs_helper)
+    except SyntaxError as exc:
+        return [f"url source: syntax error: {exc}"]
+    forbidden = ("httpx", "requests", "urllib3", "aiohttp")
+    for node in ast.walk(tools_tree):
+        names: list[str] = []
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            names = [node.module]
+        for name in names:
+            if name in forbidden or name.startswith("urllib.request"):
+                errors.append(
+                    "mcp_tools.py: URL reads must use the device helper, not a Gateway HTTP client"
+                )
+    ops = None
+    for node in ast.walk(fs_tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Name) and target.id == "OPS" and isinstance(node.value, ast.Dict):
+                ops = node.value
+    has_url = bool(
+        ops is not None and any(
+            isinstance(key, ast.Constant) and key.value == "url"
+            and isinstance(value, ast.Name) and value.id == "op_url"
+            for key, value in zip(ops.keys, ops.values)
+        )
+    )
+    if not has_url:
+        errors.append("fs_helper.py: OPS must map 'url' to op_url")
+    if _function(fs_tree, "op_url") is None:
+        errors.append("fs_helper.py: op_url is missing")
+    return errors
+
+
+def lint_sources(mcp_tools: str, process: str, fs_helper: str | None = None) -> list[str]:
+    errors = [*lint_mcp_tools(mcp_tools), *lint_process(process)]
+    if fs_helper is not None:
+        errors.extend(lint_url_native(mcp_tools, fs_helper))
+    return errors
 
 
 def main(root: Path) -> int:
@@ -158,6 +202,7 @@ def main(root: Path) -> int:
     errors = lint_sources(
         (source_dir / "mcp_tools.py").read_text(encoding="utf-8"),
         (source_dir / "process.py").read_text(encoding="utf-8"),
+        (source_dir / "fs_helper.py").read_text(encoding="utf-8"),
     )
     if errors:
         for error in errors:
