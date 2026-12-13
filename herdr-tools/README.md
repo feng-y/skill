@@ -1,37 +1,54 @@
 # Herdr Tools
 
-Agent-facing shared infrastructure for RDR and Hoopoe. Python 3.10+, no Flockbook runtime, no service, no LLM. Install on each Agent host under the same OS account and HC session:
+Agent-facing, low-change infrastructure shared by RDR and Hoopoe. One TypeScript implementation, Node 22, no runtime npm dependencies, no Flockbook runtime, no model, no database or service.
 
-    python3 -m pip install ./herdr-tools
+## Build and joint release
+
+Build once from the release commit used by RDR/Hoopoe:
+
+    cd herdr-tools
+    npm ci
+    npm test
+    npm pack
+
+The package tarball includes compiled JavaScript, declarations, and the CLI entry point. Install the **same tarball** into Hoopoe's Node package environment and on each Agent host that RDR/HC accesses:
+
+    npm install /absolute/path/to/feng-y-herdr-tools-0.1.0.tgz
+    npm install --global --prefix "$HOME/.local" /absolute/path/to/feng-y-herdr-tools-0.1.0.tgz
+
+The first command is for the Hoopoe TS project; the second is for the OS user owning HC. Ensure Node 22 and the install prefix's bin directory are on PATH. RDR remains Python and only invokes the installed CLI via its existing device exec. CI produces the tarball, checksums and source commit; do not independently build or version a Python helper. Build provenance is the Git release commit + tarball digest.
+
+## Local TypeScript API
+
+    import { HerdrClient } from '@feng-y/herdr-tools';
+
+    const client = new HerdrClient();
+    const agents = await client.listAgents();
+    const reader = client.readOnly();
+    const snapshot = await reader.inspect('t123');
+    // For a resolved snapshot, pass its cursor to the next inspect.
+    // The Viewer gets only reader, never send or HC input.
+
+The target Hoopoe TypeScript Core imports this API directly. The legacy Python backend in the current repository uses the same CLI for its read-only Viewer and survey until the TS migration lands. No second native parser is needed for this observation surface. Existing Chief final-reply attribution, durable action claims, logical membership and authorization semantics remain authoritative; they must not be replaced with lossy observation windows.
+
+## CLI (same implementation, remote boundary)
+
     herdr-tools doctor
     herdr-tools list
+    herdr-tools list --local
     herdr-tools inspect t123 --limit 80
     herdr-tools inspect t123 --cursor '<cursor JSON>'
     herdr-tools send t123 --binding '<native.binding>' --message '...'
 
-JSON protocol v1: {protocol, ok, result | error}. Readiness, native identity and work completion are separate. Inspect returns a bounded event window, cursor, reset/history_truncated/more and observational facts. Unresolved/ambiguous sessions remain visible without guessed history. Pi uses the live reference when available; an ambiguous branch is not guessed. Session/log changes invalidate cursors. Tool-result success is not independent verification. No model summaries, no approval automation, no arbitrary path access. Sending requires an explicit binding, idle status and HC idle guard; native delivery is unconfirmed until read back. HC does not provide atomic compare-and-send on native session identity. Do not blind-retry unconfirmed sends.
+JSON protocol v1: {protocol, ok, result | error}. List normalizes HC ls/get shapes, includes unmanaged Agents and reports partial discovery. Inspect returns bounded events, cursor, reset/history_truncated/more, native identity and observational facts. Unresolved/ambiguous sessions remain visible, without guessed history. Cursors reset on log/branch replacement. Existing Python cursors reset once when upgrading; clients must consume reset. Remote addresses use HC exec on the owning host and the same installed helper; RDR scopes to the selected device. The library is asynchronous; it does not poll or retain a service of its own.
 
-Remote addresses use HC exec on the owning host and require the same installed helper there. RDR should scope to the selected device; Hoopoe's global read-only viewer can include HC-connected hosts.
-
-Reference: minchenlee/flockbook (MIT), protocol and resolver/glance/cards design; this implementation is independent and uses no copied Rust code. Existing Chief Time final-reply correlation, durable claims and logical member ownership remain authoritative and are not replaced with UI-oriented event observations.
+Native tool result success is not work completion or independent verification. Pending screen and native question candidates are evidence, not authority to approve. Guarded send requires explicit binding, live native session evidence, idle state and HC idle guard. The receipt does not prove native delivery. HC has no atomic compare-and-send for native session identity. Never blind-retry an unconfirmed send. Request-scoped answer/approval and done-state send remain separate gaps pending real evidence.
 
 ## Acceptance
 
-- Contract/fixtures: Claude Code, Codex, Pi, partial lines, cursor/branch reset, ambiguous identity, guarded send.
-- RDR: no new transport protocol; installed helper via existing device exec; structured failure and device scope.
-- Hoopoe: global authenticated GET-only viewer, including unadopted Agents; no dispatch, approvals, DB writes, or inferred task completion.
-- iscc real environment: install in isolated environment on lemon_32t, exercise live HC and all three native runtimes with disposable sessions; compare observed events against native logs; test rebind/switch and remote errors, guarded sends only to disposable targets; verify viewer via real browser and RDR tool contract. Fix discrepancies on same GitHub branch. Do not merge or deploy before review. Record commit, runtime versions, evidence and explicit gaps (no private logs in public GitHub).
+- Contract tests: Claude/Codex/Pi, partial lines, pagination and branch resets, HC 0.1.23 list/get mismatch, guarded send/rebind, CLI/library equality, remote failures.
+- Real tests: reinstall the **TS artifact**; repeat the prior iscc smoke against HC and all three runtimes, RDR MCP and actual Hoopoe Viewer; verify CLI installation and joint packaging. Exercise Pi branch switch and remote paths on reachable devices.
+- Confirm the actual Hoopoe TS Core ref and package contract before direct-import integration. Do not claim the legacy Python compatibility path is that integration.
+- Independent verification and production deployment remain separate from unit tests.
 
-## Local checks
-
-    PYTHONPATH=herdr-tools/src python3 -m unittest discover -s herdr-tools/tests -v
-
-The existing Chief Time verification workflow also discovers the shared contract tests and verifies the authenticated global read-only route. RDR's existing platform suite verifies the adapter and tool annotations. Real runtime fixtures are required separately: process trees and log layouts vary by engine and OS.
-
-### Build and handoff status
-
-Implementation: independent shared CLI, RDR MCP list/inspect/send, global Hoopoe Viewer. Native interactive approvals and option-selection are intentionally not synthesized from terminal text. The first version exposes pending screen and native question candidates; precise request-scoped answer/approval adapters require verified live fixtures. No automatic approval. Guarded send supports idle only until HC's done-state guard is verified.
-
-iscc should check native identity, custom CLI homes and HC sessions, errors and log truncation, Claude/Codex/Pi branch semantics, real browser, RDR tool discovery and actual read-back. Use a separate worktree and isolated sessions, do not affect active user Agents. Fix compatibility in this branch and append evidence to the PR; do not merge or deploy.
-
-Hoopoe automatic survey consumes the same read-only helper via HC.herdr_read, checks its process identity against the existing logical binding, and attaches native execution facts as additional evidence. Existing final native replies, durable claims and verification remain the authoritative mechanism. Helper failure is explicitly reported as missing evidence; no Agent action is triggered by the read.
+Reference: minchenlee/flockbook (MIT) for resolver, protocol and observation design. The implementation is independent. The validation report under validation/ is evidence for the initial Python baseline; not proof for the TS port. Only one maintained native-observation implementation remains in the final package.
