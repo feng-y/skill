@@ -101,6 +101,7 @@ npm run typecheck
 npm test                      # core tests; MySQL contract runs when SUPERAGENT_TEST_MYSQL_URL is set
 npm run build
 npm run boundary
+npm run package:check         # packs, installs into a temp consumer, checks exports and blocks deep imports
 npm run acceptance            # real Codex runtime against SQLite
 npm run acceptance:migration  # SQLite -> isolated test MySQL -> SQLite, needs mysql2 and a MySQL admin URL
 ```

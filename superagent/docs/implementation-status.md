@@ -28,6 +28,9 @@ dependency is gone:
   3.24.6 driver; mysql2 is not a dependency of this package.
 - `npm run acceptance` passes the standalone scenarios below with the real Codex runtime and
   SQLite, including a real host process kill and two scopes running concurrently.
+- `npm run package:check` packs the built package, installs it into a temporary consumer and
+  loads every public entry; an import of `@superagent/core/dist/memory.js` fails with
+  `ERR_PACKAGE_PATH_NOT_EXPORTED`. Transcript: `acceptance/evidence/package-20261213.log`.
 
 Acceptance transcript: `acceptance/evidence/sqlite-20261212.log`.
 
