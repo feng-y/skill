@@ -182,3 +182,25 @@ unit 恢复命令；不依赖新 Relay。
   config、CA 或 Gateway 地址。
 - 不新增 MCP 工具、协议或部署系统；`deploy_relay_only.sh` / `rollback_relay_only.sh`
   是现有 `deploy_fleet_device.sh` / `rollback_fleet_device.sh` 的最小 Relay-only 变体。
+
+## 6. 发布窗口掉线与恢复样本（主控 2026-12-13）
+
+Gateway 于 2026-12-13 06:45 UTC 启动。截至 11:14 UTC，journal 共有六条 offline：
+
+| 时间 (UTC) | 设备 | reason | 分类 | Ready 恢复 |
+|---|---|---|---|---|
+| 07:25 | Mac | `TimeoutError` | 暂不归因，排除常驻指标 | - |
+| 07:38 | `lemon_32t` | `TimeoutError` | Relay-only 发布前，非新 Relay | 2.125 s |
+| 09:06:31 | `yhn2` | `IncompleteReadError` | Relay-only 维护窗口 | 0.202 s |
+| 09:08:10 | `yhn` | `IncompleteReadError` | Relay-only 维护窗口 | 0.290 s |
+| 09:09:35 | `lemon_hnsw` | `IncompleteReadError` | Relay-only 维护窗口 | 2.005 s |
+| 09:10:59 | `lemon_32t` | `IncompleteReadError` | Relay-only 维护窗口 | 2.085 s |
+
+- 四次 `IncompleteReadError` 与逐台 Relay 重启时间一一对应，按预期维护分类，不计入
+  异常掉线率。
+- 最后一次升级后到 11:14 UTC 没有新增 offline。窗口约 2 小时，只是短期观察，不构成
+  长期 SLO 或可用性结论。
+- 07:38 的 `lemon_32t` `TimeoutError` 早于 Relay-only 发布，不能归因于新 Relay。
+- Mac 07:25 事件只排除在常驻指标外，不据此归因。
+- Ready 恢复 0.202–2.085 s 是控制链重连样本；没有证明数据通道首次调用、长空闲或业务
+  完成。

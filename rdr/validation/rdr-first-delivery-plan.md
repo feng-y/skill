@@ -146,12 +146,12 @@
 |---|---|---|---|
 | R1 | 核对 #214/#215 制品 | done | wheel SHA `c9caafbc…`；Relay 诊断与 Gateway 字段已在制品内 |
 | R2 | 四台设备可回滚发布验收 | done（4/4，即时验收） | Relay-only：只改 Relay 启动路径，保留旧 Runtime/epoch/进程。四台均 `334e96b`，Runtime `10ab85e`，PID/epoch 未变，真实 RDR start/read 退出 0，最终 5/5 Ready；回滚备份已保留。长空闲/长期 SLO 未验证。详见 [`rdr-fleet-relay-upgrade-results.md`](rdr-fleet-relay-upgrade-results.md) |
-| R3 | 长连接与异常掉线区分 | pending | 区分计划维护重启/关机与无计划掉线；关联 `session_closed`、`heartbeat_gap`、`probe_slow` |
-| R4 | 长空闲首次请求 | pending | 空闲 ≥5 min 与 ≥30 min 后各执行无副作用 start/read；记录 `start_ack_ms`、首次输出、端到端 |
+| R3 | 长连接与异常掉线区分 | partial（短期窗口） | 06:45–11:14 UTC 六条 offline：四次 `IncompleteReadError` 对应 Relay-only 维护窗口（Ready 恢复 0.202/0.290/2.005/2.085 s）；`lemon_32t` 07:38 `TimeoutError` 早于发布；Mac 07:25 排除常驻指标。最后一次升级后无新增 offline；约 2 小时，不构成长期 SLO |
+| R4 | 长空闲首次请求 | partial（单样本） | `lemon_hnsw` 距最近 100 条历史中上次调用约 123 分钟（调用间隔代理，不是 TCP idle）；`rdr-r4-idle-hnsw-20261213` epoch 不变、exit 0、eof；connect 1526/start_ack 1088/first_output_total 3105/tool_total 3106 ms。5/30 分钟阶梯与长期结论仍待样本 |
 | R5 | 登录 / Token 续期 | partial | 本地 1/8/24 h 与并发过期已用可控时钟覆盖；真实 ChatGPT 侧未验证，不改 Auth0 |
 | R6 | 失败恢复 | done（沿用 #208） | 原 `execution_id` + epoch 查询；`not_found` 只表示查询时刻无记录；不跨 provider 盲重放 |
-| R7 | HC ls/get/read/send 端到端 | pending | 原生 HC 基线 4.3/1.7/1.5 ms；RDR 侧记录工具成功、执行完成、端到端时延三项 |
-| R8 | 调用历史持久化与统计 | in-progress（口径修复中） | retained-window 统计：淘汰旧条目同步扣减计数，重启前后 `calls`/`failures`/`since` 一致；回载严格校验缺字段/类型错误/scoped denied。6 项测试含真实 Gateway 重启。原 #223 制品有累计计数缺陷，不得投产；修复合入后重建 wheel。部署与回滚见 [`rdr-usage-history-results.md`](rdr-usage-history-results.md) |
+| R7 | HC ls/get/read/send 端到端 | partial（单样本） | 本地 ls/get/read 4.48/2.23/2.21 ms；三次独立 RDR `tool_total` 1092/1088/1157，墙钟 3535/3324/3830 ms；单次批量三操作 `tool_total` 1197、墙钟 4086 ms。固定成本主要在连接/往返/shell；先减少已有调用成本，不凭单样本声称长期收益，不滥增工具 |
+| R8 | 调用历史持久化与统计 | done（代码+测试+制品）；Gateway 部署待主控 | retained-window 统计：淘汰同步扣减，重启前后 `calls`/`failures`/`since` 一致；回载严格校验并跳过坏行/scoped denied。6 项测试含真实 Gateway 重启；修复合入后 wheel SHA `53e199fb…`。原 #223 制品 `52dff999…` 有累计计数缺陷，不得投产。部署与回滚见 [`rdr-usage-history-results.md`](rdr-usage-history-results.md) |
 
 已提供基线：`lemon_32t` 51 次 `start_process` p50 1202 ms、p95 1778 ms、p99 4351 ms，
 48 次读取 p50 361 ms、p95 1830 ms；>5 分钟空闲 6/6 成功，>30 分钟 2/2 成功；#208
@@ -213,7 +213,10 @@
 
 本轮交付只读证据与文档候选。Chief 按项目门禁处理合入。生产 unit、设备升级、Gateway 切换及发布另行授权。
 
-### 图标与真实调用标识（2026-12-13）
+### 图标与真实调用标识（2026-12-13，用户明确 deferred）
+
+2026-12-13 用户明确：图标为非阻塞客户端问题，标为 deferred，不再投入。以下保留代码与
+wire metadata 结果，供以后需要时查阅；不再安排 UI 验证或部署。
 
 主控已在插件编辑器发布过 1.1.0 的 `logo` / `composerIcon`，但实际调用区域仍显示通用
 connector 标识。插件品牌配置、插件 manifest、MCP `serverInfo` / `tools/list` icons 是
@@ -227,8 +230,8 @@ connector 标识。插件品牌配置、插件 manifest、MCP `serverInfo` / `to
 | I3 | 现有工具 `tools/list` icons | done（代码+wire test） | 所有工具共享同一 Icon，不新增图标工具，不改 schema/auth |
 | I4 | 同源只读图标路由 | done（代码+测试） | `GET /rdr-icon.svg` 返回 `image/svg+xml`，不要求 bearer token |
 | I5 | 依赖兼容 | done | mcp 1.26.0 与 1.30.0 均支持 `icons`；按签名探测，不支持时不声明 |
-| I6 | Gateway 部署与公网只读核对 | pending | 由主控/现有授权通路执行；核对 200、MIME 和 wire metadata |
-| I7 | ChatGPT 执行区域真实渲染 | pending | 主控验收；若协议正确但 UI 仍不显示，记录为 ChatGPT 侧未使用该元数据，不虚报 |
+| I6 | Gateway 部署与公网只读核对 | deferred | 用户明确非阻塞，不再投入 |
+| I7 | ChatGPT 执行区域真实渲染 | deferred | 用户明确非阻塞，不再投入 |
 
 ### P0-0 ChatGPT 工具注册为 0（先于 33/33）
 
