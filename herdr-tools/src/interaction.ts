@@ -2,7 +2,7 @@ import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { arr, digest, int, obj, str, HerdrError } from './types.js';
-import type { NativeEvent, RecordValue } from './types.js';
+import type { NativeEvent, RecordValue, BlockerInfo } from './types.js';
 
 export interface Choice {
   index: number; label: string; description: string;
@@ -15,9 +15,30 @@ export type Prompt =
      actions: ['allow_once', 'deny']; native_call_id: string | null}
   | {kind: 'question'; agent: 'claude' | 'codex'; questions: Question[]; native_call_id: string | null; display: string;
      supports_other: boolean; current: number; stage: 'question' | 'review'};
-export type InteractionCard =
+export type InteractionCard = (
   | {state: 'none' | 'unresolved' | 'unsupported'; reason: string}
-  | {state: 'ready'; request_id: string; binding: string; prompt: Prompt};
+  | {state: 'ready'; request_id: string; binding: string; prompt: Prompt}
+) & {blocker?: BlockerInfo};
+
+/** Adapter coverage only. The live Card, not this reference catalog,
+ * determines which action is currently available. */
+export interface InteractionCapabilities {
+  adapter: 'claude' | 'codex' | null;
+  source: 'adapter_contract';
+  current_card_required: true;
+  question_variants: ('single_select' | 'multi_select' | 'multiple_questions' | 'free_text' | 'choice_with_note')[];
+  approval_tools: string[];
+  approval_actions: ('allow_once' | 'deny')[];
+}
+export function interactionCapabilities(app: string | null): InteractionCapabilities {
+  const adapter = app === 'claude' || app === 'claude-code' ? 'claude' : app === 'codex' ? 'codex' : null;
+  return {adapter, source: 'adapter_contract', current_card_required: true,
+    question_variants: adapter === 'claude' ? ['single_select', 'multi_select', 'multiple_questions', 'free_text']
+      : adapter === 'codex' ? ['single_select', 'multiple_questions', 'free_text', 'choice_with_note'] : [],
+    approval_tools: adapter === 'claude' ? ['Bash','Write','Edit','WebFetch','WebSearch']
+      : adapter === 'codex' ? ['exec'] : [],
+    approval_actions: adapter ? ['allow_once', 'deny'] : []};
+}
 export interface Answer {
   question_id: string; picks: number[]; other?: string;
 }
@@ -469,6 +490,7 @@ function codexLog(events: NativeEvent[]): {call_id: string; questions: Question[
 
 /** Recognize only exact, currently implemented native layouts. Reading never sends keys. */
 export function parsePrompt(app: string, screen: string, events: NativeEvent[], statusKind?: string): Parsed | null {
+  if (statusKind !== 'permission' && statusKind !== 'question') return null;
   if (!screen || Buffer.byteLength(screen) > 64 * 1024 || screen.includes('\x1b')) return null;
   if (isClaude(app)) return statusKind === 'permission' ? claudeApproval(screen, events) : claudePicker(screen, events);
   if (app === 'codex') return statusKind === 'permission' ? codexApproval(screen, events) : codexPicker(screen, events);

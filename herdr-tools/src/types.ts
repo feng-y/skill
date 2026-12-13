@@ -62,9 +62,19 @@ export function address(value: string): string {
 export interface Identity {
   address: string; core: string; created_ms: number; pid: number; foreground_pid: number; app: string;
 }
+/** HC's reported reason, not a diagnosis or authority to respond. */
+export interface BlockerInfo {
+  kind: 'question' | 'permission' | 'authentication' | 'workspace_trust' | 'runtime_error' | 'unknown';
+  native_kind: string | null;
+  message: string | null;
+  source: 'hc_status';
+  turn: number | null;
+  status_ms: number | null;
+}
 export interface AgentInfo {
   address: string; app: string | null; status: string | null; turn: number | null;
   status_ms: number | null; name: string | null; title: string | null; cwd: string | null; managed: boolean;
+  blocker?: BlockerInfo;
 }
 export interface SessionRef {
   format: Runtime; session: string; path: string;

@@ -285,18 +285,22 @@ test('native answer maps keep the exact runtime labels', () => {
   assert.equal(answersMatch(codexPrompt, [{question_id: 'color', picks: [0]}], codexNative), false);
 });
 
-async function fixture(t, screen = bash) {
+async function fixture(t, screen = bash, app = 'claude-code') {
   const dir = await mkdtemp(join(tmpdir(), 'herdr-interaction-'));
   t.after(() => rm(dir, {recursive: true, force: true}));
   const path = join(dir, 'native.jsonl'), entry = {type: 'assistant', uuid: 'u1',
     message: {role: 'assistant', content: [{type: 'tool_use', id: 'call_p', name: 'Bash',
       input: {command: 'printf x > /tmp/parity/perm.txt'}}]}};
-  await writeFile(path, JSON.stringify(entry) + '\n');
+  const isCodex = app === 'codex';
+  const record = isCodex ? {type: 'response_item', payload: {type: 'function_call',
+    name: 'request_user_input', call_id: 'call_x', arguments: codexQuestion.text}} : entry;
+  await writeFile(path, JSON.stringify(record) + '\n');
   let shown = screen, state = 'blocked', statusMs = 2, sends = 0, lose = false, changeOnRead = 0, reads = 0, reply = null;
+  let kind = isCodex ? 'question' : 'permission', msg = '';
   const hc = async args => {
     if (args[0] === 'server') return {core: {id: 'core'}};
     if (args[0] === 'get') return {state: 'live', reported: true, created_ms: 1, pid: 11, foreground: {pid: 12},
-      turn: 1, status_ms: statusMs, status: {app: 'claude-code', state, kind: 'permission'}};
+      turn: 1, status_ms: statusMs, status: {app, state, kind, msg}};
     if (args[0] === 'read') {
       assert.deepEqual(args, ['read', '--json', '--lines', '0', 't1']);
       reads++;
@@ -306,16 +310,18 @@ async function fixture(t, screen = bash) {
     if (args[0] === 'keys') {
       sends++; assert.deepEqual(args.slice(0, 3), ['keys', '--json', 't1']);
       if (lose) throw Error('lost reply');
-      if (reply !== null) await appendFile(path, JSON.stringify({type: 'user', uuid: 'r' + sends,
-        timestamp: new Date().toISOString(), message: {role: 'user', content: [{type: 'tool_result',
-          tool_use_id: 'call_p', content: reply}]}}) + '\n');
+      if (reply !== null) await appendFile(path, JSON.stringify(isCodex
+        ? {type: 'response_item', payload: {type: 'function_call_output', call_id: 'call_x', output: reply}}
+        : {type: 'user', uuid: 'r' + sends, timestamp: new Date().toISOString(),
+          message: {role: 'user', content: [{type: 'tool_result', tool_use_id: 'call_p', content: reply}]}}) + '\n');
       return {ok: true};
     }
     throw Error('unexpected HC operation ' + args[0]);
   };
-  const create = () => new HerdrClient({hc, resolve: async () => ({format: 'claude', session: 's', path, source: 'open_file'}),
+  const create = () => new HerdrClient({hc, resolve: async () => ({format: isCodex ? 'codex' : 'claude', session: 's', path, source: 'open_file'}),
     claimsDir: join(dir, 'claims')});
-  return {create, setScreen: x => { shown = x; }, setStatus: x => { state = x; }, lose: () => { lose = true; },
+  return {create, setScreen: x => { shown = x; }, setStatus: x => { state = x; },
+    setKind: (k, m = '') => { kind = k; msg = m; }, lose: () => { lose = true; },
     reply: x => { reply = x; }, changeAt: n => { changeOnRead = reads + n; }, sends: () => sends};
 }
 
@@ -376,4 +382,47 @@ test('unsupported and unblocked prompts are explicit, not guessed or sent', asyn
   f.setStatus('working');
   assert.equal((await c.card('t1')).state, 'none');
   assert.equal(f.sends(), 0);
+});
+
+test('structured blocker reports HC evidence without making unrelated requests actionable', async t => {
+  for (const app of ['claude-code', 'codex']) {
+    const f = await fixture(t, app === 'codex' ? codex : bash, app), c = f.create();
+    const original = await c.card('t1');
+    assert.equal(original.state, 'ready');
+    assert.equal(original.blocker.kind, app === 'codex' ? 'question' : 'permission');
+    for (const [kind, msg, want] of [
+      ['auth', 'sign in', 'authentication'],
+      ['permission', 'trust this folder', 'workspace_trust'],
+      [undefined, 'unclassified', 'unknown']
+    ]) {
+      f.setKind(kind, msg);
+      const card = await c.card('t1');
+      assert.equal(card.state, 'unsupported');
+      assert.deepEqual(card.blocker, {kind: want, native_kind: kind ?? null, message: msg,
+        source: 'hc_status', turn: 1, status_ms: 2});
+      assert.equal('binding' in card, false);
+      const action = app === 'codex'
+        ? c.answer('t1', original.binding, original.request_id, [{question_id: 'color', picks: [0]}])
+        : c.approve('t1', original.binding, original.request_id, 'allow_once');
+      await assert.rejects(action, isCode('changed'));
+    }
+    f.setStatus('error');
+    const card = await c.card('t1');
+    assert.equal(card.blocker.kind, 'runtime_error');
+    assert.equal(card.state, 'unsupported');
+    assert.equal(f.sends(), 0);
+  }
+});
+
+test('Codex structured Card to Answer correlates its native result', async t => {
+  const f = await fixture(t, codex, 'codex'), c = f.create();
+  const card = await c.card('t1');
+  assert.equal(card.state, 'ready');
+  assert.equal(card.blocker.kind, 'question');
+  assert.equal(card.prompt.native_call_id, 'call_x');
+  f.reply(JSON.stringify({answers:{color:{answers:['Blue']}}}));
+  const receipt = await c.answer('t1', card.binding, card.request_id, [{question_id:'color',picks:[1]}]);
+  assert.equal(receipt.native_result, 'confirmed');
+  assert.equal(receipt.native_answer_match, true);
+  assert.equal(f.sends(), 1);
 });

@@ -193,3 +193,10 @@ Candidate host (loopback, isolated catalog):
 - Navigating to `/?thread=thread-a` rendered the exact Thread. The OS notification-click handler itself was not executed in headless Chrome; only its target route and payload were verified.
 
 Deferred / not verified: iPhone Home Screen install and lock-screen delivery, mobile permission interaction, a real external push-provider acceptance, an actual notification click, and HTTPS Secure-cookie/Host through a reverse proxy. These are not claimed as passed and do not block the non-mobile code review.
+
+
+## Structured interaction evidence (2026-12-14)
+
+The Claude Code and Codex adapters now retain the HC 0.1.23 reported blocker on Agent observations and interaction cards, including non-actionable states. The reference interaction inventory is distinct from the live Card. A missing or unclassified HC kind, authentication, workspace-trust prompt or runtime error cannot enter the Answer/Approve path. Error state does not prove an environment root cause.
+
+Focused interaction, contract and metadata suites passed 34/34. New fixture-based checks cover both runtime families, stale-request rejection on non-actionable blockers, zero dispatched keys, Codex Card/Answer with an exact native answer receipt, and adapter capability differences. This is contract verification; live validation of the new candidate package and Hoopoe's automatic decision/authorization flow are separate acceptance work.

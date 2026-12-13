@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { address, ADDRESS, HerdrError, obj, str, int } from './types.js';
-import type { AgentInfo, Identity, RecordValue } from './types.js';
+import type { AgentInfo, BlockerInfo, Identity, RecordValue } from './types.js';
 
 const exec = promisify(execFile);
 export type HcCall = (args: readonly string[], timeoutMs?: number) => Promise<RecordValue>;
@@ -25,13 +25,30 @@ export function statusOf(row: RecordValue): {app: string | null; state: string |
     ? {app: str(row.agent) ?? null, state: status}
     : {app: str(obj(status).app) ?? str(row.agent) ?? null, state: str(obj(status).state) ?? null};
 }
+/** Only classify reported HC kinds (0.1.23) and the observed Claude
+ * workspace-trust prompt. Unknown text is evidence, not an inferred cause. */
+export function blockerOf(row: RecordValue): BlockerInfo | undefined {
+  const state = statusOf(row).state;
+  if (state !== 'blocked' && state !== 'error') return undefined;
+  const status = obj(row.status), native_kind = str(status.kind)?.slice(0, 128) ?? null;
+  const message = str(status.msg)?.slice(0, 4000) ?? null;
+  const kind = state === 'error' ? 'runtime_error'
+    : native_kind === 'auth' ? 'authentication'
+    : native_kind === 'permission' && message?.trim().toLowerCase() === 'trust this folder'
+      ? 'workspace_trust'
+      : native_kind === 'permission' ? 'permission'
+      : native_kind === 'question' ? 'question' : 'unknown';
+  return {kind, native_kind, message, source: 'hc_status',
+    turn: int(row.turn) ?? null, status_ms: int(row.status_ms) ?? null};
+}
 export function describe(row: RecordValue, addr: string): AgentInfo {
   const s = statusOf(row);
   const labels = obj(row.labels);
+  const blocker = blockerOf(row);
   return {address: addr, app: s.app, status: s.state, turn: int(row.turn) ?? null,
     status_ms: int(row.status_ms) ?? null, name: str(row.name) ?? null, title: str(row.title) ?? null,
     cwd: str(obj(row.foreground).cwd) ?? str(row.cwd) ?? null,
-    managed: Boolean(labels['chief.profile'] || labels['chief.member'])};
+    managed: Boolean(labels['chief.profile'] || labels['chief.member']), ...(blocker ? {blocker} : {})};
 }
 
 export class HcClient {
