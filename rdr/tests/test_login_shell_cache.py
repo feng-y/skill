@@ -1,4 +1,4 @@
-"""Opt-in login-environment cache keeps exported profile variables."""
+"""Login-environment cache keeps exported profile variables and is on by default."""
 
 from __future__ import annotations
 
@@ -47,10 +47,7 @@ class LoginShellCacheTest(unittest.IsolatedAsyncioTestCase):
 
         self.addCleanup(restore)
         os.environ["HOME"] = str(home)
-        if cache:
-            os.environ["RDR_LOGIN_SHELL_CACHE"] = "1"
-        else:
-            os.environ.pop("RDR_LOGIN_SHELL_CACHE", None)
+        os.environ["RDR_LOGIN_SHELL_CACHE"] = "1" if cache else "0"
         process._LOGIN_ENV = None
         process._LOGIN_ENV_FAILED = False
         return home
@@ -95,6 +92,27 @@ class LoginShellCacheTest(unittest.IsolatedAsyncioTestCase):
         outs = [await proc.communicate() for proc in (first, second)]
         self.assertEqual([out for out, _ in outs], [b"from-profile", b"from-profile"])
         self.assertLessEqual(probes, 2)
+
+    async def test_warm_login_env_probes_once_and_respects_opt_out(self) -> None:
+        self.use_profile("export RDR_LOGIN_CACHE_TEST=from-profile\n")
+        original = process._probe_login_env
+        probes = 0
+
+        async def counted():
+            nonlocal probes
+            probes += 1
+            return await original()
+
+        process._probe_login_env = counted
+        self.addCleanup(setattr, process, "_probe_login_env", original)
+        await process.warm_login_env()
+        await process.warm_login_env()
+        self.assertEqual(probes, 1)
+        os.environ["RDR_LOGIN_SHELL_CACHE"] = "0"
+        process._LOGIN_ENV = None
+        process._LOGIN_ENV_FAILED = False
+        await process.warm_login_env()
+        self.assertEqual(probes, 1)
 
     async def test_call_env_overrides_cached_profile_env(self) -> None:
         self.use_profile("export RDR_LOGIN_CACHE_TEST=from-profile\n")
@@ -146,6 +164,64 @@ class LoginShellCacheTest(unittest.IsolatedAsyncioTestCase):
         meta, data = await read_history(handle.streams["stdout"], 0, 4096, 0)
         self.assertEqual(data, b"from-profile:call")
         self.assertTrue(meta["eof"])
+
+    async def test_default_is_fresh_login_shell_and_cache_is_opt_in(self) -> None:
+        self.use_profile("RDR_NOT_EXPORTED=local-only\n")
+        os.environ.pop("RDR_LOGIN_SHELL_CACHE", None)
+        process._LOGIN_ENV = None
+        process._LOGIN_ENV_FAILED = False
+        self.assertFalse(process.login_shell_cache_enabled())
+        self.assertEqual(
+            await self.output('printf %s "${RDR_NOT_EXPORTED:-missing}"'), b"local-only"
+        )
+        os.environ["RDR_LOGIN_SHELL_CACHE"] = "1"
+        process._LOGIN_ENV = None
+        process._LOGIN_ENV_FAILED = False
+        self.assertTrue(process.login_shell_cache_enabled())
+        self.assertEqual(
+            await self.output('printf %s "${RDR_NOT_EXPORTED:-missing}"'), b"missing"
+        )
+
+    async def test_default_keeps_profile_function_and_dynamic_export(self) -> None:
+        home = self.use_profile("")
+        (home / ".profile").write_text(
+            "rdr_profile_fn() { printf function-ok; }\n"
+            "export RDR_DYNAMIC=from-profile\n"
+        )
+        os.environ.pop("RDR_LOGIN_SHELL_CACHE", None)
+        process._LOGIN_ENV = None
+        process._LOGIN_ENV_FAILED = False
+        self.assertEqual((await self.output("type -t rdr_profile_fn")).strip(), b"function")
+        self.assertEqual(await self.output('printf %s "$RDR_DYNAMIC"'), b"from-profile")
+        os.environ["RDR_LOGIN_SHELL_CACHE"] = "1"
+        process._LOGIN_ENV = None
+        process._LOGIN_ENV_FAILED = False
+        self.assertNotEqual((await self.output("type -t rdr_profile_fn")).strip(), b"function")
+        self.assertEqual(await self.output('printf %s "$RDR_DYNAMIC"'), b"from-profile")
+
+    async def test_warm_login_env_is_opt_in(self) -> None:
+        self.use_profile("export RDR_LOGIN_CACHE_TEST=from-profile\n")
+        os.environ.pop("RDR_LOGIN_SHELL_CACHE", None)
+        process._LOGIN_ENV = None
+        process._LOGIN_ENV_FAILED = False
+        original = process._probe_login_env
+        probes = 0
+
+        async def counted():
+            nonlocal probes
+            probes += 1
+            return await original()
+
+        process._probe_login_env = counted
+        self.addCleanup(setattr, process, "_probe_login_env", original)
+        await process.warm_login_env()
+        self.assertEqual(probes, 0)
+        os.environ["RDR_LOGIN_SHELL_CACHE"] = "1"
+        process._LOGIN_ENV = None
+        process._LOGIN_ENV_FAILED = False
+        await process.warm_login_env()
+        await process.warm_login_env()
+        self.assertEqual(probes, 1)
 
     async def test_cache_does_not_keep_unexported_profile_variables(self) -> None:
         self.use_profile("RDR_NOT_EXPORTED=local-only\n", cache=False)

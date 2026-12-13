@@ -135,7 +135,7 @@
 | L10 | 补低成本诊断事件 | done（代码+测试） | `relay.probe_slow`、`relay.heartbeat_gap`、`relay.session_closed`；不含命令/输出/凭据，不改变心跳与电源策略 |
 | L11 | Mac 网络事件关联专项 | closed | 用户已确认关机；不再投入无依据的 Mac 网络根因调查 |
 | L12 | #214/#215 制品核对 | done | wheel SHA `c9caafbc…`；已核对 Relay 诊断与 Gateway 字段均在制品内 |
-| L13 | 四台常驻设备可回滚发布验收 | prepared | 目标、回滚点、指标口径见 results 第 10 节；生产切换由主控/现有授权通路执行 |
+| L13 | 四台常驻设备可回滚发布验收 | done（4/4，即时验收） | 兼容性：Runtime 模块未变，Relay 只改心跳与日志。四台均 `334e96b`，旧 Runtime `10ab85e`/epoch 未变；systemd 与 supervisor 回滚备份保留；RDC 仅作为 Relay 自身恢复通路 |
 
 ### 四台常驻设备主线（2026-12-13 起）
 
@@ -145,13 +145,15 @@
 | ID | 任务 | 状态 | 口径 / 证据 |
 |---|---|---|---|
 | R1 | 核对 #214/#215 制品 | done | wheel SHA `c9caafbc…`；Relay 诊断与 Gateway 字段已在制品内 |
-| R2 | 四台设备可回滚发布验收 | prepared | 旧 venv/unit 备份、SHA 校验、逐台 epoch/identity；切换由主控执行 |
-| R3 | 长连接与异常掉线区分 | pending | 区分计划维护重启/关机与无计划掉线；关联 `session_closed`、`heartbeat_gap`、`probe_slow` |
-| R4 | 长空闲首次请求 | pending | 空闲 ≥5 min 与 ≥30 min 后各执行无副作用 start/read；记录 `start_ack_ms`、首次输出、端到端 |
+| R2 | 四台设备可回滚发布验收 | done（4/4，即时验收） | Relay-only：只改 Relay 启动路径，保留旧 Runtime/epoch/进程。四台均 `334e96b`，Runtime `10ab85e`，PID/epoch 未变，真实 RDR start/read 退出 0，最终 5/5 Ready；回滚备份已保留。长空闲/长期 SLO 未验证。详见 [`rdr-fleet-relay-upgrade-results.md`](rdr-fleet-relay-upgrade-results.md) |
+| R3 | 长连接与异常掉线区分 | partial（短期窗口） | 06:45–11:14 UTC 六条 offline：四次 `IncompleteReadError` 对应 Relay-only 维护窗口（Ready 恢复 0.202/0.290/2.005/2.085 s）；`lemon_32t` 07:38 `TimeoutError` 早于发布；Mac 07:25 排除常驻指标。最后一次升级后无新增 offline；约 2 小时，不构成长期 SLO |
+| R4 | 长空闲首次请求 | partial（单样本） | `lemon_hnsw` 距最近 100 条历史中上次调用约 123 分钟（调用间隔代理，不是 TCP idle）；`rdr-r4-idle-hnsw-20261213` epoch 不变、exit 0、eof；connect 1526/start_ack 1088/first_output_total 3105/tool_total 3106 ms。5/30 分钟阶梯与长期结论仍待样本 |
 | R5 | 登录 / Token 续期 | partial | 本地 1/8/24 h 与并发过期已用可控时钟覆盖；真实 ChatGPT 侧未验证，不改 Auth0 |
 | R6 | 失败恢复 | done（沿用 #208） | 原 `execution_id` + epoch 查询；`not_found` 只表示查询时刻无记录；不跨 provider 盲重放 |
-| R7 | HC ls/get/read/send 端到端 | pending | 原生 HC 基线 4.3/1.7/1.5 ms；RDR 侧记录工具成功、执行完成、端到端时延三项 |
-| R8 | 调用历史持久化与统计 | pending | Gateway 重启后的可见性、有限保留、请求↔连接↔执行关联；不记录命令/输出/凭证 |
+| R7 | HC ls/get/read/send 端到端 | in-progress（opt-in 缓存已修正，待分步发布） | 真实样本：本地 4.48/2.23/2.21 ms；三次 RDR `tool_total` 1092/1088/1157，批量三操作 1197 ms。登录环境缓存改为 **opt-in**：默认 fresh `bash -lc`，保留 profile 函数（`iscc`/`pro_cc`）、alias、动态环境；显式 `RDR_LOGIN_SHELL_CACHE=1` 时短命令 start p50 416.8→6.7 ms、tool_total 411→2 ms。新增 profile function/dynamic env/default-vs-opt-in 回归；11 项 cache 测试通过。Runtime 分步发布由主控协调，默认制品不改变语义；真实 HC 复测待发布 |
+| R8 | 调用历史持久化与统计 | done（生产已验收） | Gateway `66c087d` / wheel `53e199fb…` / 26/26 源码匹配；历史路径 `usage.jsonl`，目录 0700/文件 0600/owner `rdr-gateway`；两次 PID 460108→460189，5/5 Ready、epoch 不变，4 条历史保留、`since` 不变、实际 5 条且字段 allowlist。重启期间一次并发 `yhn start_process` 为 `cancelled`、未重放；无 execution ID 关联，不认定与同窗口 exited-0 记录是同一调用。原 #223 制品不得投产。详见 [`rdr-usage-history-results.md`](rdr-usage-history-results.md) |
+| R9 | RDC 输出行为兼容 | done（Gateway-only 代码） | `read_process_output` 行 offset/length（含负尾部）与字节 cursor 共存；`interact_with_process` `wait_for_prompt` + `prompt_found`；`get_more_search_results` 结果 offset/length + `next_offset`。PDF/Office/URL、搜索 context/hidden 仍 external。6 项新测试；矩阵 16/22/23 已更新 |
+| R10 | 批次制品与发布清单 | done（准备） | 最终 wheel `8c592a03…` 从 `main` `3693c55` 构建；安装后 RDC/usage/login 27 passed；分层、验收和回滚见 [`rdr-batch-20261213-results.md`](rdr-batch-20261213-results.md) |
 
 已提供基线：`lemon_32t` 51 次 `start_process` p50 1202 ms、p95 1778 ms、p99 4351 ms，
 48 次读取 p50 361 ms、p95 1830 ms；>5 分钟空闲 6/6 成功，>30 分钟 2/2 成功；#208
@@ -207,13 +209,16 @@
 |---|---|---|---|
 | F1 | 四台 Linux 的 Relay、Runtime source digest | done（4/4） | 用户通过现有 RDR 读取运行进程。Chief 从 #208 和 main 重算同一摘要。D2 另有此前的独立 SSH 读回 |
 | F2 | 按指纹判断设备版本漂移 | done | D1–D4 的 Relay、Runtime 均匹配 `10ab85e`，这批 Linux 无版本漂移 |
-| F3 | Linux Relay 退出 3 后的 supervisor 策略 | in-progress（2/4 核验） | 用户读取 D1/D2 systemd，Relay 已生效 `Restart=always` 与 `RestartPreventExitStatus=3`。D2 另有此前的独立 SSH 读回。D3/D4 的 supervisor 未复核 |
+| F3 | Linux Relay 退出 3 后的 supervisor 策略 | done（4/4 配置核验） | `yhn`/`yhn2` systemd 已生效 `Restart=always` 与 `RestartPreventExitStatus=3`；`lemon_32t`/`lemon_hnsw` 容器 `[program:rdr-relay]` 为 `autostart=true`、`autorestart=unexpected`、`exitcodes=0,3`、`startsecs=2`、`startretries=5`、`stopasgroup/killasgroup=true`，两台 RUNNING。这是配置核验，不等于已在生产注入退出 3 |
 | F4 | Mac 开机/登录/网络恢复后自动接入 | pending | 只验收自动接入与复用原设备身份，不要求关机在线，不改电源策略 |
 | F5 | 四台常驻设备的生产 idle/disconnect 与 `tools/list=48` | pending | 主线转向 `lemon_32t`、`lemon_hnsw`、`yhn`、`yhn2`；区分计划维护与异常掉线，真实客户端结果仍需观测 |
 
 本轮交付只读证据与文档候选。Chief 按项目门禁处理合入。生产 unit、设备升级、Gateway 切换及发布另行授权。
 
-### 图标与真实调用标识（2026-12-13）
+### 图标与真实调用标识（2026-12-13，用户明确 deferred）
+
+2026-12-13 用户明确：图标为非阻塞客户端问题，标为 deferred，不再投入。以下保留代码与
+wire metadata 结果，供以后需要时查阅；不再安排 UI 验证或部署。
 
 主控已在插件编辑器发布过 1.1.0 的 `logo` / `composerIcon`，但实际调用区域仍显示通用
 connector 标识。插件品牌配置、插件 manifest、MCP `serverInfo` / `tools/list` icons 是
@@ -227,8 +232,8 @@ connector 标识。插件品牌配置、插件 manifest、MCP `serverInfo` / `to
 | I3 | 现有工具 `tools/list` icons | done（代码+wire test） | 所有工具共享同一 Icon，不新增图标工具，不改 schema/auth |
 | I4 | 同源只读图标路由 | done（代码+测试） | `GET /rdr-icon.svg` 返回 `image/svg+xml`，不要求 bearer token |
 | I5 | 依赖兼容 | done | mcp 1.26.0 与 1.30.0 均支持 `icons`；按签名探测，不支持时不声明 |
-| I6 | Gateway 部署与公网只读核对 | pending | 由主控/现有授权通路执行；核对 200、MIME 和 wire metadata |
-| I7 | ChatGPT 执行区域真实渲染 | pending | 主控验收；若协议正确但 UI 仍不显示，记录为 ChatGPT 侧未使用该元数据，不虚报 |
+| I6 | Gateway 部署与公网只读核对 | deferred | 用户明确非阻塞，不再投入 |
+| I7 | ChatGPT 执行区域真实渲染 | deferred | 用户明确非阻塞，不再投入 |
 
 ### P0-0 ChatGPT 工具注册为 0（先于 33/33）
 
@@ -293,7 +298,7 @@ ChatGPT `initialize`/`tools/list`；真实 E2E 仍未验收，根因未定。等
 | T1.1 | 增加 token 拒绝诊断 | done | T0.7；仅记录固定原因和布尔值 |
 | T1.2 | 核对现有 OAuth 配置能否完成 P0 | done | rc3 以现有授权完成真实工具发现和调用 |
 | T1.3 | 真实 ChatGPT `list_devices`、`doctor`、异步 `start_process` 与 `read_process_output` | done | 初次验收 3/3。最新用户验收扩展到五台，含 `get_process`，见 Fleet 稳定性收敛 |
-| T1.4 | 真实 ChatGPT 文件读写 | pending | #205 提供本地回归；仍需真实客户端证据 |
+| T1.4 | 真实 RDR 文件读写 | done（真实设备） | `lemon_32t` 经真实 RDR `write_file`/`read_file`/`get_file_info`：UTF-8 三行 57 bytes，完整读回一致；`offset=1 length=2` 返回第二三行，`offset=-1 length=1` 返回第三行；`lines_complete=true`、`lines=3`、mode 0600；临时文件已 unlink 并验证不存在，exit 0。这是 RDR 工具证据，不是 ChatGPT UI 验收 |
 
 ### P0-2 MCP 原生图片返回
 

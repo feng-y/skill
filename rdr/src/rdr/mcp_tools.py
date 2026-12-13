@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import posixpath
+import re
 import shlex
 import tempfile
 import time
@@ -223,25 +224,137 @@ class Devices(Protocol):
 
 
 class Usage:
-    """In-memory call observability. Records names, sizes and timings only."""
+    """Call observability over the retained window. Records names, sizes and timings only.
 
-    def __init__(self, recent: int = 100, *, scoped: bool = False) -> None:
+    Counts follow the deque: evicting an old entry also removes its count, so
+    ``stats`` is identical before and after a restart that reloads the same
+    retained entries. ``reconnects`` stays process-lifetime. With ``path`` the
+    newest entries survive a restart as bounded JSONL; the file holds at most
+    twice the retained count and never contains tool arguments, command output,
+    file contents, tokens or credentials.
+    """
+
+    def __init__(self, recent: int = 1000, *, scoped: bool = False,
+                 path: str | Path | None = None) -> None:
+        if recent < 1:
+            raise ValueError("recent must be >= 1")
         self.started_at = time.time()
         self.scoped = scoped
         self.calls: Counter[tuple[str | None, str]] = Counter()
         self.failures: Counter[tuple[str | None, str]] = Counter()
         self.reconnects: Counter[str] = Counter()
         self.recent: deque[dict[str, Any]] = deque(maxlen=recent)
+        self.path = Path(path).expanduser() if path is not None else None
+        self._line_count = 0
+        self._load()
 
     def record(self, entry: dict[str, Any]) -> None:
         logger.info("rdr.mcp.call %s", json.dumps(entry, sort_keys=True))
         device = entry["device"] if self.scoped else None
         if self.scoped and (device is None or entry["error"] == "denied"):
             return
+        if self.recent.maxlen and len(self.recent) == self.recent.maxlen:
+            self._uncount(self.recent[0])
+        self.recent.append(entry)
+        self._count(entry)
+        self._append(entry)
+
+    def _count(self, entry: dict[str, Any]) -> None:
+        device = entry["device"] if self.scoped else None
         self.calls[device, entry["tool"]] += 1
         if not entry["ok"]:
             self.failures[device, f"{entry['tool']}:{entry['error']}"] += 1
-        self.recent.append(entry)
+
+    def _uncount(self, entry: dict[str, Any]) -> None:
+        device = entry["device"] if self.scoped else None
+        key = (device, entry["tool"])
+        self.calls[key] -= 1
+        if self.calls[key] <= 0:
+            del self.calls[key]
+        if not entry["ok"]:
+            key = (device, f"{entry['tool']}:{entry['error']}")
+            self.failures[key] -= 1
+            if self.failures[key] <= 0:
+                del self.failures[key]
+
+    @staticmethod
+    def _valid(entry: Any) -> bool:
+        """A history line must carry every field the counters read."""
+        return (isinstance(entry, dict)
+                and isinstance(entry.get("tool"), str)
+                and "device" in entry
+                and (entry["device"] is None or isinstance(entry["device"], str))
+                and isinstance(entry.get("at"), (int, float))
+                and not isinstance(entry.get("at"), bool)
+                and "ok" in entry and isinstance(entry["ok"], bool)
+                and "error" in entry
+                and (entry["error"] is None or isinstance(entry["error"], str)))
+
+    def _load(self) -> None:
+        if self.path is None:
+            return
+        retained: deque[dict[str, Any]] = deque(maxlen=self.recent.maxlen)
+        lines = 0
+        try:
+            with open(self.path, encoding="utf-8") as source:
+                for line in source:
+                    lines += 1
+                    try:
+                        entry = json.loads(line)
+                    except ValueError:
+                        continue  # a torn append is not a reason to lose the rest
+                    if not self._valid(entry):
+                        continue
+                    if self.scoped and (entry["device"] is None or entry["error"] == "denied"):
+                        continue
+                    retained.append(entry)
+            self._line_count = lines
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            logger.warning("rdr.mcp.usage_history_load_failed path=%s error=%s",
+                           self.path, type(exc).__name__)
+            return
+        self.recent.extend(retained)
+        for entry in self.recent:
+            self._count(entry)
+
+    @staticmethod
+    def _line(entry: dict[str, Any]) -> bytes:
+        return (json.dumps(entry, sort_keys=True, separators=(",", ":")) + "\n").encode()
+
+    def _append(self, entry: dict[str, Any]) -> None:
+        if self.path is None:
+            return
+        try:
+            data = self._line(entry)
+            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            try:
+                os.fchmod(fd, 0o600)
+                os.write(fd, data)
+            finally:
+                os.close(fd)
+            self._line_count += 1
+            limit = self.recent.maxlen
+            if limit and self._line_count >= limit * 2:
+                self._rewrite()
+        except OSError as exc:
+            logger.warning("rdr.mcp.usage_history_write_failed path=%s error=%s",
+                           self.path, type(exc).__name__)
+
+    def _rewrite(self) -> None:
+        if self.path is None:
+            return
+        temp = self.path.with_name(self.path.name + ".tmp")
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            for entry in self.recent:
+                os.write(fd, self._line(entry))
+        finally:
+            os.close(fd)
+        os.replace(temp, self.path)
+        self._line_count = len(self.recent)
 
     def stats(self, allowed: Callable[[str], bool]) -> dict[str, Any]:
         def counts(counter: Counter[tuple[str | None, str]]) -> dict[str, int]:
@@ -252,7 +365,7 @@ class Usage:
             return dict(total)
 
         return {
-            "since": self.started_at,
+            "since": float(self.recent[0]["at"]) if self.recent else self.started_at,
             "calls": counts(self.calls),
             "failures": counts(self.failures),
             "reconnects": {device: n for device, n in self.reconnects.items() if allowed(device)},
@@ -361,6 +474,15 @@ def _partial_tail(data: bytes) -> int:
             need = 2 if lead >> 5 == 0b110 else 3 if lead >> 4 == 0b1110 else 4 if lead >> 3 == 0b11110 else 1
             return i if need > i else 0
     return 0
+
+
+_PROMPT_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+
+def _prompt_at_end(text: str) -> bool:
+    """A conservative prompt signal for the last non-empty line."""
+    lines = [line for line in _PROMPT_ANSI.sub("", text).splitlines() if line.strip()]
+    return bool(lines and re.search(r"[\w./~@:-]*[$#%>❯]\s*$", lines[-1]))
 
 
 def _text(meta: dict[str, Any], data: bytes) -> dict[str, Any]:
@@ -642,7 +764,7 @@ def build_server(
 
     @tool()
     async def get_usage_stats(deviceId: str | None = None) -> dict[str, Any]:
-        """Call counts, failures by category and reconnects since the adapter started."""
+        """Call counts and failures over retained history; reconnects since process start."""
         return tools.usage.stats(tools.allowed)
 
     @tool()
@@ -651,7 +773,7 @@ def build_server(
         since: str | None = None, toolName: str | None = None,
         deviceId: str | None = None,
     ) -> dict[str, Any]:
-        """Recent calls: tool, device, ok/error category, elapsed_ms, bytes, first_output_ms."""
+        """Recent retained calls: tool, device, ok/error category, elapsed_ms, bytes, first_output_ms."""
         calls = [c for c in tools.usage.recent if c["device"] is None or tools.allowed(c["device"])]
         if toolName is not None:
             calls = [c for c in calls if c["tool"] == toolName]
@@ -864,16 +986,25 @@ def build_server(
         timeout_ms: int | None = None,
         epoch: str | None = None,
     ) -> dict[str, Any]:
-        """Read output from a byte cursor. Continue from the returned `next`.
+        """Read output by byte cursor or by line range. Continue from `next`.
 
         RDC compatibility: pass `deviceId` and `pid`; `timeout_ms` maps to
-        wait_seconds. RDC `offset`/`length` are result offsets, not byte
-        cursors, so they are rejected rather than misread.
-        `truncated` means bytes before `start` were evicted. `eof` with a final
-        `state` means the process ended and all output was read.
+        wait_seconds. With `offset`/`length`, lines are selected from the
+        currently retained stream; `offset<0` counts from the tail and
+        `length` caps the line count. The returned `next` is a byte cursor, so
+        the caller can switch to cursor/max_bytes on the next call. `cursor`
+        and `offset` are mutually exclusive. `truncated` means bytes before
+        `start` were evicted. `eof` with a final `state` means the process
+        ended and all output was read.
         """
-        if offset is not None or length is not None:
-            raise ToolError("[unsupported] RDC offset/length are not byte cursors; use cursor/max_bytes")
+        line_mode = offset is not None or length is not None
+        if line_mode:
+            if cursor:
+                raise ToolError("[invalid] cursor and offset/length are mutually exclusive")
+            if offset is None:
+                offset = 0
+            if length is not None and length < 0:
+                raise ToolError("[invalid] length must be >= 0")
         device = device_id(device, deviceId)
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
@@ -885,6 +1016,36 @@ def build_server(
                 record = await managed_by_pid(client, device, pid)
                 execution_id = record["execution_id"]
             effective_wait = wait_seconds if timeout_ms is None else timeout_ms / 1000
+            if line_mode:
+                meta, data = await client.read_process(
+                    execution_id,
+                    stream=stream,
+                    cursor=0,
+                    max_bytes=MAX_READ_BYTES,
+                    wait=max(0.0, min(effective_wait, 30.0)),
+                    epoch=tools.epoch_for(device, execution_id, epoch),
+                )
+                page = _text(meta, data)
+                lines = page["text"].splitlines(keepends=True)
+                total = len(lines)
+                start_line = max(0, total + offset) if offset < 0 else min(offset, total)
+                end_line = total if length is None else min(total, start_line + length)
+                selected = lines[start_line:end_line]
+                before = "".join(lines[:start_line]).encode("utf-8")
+                body = "".join(selected).encode("utf-8")
+                start_byte = meta["start"] + len(before)
+                next_byte = start_byte + len(body)
+                return {
+                    "text": "".join(selected),
+                    "start": meta["start"], "next": next_byte,
+                    "earliest": meta["earliest"], "latest": meta["latest"],
+                    "truncated": meta["truncated"], "eof": meta["eof"],
+                    "offset": offset, "length": length,
+                    "start_line": start_line, "total_lines": total,
+                    "lines_complete": (not meta["truncated"]) and next_byte >= meta["latest"],
+                    "mode": "lines",
+                    "_bytes": len(body),
+                }
             meta, data = await client.read_process(
                 execution_id,
                 stream=stream,
@@ -913,14 +1074,11 @@ def build_server(
         """Send input to a process started with stdin=true, then read stdout from `cursor`.
 
         RDC compatibility: pass `deviceId` and `pid`; `timeout_ms` maps to
-        wait_seconds. `wait_for_prompt` is rejected because the wait is a
-        byte-cursor hint, not prompt detection. Read again from `next`.
+        wait_seconds. With `wait_for_prompt`, keep reading until the output
+        ends in a prompt or the wait expires; `prompt_found` reports which
+        happened. Read again from `next`.
         """
         device = device_id(device, deviceId)
-        if wait_for_prompt:
-            raise ToolError(
-                "[unsupported] wait_for_prompt is not available; read from the returned cursor"
-            )
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             nonlocal execution_id
@@ -933,10 +1091,34 @@ def build_server(
             bound = tools.epoch_for(device, execution_id, epoch, required=True)
             effective_wait = wait_seconds if timeout_ms is None else timeout_ms / 1000
             await client.write_process(execution_id, input.encode("utf-8"), epoch=bound)
-            meta, data = await client.read_process(
-                execution_id, cursor=cursor, wait=max(0.0, min(effective_wait, 30.0)), epoch=bound
-            )
-            return {**_text(meta, data), "_bytes": len(data)}
+            if not wait_for_prompt:
+                meta, data = await client.read_process(
+                    execution_id, cursor=cursor, wait=max(0.0, min(effective_wait, 30.0)), epoch=bound
+                )
+                return {**_text(meta, data), "_bytes": len(data)}
+            deadline = time.monotonic() + max(0.0, min(effective_wait, 30.0))
+            text, position, total_bytes, prompt_found, truncated = [], cursor, 0, False, False
+            for _ in range(100):
+                remaining = max(0.0, deadline - time.monotonic())
+                meta, data = await client.read_process(
+                    execution_id, cursor=position, wait=remaining, epoch=bound
+                )
+                page = _text(meta, data)
+                text.append(page["text"])
+                position = page["next"]
+                total_bytes += len(data)
+                truncated = truncated or meta["truncated"]
+                if _prompt_at_end("".join(text)):
+                    prompt_found = True
+                    break
+                if meta["eof"] or remaining <= 0:
+                    break
+            return {
+                "text": "".join(text), "start": cursor, "next": position,
+                "earliest": meta["earliest"], "latest": meta["latest"],
+                "truncated": truncated, "eof": meta["eof"],
+                "prompt_found": prompt_found, "_bytes": total_bytes,
+            }
 
         return await tools.call("interact_with_process", device, work)
 
@@ -1564,24 +1746,63 @@ def build_server(
         wait_seconds: float = 1.0,
         epoch: str | None = None,
     ) -> dict[str, Any]:
-        """Next page of a search from `cursor` (the previous next_cursor).
+        """Next page of a search from `cursor` or by result `offset`/`length`.
 
-        RDC compatibility: sessionId aliases search_id. RDC `offset`/`length`
-        are result offsets, not RDR byte cursors; they are rejected rather
-        than misread.
+        RDC compatibility: sessionId aliases search_id. With `offset`/`length`,
+        page through result objects from the retained stream; `next_offset`
+        continues the result walk. `cursor` and `offset`/`length` are mutually
+        exclusive; the byte cursor remains available for stream-style callers.
         """
         search_id = search_id or sessionId
         if not search_id:
             raise ToolError("[invalid] search_id or sessionId is required")
-        if offset is not None or length is not None:
-            raise ToolError("[unsupported] RDC result offsets are not byte cursors; use cursor/next_cursor")
+        result_mode = offset is not None or length is not None
+        if result_mode:
+            if cursor:
+                raise ToolError("[invalid] cursor and offset/length are mutually exclusive")
+            if offset is None:
+                offset = 0
+            if offset < 0 or (length is not None and length < 0):
+                raise ToolError("[invalid] offset/length must be >= 0")
         device = device_id(device, deviceId)
 
         async def work(client: RDRClient | None) -> dict[str, Any]:
             assert client is not None
-            page = await _page(client, search_id, cursor, wait_seconds, tools.epoch_for(device, search_id, epoch))
+            bound = tools.epoch_for(device, search_id, epoch)
+            if not result_mode:
+                page = await _page(client, search_id, cursor, wait_seconds, bound)
+                tools.remember(device, {"execution_id": search_id, "epoch": page["epoch"]})
+                return page
+            position, collected, total_bytes = 0, [], 0
+            summary = None
+            truncated = finished = False
+            state = None
+            for _ in range(100):
+                previous = position
+                page = await _page(client, search_id, position, wait_seconds, bound)
+                collected.extend(page["results"])
+                total_bytes += page["_bytes"]
+                truncated = truncated or page["truncated"]
+                summary = page["summary"] or summary
+                finished = page["finished"]
+                state = page["state"]
+                position = page["next_cursor"]
+                if finished or (length is not None and len(collected) >= offset + length):
+                    break
+                if not page["results"] and position == previous:
+                    break
+            end = None if length is None else offset + length
+            selected = collected[offset:end]
             tools.remember(device, {"execution_id": search_id, "epoch": page["epoch"]})
-            return page
+            return {
+                "search_id": search_id, "results": selected,
+                "offset": offset, "length": length,
+                "next_offset": offset + len(selected),
+                "total_results": len(collected),
+                "next_cursor": position, "truncated": truncated,
+                "finished": finished, "summary": summary, "state": state,
+                "_bytes": total_bytes,
+            }
 
         return await tools.call("get_more_search_results", device, work)
 
