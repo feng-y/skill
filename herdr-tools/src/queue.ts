@@ -23,6 +23,21 @@ const lines=(s:string)=>s.replace(/\r\n/g,'\n').split('\n');
 const trailing=(s:string)=>s.replace(/\u00a0/g,' ').trimEnd();
 const rule=(s:string)=>/^─{10,}$/.test(s.trim());
 const compact=(s:string)=>s.replace(/\s/g,'');
+// Only characters with known terminal width. Ambiguous-width symbols,
+// combining characters, and emoji need real display evidence before a pull.
+function knownColumns(text:string):number|null{
+  let width=0;
+  for(const ch of text){
+    const cp=ch.codePointAt(0)!;
+    if(cp>=0x20&&cp<=0x7e)width++;
+    else if((cp>=0x2e80&&cp<=0x303e)||(cp>=0x3041&&cp<=0x30ff)||
+      (cp>=0x3400&&cp<=0x4dbf)||(cp>=0x4e00&&cp<=0x9fff)||
+      (cp>=0xac00&&cp<=0xd7a3)||(cp>=0xf900&&cp<=0xfaff)||
+      (cp>=0xff01&&cp<=0xff60))width+=2;
+    else return null;
+  }
+  return width;
+}
 function emptyRows(a:string[]){return a.length===0||a.every(x=>!x.trim());}
 export function claudeBox(screen:string):{rows:string[];width:number;room:number}|null{
   const ls=lines(screen),rules=ls.map((s,i)=>rule(s)?i:-1).filter(i=>i>=0);
@@ -145,8 +160,8 @@ export function queueView(app:string,session:string,binding:string,turn:number|n
     const exact=!!log?.complete&&aligned&&entries.length===visible.items.length&&
       entries.every((x,i)=>x.text!==null&&x.text===visible.items[i]);
     const text=entries.map(x=>x.text??'').join('\n'),rows=text.split('\n');
-    const displayable=!!box&&rows.length<=box.room&&rows.length<=20&&
-      rows.every(s=>s.length>0&&s.length<=box.width&&s===s.trimEnd()&&/^[\x20-\x7e]+$/.test(s)&&!rule(s));
+    const displayable=!!box&&rows.length<=box.room&&rows.length<=20&&rows[0]!==''&&rows.at(-1)!==''&&
+      rows.every(s=>{const width=knownColumns(s);return width!==null&&width<=box.width&&s===s.trimEnd()&&!rule(s);});
     const pullable=exact&&visible.empty&&displayable&&turn!==null;
     return {...base,state:'visible',items,source:aligned?'log_and_screen':'screen_only',partial:!exact,
       pullable,request_id:pullable?digest({binding,turn,items:entries}):null,

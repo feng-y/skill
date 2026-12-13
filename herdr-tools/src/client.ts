@@ -538,16 +538,19 @@ export class HerdrClient implements HerdrReader {
       result.state=state;result.reason=reason;
       await this.queueClaims.save(result);
     };
-    const key=async(k:'up'|'ctrl+u')=>{
+    const deadline=Date.now()+60_000;
+    const key=async(k:'up'|'ctrl+u',verify:()=>Promise<unknown>)=>{
       // Persist the attempted step first. Only these two non-submitting keys
       // are used. A transport failure is not permission to repeat a key.
       result.keys_sent++;
       await this.queueClaims.save(result);
+      if(Date.now()>=deadline)throw new HerdrError('unconfirmed','queue withdrawal reached its time bound');
+      await verify();
       await this.hc.call(['keys','--json',local,k],12000);
     };
     let recovered=false;
     try{
-      await key('up');
+      await key('up',checked);
       let rows:string[]|undefined;
       for(let i=0;i<6;i++){
         const s=await freshScreen(),box=claudeBox(s);
@@ -562,12 +565,17 @@ export class HerdrClient implements HerdrReader {
       // clearing anything, so a caller can recover it even on transport loss.
       await save('partial','exact queued text recovered; input not yet cleared');
       const same=(a:string[],b:string[])=>digest(a)===digest(b);
-      for(let step=0;step<2*rows.length+4;step++){
+      const clearLimit=2*rows.length+4;
+      for(let step=0;step<clearLimit;step++){
         const s=await freshScreen(),box=claudeBox(s);
         if(!box||!same(box.rows,rows)||s.split('\n').some(l=>l.trim()==='ctrl+enter to send now'))
           throw new HerdrError('changed','input or queue changed while clearing');
         const next=clearedRows(rows);
-        await key('ctrl+u');
+        await key('ctrl+u',async()=>{
+          const check=await freshScreen(),current=claudeBox(check);
+          if(!current||!same(current.rows,rows!)||check.split('\n').some(l=>l.trim()==='ctrl+enter to send now'))
+            throw new HerdrError('changed','input changed before clear key');
+        });
         let transitioned=false;
         for(let i=0;i<6;i++){
           const s=await freshScreen(),box=claudeBox(s);

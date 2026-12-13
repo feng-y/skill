@@ -10,8 +10,9 @@ type Page = {session:string;events?:Event[];hits?:Event[];resources?:Resource[];
 type Status = {model:string|null;provider:string|null;effort:string|null;context_window:number|null;usage?:{scope:string;input_tokens:number|null;output_tokens:number|null;total_tokens:number|null;cost:number|null};limitations?:string[]};
 type Commands = {commands:{name:string;kind:string;source:string;description:string;availability:string;opens_screen:boolean|null}[];models:{id:string;label:string;source:string}[];partial:boolean};
 type Glance = {start_known:boolean;history_partial:boolean;last_failed_command:string|null;last_test_after_edit:string;facts:{tool_calls:number;tool_results:number;observed_edit_paths:string[]}};
-type Mode = 'history'|'search'|'resources'|'status'|'commands'|'glance';
-const labels:Record<Mode,string>={history:'历史',search:'检索',resources:'资源',status:'模型状态',commands:'命令与 Skills',glance:'本轮事实'};
+type Queue = {state:string;session:string|null;items:{text:string|null;event_id:string|null}[];partial:boolean;reason:string|null};
+type Mode = 'history'|'search'|'resources'|'status'|'commands'|'glance'|'queue';
+const labels:Record<Mode,string>={history:'历史',search:'检索',resources:'资源',status:'模型状态',commands:'命令与 Skills',glance:'本轮事实',queue:'原生队列'};
 async function read<T>(address:string,operation:string,params:URLSearchParams,signal:AbortSignal):Promise<T>{
   const r=await fetch(API_BASE+'/herdr/agents/'+encodeURIComponent(address)+'/'+operation+(params.size?'?'+params:''),
     {credentials:'same-origin',signal,headers:{Accept:'application/json'}});
@@ -37,7 +38,7 @@ function NativeImage({address,session,event}:{address:string;session:string;even
 }
 export function HerdrMore({address,session}:{address:string;session:string}){
   const [mode,setMode]=useState<Mode|null>(null),[query,setQuery]=useState(''),[activeQuery,setActiveQuery]=useState('');
-  const [value,setValue]=useState<Page|Status|Commands|Glance|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(false);
+  const [value,setValue]=useState<Page|Status|Commands|Glance|Queue|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(false);
   const controller=useRef<AbortController|null>(null);
   useEffect(()=>()=>controller.current?.abort(),[]);
   async function load(next:Mode,direction:'older'|'newer'='older',cursor?:unknown,q=activeQuery){
@@ -49,7 +50,7 @@ export function HerdrMore({address,session}:{address:string;session:string}){
       if(next==='search'){p.set('query',q);setActiveQuery(q);}
     }
     try{
-      const result=await read<Page|Status|Commands|Glance>(address,next,p,abort.signal);
+      const result=await read<Page|Status|Commands|Glance|Queue>(address,next,p,abort.signal);
       if('session' in result&&result.session&&result.session!==session)throw Error('会话已切换，请刷新');
       if(!abort.signal.aborted)setValue(result);
     }catch(e){if(!abort.signal.aborted){setError(String(e));setValue(null);}}
@@ -62,7 +63,7 @@ export function HerdrMore({address,session}:{address:string;session:string}){
   }
   const page=value&&mode!==null&&['history','search','resources'].includes(mode)&&'session' in value?value as Page:null;
   const status=mode==='status'?value as Status|null:null,commands=mode==='commands'?value as Commands|null:null,
-    glance=mode==='glance'?value as Glance|null:null;
+    glance=mode==='glance'?value as Glance|null:null,queue=mode==='queue'?value as Queue|null:null;
   return <section className="herdr-more">
     <h3>会话详情</h3>
     <div className="herdr-more-controls">{(Object.keys(labels) as Mode[]).map(m=>
@@ -91,6 +92,12 @@ export function HerdrMore({address,session}:{address:string;session:string}){
     {!loading&&commands&&<><p className="herdr-muted">参考内置命令和已配置候选；不代表当前会话已加载。</p>
       {commands.commands.map((c,i)=><p key={c.name+':'+i}><code>{c.name}</code> · {c.kind} · {c.source}{c.opens_screen?' · 打开终端选择器':''} {c.description}</p>)}
       {commands.models.map(m=><p key={m.id}><code>{m.id}</code> · {m.source}</p>)}</>}
+    {!loading&&queue&&<>
+      <p>原生队列：{queue.state==='visible'?'已观察到':queue.state==='empty'?'为空':queue.state==='not_working'?'当前未运行':queue.state==='unsupported'?'Runtime 暂无适配':'无法确认'} · {queue.items.length} 条</p>
+      {queue.partial&&<p className="herdr-muted">仅显示可观察内容，不保证队列完整。</p>}
+      {queue.items.map((item,i)=><article className="herdr-event" key={item.event_id??i}><h4>排队消息 {i+1}</h4><pre>{item.text??'原生文本未完整记录'}</pre></article>)}
+      <button onClick={()=>void load('queue')}>刷新队列</button>
+    </>}
     {!loading&&glance&&<><p>{glance.start_known?'本轮起点已定位':'本轮起点未确定'} · {glance.facts.tool_calls} 次调用 / {glance.facts.tool_results} 次结果</p>
       {glance.last_failed_command&&<pre>{glance.last_failed_command}</pre>}<p>编辑后测试记录：{glance.last_test_after_edit}</p>
       {glance.facts.observed_edit_paths.map(p=><p key={p}><code>{p}</code></p>)}<p className="herdr-muted">原生执行事实，不是验收结论。</p></>}

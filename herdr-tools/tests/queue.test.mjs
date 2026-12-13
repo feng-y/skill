@@ -80,3 +80,11 @@ test('library withdrawal checks live identity and exact composer, stores result,
   assert.deepEqual(await c.pullQueue('t1',q.binding,q.request_id),receipt);
   assert.equal(keys.length,2);
 });
+
+test('queue withdrawal supports exact visible CJK and refuses ambiguous-width input',()=>{
+  const item=text=>({text,event_id:'e'});
+  const exact=queueView('claude-code','s',binding,1,screen(['检查日志']),{items:[item('检查日志')],complete:true,inode:'i'});
+  assert.equal(exact.pullable,true);
+  const ambiguous=queueView('claude-code','s',binding,1,screen(['test 👍']),{items:[item('test 👍')],complete:true,inode:'i'});
+  assert.equal(ambiguous.pullable,false);
+});
