@@ -1,0 +1,50 @@
+#!/usr/bin/env node
+import { parseArgs } from 'node:util';
+import { HerdrClient } from './client.js';
+import { HerdrError, PROTOCOL } from './types.js';
+
+const usage = 'herdr-tools doctor | list [--local] | inspect <terminal> [--limit N] [--cursor JSON] | send <terminal> --binding HASH --message TEXT';
+function invalid(message: string): never { throw new HerdrError('invalid', message); }
+async function dispatch(argv: string[]) {
+  const command = argv[0];
+  const client = new HerdrClient();
+  if (command === 'doctor' && argv.length === 1) return client.doctor();
+  if (command === 'list') {
+    const {values, positionals} = parseArgs({args: argv.slice(1), options: {local: {type: 'boolean'}}, allowPositionals: true, strict: true});
+    if (positionals.length) invalid(usage);
+    return client.listAgents({local: values.local});
+  }
+  if (command === 'inspect') {
+    const {values, positionals} = parseArgs({args: argv.slice(1), options: {limit: {type: 'string'}, cursor: {type: 'string'}}, allowPositionals: true, strict: true});
+    if (positionals.length !== 1) invalid(usage);
+    let cursor: unknown;
+    if (values.cursor !== undefined) {
+      if (Buffer.byteLength(values.cursor) > 4096) invalid('cursor too large');
+      try { cursor = JSON.parse(values.cursor); } catch { invalid('cursor must be JSON'); }
+    }
+    return client.inspect(positionals[0]!, {limit: values.limit === undefined ? 80 : Number(values.limit), cursor});
+  }
+  if (command === 'send') {
+    const {values, positionals} = parseArgs({args: argv.slice(1), options: {binding: {type: 'string'}, message: {type: 'string'}}, allowPositionals: true, strict: true});
+    if (positionals.length !== 1 || !values.binding || !values.message) invalid(usage);
+    return client.send(positionals[0]!, values.binding!, values.message!);
+  }
+  return invalid(usage);
+}
+export async function main(argv = process.argv.slice(2)): Promise<number> {
+  if (argv.length === 1 && ['--help', '-h'].includes(argv[0]!)) {
+    console.log(usage);
+    return 0;
+  }
+  try {
+    console.log(JSON.stringify({protocol: PROTOCOL, ok: true, result: await dispatch(argv)}));
+    return 0;
+  } catch (e) {
+    const err = e instanceof HerdrError ? e :
+      new HerdrError(e instanceof TypeError && String((e as NodeJS.ErrnoException).code ?? '').startsWith('ERR_PARSE_ARGS') ? 'invalid' : 'unavailable',
+        e instanceof Error ? e.name : 'operation unavailable');
+    console.log(JSON.stringify({protocol: PROTOCOL, ok: false, error: {code: err.code, message: err.message}}));
+    return 1;
+  }
+}
+process.exitCode = await main();

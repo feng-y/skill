@@ -824,6 +824,15 @@ POST = {"messages": ({"recipient": str, "body": str, "messageId": str}, post_mes
         "decisions": ({"todoId": str, "decisionId": str, "expectedRevision": int, "answer": str}, post_decision)}
 
 
+def herdr_read(*args):
+    """Global Herdr observation, not a Chief membership or dispatch operation."""
+    try:
+        return HC().herdr_read(*args)
+    except HCError as e:
+        raise ApiError(409 if e.kind in ("changed", "ambiguous", "not_agent") else 503,
+                       e.kind or "unavailable", str(e)) from e
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "ChiefTime"
     sys_version = ""
@@ -865,6 +874,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.session(self.body({"capability": str}))
         if not self.authenticated():
             raise ApiError(401, "unauthenticated", "open the launch URL printed by chief-time serve")
+        # This is a global, authenticated read-only surface. Do not open a Goal
+        # store or create membership for Agents that Hoopoe does not manage.
+        if parts[0] == "herdr":
+            if method != "GET" or url.query:
+                raise ApiError(404, "not_found", "no such route")
+            if parts == ["herdr", "agents"]:
+                return self.reply(200, herdr_read("list"))
+            if len(parts) == 3 and parts[1] == "agents" and re.fullmatch(r"(?:[A-Za-z0-9_.-]+/)?t[0-9a-z]+", parts[2]):
+                return self.reply(200, herdr_read("inspect", parts[2], "--limit", "80"))
+            raise ApiError(404, "not_found", "no such route")
         if parts == ["goals"] and not url.query:
             if method == "GET":
                 return self.reply(200, list_threads(self.server.catalog))

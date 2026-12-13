@@ -1,0 +1,57 @@
+# Herdr Tools
+
+Agent-facing, low-change infrastructure shared by RDR and Hoopoe. One TypeScript implementation, Node 22, no runtime npm dependencies, no Flockbook runtime, no model, no database or service.
+
+## Build and joint release
+
+Build once from the release commit used by RDR/Hoopoe:
+
+    bash herdr-tools/build-release.sh
+
+The command produces the package and `manifest.json` in `herdr-tools/release/`. Use this build in the coordinated RDR/Hoopoe release pipeline; distribute the existing tarball instead of recompiling it on each device.
+
+The package tarball includes compiled JavaScript, declarations, and the CLI entry point. Install the **same tarball** into Hoopoe's Node package environment and on each Agent host that RDR/HC accesses:
+
+    npm install /absolute/path/to/feng-y-herdr-tools-0.1.0.tgz
+    npm install --global --prefix "$HOME/.local" /absolute/path/to/feng-y-herdr-tools-0.1.0.tgz
+
+The first command is for the Hoopoe TS project; the second is for the OS user owning HC. Ensure Node 22 and the install prefix's bin directory are on PATH. RDR remains Python and only invokes the installed CLI via its existing device exec. CI produces the tarball, checksums and source commit; do not independently build or version a Python helper. Build provenance is the Git release commit + tarball digest.
+
+## Local TypeScript API
+
+    import { HerdrClient } from '@feng-y/herdr-tools';
+
+    const client = new HerdrClient();
+    const agents = await client.listAgents();
+    const reader = client.readOnly();
+    const snapshot = await reader.inspect('t123');
+    // For a resolved snapshot, pass its cursor to the next inspect.
+    // The Viewer gets only reader, never send or HC input.
+
+The target Hoopoe TypeScript Core imports this API directly. The legacy Python backend in the current repository uses the same CLI for its read-only Viewer and survey until the TS migration lands. No second native parser is needed for this observation surface. Existing Chief final-reply attribution, durable action claims, logical membership and authorization semantics remain authoritative; they must not be replaced with lossy observation windows.
+
+## CLI (same implementation, remote boundary)
+
+    herdr-tools doctor
+    herdr-tools list
+    herdr-tools list --local
+    herdr-tools inspect t123 --limit 80
+    herdr-tools inspect t123 --cursor '<cursor JSON>'
+    herdr-tools send t123 --binding '<native.binding>' --message '...'
+
+JSON protocol v1: {protocol, ok, result | error}. List normalizes HC ls/get shapes, includes unmanaged Agents and reports partial discovery. Inspect returns bounded events, cursor, reset/history_truncated/more, native identity and observational facts. Unresolved/ambiguous sessions remain visible, without guessed history. Cursors reset on log/branch replacement. Existing Python cursors reset once when upgrading; clients must consume reset. Remote addresses use HC exec on the owning host and the same installed helper; RDR scopes to the selected device. The library is asynchronous; it does not poll or retain a service of its own.
+
+Native tool result success is not work completion or independent verification. Pending screen and native question candidates are evidence, not authority to approve. Guarded send requires explicit binding, live native session evidence, idle state and HC idle guard. The receipt does not prove native delivery. HC has no atomic compare-and-send for native session identity. Never blind-retry an unconfirmed send. Request-scoped answer/approval and done-state send remain separate gaps pending real evidence.
+
+## Acceptance
+
+- Contract tests: Claude/Codex/Pi, partial lines, pagination and branch resets, HC 0.1.23 list/get mismatch, guarded send/rebind, CLI/library equality, remote failures.
+- Real tests: reinstall the **TS artifact**; repeat the prior iscc smoke against HC and all three runtimes, RDR MCP and actual Hoopoe Viewer; verify CLI installation and joint packaging. Exercise Pi branch switch and remote paths on reachable devices.
+- Confirm the actual Hoopoe TS Core ref and package contract before direct-import integration. Do not claim the legacy Python compatibility path is that integration.
+- Independent verification and production deployment remain separate from unit tests.
+
+Reference: minchenlee/flockbook (MIT) for resolver, protocol and observation design. The implementation is independent. The validation report under validation/ is evidence for the initial Python baseline; not proof for the TS port. Only one maintained native-observation implementation remains in the final package.
+
+## Coordinated product release
+
+Use [`scripts/build-agent-release.sh`](../scripts/README.md) for one committed release containing this package, RDR, the Hoopoe TypeScript observation module and the transitional current host. The joint installer installs the exact shared package without recompilation. `skills/chief-time/core` now imports the library directly; its authenticated route adapter and bound-worker observation are a migration slice, not yet the running Hoopoe host.

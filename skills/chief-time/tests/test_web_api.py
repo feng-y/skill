@@ -90,6 +90,22 @@ class WebApiTest(unittest.TestCase):
             with self.assertRaises(web_api.StartupError):
                 web_api.make_server(self.catalog)
 
+    def test_global_herdr_viewer_is_authenticated_read_only_and_unmanaged(self):
+        with patch.object(web_api, "herdr_read", return_value={"agents": [{"address": "remote/t1", "managed": False}]}) as reader:
+            self.assertEqual(self.request("herdr/agents")[0], 401)
+            reader.assert_not_called()
+            self.login()
+            status, data, _ = self.request("herdr/agents")
+            self.assertEqual(status, 200)
+            self.assertFalse(data["agents"][0]["managed"])
+            reader.assert_called_once_with("list")
+            self.assertEqual(self.request("herdr/agents", {})[0], 404)
+            self.assertEqual(self.request("herdr/agents?x=1")[0], 404)
+            self.assertEqual(self.request("herdr/agents/remote%2Ft1")[0], 200)
+            reader.assert_called_with("inspect", "remote/t1", "--limit", "80")
+            self.assertEqual(self.request("herdr/agents/%2Ftmp%2Fsecret")[0], 404)
+            self.assertFalse(self.catalog.exists())
+
     def test_blank_thread_has_no_todo_and_reports_the_real_chief_start(self):
         self.login()
         def blocked(*a):

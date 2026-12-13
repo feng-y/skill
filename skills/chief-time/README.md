@@ -299,3 +299,7 @@ Driver 每完成一次事实对账写入 `driver.heartbeat`；`doctor` 的 `driv
 
 详细命令、权限与恢复边界见 [操作契约](references/operations.md)。
 本地正常退出验收目标为 Pi。Herdr 桌面、其他 Runtime 的正常退出、跨主机和整机重启分别验收。
+
+## Herdr Tools 共享发布
+
+当前 Web/CLI 宿主仍为兼容实现；目标 TypeScript Core 的 Herdr 读取模块位于 [`core/`](core/README.md)，直接 import 共享包。RDR 和 Hoopoe 使用[同一发布包](../../scripts/README.md)，旧 Python 宿主通过 `CHIEF_HERDR_TOOLS` 调用其中的 CLI。没有独立的 Herdr 服务，也不在 Web 前端读取本机日志。
