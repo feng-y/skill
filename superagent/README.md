@@ -109,13 +109,18 @@ npm test                      # core tests; MySQL contract runs when SUPERAGENT_
 npm run build
 npm run boundary
 npm run package:check         # packs, installs into a temp consumer, checks exports and blocks deep imports
-npm run acceptance            # real Codex runtime against SQLite
+npm run acceptance            # real Codex runtime suite, all cases
+npm run acceptance:case -- A2 # one isolated case
+node --import tsx scripts/anthropic-suite.ts --list
 npm run acceptance:migration  # SQLite -> isolated test MySQL -> SQLite, needs mysql2 and a MySQL admin URL
 ```
 
-`npm run acceptance` needs the Codex CLI on `PATH` (or `SUPERAGENT_CODEX_BIN`). It creates a
-temporary workspace, drives the real runtime, kills a real host process, and prints one PASS line
-per scenario. Evidence from the current run is in `acceptance/evidence/`.
+`npm run acceptance` needs the Codex CLI on `PATH` (or `SUPERAGENT_CODEX_BIN`). Each case creates
+its own temporary workspace and SQLite file, drives the real runtime, and prints one PASS line.
+The suite covers ingress ACK before Run completion, batching, mid-run ingress, periodic missed
+recurrence, memory categories, deferred crash recovery and a controlled tool entry with an
+independent upstream. Evidence is in `acceptance/evidence/`; the case mapping is
+`docs/anthropic-acceptance.md`.
 
 ## Status and provenance
 

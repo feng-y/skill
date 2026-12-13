@@ -21,13 +21,15 @@ dependency is gone:
 ## Verified on this machine
 
 - `npm run typecheck` and `npm run build` pass for the standalone package.
-- `npm test` passes 27 tests and skips the MySQL marker: core primitives, the shared store
-  contract on SQLite, the shared snapshot contract on SQLite, and SQLite lifecycle cases.
-- With `SUPERAGENT_TEST_MYSQL_URL` set, 38 tests pass: the same store and snapshot contracts also
-  run against MySQL. Verification uses a local isolated test database and a host-provided mysql2
-  3.24.6 driver; mysql2 is not a dependency of this package.
+- `npm test` passes 34 tests (33 pass, 1 skipped MySQL marker): core primitives, batching,
+  long-Run heartbeats, the shared store and snapshot contracts on SQLite, and SQLite lifecycle
+  cases.
+- With `SUPERAGENT_TEST_MYSQL_URL` set, all 44 tests pass: both contracts also run against MySQL.
+  Verification uses a local isolated test database and a host-provided mysql2 3.24.6 driver;
+  mysql2 is not a dependency of this package.
 - `npm run acceptance` passes the standalone scenarios below with the real Codex runtime and
-  SQLite, including a real host process kill and two scopes running concurrently.
+  SQLite, including a real host process kill, batching, mid-run ingress, proactive follow-ups,
+  a periodic schedule, memory categories, deferred resume and tool allow/deny/defer.
 - `npm run package:check` packs the built package, installs it into a temporary consumer and
   loads every public entry; an import of `@superagent/core/dist/memory.js` fails with
   `ERR_PACKAGE_PATH_NOT_EXPORTED`. Transcript: `acceptance/evidence/package-20261213.log`.
@@ -72,19 +74,23 @@ Transcript: `acceptance/evidence/migration-20261213.log`. Procedure and boundari
 
 ### Acceptance scenarios
 
-1. Event -> real runtime -> file -> Memory -> Outbox.
-2. Timer -> event -> run after a host restart.
-3. Duplicate stable event id -> one run.
-4. Deferred approval -> restart -> permission recheck -> resume.
-5. Denied recheck stops the resumed work.
-6. Killed host -> lease expiry -> another process reclaims.
-7. Two hosts race on one event -> one run.
-8. Unknown Outbox receipt -> reconcile without resend.
-9. Two scopes run concurrently -> isolated events and Runs.
+The canonical mechanism mapping is [anthropic-acceptance.md](anthropic-acceptance.md).
+`scripts/anthropic-suite.ts` runs each case in an isolated workspace and supports
+`--list` and `--case <id>`.
+
+Cases: `L1`-`L11` (runtime lifecycle, restart, crash, races, unknown receipt, scopes, long Run,
+busy slot), `A1` batch, `A2` ACK-before-Run/wake/dedupe, `A3a` mid-run ingress, `A3b` session
+routing, `T1` follow-up, `T2` real periodic occurrences plus missed recurrence, `M1` memory
+categories, `M2` new-session recovery, `P1` tool allow/deny/ask through an independent upstream,
+`P2c` deferred non-blocking/duplicate answer, `P2d` crash between consume and tool effect,
+`O1` silent/retry by message id, `Z1` alive idle host, `R1` natural-language runtime decisions
+(note detail, write, follow-up, send).
 
 ## Open work
 
-- P1 is not started: durable effects, wider concurrent work, watchdog, trigger/recovery.
+- Tool permission is a host callback (`policy`), not a first-class Gate/Assessment record.
+  External tool effects are not registered in a durable effect journal; the Outbox itself is
+  durable.
 - No Rook or Hoopoe integration has been attempted from this package.
 - The MySQL adapter takes a caller-created mysql2 pool. A distribution decision for the
   optional driver is still open.
