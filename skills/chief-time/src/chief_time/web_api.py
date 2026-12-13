@@ -13,7 +13,7 @@ import sys
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import __version__
-from . import delivery, group, handoff
+from . import delivery, group, handoff, push_bridge
 from .bridge import HC, HCError, same_identity
 from .rook import fresh
 from .store import SCHEMA_VERSION, Conflict, Store, decode, encode, now
@@ -446,6 +446,30 @@ def thread_summary(root):
             "workStatus": work["status"], "stalled": work["stalled"]}
 
 
+def push_snapshot(catalog):
+    """Read authoritative open decisions and accepted Todos, not raw HC state.
+    Never put question, conversation or artifact contents in push payloads.
+    A failed Profile read cannot make other Profiles' notifications new.
+    """
+    events, unavailable = [], []
+    for candidate in goal_roots(catalog):
+        try:
+            root = goal_root(catalog, candidate.name)
+            with closing(open_store(root)) as s:
+                s.db.execute("BEGIN")
+                todos = {r["id"]: s.todo(r["id"]) for r in s.rows("SELECT id FROM todos")
+                         if not s.transferred_out(r["id"])}
+                asks = open_asks(s, todos)
+                current = [{"id": d["id"], "thread": root.name, "kind": "decision"}
+                           for d in asks if d["todo_id"] in todos and todos[d["todo_id"]]["status"] not in TERMINAL and d["id"]]
+                current.extend({"id": t["id"], "thread": root.name, "kind": "completed"}
+                               for t in todos.values() if t["status"] == "completed")
+                events.extend(current)
+        except (ApiError, sqlite3.DatabaseError, OSError, ValueError, TypeError, KeyError, Conflict):
+            unavailable.append(candidate.name)
+    return {"complete": not unavailable, "events": events, **({"unavailableThreads": unavailable} if unavailable else {})}
+
+
 def list_threads(catalog):
     result = []
     for candidate in goal_roots(catalog):
@@ -860,29 +884,98 @@ class Handler(BaseHTTPRequestHandler):
 
     def route(self, method):
         host = self.headers.get("Host", "")
-        if not HOST.fullmatch(host):
-            raise ApiError(403, "forbidden", "Host must be 127.0.0.1 or localhost")
+        secure = self.server.public_origin and host.lower() == urlsplit(self.server.public_origin).netloc.lower()
+        if not HOST.fullmatch(host) and not secure:
+            raise ApiError(403, "forbidden", "Host not allowed")
         url = urlsplit(self.path)
         if not url.path.startswith(PREFIX):
             if method != "GET":
                 raise ApiError(404, "not_found", "no such route")
             return self.static(url.path)
-        if method == "POST" and self.headers.get("Origin") != "http://" + host:
+        origin = self.server.public_origin if secure else "http://" + host
+        if method == "POST" and self.headers.get("Origin") != origin:
             raise ApiError(403, "forbidden", "cross-origin request refused")
         parts = [unquote(p) for p in url.path[len(PREFIX):].split("/")]
         if method == "POST" and parts == ["session"] and not url.query:
             return self.session(self.body({"capability": str}))
         if not self.authenticated():
             raise ApiError(401, "unauthenticated", "open the launch URL printed by chief-time serve")
+        if parts[:1] == ["push"]:
+            if url.query:
+                raise ApiError(404, "not_found", "no such route")
+            service = self.server.push
+            if parts == ["push", "status"] and method == "GET":
+                if not service.enabled:
+                    return self.reply(200, {"enabled": False, "reason": "Hoopoe Push helper is not installed or enabled"})
+                try:
+                    return self.reply(200, service.call("status"))
+                except push_bridge.PushUnavailable:
+                    raise ApiError(503, "unavailable", "push state unavailable")
+            if not service.enabled:
+                raise ApiError(503, "unavailable", "push is not enabled on the host")
+            try:
+                if parts == ["push", "subscribe"] and method == "POST":
+                    b = self.body({"subscription": dict})
+                    return self.reply(200, service.subscribe(b["subscription"]))
+                if parts in (["push", "unsubscribe"], ["push", "test"]) and method == "POST":
+                    b = self.body({"endpoint": str})
+                    return self.reply(200, service.call(parts[1], b))
+            except push_bridge.PushUnavailable:
+                raise ApiError(503, "unavailable", "push operation unavailable or invalid")
+            raise ApiError(404, "not_found", "no such route")
         # This is a global, authenticated read-only surface. Do not open a Goal
         # store or create membership for Agents that Hoopoe does not manage.
         if parts[0] == "herdr":
-            if method != "GET" or url.query:
+            if method != "GET":
                 raise ApiError(404, "not_found", "no such route")
-            if parts == ["herdr", "agents"]:
+            if parts == ["herdr", "agents"] and not url.query:
                 return self.reply(200, herdr_read("list"))
-            if len(parts) == 3 and parts[1] == "agents" and re.fullmatch(r"(?:[A-Za-z0-9_.-]+/)?t[0-9a-z]+", parts[2]):
-                return self.reply(200, herdr_read("inspect", parts[2], "--limit", "80"))
+            if len(parts) in (3, 4) and parts[1] == "agents" and re.fullmatch(r"(?:[A-Za-z0-9][A-Za-z0-9_.-]*/)?t[0-9a-z]+", parts[2]):
+                address = parts[2]
+                if len(parts) == 3 and not url.query:
+                    return self.reply(200, herdr_read("inspect", address, "--limit", "80"))
+                if len(parts) == 4:
+                    operation = parts[3]
+                    if operation == "queue" and not url.query:
+                        queue = herdr_read("queue", address)
+                        return self.reply(200, {**queue, "binding": None, "request_id": None, "pullable": False})
+                    if operation in ("glance", "status", "commands") and not url.query:
+                        return self.reply(200, herdr_read(operation, address))
+                    if operation == "picture":
+                        try:
+                            params = parse_qs(url.query, keep_blank_values=True, max_num_fields=3)
+                        except ValueError:
+                            raise ApiError(400, "invalid", "invalid picture reference")
+                        if set(params) != {"session", "event_id", "sha256"} or any(len(v) != 1 for v in params.values()):
+                            raise ApiError(400, "invalid", "invalid picture reference")
+                        ref = {key: values[0] for key, values in params.items()}
+                        if not ref["session"] or len(ref["session"]) > 256 or not ref["event_id"] or len(ref["event_id"]) > 512 or not re.fullmatch(r"[0-9a-f]{64}", ref["sha256"]):
+                            raise ApiError(400, "invalid", "invalid picture reference")
+                        return self.reply(200, herdr_read("picture", address, "--ref=" + json.dumps(ref, separators=(",", ":"))))
+                    if operation in ("history", "search", "resources"):
+                        try:
+                            params = parse_qs(url.query, keep_blank_values=True, max_num_fields=4)
+                        except ValueError:
+                            raise ApiError(400, "invalid", "invalid history query")
+                        allowed = {"direction", "cursor", "limit"} | ({"query"} if operation == "search" else set())
+                        if set(params) - allowed or any(len(v) != 1 for v in params.values()):
+                            raise ApiError(400, "invalid", "invalid history query")
+                        direction = params.get("direction", ["older"])[0]
+                        limit = params.get("limit", ["200" if operation == "search" else "80"])[0]
+                        if direction not in ("older", "newer") or not re.fullmatch(r"[0-9]{1,3}", limit) or not 1 <= int(limit) <= 200:
+                            raise ApiError(400, "invalid", "invalid history page")
+                        args = [operation, address, "--direction=" + direction, "--limit=" + limit]
+                        if "cursor" in params:
+                            cursor = params["cursor"][0]
+                            if len(cursor.encode()) > 4096:
+                                raise ApiError(400, "invalid", "cursor too large")
+                            args.append("--cursor=" + cursor)
+                        if operation == "search":
+                            query = params.get("query", [""])[0]
+                            if not query.strip() or len(query) > 512:
+                                raise ApiError(400, "invalid", "search query required")
+                            args.append("--query=" + query)
+                        return self.reply(200, herdr_read(*args))
             raise ApiError(404, "not_found", "no such route")
         if parts == ["goals"] and not url.query:
             if method == "GET":
@@ -962,8 +1055,10 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(401, "unauthenticated", "capability rejected; use the URL printed at startup")
         sid = secrets.token_urlsafe(32)
         self.server.sessions.add(sid)
+        secure = self.server.public_origin and self.headers.get("Origin") == self.server.public_origin
         self.reply(200, {"authenticated": True},
-                   {"Set-Cookie": "%s=%s; HttpOnly; SameSite=Strict; Path=/api/chief/v1/" % (self.cookie_name(), sid)})
+                   {"Set-Cookie": "%s=%s; HttpOnly; SameSite=Strict; Path=/api/chief/v1/%s" %
+                    (self.cookie_name(), sid, "; Secure" if secure else "")})
 
     def static(self, path):
         parts = [p for p in unquote(path).split("/") if p]
@@ -978,8 +1073,14 @@ class Handler(BaseHTTPRequestHandler):
         ctype = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype == "application/javascript":
             ctype += "; charset=utf-8"
-        self.send_raw(200, file.read_bytes(), ctype,
-                      {"Cache-Control": "public, max-age=31536000, immutable" if assets else "no-store"})
+        # These public PWA assets have stable names rather than hashed bundle
+        # names. The worker must be allowed to serve the app root and update.
+        pwa = parts in (["assets", "hoopoe-sw.js"], ["assets", "hoopoe.webmanifest"], ["assets", "hoopoe-pwa.svg"])
+        headers = {"Cache-Control": "public, max-age=31536000, immutable" if assets and not pwa else "no-store"}
+        if parts == ["assets", "hoopoe-sw.js"]:
+            headers["Service-Worker-Allowed"] = "/"
+            ctype = "application/javascript; charset=utf-8"
+        self.send_raw(200, file.read_bytes(), ctype, headers)
 
     def reply(self, status, value, headers=None):
         self.send_raw(status, json.dumps(value, ensure_ascii=False).encode(), "application/json; charset=utf-8",
@@ -1020,6 +1121,12 @@ def make_server(catalog, host="127.0.0.1", port=8765):
     except OSError as e:
         raise StartupError("cannot listen on %s:%d: %s" % (host, port, e.strerror or e))
     server.catalog, server.capability, server.sessions = catalog, secrets.token_urlsafe(32), set()
+    try:
+        server.public_origin = push_bridge.public_origin(os.environ.get("CHIEF_WEB_ORIGIN", ""))
+        server.push = push_bridge.PushBridge(catalog, lambda: push_snapshot(catalog))
+    except (ValueError, push_bridge.PushUnavailable) as e:
+        server.server_close()
+        raise StartupError(str(e)) from e
     return server
 
 
@@ -1030,12 +1137,15 @@ def serve(catalog, host, port):
         print("chief-time serve: %s" % e, file=sys.stderr)
         return 2
     # Handoff and thread-status build Thread links from this entry unless CHIEF_TIME_WEB_URL says otherwise.
-    handoff.record_web_url(server.catalog, "http://127.0.0.1:%d" % server.server_address[1])
-    print("http://127.0.0.1:%d/#cap=%s" % (server.server_address[1], server.capability), flush=True)
+    origin = server.public_origin or "http://127.0.0.1:%d" % server.server_address[1]
+    handoff.record_web_url(server.catalog, origin)
+    print("%s/#cap=%s" % (origin, server.capability), flush=True)
+    server.push.start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        server.push.stop()
         server.server_close()
     return 0

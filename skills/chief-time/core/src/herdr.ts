@@ -1,5 +1,5 @@
 import { HerdrClient, HerdrError } from '@feng-y/herdr-tools';
-import type { HerdrReader, Identity, Snapshot, Cursor, Observation, Pending } from '@feng-y/herdr-tools';
+import type { HerdrReader, Identity, Snapshot, Cursor, Observation, Pending, HistoryOptions, HistoryCursor } from '@feng-y/herdr-tools';
 
 // Hoopoe owns logical bindings and work acceptance. Herdr Tools owns the
 // native observation. The view never creates a member or exposes input.
@@ -73,18 +73,54 @@ export class HoopoeHerdr {
     const path = request.url.pathname;
     if (path !== prefix && !path.startsWith(prefix + '/')) return undefined;
     if (!request.authenticated) return error(401, 'unauthenticated');
-    if (request.method !== 'GET' || request.url.search) return error(404, 'not_found');
+    if (request.method !== 'GET') return error(404, 'not_found');
     try {
-      if (path === prefix) return { status: 200, body: await this.reader.listAgents() };
-      const segment = path.slice(prefix.length + 1);
-      if (!segment || segment.includes('/')) return error(404, 'not_found');
-      let addr: string;
-      try { addr = decodeURIComponent(segment); } catch { return error(404, 'not_found'); }
-      if (!addressPattern.test(addr)) return error(404, 'not_found');
-      return { status: 200, body: viewerSnapshot(await this.reader.inspect(addr, { limit: 80 })) };
+      if(path===prefix)return request.url.search?error(404,'not_found'):{status:200,body:await this.reader.listAgents()};
+      const parts=path.slice(prefix.length+1).split('/');
+      if(!parts[0]||parts.length>2)return error(404,'not_found');
+      let addr:string;
+      try{addr=decodeURIComponent(parts[0]);}catch{return error(404,'not_found');}
+      if(!addressPattern.test(addr))return error(404,'not_found');
+      if(parts.length===1)return request.url.search?error(404,'not_found'):{status:200,body:viewerSnapshot(await this.reader.inspect(addr,{limit:80}))};
+      const operation=parts[1],params=request.url.searchParams;
+      if(operation==='queue'){
+        if(request.url.search||!this.reader.queue)return error(404,'not_found');
+        const q=await this.reader.queue(addr);
+        return {status:200,body:{...q,binding:null,request_id:null,pullable:false}};
+      }
+      if(operation==='status'||operation==='glance'||operation==='commands'){
+        if(request.url.search||!this.reader[operation])return error(404,'not_found');
+        return {status:200,body:await this.reader[operation](addr)};
+      }
+      if(operation==='picture'){
+        const session=params.get('session')??'',event_id=params.get('event_id')??'',sha256=params.get('sha256')??'';
+        const keys=['session','event_id','sha256'];
+        if([...params.keys()].some(k=>!keys.includes(k))||keys.some(k=>params.getAll(k).length!==1)||
+          !session||session.length>256||!event_id||event_id.length>512||!/^[0-9a-f]{64}$/.test(sha256))return error(400,'invalid');
+        if(!this.reader.picture)return error(404,'not_found');
+        return {status:200,body:await this.reader.picture(addr,{session,event_id,sha256})};
+      }
+      if(operation!=='history'&&operation!=='search'&&operation!=='resources')return error(404,'not_found');
+      const allowed=new Set(['direction','cursor','limit',...(operation==='search'?['query']:[])]);
+      for(const key of params.keys())if(!allowed.has(key)||params.getAll(key).length!==1)return error(400,'invalid');
+      const direction=params.get('direction')??'older',limit=Number(params.get('limit')??(operation==='search'?200:80));
+      if((direction!=='older'&&direction!=='newer')||!Number.isInteger(limit)||limit<1||limit>200)return error(400,'invalid');
+      let cursor:HistoryCursor|undefined;
+      const raw=params.get('cursor');
+      if(raw!==null){if(Buffer.byteLength(raw)>4096)return error(400,'invalid');try{cursor=JSON.parse(raw) as HistoryCursor;}catch{return error(400,'invalid');}}
+      const options:HistoryOptions={direction,limit,cursor};
+      if(operation==='search'){
+        const query=params.get('query')??'';
+        if(!query.trim()||query.length>512)return error(400,'invalid');
+        if(!this.reader.search)return error(404,'not_found');
+        return {status:200,body:await this.reader.search(addr,query,options)};
+      }
+      if(!this.reader[operation])return error(404,'not_found');
+      return {status:200,body:await this.reader[operation](addr,options)};
     } catch (e) {
       if (e instanceof HerdrError && ['changed', 'ambiguous', 'not_agent'].includes(e.code))
         return error(409, e.code);
+      if(e instanceof HerdrError&&e.code==='invalid')return error(400,'invalid');
       return error(503, 'unavailable');
     }
   }

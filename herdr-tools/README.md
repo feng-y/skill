@@ -38,10 +38,11 @@ The target Hoopoe TypeScript Core imports this API directly. The legacy Python b
     herdr-tools inspect t123 --limit 80
     herdr-tools inspect t123 --cursor '<cursor JSON>'
     herdr-tools send t123 --binding '<native.binding>' --message '...'
+    herdr-tools send t123 --binding '<native.binding>' --message '...' --queue
 
 JSON protocol v1: {protocol, ok, result | error}. List normalizes HC ls/get shapes, includes unmanaged Agents and reports partial discovery. Inspect returns bounded events, cursor, reset/history_truncated/more, native identity and observational facts. Unresolved/ambiguous sessions remain visible, without guessed history. Cursors reset on log/branch replacement. Existing Python cursors reset once when upgrading; clients must consume reset. Remote addresses use HC exec on the owning host and the same installed helper; RDR scopes to the selected device. The library is asynchronous; it does not poll or retain a service of its own.
 
-Native tool result success is not work completion or independent verification. Pending screen and native question candidates are evidence, not authority to approve. Guarded send requires explicit binding, live native session evidence, idle state and HC idle guard. The receipt does not prove native delivery. HC has no atomic compare-and-send for native session identity. Never blind-retry an unconfirmed send. Request-scoped answer/approval and done-state send remain separate gaps pending real evidence.
+Native tool result success is not work completion or independent verification. Pending screen and native question candidates are evidence, not authority to approve. Guarded send requires an explicit binding and live native session evidence, and accepts `idle` or `done`; `--queue` also accepts `working` and leaves the message in the runtime's own queue. Delivery is `confirmed` only when the runtime transcript or queue log then shows the text; otherwise it stays `unconfirmed`. Send readback now requires a newly observed native input digest after the pre-send cursor, rather than a timestamp or substring. `delivery_stage` distinguishes accepted, queued and unknown. `--request-id` provides a durable request identity; without it, the same binding and text derive the default identity. A duplicate returns the recorded outcome, even after confirmation. Deliberately repeating the same text requires a new request id. HC has no atomic compare-and-send for native session identity. Never blind-retry an unconfirmed send.
 
 ## Acceptance
 
@@ -55,3 +56,36 @@ Reference: minchenlee/flockbook (MIT) for resolver, protocol and observation des
 ## Coordinated product release
 
 Use [`scripts/build-agent-release.sh`](../scripts/README.md) for one committed release containing this package, RDR, the Hoopoe TypeScript observation module and the transitional current host. The joint installer installs the exact shared package without recompilation. `skills/chief-time/core` now imports the library directly; its authenticated route adapter and bound-worker observation are a migration slice, not yet the running Hoopoe host.
+
+## Flockbook capability alignment
+
+See [the full capability and acceptance plan](validation/flockbook-parity.md) and the [P0 real-environment verification](validation/flockbook-parity.md#p0-real-environment-verification). The same library/CLI and the device-scoped RDR MCP tools expose `card`, `approve`, and `answer`.
+
+Cards are read-only. A response is bound to the exact terminal, native session, blocked episode and native request; every key is preceded by a fresh screen check, and a host-local claim allows one writer across processes. Receipts report `submission`, `steps_sent`/`steps_total`, `stopped`, `prompt_state`, a `native_result` readback (`confirmed`, `declined`, `pending`, `unknown`), and the runtime's exact `native_answer` labels with `native_answer_match`.
+
+Verified live on Claude Code 2.1.341 and Codex 0.177.3:
+
+- Claude: single/multi-question pickers, multi-select with Other free text, mixed multi-select/single questions, review/submit, and one-time `Bash command` / `Create file` / `Edit file` / `Fetch` / web-search permission prompts (`1` allow once, `esc` deny; persistent-grant options are never used).
+- Codex: Plan-mode `request_user_input` single/multi-question pickers, notes free text, and a pick together with notes (notes attach to the highlighted row); command-approval prompts allow once with `1`, deny with `esc`.
+- Explicit unsupported: Pi native prompts (Pi has no question/approval UI and no installed extension), Codex multi-select, `request_user_input_async` (Codex accepts the call but opens no readable TUI prompt), clipped permission boxes, unknown layouts, and non-printable free text. Unsupported requests never receive guessed keys and are never converted into ordinary messages.
+- Cross-machine interaction is not live-verified: this host has no second machine configured (`hc machine ls` is empty). The remote branch is covered by contract tests only.
+
+No automatic or persistent grants. The global read-only Viewer has no interaction controls.
+
+### Expanded read capabilities and attachment preparation
+
+    herdr-tools history t123 --direction older --limit 80
+    herdr-tools search t123 --query 'keyword'
+    herdr-tools glance t123
+    herdr-tools resources t123
+    herdr-tools status t123
+    herdr-tools commands t123
+    herdr-tools attach t123 --binding '<native.binding>' --message 'Read this' --file /absolute/report.md
+
+The attachment command returns `prepared_message` and target file references, not a sent message. Submit the exact prepared text through `send --request-id ID` with the same native binding. The local transfer uses HC put and verifies the destination digest; remote placement reports unverified destination hash until second-host evidence is available. Live probes on disposable Claude and Codex sessions confirmed that the runtime read the placed file and replied with its contents. The original file transport belongs to RDR, not this library.
+
+Native read adapters cover Claude, Codex, Pi and the new OMP, Grok, Cursor and Antigravity formats. OMP 19.4.1 was live-verified for resolved identity, inspect, history, glance and status. Grok 1.0.98 is installed but signed out here, so its live session remains unresolved; Cursor and Antigravity binaries are absent. The unverified adapters are covered by contract fixtures, and their native mutation operations remain unsupported. OMP, Grok and Antigravity structured projections are bounded by the existing 8 MiB read budget; do not report a partial tree as complete.
+
+### Native queue
+
+`herdr-tools queue <terminal>` observes the native queue, reconstructing Claude enqueue/remove/dequeue/popAll events and checking the current screen. Codex and Grok are screen-only and cannot be safely withdrawn. `pull-queue <terminal> --binding HASH --request HASH` is available only for an exact verified Claude queue and empty native input. It uses Up, verifies the recovered text and durably saves the receipt, then clears only the exact observed input with individually gated Ctrl-U keys. Unknown/partial outcomes retain the text and never blindly retry; `queue-receipt` reads the stored result. The global Hoopoe Viewer only reads queue content. Live Claude 2.1.341 verification covered two queued messages: exact log plus placeholder read, Up plus gated Ctrl-U withdrawal, native `popAll` removal, empty composer/log, and an idempotent repeated request with no new keys.

@@ -6,7 +6,9 @@ export const MAX_LINE = 1024 * 1024;
 export const MAX_BODY = 4000;
 export const MAX_EVENTS = 200;
 export type RecordValue = Record<string, unknown>;
-export type Runtime = 'claude' | 'codex' | 'pi';
+export type Runtime = 'claude' | 'codex' | 'pi' | 'omp' | 'grok' | 'cursor' | 'agy';
+export const isTreeRuntime = (r: Runtime): boolean => r==='pi'||r==='omp';
+export const structuredRuntime = (r:Runtime):boolean => isTreeRuntime(r)||r==='grok'||r==='agy';
 export class HerdrError extends Error {
   readonly code: string;
   constructor(code: string, message: string) {
@@ -39,6 +41,18 @@ export function canonical(value: unknown): string {
 export function digest(value: unknown): string {
   return createHash('sha256').update(canonical(value)).digest('hex');
 }
+/** Native input digest is based on the complete normalized input, before
+ * display truncation. Strip only a complete HC envelope, never a substring. */
+export function inputDigest(text:string):string{
+  let value=text.replace(/\r\n/g,'\n').trim();
+  // Claude Code wraps multiline typed input in a paste envelope. Only the
+  // complete pair with the same id is removed; the inner HC envelope follows.
+  const pasted=/^<pasted_content id="([a-z0-9]+)">\n([\s\S]*?)\n<\/pasted_content id="\1">$/.exec(value);
+  if(pasted)value=pasted[2]!.trim();
+  const wrapper=/^<hc(?:\s[^>]*)?>\s*([\s\S]*?)\s*<\/hc>$/.exec(value);
+  if(wrapper)value=wrapper[1]!.trim();
+  return digest(value);
+}
 export const ADDRESS = /^(?:[A-Za-z0-9][A-Za-z0-9_.-]*\/)?t[0-9a-z]+$/;
 export const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export function address(value: string): string {
@@ -54,13 +68,14 @@ export interface AgentInfo {
 }
 export interface SessionRef {
   format: Runtime; session: string; path: string;
-  source: 'claude_registry' | 'open_file' | 'pid_bound_label' | 'pi_live_ref';
+  source: 'claude_registry' | 'open_file' | 'pid_bound_label' | 'pi_live_ref' | 'codex_rollout_start' | 'grok_active_registry' | 'agy_presence' | 'omp_session_start';
   leaf?: string | null;
 }
+export interface MediaRef { index: number; sha256: string; mime: 'image/png'|'image/jpeg'|'image/gif'|'image/webp'; bytes: number }
 export interface NativeEvent {
-  kind: 'user' | 'assistant' | 'tool_call' | 'tool_result' | 'boundary' | 'turn_end' | 'gap';
+  kind: 'user' | 'queued' | 'assistant' | 'tool_call' | 'tool_result' | 'boundary' | 'turn_end' | 'gap' | 'media';
   text: string; timestamp: string | null; native_id: string; truncated: boolean;
-  event_id?: string; call_id?: string | null; tool?: string | null; is_error?: boolean | null;
+  event_id?: string; call_id?: string | null; tool?: string | null; is_error?: boolean | null; media?: MediaRef; input_sha256?: string;
 }
 export type Cursor =
   | {binding: string; inode: string; offset: number; anchor: string}

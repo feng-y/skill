@@ -87,3 +87,26 @@ body { min-width: 320px; }
 .herdr-detail pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .herdr-detail a { color: var(--h-accent); }
 @media (max-width: 600px) { .herdr-columns { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(130px, 32%) minmax(0, 1fr); } .herdr-list { border-right: 0; border-bottom: 1px solid var(--h-border); } }
+
+.herdr-list input[type=checkbox] { width:auto; margin-right:6px; }
+.herdr-more { border-top:1px solid var(--h-border); padding:12px 0; }
+.herdr-more-controls { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:8px 0; }
+.herdr-more button { padding:5px 10px; border:1px solid var(--h-border); border-radius:6px; background:transparent; cursor:pointer; }
+.herdr-more button[aria-pressed=true] { background:var(--h-sel); }
+.herdr-more input { padding:7px; border:1px solid var(--h-border); color:inherit; background:transparent; border-radius:6px; max-width:100%; }
+.herdr-more img { max-width:100%; max-height:560px; object-fit:contain; }
+
+.herdr-overview { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; margin:8px 0; }
+.herdr-overview button { display:grid; gap:2px; border:1px solid var(--h-border); border-radius:7px; background:transparent; color:inherit; padding:6px 4px; cursor:pointer; }
+.herdr-overview button[aria-pressed=true] { background:var(--h-sel); }
+.herdr-overview span,.herdr-machine { color:var(--h-muted); font-size:11px; }
+.herdr-machine { margin:10px 5px 4px; }
+.herdr-notify,.herdr-since button { border:1px solid var(--h-border); border-radius:6px; background:transparent; color:inherit; padding:5px 8px; cursor:pointer; }
+.herdr-since { border:1px solid var(--h-border); border-radius:8px; padding:10px; margin:12px 0; }
+.herdr-since p { margin:4px 0; }
+
+.host-push { padding: 3px 10px 7px; }
+.host-push .host-nav { width: 100%; }
+.host-push .host-small { display:block; padding: 2px 5px; line-height:1.5; overflow-wrap:anywhere; }
+.host-push-actions { display:flex; gap:8px; margin:5px; flex-wrap:wrap; }
+.host-push-actions button { color:inherit; background:transparent; border:1px solid var(--h-border); border-radius:6px; padding:4px 8px; cursor:pointer; }

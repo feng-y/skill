@@ -115,7 +115,7 @@ test('HC 0.1.23 list status string; full record preserves managed labels and dev
   assert.deepEqual((await hc.listAgents(true)).agents.map(a => a.address), ['t1']);
 });
 test('local direct library, read-only projection, guarded send and rebind', async t => {
-  const {path, ref} = await fixture(t);
+  const {dir, path, ref} = await fixture(t);
   await writeFile(path, lines([claude('user', 'u', 'one')]));
   let state = 'idle', session = ref.session, sends = 0;
   const call = async args => {
@@ -124,7 +124,8 @@ test('local direct library, read-only projection, guarded send and rebind', asyn
     if (args[0] === 'send') { sends++; assert.deepEqual(args.slice(0, 5), ['send', '--json', '--if', 'idle', 't1']); return {started: true}; }
     throw new Error('unexpected HC call');
   };
-  const client = new HerdrClient({hc: call, resolve: async () => ({...ref, session})});
+  const client = new HerdrClient({hc: call, resolve: async () => ({...ref, session}),
+    claimsDir: join(dir, 'claims'), sendClaimsDir: join(dir, 'send-claims')});
   const read = client.readOnly();
   assert.equal('send' in read, false);
   const snap = await read.inspect('t1');
@@ -139,6 +140,56 @@ test('local direct library, read-only projection, guarded send and rebind', asyn
   session = 'new';
   await assert.rejects(client.send('t1', snap.native.binding, 'hello'), isCode('changed'));
   assert.equal(sends, 1);
+});
+test('send confirms native delivery, queues while working, and refuses an unknown duplicate', async t => {
+  const {dir, path, ref} = await fixture(t);
+  await writeFile(path, lines([claude('user', 'u', 'one')]));
+  let state = 'idle', sends = 0, record = null;
+  const call = async args => {
+    if (args[0] === 'server') return {core: {id: 'core'}};
+    if (args[0] === 'get') return {state: 'live', reported: true, created_ms: 1, pid: 11, foreground: {pid: 12},
+      status: {app: 'claude-code', state}};
+    if (args[0] === 'send') {
+      sends++;
+      if (record) {
+        const entry = record[0] === 'queued'
+          ? {type: 'queue-operation', operation: 'enqueue', timestamp: new Date().toISOString(), sessionId: ref.session, content: record[1]}
+          : {type: 'user', uuid: 'u' + sends, timestamp: new Date().toISOString(), message: {role: 'user', content: record[1]}};
+        await appendFile(path, JSON.stringify(entry) + '\n');
+      }
+      return {started: true};
+    }
+    throw new Error('unexpected HC call');
+  };
+  const client = new HerdrClient({hc: call, resolve: async () => ({...ref}),
+    claimsDir: join(dir, 'claims'), sendClaimsDir: join(dir, 'send-claims')});
+  const binding = (await client.inspect('t1')).native.binding;
+
+  record = ['user', 'hello there'];
+  const sent = await client.send('t1', binding, 'hello there');
+  assert.equal(sent.native_delivery, 'confirmed');
+  assert.equal(sent.duplicate, false);
+
+  state = 'working';
+  await assert.rejects(client.send('t1', binding, 'not queued'), isCode('not_ready'));
+  record = ['queued', 'queued text'];
+  const queued = await client.send('t1', binding, 'queued text', {queue: true});
+  assert.equal(queued.native_delivery, 'confirmed');
+  assert.equal(queued.queue, true);
+
+  // No runtime record: delivery stays unconfirmed, the claim is retained and
+  // a retry of the same text does not dispatch again.
+  record = null;
+  state = 'idle';
+  const lost = await client.send('t1', binding, 'lost text');
+  assert.equal(lost.native_delivery, 'unconfirmed');
+  const duplicate = await client.send('t1', binding, 'lost text');
+  assert.equal(duplicate.submission, 'already_sent');
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(sends, 3);
+
+  await assert.rejects(client.send('t1', binding, '   '), isCode('invalid'));
+  await assert.rejects(client.send('t1', binding, '-flag'), isCode('invalid'));
 });
 test('identity changes in between preflight and send refuse dispatch', async t => {
   const {path, ref} = await fixture(t);
@@ -184,4 +235,30 @@ test('CLI uses the same library contract, including HC ls shape', async t => {
   assert.equal(result.result.agents[0].managed, true);
   const direct = await new HerdrClient({hc: (await import('../dist/hc.js')).hcCall(fake)}).listAgents({local: true});
   assert.deepEqual(result.result, direct);
+});
+
+test('send receipt uses only exact native input after cursor; retained claims prevent confirmed retry',async t=>{
+  const {dir,path,ref}=await fixture(t);
+  await writeFile(path,lines([{...claude('user','old','same text'),timestamp:new Date().toISOString()}]));
+  let sends=0,record=null,state='idle';
+  const c=new HerdrClient({hc:async args=>{
+    if(args[0]==='server')return {core:{id:'c'}};
+    if(args[0]==='get')return {state:'live',reported:true,created_ms:1,pid:11,foreground:{pid:12},status:{app:'claude-code',state}};
+    if(args[0]==='send'){sends++;if(record)await appendFile(path,lines([{...claude('user','new'+sends,record),timestamp:new Date().toISOString()}]));return {started:true};}
+    throw Error('unexpected call');
+  },resolve:async()=>ref,sendClaimsDir:join(dir,'send-claims')});
+  const binding=(await c.inspect('t1')).native.binding;
+  assert.equal((await c.send('t1',binding,'same text',{requestId:'old-not-proof'})).native_delivery,'unconfirmed');
+  record='prefix exact suffix';
+  assert.equal((await c.send('t1',binding,'exact',{requestId:'substring'})).native_delivery,'unconfirmed');
+  record='exact';
+  const sent=await c.send('t1',binding,'exact',{requestId:'exact'});
+  assert.equal(sent.delivery_stage,'accepted');
+  state='working';
+  const duplicate=await c.send('t1',binding,'exact',{requestId:'exact'});
+  assert.equal(duplicate.submission,'already_sent');assert.equal(duplicate.native_delivery,'confirmed');assert.equal(sends,3);
+  await assert.rejects(c.send('t1',binding,'other',{requestId:'exact'}),isCode('changed'));
+  state='idle';
+  const again=await c.send('t1',binding,'exact',{requestId:'deliberate-repeat'});
+  assert.equal(again.delivery_stage,'accepted');assert.equal(sends,4);
 });

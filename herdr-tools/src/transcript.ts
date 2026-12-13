@@ -1,8 +1,11 @@
 import { open } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { arr, obj, str, int, digest, HerdrError, MAX_READ, MAX_LINE, MAX_BODY, MAX_EVENTS } from './types.js';
+import { arr, obj, str, int, digest, HerdrError, MAX_READ, MAX_LINE, MAX_BODY, MAX_EVENTS, isTreeRuntime, structuredRuntime, inputDigest } from './types.js';
 import type { RecordValue, Runtime, NativeEvent, EventPage, SessionRef } from './types.js';
+
+import { imagesInRecord } from './media.js';
+import { extendedRecord, extendedRows } from './extended-events.js';
 
 // Bounded display/observation window. It is not an authoritative task ledger.
 const MAX_PAGE_BYTES = 240_000;
@@ -16,7 +19,8 @@ function textOf(value: unknown): string {
     .map(x => str(x.text) ?? '').join('\n');
 }
 function event(kind: NativeEvent['kind'], body: unknown, at: unknown, rid: unknown, extra: Partial<NativeEvent> = {}): NativeEvent {
-  return {kind, ...bounded(body), timestamp: str(at) ?? null, native_id: str(rid) ?? '', ...extra};
+  return {kind, ...bounded(body), timestamp: str(at) ?? null, native_id: str(rid) ?? '',
+    ...((kind==='user'||kind==='queued')&&typeof body==='string'?{input_sha256:inputDigest(body)}:{}), ...extra};
 }
 function isError(v: unknown): boolean | null { return typeof v === 'boolean' ? v : null; }
 function blocks(msg: RecordValue, stamp: unknown, rid: unknown): NativeEvent[] {
@@ -38,18 +42,25 @@ function blocks(msg: RecordValue, stamp: unknown, rid: unknown): NativeEvent[] {
 }
 const CLAUDE_SYSTEM = ['<system-reminder', '<local-command', '<task-notification', '<agent-message', '<command-'];
 const CODEX_SYSTEM = ['<environment_context', '<user_instructions', '<permissions', '<skills_instructions', '<codex_internal_context'];
-export function parseRecord(fmt: Runtime, value: unknown): NativeEvent[] {
+function parseTextRecord(fmt: Runtime, value: unknown): NativeEvent[] {
   const r = obj(value), stamp = r.timestamp;
   if (fmt === 'claude') {
+    // Claude logs a message typed while it works as a queue enqueue; the
+    // same message becomes a user record only when the runtime takes it.
+    if (r.type === 'queue-operation') {
+      if (r.operation !== 'enqueue' || typeof r.content !== 'string') return [];
+      return [event('queued', r.content, stamp, null)];
+    }
     if (r.isSidechain || r.isMeta || r.promptSource === 'system' || (r.type !== 'user' && r.type !== 'assistant')) return [];
     const m = obj(r.message);
     if (m.role === 'user' && CLAUDE_SYSTEM.some(p => textOf(m.content).startsWith(p))) return [];
     return blocks(m, stamp, r.uuid);
   }
-  if (fmt === 'pi') {
+  if (isTreeRuntime(fmt)) {
     if (r.type === 'compaction') return [event('boundary', 'compaction', stamp, r.id)];
     return r.type === 'message' ? blocks(obj(r.message), stamp, r.id) : [];
   }
+  if(fmt!=='codex')return extendedRecord(fmt,r);
   const p = obj(r.payload);
   if (r.type === 'response_item') {
     if (p.type === 'message') {
@@ -59,7 +70,7 @@ export function parseRecord(fmt: Runtime, value: unknown): NativeEvent[] {
     if (p.type === 'function_call' || p.type === 'custom_tool_call')
       return [event('tool_call', p.arguments ?? p.input ?? '', stamp, p.id, {call_id: str(p.call_id) ?? null, tool: str(p.name) ?? null})];
     if (p.type === 'function_call_output' || p.type === 'custom_tool_call_output') {
-      const body = p.output ?? '', match = /(?:Process exited with code|Exit code:)\s*(-?\d+)/.exec(String(body).slice(0, 500));
+      const body = Array.isArray(p.output) ? textOf(p.output) : p.output ?? '', match = /(?:Process exited with code|Exit code:)\s*(-?\d+)/.exec(String(body).slice(0, 500));
       return [event('tool_result', body, stamp, p.id, {call_id: str(p.call_id) ?? null, is_error: match ? Number(match[1]) !== 0 : null})];
     }
   }
@@ -67,8 +78,20 @@ export function parseRecord(fmt: Runtime, value: unknown): NativeEvent[] {
     return [event('turn_end', '', stamp, p.turn_id)];
   return [];
 }
+export function parseRecord(fmt: Runtime,value: unknown):NativeEvent[]{
+  const rows=parseTextRecord(fmt,value),r=obj(value),m=obj(r.message),p=obj(r.payload);
+  if(fmt==='claude'&&(r.isSidechain||r.isMeta||r.promptSource==='system'||
+     (m.role==='user'&&CLAUDE_SYSTEM.some(s=>textOf(m.content).startsWith(s)))))return rows;
+  if(fmt==='codex'&&p.role==='user'&&CODEX_SYSTEM.some(s=>textOf(p.content).startsWith(s)))return rows;
+  const rid=str(r.uuid??r.id??p.id)??'';
+  for(const image of imagesInRecord(fmt,value)){
+    rows.push(event('media','[Image: '+image.ref.mime+']',r.timestamp,rid+':media:'+image.ref.index,
+      {media:image.ref,call_id:image.call_id}));
+  }
+  return rows;
+}
 function inodeOf(st: {dev: bigint; ino: bigint}): string { return st.dev + ':' + st.ino; }
-async function readSlice(f: FileHandle, offset: number, length: number): Promise<Buffer> {
+export async function readSlice(f: FileHandle, offset: number, length: number): Promise<Buffer> {
   const buf = Buffer.alloc(length);
   let n = 0;
   while (n < length) {
@@ -78,11 +101,11 @@ async function readSlice(f: FileHandle, offset: number, length: number): Promise
   }
   return buf.subarray(0, n);
 }
-async function anchor(f: FileHandle, offset: number): Promise<string> {
+export async function anchor(f: FileHandle, offset: number): Promise<string> {
   const start = Math.max(0, offset - 4096);
   return createHash('sha256').update(await readSlice(f, start, offset - start)).digest('hex');
 }
-function byteSize(events: NativeEvent[]): number {
+export function byteSize(events: NativeEvent[]): number {
   return events.reduce((n, e) => n + Buffer.byteLength(JSON.stringify(e)) + 1, 0);
 }
 function recentWindow(rows: NativeEvent[], limit: number): {rows: NativeEvent[]; truncated: boolean} {
@@ -94,9 +117,9 @@ function recentWindow(rows: NativeEvent[], limit: number): {rows: NativeEvent[];
   }
   return {rows: rows.slice(i), truncated: i > 0};
 }
-function piRows(data: Buffer, ref: SessionRef): NativeEvent[] {
+export function piBranchRecords(data: Buffer, ref: SessionRef): RecordValue[] {
   const entries = new Map<string, RecordValue>();
-  let start = 0, header = false;
+  let start = 0, header = false, active: string|null|undefined;
   for (;;) {
     const end = data.indexOf(10, start);
     if (end < 0) break; // incomplete append remains unread
@@ -106,6 +129,7 @@ function piRows(data: Buffer, ref: SessionRef): NativeEvent[] {
     catch { throw new HerdrError('unresolved', 'Pi branch contains unreadable record'); }
     start = end + 1;
     if (!header) {
+      if(ref.format==='omp'&&r.type==='title')continue;
       if (r.type !== 'session' || r.id !== ref.session) throw new HerdrError('changed', 'Pi session header changed');
       header = true;
       continue;
@@ -114,11 +138,12 @@ function piRows(data: Buffer, ref: SessionRef): NativeEvent[] {
     if (id && r.type !== 'session') {
       if (entries.has(id)) throw new HerdrError('ambiguous', 'duplicate Pi entry identity');
       entries.set(id, r);
+      if(ref.format==='omp')active=r.activeLeafId===null?null:str(r.activeLeafId)??id;
     }
   }
   if (!header) throw new HerdrError('unresolved', 'Pi session header incomplete');
-  let leaf = ref.leaf ?? null;
-  if (!leaf) {
+  let leaf = ref.leaf ?? (ref.format==='omp' ? active??null : null);
+  if (ref.format!=='omp'&&!leaf) {
     const parents = new Set([...entries.values()].map(r => str(r.parentId)));
     const tips = [...entries.keys()].filter(id => !parents.has(id));
     if (tips.length > 1) throw new HerdrError('ambiguous', 'Pi has multiple branches without a live leaf reference');
@@ -130,9 +155,16 @@ function piRows(data: Buffer, ref: SessionRef): NativeEvent[] {
     if (!r || seen.has(leaf)) throw new HerdrError('unresolved', 'Pi active branch is incomplete');
     seen.add(leaf); chain.push(r); leaf = str(r.parentId) ?? null;
   }
-  return chain.reverse().flatMap(r => parseRecord('pi', r).map((e, i) => ({...e, event_id: String(r.id) + ':' + i})));
+  return chain.reverse();
+}
+export function piRows(data: Buffer, ref: SessionRef): NativeEvent[] {
+  return piBranchRecords(data,ref).flatMap(r => parseRecord(ref.format, r).map((e,i)=>({...e,event_id:String(r.id)+':'+i})));
 }
 
+export function structuredRows(data:Buffer,ref:SessionRef,inode:string):NativeEvent[]{
+  return isTreeRuntime(ref.format)?piRows(data,ref):
+    ref.format==='grok'||ref.format==='agy'?extendedRows(ref.format,data,inode,parseRecord):[];
+}
 export async function readEvents(ref: SessionRef, binding: unknown, cursor?: unknown, limit = 80): Promise<EventPage> {
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_EVENTS) throw new HerdrError('invalid', 'limit must be 1–200');
   const f = await open(ref.path, 'r');
@@ -140,11 +172,11 @@ export async function readEvents(ref: SessionRef, binding: unknown, cursor?: unk
     const st = await f.stat({bigint: true}), inode = inodeOf(st), size = Number(st.size);
     if (!Number.isSafeInteger(size)) throw new HerdrError('limit', 'native file too large');
     const token = digest(binding), previous = obj(cursor);
-    if (ref.format === 'pi') {
-      if (size > MAX_READ) throw new HerdrError('limit', 'Pi branch exceeds bounded read; no incomplete branch is inferred');
+    if (structuredRuntime(ref.format)) {
+      if (size > MAX_READ) throw new HerdrError('limit', 'structured native session exceeds bounded read; no incomplete projection is inferred');
       const data = await readSlice(f, 0, size);
       if (data.length !== size) throw new HerdrError('changed', 'Pi log changed during read');
-      const rows = piRows(data, ref), count = int(previous.count);
+      const rows = structuredRows(data, ref,inode), count = int(previous.count);
       const valid = previous.binding === token && previous.inode === inode && count !== undefined &&
         count >= 0 && count <= rows.length && previous.prefix === digest(rows.slice(0, count));
       let start: number, end: number, events: NativeEvent[], truncated = false;
@@ -161,7 +193,8 @@ export async function readEvents(ref: SessionRef, binding: unknown, cursor?: unk
         if (end === start && start < rows.length) throw new HerdrError('limit', 'Pi event exceeds page limit');
         events = rows.slice(start, end);
       }
-      // Pi branch identity is checked again by HerdrClient.
+      // Structured projections may be rewritten by branch switches or late records.
+      if(!data.equals(await readSlice(f,0,size)))throw new HerdrError('changed','structured native log changed during read');
       return {events, cursor: {binding: token, inode, count: end, prefix: digest(rows.slice(0, end))},
         reset: !valid, history_truncated: truncated, more: end < rows.length};
     }
