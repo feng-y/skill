@@ -25,6 +25,22 @@ test('queue log consumes remove/dequeue and requires current screen evidence',as
   await writeFile(path,op('enqueue','old')+op('dequeue'));
   assert.deepEqual((await readClaudeQueue({format:'claude',session:'s',path})).items,[]);
 });
+test('multiline Claude paste envelope still hashes the exact HC input',async()=>{
+  const {inputDigest}=await import('../dist/types.js');
+  const raw='first line\nsecond line';
+  const wrapped='\n\n<pasted_content id="c674">\n<hc from="t1">'+raw+'</hc>\n</pasted_content id="c674">\n';
+  assert.equal(inputDigest(wrapped),inputDigest(raw));
+  const wrong='\n\n<pasted_content id="c674">\n<hc from="t1">'+raw+'</hc>\n</pasted_content id="other">\n';
+  assert.notEqual(inputDigest(wrong),inputDigest(raw));
+});
+test('placeholder-only Claude queue uses the exact log and stays pullable',()=>{
+  const placeholder=[...Array(10).fill('output'),bar,'❯ Press up to edit queued messages',bar,'footer'].join('\n');
+  const log={items:[{text:'first',event_id:'e1'},{text:'second',event_id:'e2'}],complete:true,inode:'i'};
+  const q=queueView('claude-code','s',binding,1,placeholder,log);
+  assert.equal(q.state,'visible');assert.equal(q.pullable,true);assert.equal(q.source,'log');
+  assert.deepEqual(q.items.map(x=>x.text),['first','second']);
+  assert.equal(queueView('claude-code','s',binding,1,placeholder,{...log,complete:false}).pullable,false);
+});
 test('codex and grok queue are read-only when only screen text is available',()=>{
   const c=['• Queued follow-up inputs','  ↳ first','  ↳ second','    ⇧← edit last queued message','› Ask Codex to do anything','  96% left'].join('\n');
   const g=['    #1 first','    #2 second',' ╭──────╮',' │ ❯    │',' ╰──────╯',' Ctrl+;:queue'].join('\n');

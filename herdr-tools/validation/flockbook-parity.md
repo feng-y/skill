@@ -110,3 +110,35 @@ On `97223ab` (docs-only) the rdr platform matrix failed one macOS 3.10 job at `t
 - Source `05efa10`: adds read-only overview, Needs you filter, browser-local seen marks and bounded since-you-left facts, opt-in foreground-page notifications, and installable mobile launch metadata in the existing Viewer. No separate service, new authority, or private-log offline caching. Joint build passed; actual browser/mobile validation is pending. Browser notifications only work while the page is running, not reliable background push.
 
 Remaining acceptance: native queue inspect/withdraw; live recheck of new Send receipt and attachment consumption; live OMP/Grok plus available extended-runtime interaction adapters; cross-host operation; actual Hoopoe model-generated summary and background mobile notification integration with its existing Runtime/host (current TS core is still a migration slice). All remain in scope; the PR is a draft and has not deployed.
+
+### Increment round 3 (2026-12-13): queue withdrawal, attachments, extended runtimes
+
+Source: PR #236. Environment: HC 0.1.23, Claude Code 2.1.341, Codex CLI 0.177.3, Pi 1.7.0, OMP 19.4.1, Grok 1.0.98. Every native session below was disposable and task-private; no other Agent was read or keyed.
+
+Queue:
+
+- Claude 2.1.341 shows the pending state only as the composer placeholder `Press up to edit queued messages`; it does not print the legacy `ctrl+enter to send now` hint. The queue parser now accepts that placeholder together with an exact queue-operation log (`source: log`), while still requiring every item text to fit the visible composer before a pull.
+- Two real queued messages were read with `state: visible`, `items: 2`, `pullable: true` and a deterministic request id. `pull-queue` returned `state: pulled`, `text` equal to the two exact messages, `keys_sent: 4` (Up plus three gated Ctrl-U transitions). The native log gained one `popAll` per item, the composer and queue log were both empty afterwards, and `queue` then returned `state: empty`.
+- Repeating the same `pull-queue` request returned the stored `pulled` receipt with no new keys; an unknown result is never retried. A queue read after withdrawal returned `empty`, not a guessed list.
+- Codex 0.177.3 does not render a `Queued follow-up inputs` section in this environment; queued text appears as ordinary user rows, so the screen-only Codex reader reports `unknown` rather than inventing a queue. Grok withdrawal remains unsupported by upstream design and no withdrawal key is guessed.
+
+Send receipt:
+
+- Exact cursor/digest confirmation verified live at this head: a direct Codex send returned `delivery_stage: accepted`; a wrapper that forwarded `hc send` and then dropped HC's reply returned `submission: unconfirmed` with `delivery_stage: accepted`; retrying the same request id returned `already_sent` without another native message; the same text with a new request id returned `accepted`.
+- Claude queued sends during a working turn returned `delivery_stage: queued` from `queue-operation` records.
+- Claude Code wraps multiline typed input in `<pasted_content id="..."> … </pasted_content id="...">`. `inputDigest` now removes only a complete matching paste envelope before removing the complete HC envelope. This fixed false `unknown` receipts for multiline and attachment messages without substring matching.
+
+Attachments:
+
+- `attach --file` placed the file with HC `put`, verified the returned destination SHA-256 locally, and returned `state: prepared`, `native_delivery: not_sent`.
+- Sending the exact `prepared_message` with `send --request-id` returned `delivery_stage: accepted`. The disposable Claude agent used its Read tool on the returned path and replied with the file's first line; the tool result showed the exact token. The same flow on disposable Codex returned `accepted`, and Codex read the file and replied with the token.
+- Probe source files and staged destination files were removed after the probes.
+
+Extended runtimes:
+
+- OMP 19.4.1 resolved a live native session from its open session file (`source: open_file`); `inspect` returned the user and assistant records, and `history`, `glance` and `status` read the same session. No OMP mutation was attempted.
+- Grok 1.0.98 starts but is signed out (`Sign in to Grok`), and produced no native session evidence; `inspect` therefore remained `unresolved` with no events. Grok live identity/history and queue remain an authentication boundary, not a guessed session.
+- Cursor and Antigravity binaries are absent on this host. Pi 1.7.0 still has no native question/approval prompt, and a plain `pi` launch has no `CHIEF_PI_SESSION_REF`, so Pi native send stays `unresolved`. No keys were sent to Pi.
+- `hc machine ls` is still empty; cross-host operation remains unverified.
+
+Tests at this head: `npm test` 55 passed (including the placeholder-only queue, paste-envelope digest, queue log and withdrawal contract tests).

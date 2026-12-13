@@ -9,7 +9,7 @@ export interface QueueItem {text:string|null;event_id:string|null}
 export interface QueueSnapshot {
   state:'visible'|'empty'|'not_working'|'unknown'|'unsupported';
   agent:string;session:string|null;binding:string|null;request_id:string|null;
-  items:QueueItem[];source:'log_and_screen'|'screen_only'|'none';
+  items:QueueItem[];source:'log_and_screen'|'log'|'screen_only'|'none';
   partial:boolean;pullable:boolean;pulls_all:boolean;reason:string|null;
 }
 export interface QueueReceipt {
@@ -49,8 +49,13 @@ export function claudeBox(screen:string):{rows:string[];width:number;room:number
 }
 export function claudeQueueScreen(screen:string):{items:string[];empty:boolean}|null{
   const ls=lines(screen),hint=ls.findLastIndex(s=>s.trim()===CLAUDE_HINT);
-  if(hint<0)return null;
   const box=claudeBox(screen);
+  if(hint<0){
+    // Claude 2.1.341 shows only the placeholder above the composer; the
+    // pending text itself remains exact only in the queue-operation log.
+    if(box&&box.rows.map(x=>x.trimEnd()).join('\n')===PLACEHOLDER)return {items:[],empty:true};
+    return null;
+  }
   if(!box)return null;
   const groups:string[]=[],cont:string[]=[];
   for(let i=hint-1;i>=0;i--){
@@ -149,6 +154,20 @@ export function queueView(app:string,session:string,binding:string,turn:number|n
       if(log?.complete&&!log.items.length&&box)
         return {...base,state:'empty',partial:false};
       return {...base,state:'unknown',reason:'queue not confirmed on current screen'};
+    }
+    // Placeholder-only queues keep exact text in the log. The visible
+    // placeholder proves the queue state; the pull still matches the pulled
+    // composer against the log before clearing anything.
+    if(!visible.items.length&&log?.items.length){
+      const entries=log.items;
+      const exact=!!log.complete&&entries.every(x=>x.text!==null);
+      const text=entries.map(x=>x.text??'').join('\n'),rows=text.split('\n');
+      const displayable=!!box&&rows.length<=box.room&&rows.length<=20&&rows[0]!==''&&rows.at(-1)!==''&&
+        rows.every(s=>{const width=knownColumns(s);return width!==null&&width<=box.width&&s===s.trimEnd()&&!rule(s);});
+      const pullable=exact&&displayable&&turn!==null;
+      return {...base,state:'visible',items:entries,source:'log',partial:!exact,
+        pullable,request_id:pullable?digest({binding,turn,items:entries}):null,
+        reason:pullable?null:'queue text or input box is not exactly verified'};
     }
     const entries=log?.items??[],suffix=entries.slice(-visible.items.length);
     const aligned=suffix.length===visible.items.length&&suffix.every((x,i)=>x.text===null||

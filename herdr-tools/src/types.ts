@@ -45,6 +45,10 @@ export function digest(value: unknown): string {
  * display truncation. Strip only a complete HC envelope, never a substring. */
 export function inputDigest(text:string):string{
   let value=text.replace(/\r\n/g,'\n').trim();
+  // Claude Code wraps multiline typed input in a paste envelope. Only the
+  // complete pair with the same id is removed; the inner HC envelope follows.
+  const pasted=/^<pasted_content id="([a-z0-9]+)">\n([\s\S]*?)\n<\/pasted_content id="\1">$/.exec(value);
+  if(pasted)value=pasted[2]!.trim();
   const wrapper=/^<hc(?:\s[^>]*)?>\s*([\s\S]*?)\s*<\/hc>$/.exec(value);
   if(wrapper)value=wrapper[1]!.trim();
   return digest(value);
