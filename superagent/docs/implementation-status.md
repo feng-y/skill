@@ -21,12 +21,15 @@ dependency is gone:
 ## Verified on this machine
 
 - `npm run typecheck` and `npm run build` pass for the standalone package.
-- `npm test` passes 50 tests (49 pass, 1 skipped MySQL marker): core primitives, batching,
+- `npm test` passes 54 tests (53 pass, 1 skipped MySQL marker): core primitives, batching,
   long-Run heartbeats, the shared store and snapshot contracts on SQLite, SQLite lifecycle
-  cases, and cross-scope deferred isolation.
+  cases, cross-scope deferred isolation, and SQLite regressions for expired outbox/Run leases
+  and atomic receipt+report.
 - With `SUPERAGENT_TEST_MYSQL_URL` set, the same suites also run against an isolated MySQL test database; no MySQL run was made for this candidate.
   Verification uses a local isolated test database and a host-provided mysql2 3.24.6 driver;
   mysql2 is not a dependency of this package.
+- `npm run verify:formal` passes 10 bounded positive models and 7 negative counterexamples;
+  `npm run check` passes on the P0 HOLD candidate `cca9f30b74ef`.
 - `npm run acceptance:legacy` recorded the historical linear scenarios with the real Codex runtime
   and SQLite (run 8 failed at its imprecise O1 assertion; it is exploration evidence, not a pass).
   The manifest-bound suite `npm run acceptance` is built and frozen; its results are recorded only
