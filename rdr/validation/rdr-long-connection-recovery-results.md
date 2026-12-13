@@ -103,7 +103,11 @@ PYTHONPATH=src python -m pytest -q
 唯一失败为 `tests/test_rdc_compat.py::RDCCompatTest::test_device_id_and_pid_aliases`
 （`[unsupported] server does not support system.process.v1`）。用 `git archive origin/main`
 的干净源码在同一 venv 重跑，同样失败，确认是当前 venv 缺少 system 能力造成的既有环境
-差异，不是本次改动引入。CI 结果以四平台 workflow 为准。
+差异，不是本次改动引入。
+
+CI（`rdr-platforms`）四组 job 全部通过：Ubuntu 3.10/3.12（约 1m46s/1m54s）、macOS
+3.10/3.12（约 2m28s/2m51s）。CI 安装 `rdr[mcp,system]` 并对安装后的 wheel 运行
+`tests -q --ignore=tests/test_conpty_contract.py`。
 
 新增 / 变更的 focused tests：
 
