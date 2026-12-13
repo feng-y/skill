@@ -258,11 +258,12 @@ TCP idle，也不是长空闲首次请求的证明。
 - 这是单个真实样本，不是稳态或长期 SLO。优化目标应先减少已有调用的网络往返与 shell
   启动成本，不新增工具、不改变 HC 事实源。
 
-## 8. 2026-12-13 登录环境复用（Runtime 执行优化）
+## 8. 2026-12-13 登录环境复用（Runtime 执行优化，opt-in）
 
 短命令的固定开销主要不是 MCP/Relay，而是每条命令都启动一次 `bash -lc` 并重新执行
-profile。现有登录环境缓存改为默认开启，并在 Runtime 启动时预热；`RDR_LOGIN_SHELL_CACHE=0`
-可恢复每条命令的全新登录 shell。
+profile。实际设备对比显示：登录 shell 能解析 profile 定义的 `iscc` / `pro_cc` 函数，
+而只采集导出环境的 `bash -c` 缺失这两个函数，会破坏常用 Agent 启动命令。因此默认保持
+fresh login shell；只有显式 `RDR_LOGIN_SHELL_CACHE=1` 才启用缓存和启动预热。
 
 ### 8.1 同口径前后对照
 
@@ -270,49 +271,51 @@ profile。现有登录环境缓存改为默认开启，并在 Runtime 启动时�
 
 | 配置 | start p50 | tool_total p50 | stdout p50 |
 |---|---:|---:|---:|
-| 默认（缓存开启） | 6.74 ms | 2 ms | 0 ms |
-| `RDR_LOGIN_SHELL_CACHE=0`（旧登录 shell） | 416.83 ms | 411 ms | 409 ms |
+| 默认（fresh `bash -lc`） | 416.83 ms | 411 ms | 409 ms |
+| `RDR_LOGIN_SHELL_CACHE=1`（opt-in 缓存） | 6.74 ms | 2 ms | 0 ms |
 
-缓存把短命令的 shell 固定成本从约 417 ms 降到约 7 ms。表中默认是预热后的稳态；benchmark
-进程直接构造 `RDRServer`，没有走 `run_server` 的启动预热，所以 `short`/`long` 的第一次
-样本仍有约 407–440 ms 的 probe，p95 会包含它。生产 `run_server` 已在启动时预热。
-`warm_login_env` 只探测一次，`RDR_LOGIN_SHELL_CACHE=0` 时不探测。
+opt-in 缓存把短命令的 shell 固定成本从约 417 ms 降到约 7 ms。默认没有这个收益，但保留
+profile 函数、alias、动态环境和非导出变量。缓存表的稳态是预热后；benchmark 直接构造
+`RDRServer`，没有走 `run_server` 的启动预热，所以 `short`/`long` 的第一次样本仍有约
+407–440 ms 的 probe。生产 `run_server` 在 `=1` 时启动预热，`warm_login_env` 只探测一次。
 
 ### 8.2 长命令与首段输出
 
-- `short`：start p50 6.5 ms，total p50 11.4 ms；首次冷样本约 407–426 ms（probe）。
+- `short`：opt-in 时 start p50 6.5 ms，total p50 11.4 ms；首次冷样本约 407–426 ms（probe）。
 - `long`（`seq 1 200000`，约 1 MiB）：5/5 读满 1,048,576 字节，read p50 108.7 ms，
-  start p50 8.9 ms（预热后）。首段输出、cursor 和 EOF 契约不变。
+  start p50 8.9 ms（opt-in 预热后）。首段输出、cursor 和 EOF 契约不变。
 - 隔离 fixture：`test_login_shell_cache`、`test_process`、`test_start_recovery`、
-  `test_start_registration`、`test_runtime` 共 59 passed，覆盖短命令、长命令、取消、
-  重复提交、恢复和 epoch/游标。
+  `test_start_registration`、`test_runtime` 覆盖短命令、长命令、取消、重复提交、恢复和
+  epoch/游标。
 
 ### 8.3 语义边界
 
-- 保留 `/bin/bash`、登录 shell 的导出环境/PATH、调用方 `cwd` 和每次调用的 `env` 覆盖。
-- 不重放 profile 的非导出局部变量、alias 和非导出函数；依赖这些的命令应设置
-  `RDR_LOGIN_SHELL_CACHE=0`，回到每条命令的全新登录 shell。
+- 默认保留 `/bin/bash -lc` 的完整登录 shell：profile 函数（如 `iscc`、`pro_cc`）、
+  alias、动态导出环境和非导出变量都可用；`cwd` 和每次调用的 `env` 覆盖不变。
+- 显式 `RDR_LOGIN_SHELL_CACHE=1` 时，缓存保留导出环境/PATH、调用方 `cwd` 和每次调用的
+  `env` 覆盖；不重放非导出局部变量、alias 和非导出函数。依赖这些的命令不得启用缓存。
 - probe 失败时回退到 `bash -lc`，不阻断命令。
-- 这是 Runtime 侧变更；需要分步发布，当前生产 Runtime/epoch 不变，由主控协调。
+- 不解析任意命令字符串，不注入 shell 函数来伪造兼容；`start_process` 的显式 `shell`
+  路径不变。
 - 真实 HC 的 1.09 s/tool 还包含网络、Relay、MCP 和命令本身；本次只证明 shell 固定成本
   的下降，不把本地比例外推到生产端到端。
 
 ### 8.4 制品与分步发布
 
-- 从合入后的 `main` 构建：`rdr_runtime-1.1.0rc3-py3-none-any.whl`，SHA256
-  `bddd8fe33cf895f13849e7c1945b3fc9ed8fd509ff81812781d4bc0084d93622`。
-- 安装后的 wheel 上 `test_login_shell_cache.py` 9 passed；`first` benchmark
-  start p50 6.59 ms、tool_total p50 2 ms。
-- 变更只在 Runtime。Gateway 保持当前 R8 制品，Relay 保持 `334e96b`；不需要为 shell
-  缓存重启 Gateway 或 Relay。
+- 修复合入后从 `main` 重新构建 `rdr_runtime-1.1.0rc3-py3-none-any.whl`，部署前按实际
+  SHA 核对。旧默认开启缓存制品不得投产。
+- 变更只在 Runtime。默认行为与 `10ab85e` 相同（fresh login shell），因此默认部署不改变
+  profile/functions 语义；需要缓存的设备显式设置 `RDR_LOGIN_SHELL_CACHE=1` 并先验证
+  `iscc`/`pro_cc` 等命令不依赖被缓存掉的 profile 状态。
+- Gateway 保持当前 R8 制品，Relay 保持 `334e96b`；不需要为 shell 语义重启它们。
 - 分步步骤（主控执行）：
-  1. 每台先记录 Runtime PID、启动时间、epoch、活动进程/terminal；提醒 Runtime 重启会
-     终止它们并改变 epoch。
+  1. 每台先记录 Runtime PID、启动时间、epoch、活动进程/terminal；Runtime 重启会终止
+     它们并改变 epoch。
   2. 创建新 venv，安装 wheel，确认 `rdr-server --help` 和 `import rdr`。
   3. 备份 Runtime unit，只把 Runtime unit 的 venv 路径改为新 venv；只重启 Runtime，
      Relay 不动。
-  4. 验收：online/ready、新 epoch、短命令和只读 HC `ls/get/read` 的 start/tool 对比；
-     首段输出、cursor、EOF 不丢。
+  4. 默认验收：`type -t iscc`、`type -t pro_cc` 为 `function`（不输出函数体），导出环境
+     和 HC 只读操作正常；再按需设置 `RDR_LOGIN_SHELL_CACHE=1` 复测。
   5. 先一台，通过后再其余三台。
 - 回滚：恢复 Runtime unit 到 `venv-main-10ab85e`，只重启 Runtime；epoch 会再次改变，
   活动进程/terminal 按设计终止。Relay 和 Gateway 不受影响。

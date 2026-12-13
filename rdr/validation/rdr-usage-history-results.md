@@ -110,3 +110,23 @@ client/subject 配置不变。
 - 只保留 1000 条；更早的记录被裁剪，不能据此做长期审计或 SLO。
 - 文件写入失败不会阻断工具调用，此时历史只保留在内存。
 - 不改变 auth、app ID、MCP URL、工具 schema 或设备配置。
+
+## 7. 生产验收（主控，2026-12-13）
+
+- 合入 `66c087d`，wheel SHA256
+  `53e199fbb3a9fabc56960129011b8907c11e5d26903c0fadff8b34fe75a29273`；26/26 源码
+  匹配，`pip check` 与 `rdr-gateway` 服务账号 import 通过。
+- Gateway 使用 `/opt/rdr-account-gateway/venv-main-66c087d`，保留
+  `ProtectSystem=strict` 与 `ReadWritePaths=/var/lib/rdr-account-gateway`。
+- `--usage-history /var/lib/rdr-account-gateway/usage-history/usage.jsonl`；目录 `0700`、
+  文件 `0600`、owner `rdr-gateway`。unit 备份
+  `/var/backups/rdr-auth0/rdr-account-gateway.before-main-66c087d.service`。
+- 第一次 PID 460108，真实 RDR smoke 退出 0、99 ms，最早记录
+  `at=1797161010.210173`。
+- 第二次必要重启后 PID 460189：5/5 Ready，Runtime epoch 未变；原 4 条历史保留，
+  `since` 未变，实际文件 5 条，字段均在 allowlist，无命令输出；未授权 MCP 返回 401。
+- 重启期间一次并发 `yhn start_process` 返回 `cancelled`，没有重放。同一时间窗口 `yhn`
+  有一条已退出 0 的 Runtime 记录，但没有 execution ID 关联，不能认定是同一调用。
+- 历史从新版部署时开始，没有迁移旧内存数据；不声称重启零影响。
+- 结论：R8 的持久化、跨重启保留、权限和 401 行为已通过生产验收；长期 SLO 与更多并发
+  场景仍需观察。

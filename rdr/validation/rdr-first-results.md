@@ -413,3 +413,15 @@ PR #205 注册 33 个工具名，矩阵逐项记录候选实现、证据和剩�
 epoch 保持原有查询行为，匹配 epoch 返回原记录，旧 epoch 返回 `[stale]`。隔离源码快照的
 23 项定向测试通过，覆盖该回归、四个断连窗口、下载大小上限、文本文件读写、MCP PNG/JPEG、
 Relay PNG 和双账号 `who_am_i`／设备 owner 隔离。
+
+## 2026-12-13 T1.4 真实 RDR 文件读写（lemon_32t）
+
+主控在 `lemon_32t` 经真实 RDR 执行 `write_file`、`read_file` 和 `get_file_info`：
+
+- 写入 UTF-8 三行内容，共 57 bytes；完整读回与写入一致。
+- `offset=1 length=2` 返回第二、三行；`offset=-1 length=1` 返回第三行。
+- `get_file_info` 返回 `lines_complete=true`、`lines=3`、mode `0600`。
+- 临时文件已 `unlink`，再次检查不存在；调用 exit 0。
+
+这只证明 RDR 文件工具在当前真实设备上的写入、完整读回、按行 offset/length（含负 offset
+取尾部）和清理行为；不是 ChatGPT UI 验收，也不覆盖 PDF/Office/URL。
