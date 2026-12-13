@@ -98,6 +98,14 @@ could not narrow to the page that carries the cursor and `snapshot.cursor` did
 not type-check. Exported `isResolved` and the `ResolvedSnapshot` type; a
 consumer from the packaged tarball now compiles and reaches the cursor.
 
+## CI
+
+On branch head `38f7cf4` all three pull-request workflows completed successfully:
+
+- Herdr Tools (joint package build and installed CLI/library check): success.
+- Chief Time verification: success.
+- rdr platform matrix: success.
+
 ## Remaining blockers and explicit gaps
 
 - `hc machine ls` is empty: the cross-machine `machine/t…` exec path and remote
