@@ -47,15 +47,64 @@ class SuperAgentBridgeTests(unittest.TestCase):
         self.store.change_todo("todo-a",self.revision(),authority=[])
         self.assertEqual(call(request)[1]["decision"],"deny")
 
-    def test_send_outcome_classes(self):
-        request={"op":"send","root":self.root,"todo":"todo-a","target":"t1","operationId":"op-1","text":"go"}
-        with mock.patch.object(superagent_bridge.HC,"send",side_effect=HCError("busy","status_mismatch")):
-            self.assertEqual(call(request),(0,{"status":"failed","retryable":True,"error":"status_mismatch"}))
-        with mock.patch.object(superagent_bridge.HC,"send",side_effect=HCError("hc returned non-JSON; outcome unconfirmed")):
-            self.assertEqual(call(request)[0],3)
+    def send(self,operation,todo="todo-a",target="t1"):
+        return call({"op":"send","root":self.root,"todo":todo,"target":target,"operationId":operation,
+                     "revision":self.store.todo(todo)["revision"],"text":"go"})
+
+    def status(self,operation):
+        return call({"op":"status","root":self.root,"todo":"todo-a","operationId":operation})[1]["status"]
+
+    def action(self,operation):
+        return self.store.row("SELECT state FROM actions WHERE id=?",(superagent_bridge.action_id(operation),))["state"]
+
+    def test_send_goes_through_the_action_journal(self):
+        aid=superagent_bridge.action_id("op-1")
         with mock.patch.object(superagent_bridge.HC,"send",return_value={"started":True,"turn":4}) as sent:
-            self.assertEqual(call(request)[1]["status"],"confirmed")
-            self.assertTrue(sent.call_args.args[1].endswith("[superagent-op:op-1]"))
+            self.assertEqual(self.send("op-1"),(0,{"status":"confirmed","receipt":{"action":aid,"turn":4,"address":"t1"}}))
+        self.assertEqual(sent.call_args.args[1],"go\n\n[chief-msg:"+aid+"]")
+        self.assertEqual((self.action("op-1"),self.status("op-1")),("confirmed","confirmed"))
+
+    def test_a_busy_target_is_absent_and_the_retry_reuses_the_action(self):
+        with mock.patch.object(superagent_bridge.HC,"send",side_effect=HCError("busy","not_ready_before_call")):
+            self.assertEqual(self.send("op-1")[1]["retryable"],True)
+        self.assertEqual((self.action("op-1"),self.status("op-1")),("absent","absent"))
+        with mock.patch.object(superagent_bridge.HC,"send",return_value={"started":True}):
+            self.assertEqual(self.send("op-1")[1]["status"],"confirmed")
+
+    def test_an_unknown_send_is_never_resent_and_holds_only_its_todo(self):
+        self.store.create_todo("todo-b","goal","acceptance",["send"],auto=True)
+        self.store.bind("todo-b",{"address":"t2","core":"c","created_ms":2,"pid":2,"foreground_pid":2,"app":"w","session":None})
+        with mock.patch.object(superagent_bridge.HC,"send",side_effect=HCError("hc returned non-JSON; outcome unconfirmed")):
+            self.assertEqual(self.send("op-1")[0],3)
+        self.assertEqual((self.action("op-1"),self.status("op-1")),("unknown","unknown"))
+        with mock.patch.object(superagent_bridge.HC,"send",return_value={"started":True}) as sent:
+            self.assertEqual(self.send("op-2")[1]["error"],"another action on this todo remains unresolved")
+            self.assertEqual(self.send("op-1")[1]["error"],"action already recorded: unknown")
+            self.assertEqual(sent.call_count,0)
+            self.assertEqual(self.send("op-3","todo-b","t2")[1]["status"],"confirmed")
+        evidence=call({"op":"update","root":self.root,"todo":"todo-a","revision":self.revision(),"status":"completed","evidence":["tests"]})[1]
+        self.assertEqual(evidence["error"],"reconcile unknown actions before completing the todo")
+        self.store.action_result(superagent_bridge.action_id("op-1"),"absent",{"evidence":"worker transcript has no such input"})
+        self.assertEqual(self.status("op-1"),"absent")
+
+    def test_a_crash_before_the_call_is_absent_and_fences_the_stale_executor(self):
+        self.assertEqual(self.status("never-recorded"),"absent")
+        aid=superagent_bridge.action_id("op-1")
+        generation=self.store.profile()["generation"]
+        self.store.prepare_action(generation,"todo-a",self.revision(),aid,"send",self.store.workers()[0]["binding"],{"message":"go"})
+        self.assertEqual((self.status("op-1"),self.action("op-1")),("absent","cancelled"))
+        with self.assertRaisesRegex(Exception,"action not prepared by current generation"):
+            self.store.begin_action(aid,generation)
+
+    def test_revocation_and_a_changed_todo_make_no_call(self):
+        stale=self.revision()
+        self.store.change_todo("todo-a",stale,authority=[])
+        with mock.patch.object(superagent_bridge.HC,"send") as sent:
+            self.assertEqual(self.send("op-1")[1]["error"],"action not authorized for todo")
+            self.store.change_todo("todo-a",self.revision(),authority=["send"])
+            request={"op":"send","root":self.root,"todo":"todo-a","target":"t1","operationId":"op-2","revision":stale,"text":"go"}
+            self.assertEqual(call(request)[1]["error"],"todo changed or not automatically managed")
+            self.assertEqual(sent.call_count,0)
 
     def test_update_replays_idempotently_and_refuses_a_stale_change(self):
         rev=self.revision()

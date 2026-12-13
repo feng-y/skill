@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
-  AgentDefinition, AgentEvent, EffectExecutor, EffectIntent, EffectRecord, RuntimeInput, RuntimeOutcome, SuperAgent,
+  AgentDefinition, AgentEvent, EffectExecutor, EffectIntent, EffectProbe, EffectRecord, RuntimeInput, RuntimeOutcome, SuperAgent,
 } from '@superagent/core';
 import type { BridgeReply } from './host.ts';
 
@@ -12,7 +12,7 @@ export type Bridge = (request: Record<string, unknown>) => Promise<BridgeReply>;
 type ActionKind = 'send' | 'check' | 'update' | 'ask' | 'followup';
 export type Action = {
   kind: ActionKind; target: string | null; text: string | null; argv: string[] | null; status: string | null;
-  nextAction: string | null; evidence: string[] | null; question: string | null; basis: string | null;
+  nextAction: string | null; evidence: string[] | null; delivery: string | null; question: string | null; basis: string | null;
   options: string[] | null; seconds: number | null;
 };
 export type Decision = { summary: string; actions: Action[] };
@@ -25,12 +25,12 @@ export const DECISION_SCHEMA = {
     summary: { type: 'string' },
     actions: { type: 'array', items: {
       type: 'object', additionalProperties: false,
-      required: ['kind', 'target', 'text', 'argv', 'status', 'nextAction', 'evidence', 'question', 'basis', 'options', 'seconds'],
+      required: ['kind', 'target', 'text', 'argv', 'status', 'nextAction', 'evidence', 'delivery', 'question', 'basis', 'options', 'seconds'],
       properties: {
         kind: { type: 'string', enum: ['send', 'check', 'update', 'ask', 'followup'] },
         target: nullable({ type: 'string' }), text: nullable({ type: 'string' }), argv: nullable(strings),
         status: nullable({ type: 'string', enum: ['active', 'reviewing', 'blocked', 'completed'] }),
-        nextAction: nullable({ type: 'string' }), evidence: nullable(strings), question: nullable({ type: 'string' }),
+        nextAction: nullable({ type: 'string' }), evidence: nullable(strings), delivery: nullable({ type: 'string' }), question: nullable({ type: 'string' }),
         basis: nullable({ type: 'string' }), options: nullable(strings), seconds: nullable({ type: 'number' }),
       },
     } },
@@ -143,12 +143,12 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
           dropped.push(`send to ${action.target} dropped: an earlier send is unresolved`);
           continue;
         }
-        intents.push({ operationId, kind: 'hoopoe.send', target: action.target, input: { todo, text: action.text }, authorization });
+        intents.push({ operationId, kind: 'hoopoe.send', target: action.target, input: { todo, revision, text: action.text }, authorization });
       } else if (action.kind === 'check' && action.target && action.argv?.length) {
         intents.push({ operationId, kind: 'hoopoe.check', target: action.target, input: { todo, argv: action.argv }, authorization });
       } else if (action.kind === 'update') {
         intents.push({ operationId, kind: 'hoopoe.update', target: todo, authorization, input: { todo, revision,
-          status: action.status, next_action: action.nextAction, evidence: action.evidence } });
+          status: action.status, next_action: action.nextAction, evidence: action.evidence, delivery: action.delivery } });
       } else if (action.kind === 'ask' && action.question && action.basis) {
         intents.push({ operationId, kind: 'hoopoe.ask', target: todo, authorization,
           input: { todo, revision, question: action.question, basis: action.basis, options: action.options ?? [] } });
@@ -159,7 +159,8 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
         dropped.push(`${action.kind} dropped: required fields missing`);
       }
     }
-    return { state: 'completed', summary: [decision.summary, ...dropped].join(' | '), effects: intents };
+    const ordered = [...intents.filter(intent => intent.kind !== 'hoopoe.update'), ...intents.filter(intent => intent.kind === 'hoopoe.update')];
+    return { state: 'completed', summary: [decision.summary, ...dropped].join(' | '), effects: ordered };
   }
   return {
     instructions: () => soul,
@@ -171,7 +172,7 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
 function viaBridge(bridge: Bridge, op: string) {
   return async (effect: EffectRecord) => {
     const { code, reply } = await bridge({ op, operationId: effect.operationId, target: effect.target, ...(effect.input as object) });
-    if (code === 3) throw new Error(`${op} outcome unknown: ${reply.message}`);
+    if (code !== 0 && code !== 2) throw new Error(`${op} outcome unknown: ${reply.message ?? 'bridge exited ' + code}`);
     if (code !== 0) return { status: 'failed' as const, retryable: false, error: reply.message as string };
     return reply as { status: 'confirmed'; receipt?: unknown } | { status: 'failed'; retryable: boolean; error?: string };
   };
@@ -190,7 +191,11 @@ export function hoopoeExecutors(bridge: Bridge, agent: () => SuperAgent): Record
     return code === 0 ? reply.decision as 'allow' | 'deny' : 'deny';
   };
   return {
-    'hoopoe.send': { idempotent: false, authorize, execute: viaBridge(bridge, 'send') },
+    'hoopoe.send': { idempotent: false, authorize, execute: viaBridge(bridge, 'send'), async status(effect) {
+      const { code, reply } = await bridge({ op: 'status', operationId: effect.operationId, ...(effect.input as object) });
+      if (code !== 0) throw new Error('send status unavailable: ' + reply.message);
+      return reply as EffectProbe;
+    } },
     'hoopoe.update': { idempotent: true, authorize, execute: viaBridge(bridge, 'update') },
     'hoopoe.ask': { idempotent: true, authorize, execute: viaBridge(bridge, 'ask') },
     'hoopoe.check': { idempotent: true, authorize, execute: viaBridge(bridge, 'check') },

@@ -2,6 +2,7 @@
 
 Exit 0 answers the request, 2 rejects it, 3 means the external outcome is unknown.
 """
+import hashlib
 import json
 import os
 import subprocess
@@ -11,9 +12,6 @@ from pathlib import Path
 from .bridge import HC, HCError
 from .store import Conflict, Store, decode, engine
 
-MARKER = "[superagent-op:{}]"
-RETRYABLE = {"not_ready_before_call", "status_mismatch", "blocked", "cancelled"}
-FINAL = {"finished", "not_found"}
 CHECKS = (("git", "diff"), ("git", "log"), ("git", "status"), ("git", "show"), ("python3", "-m", "pytest"),
           ("python3", "-m", "unittest"), ("pytest",), ("node", "--test"), ("npm", "test"))
 TAIL = 6000
@@ -33,7 +31,7 @@ def managed_store(root):
 
 def poll(req):
     """One fact pass of the native driver without its wake and send steps."""
-    from . import cli, identity
+    from . import cli, identity, retirement
     from . import group as group_chat
     store = managed_store(req["root"])
     if store.profile()["mode"] != "stopped":
@@ -41,6 +39,7 @@ def poll(req):
         identity.reconcile(store, hc)
         group_chat.sync(store, hc)
         cli.observe_workers(store, hc)
+        retirement.advance(store, hc)
     p = store.profile()
     return {"profile": p["id"], "mode": p["mode"],
             "todos": [r["id"] for r in store.rows("SELECT id FROM todos WHERE status NOT IN ('completed','cancelled') ORDER BY id")],
@@ -107,31 +106,59 @@ def authorize(req):
     return {"decision": "allow", "revision": t["revision"]}
 
 
+def action_id(operation_id):
+    return hashlib.sha256(operation_id.encode()).hexdigest()[:40]
+
+
 def send(req):
+    from .group import marked
     store = managed_store(req["root"])
     w = bound(store, req["todo"], req["target"])
-    text = req["text"] + "\n\n" + MARKER.format(req["operationId"])
+    aid, generation = action_id(req["operationId"]), store.profile()["generation"]
     try:
-        r = HC().send(w["binding"], text, ready_only=True)
+        store.prepare_action(generation, req["todo"], req["revision"], aid, "send", w["binding"], {"message": req["text"]})
+        target = store.begin_action(aid, generation)["target"]
     except Conflict as e:
-        return {"status": "failed", "retryable": False, "error": str(e)}
+        store.cancel_action(aid, str(e))
+        return {"status": "failed", "retryable": False, "error": str(e), "action": aid}
+    try:
+        r = HC().send(target, marked(req["text"], "chief-msg", aid), ready_only=True)
+    except Conflict as e:
+        store.action_result(aid, "absent", {"error": str(e)})
+        return {"status": "failed", "retryable": False, "error": str(e), "action": aid}
     except HCError as e:
-        if e.kind in RETRYABLE:
-            return {"status": "failed", "retryable": True, "error": e.kind}
-        if e.kind in FINAL:
-            return {"status": "failed", "retryable": False, "error": e.kind}
-        raise
-    return {"status": "confirmed", "receipt": {"turn": r.get("turn"), "started": r.get("started"), "address": req["target"]}}
+        if e.kind == "not_ready_before_call":
+            store.action_result(aid, "absent", {"error": str(e)})
+            return {"status": "failed", "retryable": True, "error": e.kind, "action": aid}
+        store.action_result(aid, "unknown", {"error": str(e)})
+        raise HCError("action " + aid + ": " + str(e), e.kind)
+    if not (isinstance(r, dict) and r.get("started") is True):
+        store.action_result(aid, "unknown", r or {"reason": "empty receipt"})
+        raise HCError("action " + aid + ": hc did not report a started turn", "unconfirmed")
+    store.action_result(aid, "confirmed", r)
+    return {"status": "confirmed", "receipt": {"action": aid, "turn": r.get("turn"), "address": req["target"]}}
+
+
+def status(req):
+    store = managed_store(req["root"])
+    aid = action_id(req["operationId"])
+    store.cancel_action(aid, "SuperAgent status found no call in flight")
+    a = store.row("SELECT state,receipt FROM actions WHERE id=? AND kind='send'", (aid,))
+    if not a or a["state"] in ("cancelled", "absent"):
+        return {"status": "absent"}
+    if a["state"] == "confirmed":
+        return {"status": "confirmed", "receipt": {"action": aid, **(decode(a["receipt"]) or {})}}
+    return {"status": "unknown", "action": aid}
 
 
 def update(req):
     store = managed_store(req["root"])
-    wanted = {k: req[k] for k in ("status", "next_action", "evidence") if req.get(k) is not None}
+    wanted = {k: req[k] for k in ("status", "next_action", "evidence", "delivery") if req.get(k) is not None}
     try:
         t = store.change_todo(req["todo"], req["revision"], generation=store.profile()["generation"], **wanted)
     except Conflict as e:
         t = store.todo(req["todo"])
-        if all(t[k] == v for k, v in wanted.items()):
+        if all(t[k] == v for k, v in wanted.items() if k != "delivery"):
             return {"status": "confirmed", "receipt": {"revision": t["revision"], "applied": "earlier"}}
         return {"status": "failed", "retryable": False, "error": str(e)}
     return {"status": "confirmed", "receipt": {"revision": t["revision"], "status": t["status"]}}
@@ -156,7 +183,7 @@ def check(req):
     return {"status": "confirmed", "receipt": {"argv": argv, **run(argv, cwd_of(w["address"]))}}
 
 
-OPS = {"poll": poll, "ack": ack, "brief": brief, "authorize": authorize, "send": send, "update": update, "ask": ask, "check": check}
+OPS = {"poll": poll, "ack": ack, "brief": brief, "authorize": authorize, "send": send, "status": status, "update": update, "ask": ask, "check": check}
 
 
 def main():

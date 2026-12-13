@@ -48,7 +48,7 @@ async function main() {
         summary: outcome.state === 'completed' ? outcome.summary : undefined,
         effects: outcome.state === 'completed' ? outcome.effects?.map(effect => effect.operationId) : undefined,
         error: outcome.state === 'failed' ? outcome.error : undefined }) },
-    effects: hoopoeExecutors(bridge, () => agent), runLeaseMs: 15 * 60_000 });
+    effects: hoopoeExecutors(bridge, () => agent) });
   let started = false;
   for (;;) {
     const { code, reply } = await bridge({ op: 'poll' });

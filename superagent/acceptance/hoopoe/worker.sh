@@ -10,7 +10,7 @@ finish=0
 while IFS= read -r line; do
   printf '%s\t%s\n' "$(date +%s%3N)" "$line" >> "$log"
   case $line in *finish*) finish=1 ;; esac
-  case $line in *"[superagent-op:"*) ;; *) continue ;; esac
+  case $line in *"[superagent-op:"*|*"[chief-msg:"*) ;; *) continue ;; esac
   st working; sleep 1
   if [ $finish = 1 ]; then echo "all steps done"; st done; else echo "step done, waiting"; st idle; fi
   finish=0

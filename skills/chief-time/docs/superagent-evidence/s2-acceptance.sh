@@ -44,7 +44,7 @@ sends=$(q "$(doc "json_extract(content,'\$.operationId')||'='||json_extract(cont
 echo "sends: $sends"
 grep -o '"summary":"[^"]*"' "$T/driver.log" | sed 's/^/chief /'
 check "the Chief decided a send from the Todo facts and it was delivered with its operation marker" \
-  "$(echo "$sends" | tr ' ' '\n' | grep -c '=confirmed') $(grep -c '\[superagent-op:hoopoe:s2-todo:' "$T/w.log")" "$(echo "$sends" | wc -w) $(echo "$sends" | wc -w)"
+  "$(echo "$sends" | tr ' ' '\n' | grep -c '=confirmed') $(grep -c '\[chief-msg:' "$T/w.log")" "$(echo "$sends" | wc -w) $(echo "$sends" | wc -w)"
 check "every send receipt event started a Run that completed" "$(state 'effect:hoopoe:s2-todo:%:send:%:confirmed' | tr ' ' '\n' | sort -u)" "done"
 check "worker.done reached the Chief as an event and its Run completed" "$(state 'hoopoe:inbox:%' | tr ' ' '\n' | sort -u)" "done"
 check "a Chief followup timer fired a Run with no inbound message" "$(state 'timer:chief:%' | tr ' ' '\n' | sort -u)" "done"

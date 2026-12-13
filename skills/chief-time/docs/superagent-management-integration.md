@@ -150,3 +150,136 @@ The real Chief loop above runs on the real entry, and every side effect in it is
 - Real acceptance `docs/superagent-evidence/s2-acceptance.sh` on an isolated Profile with the real Codex Chief, log `s2-20261213.log`. The Chief read the Todo facts and sent the Worker an instruction. Its `confirmed` receipt event started the next Run. The Worker's `worker.done` reached the Chief, which did not take it as acceptance and asked the Worker for evidence. Four Chief follow-up timers fired Runs with no inbound message. Two sends, two delivered markers, no unknown, no repeat, no failed Run, Todo left `blocked` for a person. 8/9 passed on the run. The ninth check counted lines of a one-line list. After the count was fixed, the same check re-read from the preserved run dir passes (2 confirmed, 2 delivered).
 - Bridge tests 14/14. Chief Time regressions after the `store.py` change: driver 7, deployment 6, state 21, mailbox 8, handoff 15, product 14, delivery 39, all OK.
 - Open for S3. `hoopoe.send` still calls `HC.send` directly with its own marker and has no `status`. A send and an `update` in one decision both passed in this run only because send ignores the Todo revision.
+
+## S3. Reliable execution and HC receipts
+
+### Current state (evidence)
+
+- After S2, `hoopoe.send` calls `HC.send` directly with a `[superagent-op:<id>]` marker. It has no `status`. An HC error outside the known kinds makes the Effect unknown, and nothing can ever resolve it except `resolveEffect`, which no Hoopoe entry calls.
+- The P1 bridge `status` op that inferred absent from 200 screen lines plus 90 s was in the slice ops that S2 deleted. No code path infers absent from a screen now. S3 must not bring one back.
+- HC has no idempotency key and no fencing. `hc send` waits for a person's unfinished draft. herdr-tools states the same limits: an HC receipt does not prove native delivery, there is no atomic compare-and-send, an unconfirmed send is never retried blindly, and request-scoped approval has no evidence yet (`herdr-tools/README.md`).
+- Hoopoe already has a durable receipt for sends, used by the native Chief and by `deliver_queued`.
+  - `actions` rows move `prepared → unknown → confirmed | absent`, or `prepared → cancelled`.
+  - `prepare_action` checks the generation, the Todo revision, readiness, authority, the bound Worker identity, one unresolved action per Todo, and that the same logical send is not already confirmed.
+  - `begin_action` rechecks all of that and commits `unknown`. That commit is the in-flight boundary.
+  - The message carries `[chief-msg:<action id>]`. HC `started: true` confirms. Anything else stays `unknown`.
+  - `group_chat.sync` upgrades `unknown` to `confirmed` only when the Worker's own native transcript holds a reply correlated to the exact marked payload (`correlated_input`). It never infers absent.
+  - A person runs `reconcile-action <id> confirmed|absent --evidence`. That command is not fenced by S1.
+  - Completion is refused while the Todo has an unknown action.
+- Retire is Store-owned. Completing a Todo with `retire` authority and an accepted Pi delivery prepares a `retire` action. `retirement.advance` confirms it from the terminal's exit readback. The native `tick` runs `advance`. The S1 `poll` does not.
+
+### Goal
+
+Every Hoopoe send from SuperAgent goes through the existing action journal, so one Effect has exactly one action row. The Effect's `status` reads that row. Unknown stays unknown until native transcript evidence or a person resolves it. Absent is reported only where the journal proves no call was made.
+
+### Contract
+
+- Operation identity. Action id = first 40 hex characters of sha256 over the Effect operation id. The Worker sees `[chief-msg:<action id>]`, so the existing native correlation works unchanged.
+- Authorize. The Effect `authorize` stays advisory (readiness, `send`, bound target).
+- Recheck and claim. `execute` runs `prepare_action` with the revision the Chief saw, then `begin_action`. A conflict in either is a non-retryable failure with no HC call. A `begin_action` conflict also cancels the prepared row. This covers revocation (authority removed, Worker unbound) and a person's edit after the decision (revision changed).
+- Call. `HC.send(binding, marked(text), ready_only=True)`. `not_ready_before_call` records absent and fails retryable. An identity `Conflict` records absent and fails without retry. HC `started: true` records confirmed. Any other HC error or a missing `started` records unknown, and the bridge exits 3.
+- Status, by action row.
+
+  | Row | Probe | Why it is trusted |
+  | --- | --- | --- |
+  | none | absent | HC is called only after `begin_action` commits the row |
+  | prepared | cancel the row, then absent | a late `begin_action` from a stale executor now fails |
+  | cancelled, absent | absent | recorded before any call |
+  | unknown | unknown | only native correlation or a person may settle it |
+  | confirmed | confirmed with the row's receipt | HC `started`, native reply, or person evidence |
+
+  An absent probe lets SuperAgent run the send again under the same action id. `prepare_action` reopens an absent or cancelled row and refuses any other state.
+- Host. A bridge exit other than 0 and 2 now throws, so a crashed bridge counts as unknown, never as a clean failure.
+- Order. The Chief's `update` is recorded after the other intents of the same decision, so a send prepared at the revision the Chief saw runs first.
+- Approve. HC has no request-scoped approval with evidence. The SuperAgent Chief has no approve action. A decision that needs approval goes to the person through `ask`.
+- Retire. `poll` also runs `retirement.advance`, as the native `tick` did. `update` passes `delivery` (an accepted native reply id) to `change_todo`, so a completion under `retire` authority prepares the existing retire action. The retire receipt stays the terminal exit readback.
+- Launch stays a person or harness step in this stage. S4 binds Workers through the real `bind`.
+
+### Changed files
+
+`superagent_bridge.py` (`send` through the journal, new `status`, `poll` runs `advance`, `update` passes `delivery`), `chief.ts` (status executor, crash is unknown, update last, `delivery` field), `chief.md`, `worker.sh` (also accepts the `chief-msg` marker), bridge tests, this record.
+
+### Failure and recovery
+
+- Host or bridge crash before `begin_action`: the claim expires, the Effect becomes unknown, `status` finds no row or a prepared row and returns absent, and the send runs again once.
+- Crash after `begin_action`: the row is unknown. The Effect stays unknown. Other Todos continue in their own scopes. This Todo cannot send again or complete until the row settles.
+- Native reply arrives: the next `poll` upgrades the row, the next reconcile returns confirmed, and the receipt event wakes the Chief.
+
+### Required checks
+
+Bridge tests on a real SQLite Store: each status row; a stale `begin_action` after the cancel fails; a crash after `begin_action` stays unknown and blocks a second send on that Todo but not on another Todo; revocation and a revision change make no HC call; a person's `reconcile-action` settles the probe. One real run on an isolated Profile: an injected unknown send is not resent, the other Todo keeps working, and a native reply or a person's reconcile continues the Chief.
+
+### Done when
+
+No Hoopoe send leaves SuperAgent outside the action journal. Every unknown send is resolved only by evidence.
+
+### Self-review
+
+- No second journal. The Effect is the intent and retry owner. The action row is the HC dispatch record and the only place native evidence lands. `status` is a read of the row, plus the prepared-row cancel that the native path also uses.
+- No new persistent state or transition. `cancel_action` and the `prepare_action` reopen already exist. The stale-executor race is two SQLite transactions that both require `prepared`, so one of them wins. A counterexample test covers it, and no TLA+ change is needed.
+- No claim that HC supports fencing or idempotency. The marker is a correlation id for evidence, not a dedupe key.
+
+### Result
+
+- `hoopoe.send` now runs `prepare_action`, `begin_action`, `HC.send` with `[chief-msg:<action id>]`, and `action_result`. The new bridge op `status` follows the table above. A bridge exit other than 0 and 2 is unknown on the host. The Chief's `update` runs after the decision's other intents. `poll` runs `retirement.advance`. `update` passes `delivery`.
+- Bridge tests 18/18 on a real SQLite Store, covering the journal send, a busy target that is absent and reuses the action on retry, an unknown send that is never resent and holds only its Todo (and blocks its completion until a person reconciles it), a crash before the call that is absent and fences the stale executor, and revocation or a changed Todo making no call. A mutation without the prepared-row cancel fails the stale-executor test.
+- Real acceptance `docs/superagent-evidence/s3-acceptance.sh`, log `s3-20261213.log`, real Codex Chief, two Todos with two Workers. An `hc` wrapper on the driver's PATH delivered the first send to Worker A and then returned non-JSON, a real lost receipt. The host was killed with SIGKILL after that. Run 2 passed 11/11:
+  - A's send stayed unknown after the restart and a follow-up Run, and Worker A received it exactly once.
+  - Todo B's send confirmed and its `worker.done` Run completed while A was unknown.
+  - A could not complete.
+  - A person's `reconcile-action` with the Worker log line confirmed the action. The Effect was settled by `status`, and its receipt Run completed.
+  - No Todo completed without a person, and no Run failed.
+- Run 1 failed two checks with one cause. The host set `runLeaseMs` to 15 minutes, so the killed host's Run leases blocked both scopes (`run_busy` 350 times) and nothing ran after the restart. The core heartbeat already renews a live Run every `claimLeaseMs / 3`. The override is removed, so a crash now holds a scope for at most the 120-second default lease.
+- Observed. After the Chief opened an Ask, its `update` in the same decision was denied, because a Todo with an open decision is not ready. The Chief read the denial correctly.
+- Not covered by a test here: the native transcript upgrade of an unknown send, which is the existing `group_chat.sync` path. The test Workers have no native transcript.
+
+## S3b. Environment repair inside delegated authority
+
+### Current state (evidence)
+
+- `origin/fix/superagent-environment-20261214` (9782617) adds `superagent/environment`. `agent_environment.py install` places the versioned rm-root guard, its registration and the `superagent-environment` executable. It is idempotent, preserves unrelated settings, and refuses an unmanaged native hook unless the operator passes the reviewed `--adopt-sha256`. `doctor` is read-only and returns `{schema, version, runtime, ok, checks}`. Hoopoe's `doctor` reads it as `checks.runtime_environment`. The component states that it issues no authority and claims no request-scoped approval.
+- Todo authority is a set of strings (`send`, `launch`, `worktree`, `merge`, `rook`, `accept`, `retire`). Only a person sets it. `change_todo` with a Chief generation refuses authority changes. No authority names a host, runtime or file.
+- The `actions` journal has a free-text `kind`. `prepare_action` and `begin_action` check `kind in authority`, and `begin_action` commits the in-flight boundary.
+- Request-scoped permission. herdr-tools reads pending screen and native question candidates as evidence only. It has no request id, no exact command and arguments bound to a live request, and no receipt for an approve or deny. `hc keys` and a generic terminal confirm are not request-scoped. No native capability exists here today.
+
+### Goal
+
+One real closed loop. A person grants a scoped environment repair. The Chief sees the failing health check, asks for the supported repair, and the Effect runs it through the action journal with a recheck, then rechecks health and resumes the Worker. The same request outside the grant does not run.
+
+### Authority
+
+- New Todo authority `environment`, set only by a person like the others. It says the Todo may request environment repairs. It is not implied by `send`.
+- New Profile-level grant, also set only by a person: `ct grant-environment --runtime claude-code --home <dir> --claude-dir <dir> --operation install`. It binds one runtime, one target configuration and one supported operation to the component version present at grant time. `ct revoke-environment <grant>` revokes it. A table `environment_grants(id, runtime, home, claude_dir, operation, version, created, revoked)` holds them. The Chief has no path to write it.
+- Supported operation is `install` without `--adopt-sha256`. That covers a missing component and a managed hook whose version drifted. An unmanaged hook, a conflicting registration and `disableAllHooks` stay refused by the installer and go to the person.
+
+### Run flow
+
+1. `brief` adds `environment`: the active grants with each target's read-only `doctor` result.
+2. The Chief decides `repair {grant}`. It becomes `hoopoe.environment`, target the grant id.
+3. Authorize (advisory) and then `prepare_action` and `begin_action` with kind `environment` recheck, in one transaction, the Todo authority, the grant being active, its runtime, target and operation, and the component version still equal to the granted one.
+4. Execute runs `doctor`, then `agent_environment.py install --home --claude-dir`, then `doctor` again. The receipt holds the before and after results. `confirmed` needs the after `doctor` to be `ok`. An installer refusal is recorded `absent` with its reason and fails without retry.
+5. The executor is idempotent because the installer converges. Its `status` returns confirmed when the target's `doctor` is `ok` and the row is unknown, otherwise unknown.
+6. The receipt event wakes the Chief, which resumes the Worker with an ordinary `send`.
+
+### Request-scoped permission
+
+Not implemented. The Chief has no approve action (S3). A Worker that waits on a native permission request is `blocked`, and the Chief asks the person. Adding it needs a native or herdr-tools interface that exposes a request id, the exact command and arguments, the session and Worker identity, and a receipt for the decision. That needs its own state machine and TLA+ with the herdr-tools owner. It is recorded as a gap, not claimed.
+
+### Changed files
+
+Merge 9782617. `store.py` (grant table, grant and revoke, `environment` authority, grant recheck in `begin_action`), `cli.py` (two human commands), `superagent_bridge.py` (`brief.environment`, ops `environment`, `environment_status`), `chief.ts` and `chief.md` (`repair`), tests, this record.
+
+### Failure and recovery
+
+- Crash during install: the row is unknown. `status` reads `doctor`. A converged target confirms. Otherwise it stays unknown, and the idempotent executor runs the installer again after the requeue.
+- Grant revoked or version changed before `begin_action`: no install runs and the Effect fails. Revocation after `begin_action` cannot recall an install in flight, the same boundary as a send.
+
+### Required checks
+
+Store tests: a repair without the authority, without a grant, with a revoked grant, for another target, and after a version change make no call; a granted repair confirms only with a healthy after `doctor`. One real run on an isolated Profile and an isolated `--home`/`--claude-dir` that holds a managed hook of an older version: the Chief repairs it within the grant, `doctor` turns `ok`, and the Worker is resumed. A second isolated target without a grant stays unrepaired.
+
+### Self-review
+
+- No second installer, guard or doctor. The bridge calls the component's CLI.
+- The grant table is new persistent state with two states, active and revoked. The race is revoke against `begin_action`, which are serialized SQLite transactions. A counterexample test covers it. No TLA+ change.
+- `CREATE TABLE IF NOT EXISTS` without a schema version bump, if the Store's open path allows it, so a Profile stays readable by the current release. Checked during implementation.
