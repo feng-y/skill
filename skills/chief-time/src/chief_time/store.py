@@ -1318,6 +1318,9 @@ class Store:
             kind=None
             if status in ("done","blocked","error","finished","missing","identity_changed","unavailable"):
                 kind="worker."+status
+            elif status=="idle" and (old or {}).get("status")=="working":
+                # Idle after a working turn is also a turn end, not acceptance.
+                kind="worker.done"
             elif status in ("idle","working") and (old or {}).get("status") in ("blocked","error","unavailable","identity_changed","missing"):
                 kind="worker.resumed"
             if kind:

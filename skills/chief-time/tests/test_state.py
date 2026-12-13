@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
-from chief_time.store import Store, Conflict
+from chief_time.store import Store, Conflict, decode
 from chief_time.cli import tick
 from chief_time.bridge import HCError
 
@@ -158,6 +158,17 @@ class ChiefStateTests(unittest.TestCase):
         self.assertEqual(1,len(self.s.rows("SELECT id FROM inbox WHERE kind='worker.done'")))
         with self.assertRaises(Conflict):self.s.change_todo("a",1,generation=self.g,status="completed")
         self.s.change_todo("a",1,generation=self.g,status="completed",evidence=["test artifact"])
+
+    def test_idle_after_working_is_a_turn_end_event(self):
+        self.s.observe("a","t2",{"status":"working","turn":2})
+        self.s.observe("a","t2",{"status":"idle","turn":2})
+        event=self.s.row("SELECT kind,payload FROM inbox WHERE todo_id='a' AND kind='worker.done'")
+        self.assertEqual("worker.done",event["kind"])
+        self.assertEqual("idle",decode(event["payload"])["status"])
+        self.assertEqual("pending",self.s.todo("a")["status"])
+        wake=self.s.prepare_wake(self.g)
+        self.assertIsNotNone(wake)
+        self.assertIn("worker.done",[e["kind"] for e in self.s.claim(wake,self.g)])
 
     def test_identity_rebind_invalidates_prepared(self):
         w=self.wake();self.prepare(w)

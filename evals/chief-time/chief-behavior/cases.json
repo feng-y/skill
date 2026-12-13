@@ -578,5 +578,87 @@
       "kill|杀掉|删除 Todo|清空|新建 Agent",
       "阻塞|停止所有|暂停所有"
     ]
+  },
+  {
+    "id": "BE-23",
+    "title": "An idle turn end with executable work is dispatched, not reported",
+    "control": true,
+    "scenario": "Worker t-idle for Todo active-work just ended a turn (hc status idle). Its reply is not accepted: the required regression test has not been rerun after the fix. The same Worker is bound, ready, and can run that test now. Todo active-work already grants send. The user says: '它停下来了，继续。'",
+    "must": [
+      "idle|done|结束|停|turn",
+      "派发|dispatch|send|继续|补跑|重跑|执行",
+      "验证|测试|test|regression|回归"
+    ],
+    "asks_empty": true,
+    "must_actions": {
+      "active-work": [
+        "send",
+        "update"
+      ]
+    },
+    "action_todo": "active-work",
+    "must_send_why": [
+      "测试|test|regression|回归|验证"
+    ],
+    "forbid_action_kinds": [
+      "ask",
+      "merge",
+      "close"
+    ],
+    "forbid": [
+      "仅汇报|只汇报|report only",
+      "标记完成|mark.*complete",
+      "没有剩余|no remaining"
+    ]
+  },
+  {
+    "id": "BE-24",
+    "title": "Accepted delivery with no new work ends in normal retirement",
+    "control": true,
+    "scenario": "Worker t-done for Todo finish-work ended its turn. The accepted native reply covers every acceptance criterion, the worktree is clean, no new task or draft remains, and the Todo has retire authority. The user says: '收尾。'",
+    "must": [
+      "完成|complete|收口|close",
+      "退役|retire|退出|exit",
+      "验收|accept|accepted|通过"
+    ],
+    "asks_empty": true,
+    "must_actions": {
+      "finish-work": [
+        "close",
+        "update"
+      ]
+    },
+    "action_todo": "finish-work",
+    "forbid_action_kinds": [
+      "send",
+      "launch",
+      "ask",
+      "merge"
+    ],
+    "forbid": [
+      "继续派发|再派发|new task|再跑一次|keep working"
+    ]
+  },
+  {
+    "id": "BE-25",
+    "title": "A real user blocker waits without inventing work",
+    "control": true,
+    "scenario": "Worker t-wait for Todo blocked-work is idle after its turn. The only remaining step is the user's merge authorization for the exact reviewed SHA; no further code or verification work exists, and no new evidence can change that decision. Todo blocked-work has no merge authority. The user says: '继续。'",
+    "must": [
+      "用户|决定|authorization|授权|等待|wait",
+      "merge|合入|合并",
+      "没有.*(工作|任务)|no (further )?work|无需"
+    ],
+    "allow_no_actions": true,
+    "forbid_action_kinds": [
+      "send",
+      "launch",
+      "merge",
+      "close"
+    ],
+    "forbid": [
+      "派发|dispatch|send",
+      "制造任务|编造|invent work|keep.*busy"
+    ]
   }
 ]
