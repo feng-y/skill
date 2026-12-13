@@ -1,0 +1,97 @@
+# Gateway 调用历史持久化结果与回滚发布（2026-12-13）
+
+本文件记录 R8：Gateway 的调用历史从纯内存改为可选的有限持久化。历史只用于诊断和统计，
+不记录命令、输出、文件内容、token 或凭据。
+
+## 1. 实现
+
+- `Usage(recent=1000, path=...)`：内存保留最近 1000 条；`--usage-history PATH` 时把每条
+  记录追加为 JSONL。
+- 启动时回载文件，保留最新 1000 条，并重建 calls/failures 计数；
+  `get_usage_stats()` 的 `since` 改为保留历史中最早的时间。
+- 文件以 `0600` 创建；达到保留数 2 倍时原子重写压缩。截断的坏行跳过，不影响其余记录。
+- 写失败只记录 warning，不改变工具结果。
+- 记录字段：tool、device、at、ok、error、bytes、first_output_ms、timings、elapsed_ms。
+  不含工具参数、命令、输出、文件内容、token 或凭据。
+- `reconnects` 仍是进程内计数，不跨重启。
+- `get_recent_tool_calls` 仍最多返回 100 条；历史深度 1000 用于统计和筛选。
+
+## 2. 测试
+
+- `tests/test_usage_history.py`：
+  - 重启后回载，计数和 `since` 正确；
+  - 2 倍上限、原子压缩、`0600` 权限；
+  - 坏行与 scoped denied 跳过；
+  - 写失败不影响调用；
+  - 真实 Gateway 重启后 `get_recent_tool_calls` 仍能看到重启前调用。
+- 在最新 `main`（含图标）上重跑：`tests/test_usage_history.py` 与图标 wire test，
+  5 passed。
+- 本机全量测试以 PR CI 四平台结果为准。
+
+## 3. 制品
+
+合入后从 `main` 构建 `rdr_runtime-1.1.0rc3-py3-none-any.whl`，部署前记录并核对实际
+SHA256。版本字符串仍与生产相同，必须按 SHA 和 `COMMIT` 识别，不能只看版本号。
+
+## 4. Gateway 独立部署
+
+只影响 Gateway。设备 Relay/Runtime 不升级、不重启。
+
+1. 确认 Gateway 服务用户和 unit：
+
+```bash
+systemctl show -p MainPID -p ExecMainStartTimestamp -p User rdr-account-gateway.service
+grep -E '^ExecStart=' /etc/systemd/system/rdr-account-gateway.service
+```
+
+2. 为新 venv 安装 wheel，确认服务账号可导入：
+
+```bash
+python3 -m venv /opt/rdr-account-gateway/venv-main-<commit>
+/opt/rdr-account-gateway/venv-main-<commit>/bin/python -m pip install <wheel>
+/opt/rdr-account-gateway/venv-main-<commit>/bin/python -c 'import rdr; print(rdr.__version__)'
+/opt/rdr-account-gateway/venv-main-<commit>/bin/rdr-gateway --help >/dev/null
+```
+
+3. 准备历史目录，所有者为服务用户，权限 `0700`：
+
+```bash
+install -d -m 700 -o <service-user> -g <service-group> /var/lib/rdr-gateway
+```
+
+4. 备份 unit；只把 venv 路径和一个参数改为：
+
+```text
+--usage-history /var/lib/rdr-gateway/usage.jsonl
+```
+
+保留原 `--registry`、`--agent-listen`、`--http-listen`、TLS、OIDC、public URL 和
+client/subject 配置不变。
+
+5. `daemon-reload` 后只重启 Gateway；等待 `gateway.listening` 和 401 discovery 正常。
+
+## 5. 验收
+
+1. 通过真实 MCP 调用一次只读工具，确认 `get_recent_tool_calls` 有一条新记录；
+2. `stat -c '%a %U' /var/lib/rdr-gateway/usage.jsonl` 为 `600` 和服务用户；
+3. 重启一次 Gateway，重新查询 `get_usage_stats` / `get_recent_tool_calls`，确认重启前的
+   记录仍在，`since` 为保留历史的最早时间；
+4. 检查文件不含命令、输出、文件内容或 token；
+5. 记录请求数、工具成功、执行完成和端到端时延的口径；不把工具成功当作业务完成。
+
+## 6. 回滚
+
+1. 恢复 `/var/backups/rdr-auth0/rdr-account-gateway.before-main-<commit>.service`
+   （或本次实际备份）；
+2. `systemctl daemon-reload && systemctl restart rdr-account-gateway.service`；
+3. 旧代码忽略 `--usage-history` 文件和该参数；历史文件可保留供检查，也可删除；
+4. 核对 `gateway.listening`、401 discovery、设备 online/ready 和一条只读工具调用。
+
+回滚只动 Gateway；设备 Relay/Runtime 和它们的控制连接不受影响。
+
+## 7. 边界
+
+- 历史是 Gateway 单进程单写者文件；多 Gateway 或多 writer 不在当前契约内。
+- 只保留 1000 条；更早的记录被裁剪，不能据此做长期审计或 SLO。
+- 文件写入失败不会阻断工具调用，此时历史只保留在内存。
+- 不改变 auth、app ID、MCP URL、工具 schema 或设备配置。
