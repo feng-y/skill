@@ -736,8 +736,7 @@ def emit(value):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=Path(os.environ.get(
-        "TO_PAGES_CONFIG", "~/.config/to-pages/config.json")).expanduser())
+    parser.add_argument("--config", type=Path, help="Override the command's default configuration file")
     commands = parser.add_subparsers(dest="command", required=True)
     doctor = commands.add_parser("doctor", help="Read authentication and repository metadata without writing")
     doctor.add_argument("--publish-ready", action="store_true",
@@ -784,9 +783,12 @@ def main():
         return
     if args.command == "read":
         from site_reader import fetch_report
-        sys.stdout.buffer.write(fetch_report(args.config.expanduser(), args.path))
+        path = args.config or Path(os.environ.get(
+            "TO_PAGES_READER_CONFIG", "~/.config/to-pages/reader.json"))
+        sys.stdout.buffer.write(fetch_report(path.expanduser(), args.path))
         return
-    config = load_config(args.config.expanduser())
+    path = args.config or Path(os.environ.get("TO_PAGES_CONFIG", "~/.config/to-pages/config.json"))
+    config = load_config(path.expanduser())
     if args.command == "doctor":
         if args.publish_ready:
             require_publish_ready(config)

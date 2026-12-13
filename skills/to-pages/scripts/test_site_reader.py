@@ -59,6 +59,22 @@ sys.exit(int(os.environ.get('TEST_EXIT', '0')))
         self.assertNotIn(TOKEN, str(args))
         self.assertEqual(args[-1], "https://reader-example.pages.dev/api/read/reports/catalog.json")
 
+    def test_read_defaults_to_reader_profile_and_honors_reader_override(self):
+        default = self.home / ".config" / "to-pages" / "reader.json"
+        default.parent.mkdir(parents=True)
+        default.write_text(self.config.read_text())
+        env = {k: v for k, v in self.env.items() if k != "TO_PAGES_READER_CONFIG"}
+        env.update(HOME=str(self.home), TO_PAGES_CONFIG=str(self.home / "not-a-reader.json"))
+        for override in [None, self.config]:
+            with self.subTest(override=override):
+                if override:
+                    env["TO_PAGES_READER_CONFIG"] = str(override)
+                    default.unlink()
+                r = subprocess.run([sys.executable, str(self.cli), "read"],
+                                   env=env, capture_output=True, check=False)
+                self.assertEqual(r.returncode, 0, r.stdout)
+                self.assertIn(b"reports/example/", r.stdout)
+
     def test_reads_html_and_attachment_without_executing_or_wrapping_the_bytes(self):
         for path, mime, body in [
             ("reports/example/", "text/html; charset=utf-8", "<article>fixture</article>\n"),
