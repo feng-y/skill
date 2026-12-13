@@ -370,11 +370,13 @@ class RelayDevices:
         self.links[device] = link
         self.sessions[device] += 1
         event("gateway.device_online", device=device, peer=str(peer), session=self.sessions[device])
+        beats = 0
         try:
             await link.send({"type": "relay.welcome", "heartbeat": self.heartbeat})
             while True:
                 header, _ = await asyncio.wait_for(read_frame(reader, max_payload_bytes=0), self.heartbeat * 3)
                 if header.get("type") == "relay.status":
+                    beats += 1
                     was_ready = link.status.get("ready")
                     link.status = {k: header.get(k) for k in ("ready", "error", "identity", "epoch")}
                     link.last_seen = time.monotonic()
@@ -391,7 +393,12 @@ class RelayDevices:
                 del self.links[device]
             self._forget_client(device, link)
             link.close()
-        event("gateway.device_offline", device=device, reason=reason)
+        # A long session with steady beats that then went silent points at host sleep
+        # or a network stall; few beats points at the link never reporting readiness.
+        event("gateway.device_offline", device=device, reason=reason,
+              session_seconds=round(time.time() - link.connected_at, 3),
+              last_seen_seconds=round(time.monotonic() - link.last_seen, 3),
+              beats=beats)
 
     def _forget_client(self, device: str, link: DeviceLink | None = None) -> None:
         entry = self._clients.get(device)

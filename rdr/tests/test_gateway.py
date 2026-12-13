@@ -45,7 +45,7 @@ except ImportError:  # optional extra
 PACKAGE = Path(rdr.__file__).resolve().parent
 PACKAGE_ROOT = str(PACKAGE.parent)
 AUDIENCE = "rdr-gateway-test"
-RUNTIME_TOKEN = {"a": "runtime-secret-a", "b": "runtime-secret-b"}
+RUNTIME_TOKEN = {"a": "runtime-secret-a", "b": "runtime-secret-b", "slow": "runtime-secret-slow"}
 
 
 class Issuer:

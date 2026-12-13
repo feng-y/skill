@@ -653,3 +653,67 @@ class AccountPairingTest(AccountPairingFixture):
             self.assertEqual((await self.call(mcp, "doctor", device="a"))["device"], "a")
         async with self.account_session(self.issuer.user_token(BOB, client_id=WEB_CLIENT_ID)) as mcp:
             self.assertIn("[denied]", await self.call_error(mcp, "doctor", device="a"))
+
+
+class AccountRefreshWindowTest(unittest.IsolatedAsyncioTestCase):
+    """The local profile refreshes only inside its 15 s skew window, once per expiry."""
+
+    def _record(self, expires_at: int, refresh_token: str | None = "refresh-1") -> dict:
+        return {"issuer": "https://issuer.example/", "subject": ALICE, "client_id": CLIENT_ID,
+                "gateway": "https://gateway.example", "ca": None, "access_token": "access-old",
+                "refresh_token": refresh_token, "expires_at": expires_at}
+
+    async def test_access_token_lifetimes_reuse_until_the_skew_window(self) -> None:
+        import tempfile
+        from unittest.mock import AsyncMock, patch
+
+        from rdr import account
+
+        now = 1_000_000
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(account, "_native_keyring", lambda: None), \
+                patch.object(account.time, "time", return_value=now), \
+                patch.object(account, "_gateway_request",
+                             AsyncMock(return_value={"issuer": "https://issuer.example/", "subject": ALICE})), \
+                patch.object(account.oidc, "refresh", AsyncMock(return_value={
+                    "access_token": "access-new", "refresh_token": "refresh-2",
+                    "expires_at": now + 3600})) as refresh:
+            profile = account.Account(Path(directory) / "account" / "session.json")
+            # Access tokens good for 1 h, 8 h and 24 h are all reused without a refresh.
+            for lifetime in (3600, 8 * 3600, 24 * 3600):
+                async with account.private_directory(profile.path.parent):
+                    profile._save(self._record(now + lifetime))
+                self.assertEqual((await profile._current())["access_token"], "access-old")
+            # At the window edge (expires_at == now + 15) the profile refreshes once.
+            async with account.private_directory(profile.path.parent):
+                profile._save(self._record(now + 15))
+            self.assertEqual((await profile._current())["access_token"], "access-new")
+            self.assertEqual(refresh.await_count, 1)
+            self.assertEqual(json.loads(profile.path.read_text())["refresh_token"], "refresh-2")
+
+    async def test_concurrent_expiry_refreshes_once(self) -> None:
+        import tempfile
+        from unittest.mock import AsyncMock, patch
+
+        from rdr import account
+
+        now = 1_000_000
+        calls = []
+
+        async def rotated(*_args, **_kwargs):
+            calls.append(1)
+            await asyncio.sleep(0.1)  # let the other caller wait on the profile lock
+            return {"access_token": "access-new", "refresh_token": "refresh-2", "expires_at": now + 3600}
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(account, "_native_keyring", lambda: None), \
+                patch.object(account.time, "time", return_value=now), \
+                patch.object(account, "_gateway_request",
+                             AsyncMock(return_value={"issuer": "https://issuer.example/", "subject": ALICE})), \
+                patch.object(account.oidc, "refresh", rotated):
+            profile = account.Account(Path(directory) / "account" / "session.json")
+            async with account.private_directory(profile.path.parent):
+                profile._save(self._record(now - 1))
+            first, second = await asyncio.gather(profile._current(), profile._current())
+            self.assertEqual(len(calls), 1)
+            self.assertEqual({first["access_token"], second["access_token"]}, {"access-new"})
