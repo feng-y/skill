@@ -26,6 +26,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      - name: RDR contract lint
+        run: python scripts/lint_contract.py
       - run: python -m pip wheel --no-deps . --wheel-dir dist
       - run: python -m pip install pytest "$(ls dist/rdr_runtime-*.whl)[mcp,system]"
       - name: Check installed account CLI
