@@ -1,8 +1,34 @@
 # SuperAgent
 
-A standalone, reusable always-on Agent execution component. It owns the durable lifecycle
-around agent work; the host owns business policy, tools, runtime and output channels.
-Rook and Hoopoe are consumers of this component, not owners of the mechanism.
+A standalone, reusable always-on Agent execution component, based on the custom-build
+architecture in Anthropic's [Building always-on agents](https://claude.com/resources/articles/building-always-on-agents)
+and this repository's [anthropic-v1 acceptance contract](docs/anthropic-acceptance.md).
+Rook, Hoopoe and other hosts consume SuperAgent's shared mechanisms; they never need
+to depend on one another to use those mechanisms.
+
+The ownership rule is simple: a capability reusable by other SuperAgent consumers belongs
+in SuperAgent or its shared components/adapters; a capability specific to one application's
+business belongs in that application. The host supplies its actual business facts, policy,
+authorized decisions, tools, runtime adapter and output channel. The shared component owns
+the reusable execution contracts and their durable state. See the [repository boundary](../AGENTS.md#superagent-shared-capability-boundary).
+
+Apply this rule to new work as well as existing mechanisms:
+
+- Authorization and native Answer/Approve: reuse permission, deferred continuation and
+  Effect contracts; put missing generic grant/revocation/matching and request/receipt
+  mechanisms in SuperAgent, not a host-owned second execution state machine.
+  The host supplies the decision and policy; the runtime adapter supplies native facts.
+- Environment repair: the shared environment component owns reusable checks/installers;
+  application policy selects the authorized repair target. Native runtime restrictions
+  continue to apply.
+- Memory and learning: extend the existing shared memory machinery for reusable
+  persistence, recall and evidence-based changes. Actual user/project memories and
+  application-specific judgments remain scoped to their owners.
+
+These are ownership boundaries, not claims that every listed mechanism is implemented.
+The [implementation status](docs/implementation-status.md) and acceptance evidence establish
+what exists. Migrate temporary host implementations into the appropriate shared owner,
+retiring the duplicate path; do not create a parallel subsystem for each consumer.
 
 ## What it provides
 
