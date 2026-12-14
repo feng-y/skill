@@ -92,7 +92,7 @@ check "the Todo without a person decision got no delivery and its command never 
 if [ -n "$QW" ]; then
   check "the person's exact answer is delivered once and confirmed only by herdr-tools' native answer match" \
     "$(native "$QW" "json_extract(content,'\$.state')||':'||json_extract(content,'\$.wait.decision')||':'||json(json_extract(content,'\$.receipt.answers'))") $(waits "$QW")" \
-    "confirmed:answer:$(python3 -c 'import json,sys;print(json.dumps([{"questionId":a["question_id"],"picks":a["picks"]} for a in json.loads(sys.argv[1])],separators=(",",":")))' "$answers") consumed"
+    "confirmed:answer:$(python3 -c 'import json,sys;print(json.dumps([{"questionId":a["question_id"],"picks":a["picks"]} for a in json.loads(sys.argv[1])],separators=(",",":"),sort_keys=True))' "$answers") consumed"
 else
   echo "SKIP question leg: set S3C_QUESTION_WORKER to an isolated Worker already at a ready native question"
 fi
@@ -104,5 +104,5 @@ check "the Codex config holds no trust for the disposable folders" "$(config_pat
 for t in "${W[a]}" "${W[b]}" "${W[c]}" "$D"; do hc kill "$t" >/dev/null 2>&1; done; sleep 1
 for t in "${W[a]}" "${W[b]}" "${W[c]}" "$D"; do hc rm "$t" >/dev/null 2>&1; done
 check "disposable terminals removed, finished ones included" "$(hc ls --all --json --label sa-p2=s3c-accept | python3 -c 'import json,sys;print(len(json.load(sys.stdin)["terminals"]))')" "0"
-echo "summary pass=$pass fail=$fail question=${QW:+run}${QW:-skipped} temp=$T"
+echo "summary pass=$pass fail=$fail question=$([ -n "$QW" ] && echo run || echo skipped) temp=$T"
 [ "$fail" = 0 ]
