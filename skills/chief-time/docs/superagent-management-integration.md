@@ -453,3 +453,32 @@ Formal gate. `ChiefPermission` now has a grant decision (`allow` or `deny`) and 
 `ChiefPolicy` is the design gate for a person's standing rule that derives a one-request grant. It covers policy create and revoke, a change of the target identity, a person revoking a derived grant, cross-Todo scope, a matcher wider than the rule, and an unknown delivery. Invariants are `KeyUnderPolicy` (a key goes only to a request covered by an active rule on an unchanged target, never to a grant the person revoked) and `OneKey`. Negative controls are `crossScope`, `wideMatcher`, `noPolicyRecheck`, `rederive` and `absentOnUnknown`. The positive model is exhaustive with no error: 9,750 distinct states, depth 19. The standing rule itself is not implemented in this branch. A derived grant is delivered by Approve, so it would also stay unknown until the component outcome exists.
 
 Checks. Bridge tests 45/45. Mutations each fail a test: the old any-code-is-absent rule, a receipt check without `request_id` and `action`, and status from `is_error`.
+
+## S4. Two real development Todos under one Chief
+
+### Goal
+
+The formal `chief-time start --engine superagent` runs a real Chief over two isolated development Todos. Each Todo has a real Codex coding Worker in its own disposable git repository. The Chief dispatches, supervises, verifies with `check` and corrects within the Todo's authority. A fault on one Todo does not stop the other, and recovery repeats no confirmed action.
+
+### Reuse
+
+No new state. The run uses the S2 Chief Run, the S3 send journal (one unresolved action per Todo, unknown never resent, a person reconciles from evidence), the host restart of S3 and the `check` allowlist. `ChiefRecovery` already covers the per-Todo flow, so no new model is needed. Permission and environment repair are not used, because S4 needs no native approval. Workers run `codex -a never -s workspace-write` with an in-memory trust override, so no prompt appears and the Codex config is not written.
+
+### Plan
+
+1. Two fixtures. `a` is a Python package with an unimplemented `slugify` and one visible unittest. `b` is a Node module with an unimplemented `toRoman` and one visible `node --test` file. Each Todo goal states the full rules. Hidden tests exist only in the acceptance script.
+2. Two idle Codex Workers, one per repository. Todos `s4-a` and `s4-b` get authority `send` only, so the Chief cannot complete them, launch or merge.
+3. Fault. A wrapper around `hc` delivers the first send to Worker `a` and then reports a lost connection, so that Effect is unknown. The script then kills the host with SIGKILL, and the driver restarts it.
+4. Todo `b` runs to verified code while `a` is unknown.
+5. A person, played by the script, reconciles `a`'s unknown send with the exact transcript evidence of Worker `a`. The Chief continues `a`.
+6. The script stops the host, runs the visible and hidden tests in copies of both repositories, and cleans up.
+
+### Done when
+
+- Both Chief dispatches reach their Workers through `hoopoe.send` Effects, and each Worker's transcript holds exactly one copy of every marked instruction sent to it.
+- `a`'s first send stays unknown through the host kill and the follow-up Runs. It is not resent, and no other send of `a` is admitted while it is unknown.
+- `b`'s sends confirm and its `check` confirms passing tests while `a` is unknown.
+- After the reconcile, the Chief runs a confirmed `check` for `a`.
+- The visible and hidden tests pass in both repositories, run by the script and not by a Worker. Each Worker changed only its own repository.
+- No Todo completed, no Run failed, stop ends the host, the Codex config holds no trust for the disposable folders, and every disposable terminal is removed.
+- Any correction the Chief sends is reported as observed. The run does not force one.
