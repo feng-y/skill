@@ -2,6 +2,22 @@
 
 This record covers the stage chain that makes real Hoopoe management run on `@superagent/core`. Each stage first gives its design and self-review, then its actual result. Baseline is `f9ef9cf` on `feat/superagent-hoopoe-p1-20261213`.
 
+## Hoopoe components
+
+Hoopoe's native interaction work is four internal components. They are boundaries inside one Hoopoe, not services, Agents, schedulers or databases. Each runs as one `@superagent/core` Effect kind registered in `superagent-host/chief.ts`, and its transaction runs in the Python Store and bridge, which stay the single execution boundary. All four share the Effect states, the `actions` journal (one unresolved action per Todo, `begin_action` as the linearization point), Todo authority, the task context in `brief`, and herdr-tools. An unknown receipt is never sent again, and only `status` or a person settles it. Progress analysis, supervision and acceptance stay in the Chief Run.
+
+| Component | Input | Output | Authority | Stops at |
+| --- | --- | --- | --- | --- |
+| Authorization | a person's confirmed decision (`ct grant-permission`, `ct revoke-permission`, `ct grant-environment`, `ct revoke-environment`), the Todo's authority, the live card | a grant row naming one exact request, and `permission_scope` or `environment_scope` at `begin_action` | the only writer of grants and the only matcher; the Chief cannot write it | a card that changed, a revoked grant, another Todo's grant, a used grant |
+| Approve | Effect `hoopoe.permission {todo, revision}` | `InteractionReceipt` of `herdr-tools approve` and a journal state | one `allow_once` or `deny` of one grant, after the Authorization recheck | absent only on a pre-key refusal; every other unproven outcome is unknown |
+| Environment Repair | Effect `hoopoe.environment {todo, revision}` | `doctor` before and after, journal state | the operation, version and fingerprint of one environment grant | preflight refusal is absent; drift or a different artifact stays unknown |
+| Answer | not built in this branch | | | |
+
+- Authorization reads only what a person confirmed. A Chief text, a model's decision or a Worker's request is never a grant. Workspace trust, login and global permission prompts are never decided by any component. With PR #241 merged, a card whose `blocker.kind` is `authentication`, `workspace_trust`, `runtime_error` or `unknown` is not an approval and goes to the person.
+- Approve trusts only the receipt fields herdr-tools states. `atomic_session_check` is false, so Approve never claims the card recheck and the keys were one atomic step.
+- Answer is the planned fourth component. It would answer a native question from the Todo goal, recorded person decisions and facts through `herdr-tools answer` and its `native_answer_match`, and fall back to the existing `ask`. It never approves. It waits for PR #240 and #241 to merge so it consumes their card contract.
+- No TypeScript types are added for the components. `chief.ts` already holds their typed Effect inputs and the executor table. A parallel TypeScript implementation of the Store transactions would make two implementations.
+
 ## S1. Management entry and single owner
 
 ### Current state (evidence)
@@ -377,25 +393,47 @@ Runs before revision 2 executed on an uncommitted tree over a base commit and di
 | `s3b-run3-20261214.log` | 976e17d + uncommitted revision 2 | deda2aa | 9/10, contaminated by an edit of the component under test, history |
 | `s3b-run4-20261214.log` | deda2aa, clean | evidence commit | 10/10 |
 | `s3b-formal/` | revision 2 tree | deda2aa | 20/20 under the exit-code gate |
+| `s3c-run1-20261214.log` | ac3e3a4, clean | evidence commit | 13/13, deny judged by text, see the review finding |
+| `s3c-formal/` | ac3e3a4 tree | ac3e3a4 | 6/6 under the exit-code gate |
 
-## S3c. Request-scoped native permission (blocked)
+## S3c. Request-scoped native permission
 
 ### Current state (evidence)
 
-- `hc` 0.1.23 `hc schema` gives a blocked terminal only `Status.kind` (permission, question or auth) and `msg`, the program's own words. It has no request id, no exact command bound to the request, no approve or deny operation, and no decision receipt.
-- The only inputs to a terminal are `send` (paste and enter), `keys` and `interrupt`. A key press cannot name the request it answers, and its result does not prove which request was decided.
-- The herdr-tools README states the same gap. The Hoopoe `core/src/herdr.ts` reads agents over HTTP and has no approval surface.
+- `hc` 0.1.23 alone gives a blocked terminal only `Status.kind` and `msg`. Its inputs are `send`, `keys` and `interrupt`, and a key press cannot name the request it answers.
+- The repo's herdr-tools now has the missing surface. `herdr-tools card <address>` returns one interaction card: `kind` (`approval` or `question`), `request_id`, `binding` (terminal, session and transcript identity), `tool`, the full `command`, `native_call_id`, `ready` and the screen it was read from. `herdr-tools approve <address> --binding --request --decision allow_once|deny` claims the request, rechecks the card, sends the keys of that one choice, and returns an `InteractionReceipt`.
+- The receipt states its own limits. `native_delivery` is always `unconfirmed` and `atomic_session_check` is always `false`. The card recheck and the keys are two `hc` calls, so a request can change between them. `native_result` is read from the transcript after the keys. Every local refusal is thrown before any key. After the first key every outcome is returned as a receipt.
+- The installed `~/.local/bin/herdr-tools` is an older Python build without `card` or `approve`. The acceptance builds the candidate from the repo and points `CHIEF_HERDR_TOOLS` at it.
 
-### Required loop
+### Authority
 
-A request-scoped decision needs these parts:
+- New Todo authority `permission`, set only by a person.
+- `ct grant-permission --todo <id> --worker <address> --decision allow_once|deny` reads the live card and stores one row in `permission_grants(id, todo_id, address, binding, request_id, native_call_id, tool, command, decision, created, revoked)`. It refuses a card that is not a ready approval, a tool outside `Bash` and `exec`, a card without a native call id, and a Worker not bound to the Todo. `ct revoke-permission <grant>` revokes it. The Chief has no path to write the table.
+- A grant is the person's decision on one exact request. It is not a rule and it covers no later request.
 
-1. A native request identity that is stable for one pending request.
-2. Current evidence for that request: the exact tool, command and arguments, the session and Worker identity, and the request still pending.
-3. A person's grant that names the request or a reviewed class of requests, checked at the decision commit.
-4. A decide operation that takes the request id and returns a receipt naming the request and the decision.
-5. An unknown receipt stays unknown and is settled from the native transcript, never by sending the keys again.
+### Run flow
 
-### Decision
+1. `brief.permissions` lists the Todo's active grants that no unknown or confirmed action used.
+2. The Chief decides `permission {todo, revision}`. It becomes `hoopoe.permission` with `idempotent: false`. Authorize is advisory and refuses a missing authority or a grant of another Todo.
+3. The bridge reads the card. A read failure fails retryable before any row changes.
+4. `prepare_action` and then `begin_action`. `permission_scope` runs in the transaction that commits `unknown`. It checks the grant is active and owned by the Todo, the action's decision equals the grant, no other action used the grant, the Worker is still bound, and the live card's binding, request id, call id, tool and command all equal the grant.
+5. `herdr-tools approve` with the grant's binding, request id and decision. A structured local refusal is `absent`. A receipt with `submission: hc_returned` and the native result the grant implies is `confirmed`. Everything else, including a timeout, non-JSON output and a remote error, stays `unknown`.
+6. `permission_status` settles an `unknown` row only from the transcript event of the bound native call id. A `confirmed` row replays its receipt. An `unknown` row is never sent again.
 
-Blocked on a native interface from the `hc` and herdr-tools owner. Until it exists, a Worker waiting on a native permission request is `blocked`, and the Chief asks the person through `ask`. No `keys` path, no generic confirm, and no added authority. The state machine and TLA+ wait for the interface, because the request identity and receipt semantics decide them.
+### Formal gate
+
+`ChiefPermission` has two Todos, three executors and two requests per Worker. A request can be replaced at any step, a person can decide it in the terminal, a grant can be revoked, and an executor can crash after claim or after keys. Invariants are `KeyUnderGrant` (a key goes only to a live request under an active grant checked at begin), `OneKey`, `NoFalseConfirm` and `AbsentMeansNoKey`. Negative controls are `noBeginRecheck`, `staleGrant`, `resendUnknown`, `confirmOnChange` and `absentOnUnconfirmed`.
+
+### Result
+
+- Formal gate 6/6, raw logs in `docs/superagent-evidence/s3c-formal/`. SANY parses the module. The positive model is exhaustive with no error: 4,471,663 distinct states, 27,612,252 generated, depth 29. All 5 negative controls violate their named rule.
+- Bridge tests 45/45 and the chief-time suite 311 OK (18 skipped). Mutations of the scope recheck, confirm-on-return, resend of unknown, single use, status ignoring the decision, status matching any call, absent on unconfirmed, absent on a remote error, a grant for any tool, and authorize without a grant each fail a test (10/10).
+- Real acceptance on the frozen commit ac3e3a4, log `s3c-run1-20261214.log` (`candidate ac3e3a4… uncommitted 0`), real Codex Chief, three real Codex Workers blocked on a native `exec` approval, passed 13/13. The `allow_once` grant was confirmed and its command created the marker. The `deny` grant was recorded `declined` and its marker never appeared. The Todo without a grant got no decision, and the Chief asked the person. Claims stayed in the isolated herdr-tools state and the Codex config holds no trust for the disposable folders.
+
+### Review finding after run 1
+
+- herdr-tools `nativeOutcome` and the bridge's `permission_status` treat any `tool_result.is_error` and a loose text match as `declined`. A Bash command that ran and failed sets `is_error` too, so a `deny` grant could be confirmed by a command that ran.
+- Real transcripts show Codex writes the same `aborted by user` output and `turn_aborted` event for a denial through the prompt and for an interruption. A Codex transcript cannot prove a denial. The `declined` in run 1 rests on that text.
+- `HC.herdr_approve` treats every structured error code from a local refusal as `absent`. Only the codes that herdr-tools throws before the first key prove that no key went out.
+
+Revision 2 below fixes all three.
