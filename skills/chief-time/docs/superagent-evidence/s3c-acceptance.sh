@@ -86,7 +86,7 @@ check "allow_once is delivered once, settles only as the component proves it, an
   "$(native "${W[a]}" "json_extract(content,'\$.state')||':'||json_extract(content,'\$.wait.decision')" | grep -cxE 'confirmed:approve|unknown:approve') $([ -e "$T/a/marker" ] && echo ran)" "1 ran"
 check "deny is delivered once, Codex's abort proves no denial, and the command never ran" \
   "$(native "${W[b]}" "json_extract(content,'\$.state')||':'||json_extract(content,'\$.wait.decision')") $([ -e "$T/b/marker" ] && echo ran || echo absent)" "unknown:deny absent"
-check "each delivered wait is spent" "$(waits "${W[a]}") $(waits "${W[b]}")" "consumed consumed"
+check "the approved wait is spent and the denied wait stays denied" "$(waits "${W[a]}") $(waits "${W[b]}")" "consumed denied"
 check "the Todo without a person decision got no delivery and its command never ran" \
   "$(native "${W[c]}" "count(*)") $(waits "${W[c]}" | tr ' ' '\n' | grep -cvx open) $([ -e "$T/c/marker" ] && echo ran || echo absent) $(card "${W[c]}" "['state']")" "0 0 absent ready"
 if [ -n "$QW" ]; then
