@@ -623,3 +623,8 @@ The review left these non-blocking points open:
 - A native Effect also defers while its own `native.decision` row is unacknowledged, which can cost one `effectRetryDelayMs` before the key. This is inferred from the code and was not measured.
 - Mutations of the `repair` pause reads, the second revoke on a `pending` delivery in `chief.ts`, and the `priorUncertain === false` release guard are not caught by a test.
 - A `deferred` result whose claim expired during the call settles `unknown` although no call was made. A person then settles it.
+
+The reviewer passed `2c792ac`. It ran the fixture through the real bridge, `ingestInbox`, `hoopoeExecutors` and the dispatcher with a fake HC. For a Todo put in `manual` directly or by `ct say`, the held decision stayed `pending` with attempts 0 and no key, and was delivered once after the Todo returned to `auto`. It left three more non-blocking points open:
+- A held native decision on a Todo that then ends stays `pending` with its Wait `approved`, because `poll` drops ended Todos from the Effect scopes. No key is sent. Before control intake, the same row also stayed unread.
+- A prompt the person answered in the Worker terminal while the Todo was `manual` keeps deferring until the Todo is ready, then the live-request check denies it.
+- A held native Effect counts as open for completion, so a completion that dispatches before the held decision settles is denied. This is read from the code, not run.
