@@ -250,8 +250,9 @@ def card(request="r1",command="touch /tmp/sa-p2-x/ok",call_id="toolu_1",**prompt
             "prompt":{"kind":"approval","tool":"Bash","command":command,"native_call_id":call_id,"actions":["allow_once","deny"],**prompt}}
 
 
-def receipt(submission="hc_returned",native_result="confirmed"):
-    return {"submission":submission,"native_result":native_result,"atomic_session_check":False,"native_delivery":"unconfirmed"},None
+def receipt(submission="hc_returned",outcome="ran",request="r1",action="approval"):
+    return {"request_id":request,"action":action,"submission":submission,"native_outcome":outcome,
+            "atomic_session_check":False,"native_delivery":"unconfirmed"},None
 
 
 class PermissionTests(unittest.TestCase):
@@ -290,7 +291,7 @@ class PermissionTests(unittest.TestCase):
         g=self.grant()
         with mock.patch.object(superagent_bridge.HC,"herdr_approve",return_value=receipt()) as approve:
             code,reply=self.permission(g)
-            self.assertEqual((code,reply["status"],reply["receipt"]["native_result"]),(0,"confirmed","confirmed"))
+            self.assertEqual((code,reply["status"],reply["receipt"]["native_outcome"]),(0,"confirmed","ran"))
             self.assertEqual(approve.call_args.args,("t1","B1","r1","allow_once"))
             self.assertEqual(self.permission(g),(0,reply))
             self.assertEqual(self.permission(g,"op-p2")[1]["error"],"this permission grant already decided once")
@@ -299,9 +300,9 @@ class PermissionTests(unittest.TestCase):
         with mock.patch.object(superagent_bridge,"cwd_of",side_effect=HCError("offline")):
             self.assertEqual(call({"op":"brief","root":self.root,"todo":"todo-a"})[1]["permissions"],[])
 
-    def test_a_deny_is_confirmed_only_by_a_declined_native_result(self):
+    def test_a_deny_is_confirmed_only_by_an_explicit_native_rejection(self):
         g=self.grant("deny")
-        with mock.patch.object(superagent_bridge.HC,"herdr_approve",return_value=receipt(native_result="declined")) as approve:
+        with mock.patch.object(superagent_bridge.HC,"herdr_approve",return_value=receipt(outcome="rejected")) as approve:
             self.assertEqual(self.permission(g)[1]["status"],"confirmed")
         self.assertEqual(approve.call_args.args[3],"deny")
 
@@ -348,8 +349,10 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual((self.state(),self.status()),("absent","absent"))
 
     def test_an_unproven_decision_stays_unknown_and_is_never_sent_again(self):
-        outcomes=(HCError("herdr-tools approve outcome unknown","unconfirmed"),receipt("unconfirmed","unknown"),
-                  receipt("already_claimed","unknown"),receipt(native_result="pending"),receipt(native_result="declined"))
+        older_component=({"request_id":"r6","action":"approval","submission":"hc_returned","native_result":"confirmed"},None)
+        outcomes=(HCError("herdr-tools approve outcome unknown","unconfirmed"),receipt("unconfirmed",None,"r1"),
+                  receipt("already_claimed",None,"r2"),receipt(outcome=None,request="r3"),receipt(outcome="aborted",request="r4"),
+                  receipt(request="another"),older_component,receipt(request="r7",action="question"))
         for i,outcome in enumerate(outcomes):
             self.card=card(request="r%d"%i,call_id="toolu_%d"%i)
             g=self.grant()
@@ -365,22 +368,24 @@ class PermissionTests(unittest.TestCase):
 
     def test_status_settles_unknown_only_from_the_bound_native_tool_result(self):
         g=self.grant()
-        with mock.patch.object(superagent_bridge.HC,"herdr_approve",return_value=receipt(native_result="pending")):
+        with mock.patch.object(superagent_bridge.HC,"herdr_approve",return_value=receipt(outcome=None)):
             self.assertEqual(self.permission(g)[0],3)
-        self.history=[{"kind":"tool_call","call_id":"toolu_1"},{"kind":"tool_result","call_id":"toolu_9","text":"ok"}]
+        self.history=[{"kind":"tool_call","call_id":"toolu_1"},{"kind":"tool_result","call_id":"toolu_9","text":"ok","outcome":"ran"}]
         self.assertEqual(self.status(),"unknown")
-        self.history.append({"kind":"tool_result","call_id":"toolu_1","text":"The user doesn't want to proceed with this tool use."})
+        self.history.append({"kind":"tool_result","call_id":"toolu_1","text":"","is_error":False})
         self.assertEqual((self.status(),self.state()),("unknown","unknown"))
-        self.history[-1]={"kind":"tool_result","call_id":"toolu_1","text":"","is_error":False}
+        self.history[-1]={"kind":"tool_result","call_id":"toolu_1","text":"","outcome":"ran"}
         self.assertEqual((self.status(),self.state()),("confirmed","confirmed"))
 
-    def test_a_deny_is_never_settled_by_a_tool_that_ran(self):
+    def test_a_deny_is_settled_only_by_an_explicit_rejection_never_by_text_or_an_error(self):
         g=self.grant("deny")
-        with mock.patch.object(superagent_bridge.HC,"herdr_approve",return_value=receipt(native_result="pending")):
+        with mock.patch.object(superagent_bridge.HC,"herdr_approve",return_value=receipt(outcome=None)):
             self.assertEqual(self.permission(g)[0],3)
-        self.history=[{"kind":"tool_result","call_id":"toolu_1","text":"done"}]
-        self.assertEqual(self.status(),"unknown")
-        self.history=[{"kind":"tool_result","call_id":"toolu_1","text":"denied","is_error":True}]
+        for event in ({"text":"Exit code 1","is_error":True,"outcome":"ran"},{"text":"aborted by user after 3.0s","outcome":"aborted"},
+                      {"text":"The user doesn't want to proceed with this tool use.","is_error":True}):
+            self.history=[{"kind":"tool_result","call_id":"toolu_1",**event}]
+            self.assertEqual(self.status(),"unknown")
+        self.history=[{"kind":"tool_result","call_id":"toolu_1","text":"","outcome":"rejected"}]
         self.assertEqual(self.status(),"confirmed")
 
     def test_a_crash_before_the_decision_is_absent_and_after_it_stays_unknown(self):
@@ -424,8 +429,10 @@ class HerdrApproveTests(unittest.TestCase):
         self.assertEqual(self.approve(ok),({"submission":"hc_returned"},None))
         refused=json.dumps({"protocol":1,"ok":False,"error":{"code":"changed","message":"request changed"}})
         self.assertEqual(self.approve(refused,1),(None,"changed"))
+        self.assertEqual(self.approve(refused.replace("changed","ambiguous"),1),(None,"ambiguous"))
         unconfirmed=json.dumps({"protocol":1,"ok":False,"error":{"code":"unconfirmed","message":"hc keys failed"}})
-        for stdout,code,address in ((unconfirmed,1,"t1"),(refused,1,"mac/t1"),(refused,0,"t1"),("not json",1,"t1"),
+        crashed=json.dumps({"protocol":1,"ok":False,"error":{"code":"unavailable","message":"TypeError after a key"}})
+        for stdout,code,address in ((unconfirmed,1,"t1"),(crashed,1,"t1"),(refused,1,"mac/t1"),(refused,0,"t1"),("not json",1,"t1"),
                                     (json.dumps({"protocol":2,"ok":True,"result":{}}),0,"t1")):
             with self.assertRaises(HCError) as e:
                 self.approve(stdout,code,address)

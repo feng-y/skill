@@ -12,6 +12,9 @@ import shutil
 from .store import Conflict, encode
 
 ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))")
+# Codes herdr-tools approve throws only before its first key. Its CLI also reports any
+# unexpected crash as "unavailable", so that code proves nothing about the keys.
+PRE_KEY_REFUSALS = frozenset({"invalid","changed","not_agent","unresolved","ambiguous","unsupported","not_ready","limit"})
 
 
 class HCError(RuntimeError):
@@ -133,7 +136,7 @@ class HC:
         if value["ok"] and p.returncode==0 and isinstance(value.get("result"),dict):
             return value["result"],None
         code=(value.get("error") or {}).get("code")
-        if not value["ok"] and p.returncode==1 and "/" not in address and code and code!="unconfirmed":
+        if not value["ok"] and p.returncode==1 and "/" not in address and code in PRE_KEY_REFUSALS:
             return None,code
         raise HCError("herdr-tools approve outcome unknown","unconfirmed")
 

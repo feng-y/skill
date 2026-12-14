@@ -436,4 +436,20 @@ Runs before revision 2 executed on an uncommitted tree over a base commit and di
 - Real transcripts show Codex writes the same `aborted by user` output and `turn_aborted` event for a denial through the prompt and for an interruption. A Codex transcript cannot prove a denial. The `declined` in run 1 rests on that text.
 - `HC.herdr_approve` treats every structured error code from a local refusal as `absent`. Only the codes that herdr-tools throws before the first key prove that no key went out.
 
-Revision 2 below fixes all three.
+Revision 2 below fixes all three on the Hoopoe side.
+
+### Revision 2. Hoopoe settles only from the component's outcome
+
+Ownership. herdr-tools (card, approve, transcript reading, receipts) belongs to the component line of PR #241. Hoopoe does not parse transcripts and does not fork herdr-tools. The defect, four real counterexamples and the interface Hoopoe needs went to the component owner. The receipt and history must carry one per-call outcome: `ran` (the call executed, any exit code), `rejected` (an explicit native denial), or no proof.
+
+Hoopoe changes.
+- `permission` confirms only when the receipt names the grant's `request_id`, has `action: approval` and `submission: hc_returned`, and its `native_outcome` maps to the grant's decision (`ran` to `allow_once`, `rejected` to `deny`). It no longer reads `native_result`.
+- `permission_status` confirms an unknown row only from the `outcome` of the bound call's event. `is_error` and the text no longer count.
+- `herdr_approve` records `absent` only for the codes herdr-tools throws before its first key: invalid, changed, not_agent, unresolved, ambiguous, unsupported, not_ready, limit. `unavailable` stays unknown, because the CLI reports any unexpected crash with that code.
+- With the current component, which has no outcome field, every permission action stays unknown and is never sent again. The Chief then asks the person. Nothing passes on a missing interface.
+
+Formal gate. `ChiefPermission` now has a grant decision (`allow` or `deny`) and a transcript observation per request: `ran`, `rejected`, or `aborted`, which a denial and an interrupted run both write. An allowed command may still be interrupted. `NoFalseConfirm` says a confirmed allow ran and a confirmed deny ended without running. New negative controls are `errorIsDecline` (a failed command counts as a denial) and `abortIsDecline` (an abort counts as a denial). Both violate `NoFalseConfirm`. The positive model is exhaustive with no error: 102,701,501 distinct states, 636,861,163 generated, depth 29. All 7 negative controls violate their named rule.
+
+`ChiefPolicy` is the design gate for a person's standing rule that derives a one-request grant. It covers policy create and revoke, a change of the target identity, a person revoking a derived grant, cross-Todo scope, a matcher wider than the rule, and an unknown delivery. Invariants are `KeyUnderPolicy` (a key goes only to a request covered by an active rule on an unchanged target, never to a grant the person revoked) and `OneKey`. Negative controls are `crossScope`, `wideMatcher`, `noPolicyRecheck`, `rederive` and `absentOnUnknown`. The positive model is exhaustive with no error: 9,750 distinct states, depth 19. The standing rule itself is not implemented in this branch. A derived grant is delivered by Approve, so it would also stay unknown until the component outcome exists.
+
+Checks. Bridge tests 45/45. Mutations each fail a test: the old any-code-is-absent rule, a receipt check without `request_id` and `action`, and status from `is_error`.

@@ -7,7 +7,6 @@ import hashlib
 import json
 import os
 import platform
-import re
 import shutil
 import subprocess
 import sys
@@ -305,11 +304,13 @@ def repair_status(req):
         return {"status": "unknown", "action": aid}
 
 
-DENIED = re.compile(r"the user doesn't want to proceed|aborted by user|user rejected|rejected by user", re.I)
+# herdr-tools owns the reading of a native call: "ran" (any exit code) or an explicit "rejected".
+# Any other outcome, or none from an older component, proves no decision.
+DECIDED_BY = {"ran": "allow_once", "rejected": "deny"}
 
 
-def decided_as_granted(g, native_result):
-    return native_result == ("confirmed" if g["decision"] == "allow_once" else "declined")
+def decided_as_granted(g, outcome):
+    return DECIDED_BY.get(outcome) == g["decision"]
 
 
 def permission(req):
@@ -344,7 +345,8 @@ def permission(req):
         store.action_result(aid, "absent", {"action": aid, "refused": refused})
         return {"status": "failed", "retryable": False, "error": "herdr-tools refused before any key: " + refused, "action": aid}
     receipt = {"action": aid, **receipt}
-    if receipt.get("submission") == "hc_returned" and decided_as_granted(g, receipt.get("native_result")):
+    if (receipt.get("request_id") == g["request_id"] and receipt.get("action") == "approval"
+            and receipt.get("submission") == "hc_returned" and decided_as_granted(g, receipt.get("native_outcome"))):
         store.action_result(aid, "confirmed", receipt)
         return {"status": "confirmed", "receipt": receipt}
     store.action_result(aid, "unknown", receipt)
@@ -366,12 +368,10 @@ def permission_status(req):
     except HCError:
         return {"status": "unknown", "action": aid}
     results = [e for e in events if e.get("kind") == "tool_result" and e.get("call_id") == g["native_call_id"]]
-    if results:
-        declined = results[-1].get("is_error") is True or bool(DENIED.search(str(results[-1].get("text", ""))))
-        if decided_as_granted(g, "declined" if declined else "confirmed"):
-            receipt = {"action": aid, "settled": "native tool_result", "call_id": g["native_call_id"], "declined": declined}
-            store.action_result(aid, "confirmed", receipt)
-            return {"status": "confirmed", "receipt": receipt}
+    if results and decided_as_granted(g, results[-1].get("outcome")):
+        receipt = {"action": aid, "settled": "native tool_result", "call_id": g["native_call_id"], "outcome": results[-1]["outcome"]}
+        store.action_result(aid, "confirmed", receipt)
+        return {"status": "confirmed", "receipt": receipt}
     return {"status": "unknown", "action": aid}
 
 
