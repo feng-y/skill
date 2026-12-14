@@ -328,8 +328,12 @@ export class EffectDispatcher {
       return;
     }
     if (effect.wait) {
+      if (!this.options.waits) {
+        await this.commit(scope, db => effects.settle(scope, effect.operationId, claimId, { state: 'failed', retryable: false, error: 'effect_waits_not_configured', retryDelayMs: 0 }, db));
+        return;
+      }
       let permit: DeferredDecision | undefined;
-      try { permit = await this.options.waits?.claimDecision(scope, effect.wait.waitId, effect.wait.operation); }
+      try { permit = await this.options.waits.claimDecision(scope, effect.wait.waitId, effect.wait.operation); }
       catch (error) {
         await this.commit(scope, db => effects.settle(scope, effect.operationId, claimId,
           { state: 'failed', retryable: true, error: message(error, 'effect_wait_unavailable'), retryDelayMs: this.retryDelayMs }, db));

@@ -1,14 +1,14 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
 Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
 (Use the -nowarning option to disable this warning.)
-Running breadth-first search Model-Checking with fp 108 and seed 7107159265692547429 with 4 workers on 48 cores with 30688MB heap and 64MB offheap memory [pid: 33818] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file /tmp/superagent-formal-IDgQuP/NativeDecision/src/NativeDecision.tla
+Running breadth-first search Model-Checking with fp 68 and seed 5061238447136080312 with 4 workers on 48 cores with 30688MB heap and 64MB offheap memory [pid: 40285] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/superagent-formal-NbfWi8/NativeDecision/src/NativeDecision.tla
 Parsing file /tmp/Naturals.tla
 Semantic processing of module Naturals
 Semantic processing of module NativeDecision
-Starting... (2026-12-13 19:18:45)
+Starting... (2026-12-13 19:41:48)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-13 19:18:45.
+Finished computing initial states: 1 distinct state generated at 2026-12-13 19:41:49.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
@@ -16,4 +16,4 @@ Model checking completed. No error has been found.
 6073 states generated, 1936 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 13.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 8 and the 95th percentile is 3).
-Finished in 00s at (2026-12-13 19:18:46)
+Finished in 00s at (2026-12-13 19:41:49)

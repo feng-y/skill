@@ -8,8 +8,8 @@ Hoopoe's native interaction work is four internal components. They are boundarie
 
 | Component | Input | Output | Authority | Stops at |
 | --- | --- | --- | --- | --- |
-| Authorization | a person's confirmed decision (`ct grant-permission`, `ct revoke-permission`, `ct grant-environment`, `ct revoke-environment`), the Todo's authority, the live card | a grant row naming one exact request, and `permission_scope` or `environment_scope` at `begin_action` | the only writer of grants and the only matcher; the Chief cannot write it | a card that changed, a revoked grant, another Todo's grant, a used grant |
-| Approve | Effect `hoopoe.permission {todo, revision}` | `InteractionReceipt` of `herdr-tools approve` and a journal state | one `allow_once` or `deny` of one grant, after the Authorization recheck | absent only on a pre-key refusal; every other unproven outcome is unknown |
+| Authorization | a person's confirmed decision (`ct grant-permission`, `ct revoke-permission`, `ct grant-environment`, `ct revoke-environment`), the Todo's authority, the live card | for a native approval, a `native.decision` inbox event; otherwise a grant row naming one exact request, and `permission_scope` or `environment_scope` at `begin_action` | the only source of a person's decision; the Chief cannot write it | a card that changed, a revoke, another Todo's Worker, a used grant |
+| Approve | SuperAgent approval wait with a `hoopoe.native` delivery (migration step 1) | `nativeDecisionExecutor` over Hoopoe's native port (`native_decide`, `native_outcome`), no journal row | one `allow_once` or `deny` the person gave for one live request, after `claimDecision` and the bridge's live-card recheck | absent only on a pre-key refusal; every other unproven outcome is unknown |
 | Environment Repair | Effect `hoopoe.environment {todo, revision}` | `doctor` before and after, journal state | the operation, version and fingerprint of one environment grant | preflight refusal is absent; drift or a different artifact stays unknown |
 | Answer | Effect `hoopoe.permission {todo, revision}` on a grant whose decision is `answer` | `InteractionReceipt` of `herdr-tools answer` and a journal state | the person's exact answers to one native question, after the Authorization recheck of request, binding, call id and question content | confirmed only on `native_answer_match: true`; absent only on a pre-key refusal; every other outcome is unknown |
 
@@ -402,6 +402,8 @@ Runs before revision 2 executed on an uncommitted tree over a base commit and di
 | `answer-formal/` | 7e7f7f1 tree plus the uncommitted model split | evidence commit | 8/8 under the exit-code gate, shared definitions identical |
 
 ## S3c. Request-scoped native permission
+
+Migration step 1 replaced the approval half of this stage. The design below, `permission_grants` for `allow_once` and `deny`, actions of kind `permission` for approvals, `permission_status` history settling and `s3c-acceptance.sh` describe the retired path and the evidence of runs 1 and 2. The current path is in [superagent-ownership-migration.md](superagent-ownership-migration.md#step-1-native-approve). Answers still use the grant path below until step 2.
 
 ### Current state (evidence)
 

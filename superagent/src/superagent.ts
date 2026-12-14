@@ -172,7 +172,7 @@ export class SuperAgent {
    * A wait with a delivery instead records one delivery Effect with the answer; that Effect's
    * settlement event is the continuation, so no resume Run spends the approval before the dispatcher.
    */
-  async answer(scope: Scope, waitId: string, text: string, optionId?: string): Promise<{ eventId?: string; operationId?: string }> {
+  async answer(scope: Scope, waitId: string, text: string, optionId?: string): Promise<{ eventId: string } | { operationId: string }> {
     checkedScope(scope);
     const request = await this.deferred.get(scope, waitId);
     if (request?.delivery && request.operation) {

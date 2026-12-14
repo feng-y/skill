@@ -7,11 +7,10 @@ import { after, test } from 'node:test';
 import { SuperAgent, type AgentDefinition, type EffectExecutor, type RuntimeInput, type RuntimeOutcome, type Scope } from '../src/index.js';
 import { SqliteDocumentStore } from '../src/adapters/sqlite.js';
 import {
-  nativeDecisionExecutor, nativeOperation, type NativeDecision, type NativeInteractionPort, type NativeOutcome, type NativeReceipt,
+  nativeDecisionExecutor, nativeOperation, nativeWaitId, type NativeDecision, type NativeInteractionPort, type NativeOutcome, type NativeReceipt,
   type NativeRequest,
 } from '../src/adapters/native-interaction.js';
 
-// A consumer that is not Hoopoe: a CI bot supervising coding agents in two repositories.
 const dir = mkdtempSync(join(tmpdir(), 'superagent-native-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
 let files = 0;
@@ -142,5 +141,20 @@ test('N4: a delivery bound to another operation than the wait was answered for i
   await agent.dispatchEffects();
   assert.equal((await agent.effects.get(repoA, 'forged'))?.state, 'denied');
   assert.deepEqual(port.calls, []);
+  store.close();
+});
+
+test('N5: the agent and the person name one wait per native prompt and scope', async () => {
+  const port = new Port();
+  const id = nativeWaitId(repoA, request('r1'));
+  assert.equal(nativeWaitId(repoA, request('r1')), id);
+  assert.notEqual(nativeWaitId(repoB, request('r1')), id);
+  assert.notEqual(nativeWaitId(repoA, request('r2')), id);
+  const run = async (input: RuntimeInput): Promise<RuntimeOutcome> => input.event.kind === 'agent.blocked'
+    ? { state: 'completed', waits: waitsFor({ [id]: request('r1') }) } : { state: 'completed' };
+  const { agent, store } = host(port, run);
+  await agent.submit(repoA, { eventId: 'blocked-1', source: 'agent', kind: 'agent.blocked', occurredAt: 1, payload: {} });
+  await agent.drain();
+  assert.equal((await agent.deferred.get(repoA, id))?.state, 'open', 'the derived id is a valid wait id');
   store.close();
 });

@@ -3,8 +3,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
-  AgentDefinition, AgentEvent, EffectExecutor, EffectIntent, EffectProbe, EffectRecord, RuntimeInput, RuntimeOutcome, SuperAgent,
+  AgentDefinition, AgentEvent, EffectExecutor, EffectIntent, EffectProbe, EffectRecord, RuntimeInput, RuntimeOutcome, RuntimeWait, Scope, SuperAgent,
 } from '@superagent/core';
+import { isSuperAgentError, SuperAgentError } from '@superagent/core';
+import {
+  nativeDecisionExecutor, nativeOperation, nativeRequestOf, nativeWaitId, type NativeInteractionPort, type NativeOutcome, type NativeReceipt,
+  type NativeRequest,
+} from '@superagent/core/adapters/native-interaction';
 import type { BridgeReply } from './host.ts';
 
 export type Bridge = (request: Record<string, unknown>) => Promise<BridgeReply>;
@@ -133,6 +138,7 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
 
     const revision = facts.reply.inspect.todo.revision as number;
     const intents: EffectIntent[] = [];
+    const waits: RuntimeWait[] = [];
     const dropped: string[] = [];
     const eventDigest = createHash('sha256').update(todo + '\0' + input.event.eventId).digest('hex').slice(0, 16);
     for (const [index, action] of decision.actions.entries()) {
@@ -149,7 +155,23 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
       } else if (action.kind === 'repair' && action.target) {
         intents.push({ operationId, kind: 'hoopoe.environment', target: action.target, input: { todo, revision }, authorization });
       } else if (action.kind === 'permission' && action.target) {
-        intents.push({ operationId, kind: 'hoopoe.permission', target: action.target, input: { todo, revision }, authorization });
+        // shortcut: a native question's answer stays a Hoopoe grant until migration step 2 moves it to a structured input wait.
+        if ((facts.reply.permissions as Array<{ id: string }>).some(grant => grant.id === action.target)) {
+          intents.push({ operationId, kind: 'hoopoe.permission', target: action.target, input: { todo, revision }, authorization });
+          continue;
+        }
+        const native = await bridge({ op: 'native_request', todo, target: action.target });
+        if (native.code !== 0) {
+          dropped.push(`permission for ${action.target} dropped: ${native.reply.message}`);
+          continue;
+        }
+        const request = native.reply as NativeRequest;
+        const waitId = nativeWaitId(input.scope, request);
+        if (waits.some(wait => wait.waitId === waitId) || await agent().deferred.get(input.scope, waitId)) {
+          dropped.push(`permission for ${action.target}: the person's decision on this request is already requested`);
+          continue;
+        }
+        waits.push(nativeWait(waitId, request));
       } else if (action.kind === 'update') {
         intents.push({ operationId, kind: 'hoopoe.update', target: todo, authorization, input: { todo, revision,
           status: action.status, next_action: action.nextAction, evidence: action.evidence, delivery: action.delivery } });
@@ -164,12 +186,47 @@ export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () =
       }
     }
     const ordered = [...intents.filter(intent => intent.kind !== 'hoopoe.update'), ...intents.filter(intent => intent.kind === 'hoopoe.update')];
-    return { state: 'completed', summary: [decision.summary, ...dropped].join(' | '), effects: ordered };
+    return { state: 'completed', summary: [decision.summary, ...dropped].join(' | '), effects: ordered, waits };
   }
   return {
     instructions: () => soul,
     batch: (_scope, events) => [events],
     runtime: () => ({ run }),
+  };
+}
+
+const NATIVE = 'hoopoe.native';
+const nativeWait = (waitId: string, request: NativeRequest): RuntimeWait => ({ waitId, kind: 'approval',
+  question: `${request.worker} asks to run ${request.tool}: ${request.command}`, operation: nativeOperation(request),
+  delivery: { kind: NATIVE, target: request.worker } });
+
+export type PersonDecision = { decision: 'allow_once' | 'deny' | 'revoke'; request: NativeRequest };
+
+export async function decideNative(agent: SuperAgent, scope: Scope, eventId: string, { decision, request }: PersonDecision) {
+  let checked: NativeRequest;
+  try { checked = nativeRequestOf(nativeOperation(request)); }
+  catch { throw new SuperAgentError(400, 'invalid_native_decision'); }
+  const waitId = nativeWaitId(scope, checked);
+  if (decision === 'revoke') return { waitId, state: await agent.deferred.revoke(scope, waitId, 'revoked by the person') };
+  // A conflict means the Chief or an earlier decision opened this wait first.
+  await agent.deferred.open(scope, { ...nativeWait(waitId, checked), runId: eventId, eventId }).catch((error: unknown) => {
+    if (!isSuperAgentError(error) || error.code !== 'deferred_request_conflict') throw error;
+  });
+  return { waitId, ...(await agent.answer(scope, waitId, decision === 'allow_once' ? 'approve' : 'deny')) };
+}
+
+function nativePort(bridge: Bridge): NativeInteractionPort {
+  return {
+    async decide(request, decision) {
+      const { code, reply } = await bridge({ op: 'native_decide', worker: request.worker, binding: request.binding, request: request.request, decision });
+      if (code !== 0) throw new Error('native decision outcome unknown: ' + reply.message);
+      return reply as NativeReceipt;
+    },
+    async outcome(request) {
+      const { code, reply } = await bridge({ op: 'native_outcome', worker: request.worker, call: request.call });
+      if (code !== 0) throw new Error('native outcome unavailable: ' + reply.message);
+      return reply.outcome as NativeOutcome | null;
+    },
   };
 }
 
@@ -192,13 +249,13 @@ function probe(bridge: Bridge, op: string) {
 
 export function hoopoeExecutors(bridge: Bridge, agent: () => SuperAgent): Record<string, EffectExecutor> {
   const authorize = async (effect: EffectRecord) => {
-    const input = effect.input as { todo: string; status?: string };
-    if (effect.kind === 'hoopoe.update' && input.status === 'completed') {
+    if (effect.kind === 'hoopoe.update' && (effect.input as { status?: string }).status === 'completed') {
       const open = (await agent().effects.list(effect.scope))
         .filter(other => other.operationId !== effect.operationId && OPEN.has(other.state));
       if (open.length) return 'deny' as const;
     }
-    const { code, reply } = await bridge({ op: 'authorize', kind: effect.kind, todo: input.todo, target: effect.target });
+    const { code, reply } = await bridge({ op: 'authorize', kind: effect.kind, todo: effect.scope.workRef, target: effect.target,
+      ...(effect.wait ? { request: nativeRequestOf(effect.wait.operation) } : {}) });
     if (code === 3) throw new Error('authorize unknown: ' + reply.message);
     return code === 0 ? reply.decision as 'allow' | 'deny' : 'deny';
   };
@@ -206,6 +263,7 @@ export function hoopoeExecutors(bridge: Bridge, agent: () => SuperAgent): Record
     'hoopoe.send': { idempotent: false, authorize, execute: viaBridge(bridge, 'send'), status: probe(bridge, 'status') },
     'hoopoe.environment': { idempotent: true, authorize, execute: viaBridge(bridge, 'repair'), status: probe(bridge, 'repair_status') },
     'hoopoe.permission': { idempotent: false, authorize, execute: viaBridge(bridge, 'permission'), status: probe(bridge, 'permission_status') },
+    [NATIVE]: nativeDecisionExecutor(nativePort(bridge), authorize),
     'hoopoe.update': { idempotent: true, authorize, execute: viaBridge(bridge, 'update') },
     'hoopoe.ask': { idempotent: true, authorize, execute: viaBridge(bridge, 'ask') },
     'hoopoe.check': { idempotent: true, authorize, execute: viaBridge(bridge, 'check') },

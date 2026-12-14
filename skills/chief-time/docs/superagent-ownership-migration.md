@@ -32,6 +32,18 @@ Each step moves one capability to its owner and deletes the old path in the same
 5. Ask on Deferred for the SuperAgent engine.
 6. Memory on `MemoryCore`, with a Profile data migration.
 
+## Step 1. Native Approve
+
+Owner after this step: SuperAgent. Component commit 190a43a; the Hoopoe wiring is the commit that adds this section.
+
+- SuperAgent. An approval wait may carry a `delivery`. A completed Run returns `waits`, which open with its ack and block neither its lane nor another Todo. The person's approve or deny records one delivery Effect with the answer. `EffectDispatcher` spends the wait with `claimDecision` right before the executor, so a per-wait `revoke` before that point settles the Effect denied with no key. `./adapters/native-interaction` holds `nativeDecisionExecutor`, `nativeOperation` and `nativeWaitId`.
+- Hoopoe keeps only its facts. The Chief's `permission` action on a Worker address asks the bridge's `native_request` for the live card of a Worker bound to the Todo under `permission` authority, and returns an approval wait. `ct grant-permission --decision allow_once|deny` and `ct revoke-permission --todo --worker` stay human-only and read the live card. They queue a `native.decision` inbox event, and the host turns it into `agent.answer` or `deferred.revoke` on the wait `nativeWaitId` names. A person who decides before the Chief asks opens that same wait. The `hoopoe.native` executor's `authorize` rechecks Todo readiness, authority, the binding and the live card through the bridge. Hoopoe's native port is two stateless bridge ops over herdr-tools, `native_decide` and `native_outcome`. Herdr Tools still reads the native outcome; Hoopoe parses no transcript.
+- Exited. `permission_grants` rows for `allow_once` and `deny` (the table now accepts only `answer`), actions of kind `permission` for approvals, `grant_permission`'s approval branch (the answer half is now `grant_answer`; person decisions are queued by `queue_native_decision`), `permission_scope`'s approval comparison, the bridge's `decided_as_granted`, `DECIDED_BY`, the approval branch of `proven`, and the history settling in `permission_status`. No path writes both stores. Native answers keep the grant path until step 2.
+- Data. `permission_grants` exists only on this branch since ac3e3a4 and is absent on origin/main a0982ee. A read-only scan of the 11 Profile databases under `~/.local/state/chief` found neither `permission_grants` nor `question_answers`, and no Profile there runs the SuperAgent engine. No data migration is needed.
+- Formal. `superagent/formal/component/NativeDecision.tla`: 1,936 distinct states, no error. Negatives `NativeNoClaim`, `NativeResendUnknown` and `NativeConfirmUnproven` violate `KeyMatchesDecision`, `OneKey` and `NoFalseConfirm`. `ChiefPermission` no longer models live approval code. It stays unchanged only as the base of `ChiefAnswer`'s shared-definition check until step 2.
+- Tests. `superagent/test/native-decision.test.ts` N1 to N5 run on a non-Hoopoe consumer. `superagent-host/native.test.ts` drives the real `hoopoeDefinition` and executors with a fake bridge: two waits from one Chief turn, another Todo still running, a repeated decision delivered once, a person deciding first, a revoke and a changed prompt sending nothing, and a foreign Todo refused. `tests/test_superagent_bridge.py` covers `native_request`, the live-card recheck, the receipt mapping, `native_outcome`, the queued decision and the human-only CLI.
+- Open. No real-machine run on this path yet. `docs/superagent-evidence/s3c-acceptance.sh` drives the retired path and needs revision 3 for the frozen candidate. Codex approvals that outlast the exec yield need herdr-tools PR #246 (a0ddc14, same receipt interface) to report `ran`; until it merges they stay unknown and are never sent again.
+
 The native runtime's own permission settings stay the final limit in every step. A Worker started with `danger-full-access` has no sandbox. Only the native runtime's prompt and Hoopoe's grant gate it.
 
 ## Status by evidence class
@@ -39,5 +51,6 @@ The native runtime's own permission settings stay the final limit in every step.
 - Committed and pushed (up to 4f093f7): S3c revision 2, the S4 run 1 and run 2 scripts and logs.
 - Committed, not pushed: 49d092a Answer on the Python path, 7e7f7f1 merge of #242, d7182a5 `ChiefAnswer` model split and TLC state limits, 9a11849 the brief's learning recall. These are compatibility code under this plan.
 - Uncommitted: none in the tree. The standing-rule prototype lives in `.scratch` only.
+- Step 1 Native Approve: committed with component and host tests and its TLA+ gate. No real run.
 - Formal: `ChiefAnswer` 8/8 plus the shared-definition check. `ChiefPermission` 16/16 at 45d73eb, unchanged. `ChiefPolicy` exhaustive at 9,750 states, model only.
 - Real machine: S3c run 2 11/13 (Codex approvals that outlast the 30 s exec yield stay unknown until the component links `wait` results). S4 run 2 17/17, but the source tree changed during the run and no correction occurred. Answer, the standing rule and a frozen-candidate rerun have no real run yet.

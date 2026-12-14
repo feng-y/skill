@@ -117,15 +117,16 @@ test('X02: an answer resumes the original operation; a crash after the effect re
   assert.equal((await agent.events.get(scope, 'other'))?.state, 'done', 'unrelated work continued while waiting');
 
   const answered = await agent.answer(scope, wait.waitId, 'approve');
+  assert.ok('eventId' in answered, 'a wait without a delivery resumes through its answer event');
   crash = true;
   await agent.drain(scope);
   assert.equal(applied.size, 1, 'the effect was applied once');
-  assert.equal((await agent.events.get(scope, answered.eventId!))?.state, 'retry', 'the crashed Run is retryable');
+  assert.equal((await agent.events.get(scope, answered.eventId))?.state, 'retry', 'the crashed Run is retryable');
   now += 10_000;
   await agent.drain(scope);
   assert.equal(executions.length, 2, 'the continuation was attempted again');
   assert.equal(applied.size, 1, 'the same operation id did not repeat the effect');
-  assert.equal((await agent.events.get(scope, answered.eventId!))?.state, 'done');
+  assert.equal((await agent.events.get(scope, answered.eventId))?.state, 'done');
   assert.equal((await agent.deferred.get(scope, wait.waitId))?.state, 'consumed');
 });
 

@@ -1,21 +1,21 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
 Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
 (Use the -nowarning option to disable this warning.)
-Running breadth-first search Model-Checking with fp 125 and seed 1369043360258915770 with 4 workers on 48 cores with 30688MB heap and 64MB offheap memory [pid: 33938] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file /tmp/superagent-formal-IDgQuP/NativeNoClaim/src/NativeNoClaim.tla
-Parsing file /tmp/superagent-formal-IDgQuP/NativeNoClaim/src/NativeDecision.tla
+Running breadth-first search Model-Checking with fp 10 and seed -5104772899430473689 with 4 workers on 48 cores with 30688MB heap and 64MB offheap memory [pid: 40450] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/superagent-formal-NbfWi8/NativeNoClaim/src/NativeNoClaim.tla
+Parsing file /tmp/superagent-formal-NbfWi8/NativeNoClaim/src/NativeDecision.tla
 Parsing file /tmp/Naturals.tla
 Semantic processing of module Naturals
 Semantic processing of module NativeDecision
 Semantic processing of module NativeNoClaim
-Starting... (2026-12-13 19:18:47)
+Starting... (2026-12-13 19:41:50)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-13 19:18:47.
+Finished computing initial states: 1 distinct state generated at 2026-12-13 19:41:50.
 Error: Invariant KeyMatchesDecision is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
-/\ changed = (r1 :> FALSE)
 /\ dec = (r1 :> "none")
+/\ replaced = (r1 :> FALSE)
 /\ eff = (r1 :> "none")
 /\ recorded = (r1 :> "none")
 /\ wait = (r1 :> "open")
@@ -23,9 +23,9 @@ State 1: <Initial predicate>
 /\ badKey = FALSE
 /\ stage = (r1 :> "idle")
 
-State 2: <Answer line 42, col 3 to line 46, col 57 of module NativeDecision>
-/\ changed = (r1 :> FALSE)
+State 2: <Answer line 41, col 3 to line 45, col 58 of module NativeDecision>
 /\ dec = (r1 :> "approve")
+/\ replaced = (r1 :> FALSE)
 /\ eff = (r1 :> "pending")
 /\ recorded = (r1 :> "none")
 /\ wait = (r1 :> "approved")
@@ -33,9 +33,9 @@ State 2: <Answer line 42, col 3 to line 46, col 57 of module NativeDecision>
 /\ badKey = FALSE
 /\ stage = (r1 :> "idle")
 
-State 3: <Revoke line 49, col 3 to line 51, col 67 of module NativeDecision>
-/\ changed = (r1 :> FALSE)
+State 3: <Revoke line 48, col 3 to line 50, col 68 of module NativeDecision>
 /\ dec = (r1 :> "approve")
+/\ replaced = (r1 :> FALSE)
 /\ eff = (r1 :> "pending")
 /\ recorded = (r1 :> "none")
 /\ wait = (r1 :> "invalidated")
@@ -43,9 +43,9 @@ State 3: <Revoke line 49, col 3 to line 51, col 67 of module NativeDecision>
 /\ badKey = FALSE
 /\ stage = (r1 :> "idle")
 
-State 4: <Claim line 60, col 3 to line 63, col 61 of module NativeDecision>
-/\ changed = (r1 :> FALSE)
+State 4: <Claim line 58, col 3 to line 61, col 62 of module NativeDecision>
 /\ dec = (r1 :> "approve")
+/\ replaced = (r1 :> FALSE)
 /\ eff = (r1 :> "claimed")
 /\ recorded = (r1 :> "none")
 /\ wait = (r1 :> "invalidated")
@@ -53,9 +53,9 @@ State 4: <Claim line 60, col 3 to line 63, col 61 of module NativeDecision>
 /\ badKey = FALSE
 /\ stage = (r1 :> "idle")
 
-State 5: <ClaimDecision line 70, col 3 to line 77, col 55 of module NativeDecision>
-/\ changed = (r1 :> FALSE)
+State 5: <ClaimDecision line 68, col 3 to line 75, col 56 of module NativeDecision>
 /\ dec = (r1 :> "approve")
+/\ replaced = (r1 :> FALSE)
 /\ eff = (r1 :> "claimed")
 /\ recorded = (r1 :> "none")
 /\ wait = (r1 :> "invalidated")
@@ -63,9 +63,9 @@ State 5: <ClaimDecision line 70, col 3 to line 77, col 55 of module NativeDecisi
 /\ badKey = FALSE
 /\ stage = (r1 :> "permitted")
 
-State 6: <Key line 81, col 3 to line 90, col 37 of module NativeDecision>
-/\ changed = (r1 :> FALSE)
+State 6: <Key line 78, col 3 to line 87, col 38 of module NativeDecision>
 /\ dec = (r1 :> "approve")
+/\ replaced = (r1 :> FALSE)
 /\ eff = (r1 :> "claimed")
 /\ recorded = (r1 :> "matched")
 /\ wait = (r1 :> "invalidated")
@@ -76,4 +76,4 @@ State 6: <Key line 81, col 3 to line 90, col 37 of module NativeDecision>
 72 states generated, 46 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 7.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 4 and the 95th percentile is 3).
-Finished in 00s at (2026-12-13 19:18:47)
+Finished in 00s at (2026-12-13 19:41:50)

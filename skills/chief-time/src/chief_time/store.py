@@ -51,6 +51,13 @@ def question_answers(questions, answers):
             raise Conflict("answer to "+q["id"]+" is not a valid choice of that question")
 
 
+def native_approval(card):
+    prompt=card.get("prompt") or {}
+    if card.get("state")!="ready" or prompt.get("kind")!="approval" or not prompt.get("native_call_id") or prompt.get("tool") not in PERMISSION_TOOLS:
+        raise Conflict("only a ready approval bound to one native call can be decided")
+    return {"binding":card["binding"],"request":card["request_id"],"call":prompt["native_call_id"],"tool":prompt["tool"],"command":prompt["command"]}
+
+
 def decode(value):
     return json.loads(value) if value else None
 
@@ -138,7 +145,7 @@ CREATE TABLE IF NOT EXISTS environment_grants (
 CREATE TABLE IF NOT EXISTS permission_grants (
   id TEXT PRIMARY KEY, todo_id TEXT NOT NULL REFERENCES todos(id), address TEXT NOT NULL, binding TEXT NOT NULL,
   request_id TEXT NOT NULL, native_call_id TEXT NOT NULL, tool TEXT NOT NULL, command TEXT NOT NULL,
-  decision TEXT NOT NULL CHECK(decision IN ('allow_once','deny','answer')), answers TEXT, created REAL NOT NULL, revoked REAL
+  decision TEXT NOT NULL CHECK(decision='answer'), answers TEXT, created REAL NOT NULL, revoked REAL
 );
 CREATE TABLE IF NOT EXISTS outbox (
   id TEXT PRIMARY KEY, todo_id TEXT REFERENCES todos(id),
@@ -1627,24 +1634,34 @@ class Store:
             raise Conflict("current environment evidence differs from the grant")
         return g
 
-    def grant_permission(self, todo_id, address, card, decision, answers=None):
-        if decision not in ("allow_once","deny","answer") or (decision=="answer")!=(answers is not None):
-            raise Conflict("a permission grant decides allow_once or deny, or answer with the person's answers")
-        prompt=card.get("prompt") or {}
-        if card.get("state")!="ready" or not prompt.get("native_call_id") or prompt.get("kind")!=("question" if answers is not None else "approval") or \
-           (answers is None and prompt.get("tool") not in PERMISSION_TOOLS):
-            raise Conflict("only a ready "+("question" if answers is not None else "approval")+" bound to one native call can be granted")
-        if answers is not None:
-            question_answers(prompt["questions"],answers)
-        tool,command=("question",encode(prompt["questions"])) if answers is not None else (prompt["tool"],prompt["command"])
+    def bound_worker(self, todo_id, address):
+        self.todo(todo_id)
+        if not self.row("SELECT 1 FROM workers WHERE todo_id=? AND address=? AND route_state='bound'",(todo_id,address)):
+            raise Conflict("worker is not bound to this todo")
+
+    def queue_native_decision(self, todo_id, address, card, decision):
+        if decision not in ("allow_once","deny","revoke"):
+            raise Conflict("a native approval is decided allow_once or deny, or revoked")
+        if engine(self.root)!="superagent":
+            raise Conflict("native approvals are decided through SuperAgent; this Profile is not on the SuperAgent engine")
+        request={"worker":address,**native_approval(card)}
+        event_id="native-decision:"+uuid.uuid4().hex
         with self.tx():
-            self.todo(todo_id)
-            if not self.row("SELECT 1 FROM workers WHERE todo_id=? AND address=? AND route_state='bound'",(todo_id,address)):
-                raise Conflict("worker is not bound to this todo")
+            self.bound_worker(todo_id,address)
+            self._event(event_id,todo_id,"native.decision",{"decision":decision,"request":request})
+        return {"queued":event_id,"decision":decision,"request":request}
+
+    def grant_answer(self, todo_id, address, card, answers):
+        prompt=card.get("prompt") or {}
+        if card.get("state")!="ready" or not prompt.get("native_call_id") or prompt.get("kind")!="question":
+            raise Conflict("only a ready question bound to one native call can be granted")
+        question_answers(prompt["questions"],answers)
+        with self.tx():
+            self.bound_worker(todo_id,address)
             gid=uuid.uuid4().hex
             self.db.execute("INSERT INTO permission_grants(id,todo_id,address,binding,request_id,native_call_id,tool,command,decision,answers,created)"
                             " VALUES(?,?,?,?,?,?,?,?,?,?,?)",(gid,todo_id,address,card["binding"],card["request_id"],prompt["native_call_id"],
-                                                              tool,command,decision,None if answers is None else encode(answers),now()))
+                                                              "question",encode(prompt["questions"]),"answer",encode(answers),now()))
         return self.row("SELECT * FROM permission_grants WHERE id=?",(gid,))
 
     def revoke_permission(self, grant_id):
@@ -1660,12 +1677,10 @@ class Store:
         if self.row("SELECT id FROM actions WHERE kind='permission' AND json_extract(target,'$.grant')=? AND id<>? AND state IN ('prepared','unknown','confirmed') LIMIT 1",
                     (g["id"],a["id"])):
             raise Conflict("this permission grant already decided once")
-        if not self.row("SELECT 1 FROM workers WHERE todo_id=? AND address=? AND route_state='bound'",(a["todo_id"],g["address"])):
-            raise Conflict("worker is not bound to this todo")
+        self.bound_worker(a["todo_id"],g["address"])
         prompt=card.get("prompt") or {}
-        live=("question",encode(prompt.get("questions"))) if prompt.get("kind")=="question" else (prompt.get("tool"),prompt.get("command"))
-        if (card.get("state"),card.get("request_id"),card.get("binding"),prompt.get("kind"),*live,prompt.get("native_call_id"))!=\
-           ("ready",g["request_id"],g["binding"],"question" if g["decision"]=="answer" else "approval",g["tool"],g["command"],g["native_call_id"]):
+        if (card.get("state"),card.get("request_id"),card.get("binding"),prompt.get("kind"),encode(prompt.get("questions")),prompt.get("native_call_id"))!=\
+           ("ready",g["request_id"],g["binding"],"question",g["command"],g["native_call_id"]):
             raise Conflict("the pending native request is not the granted one")
         return g
 

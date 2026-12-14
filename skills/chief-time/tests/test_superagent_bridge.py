@@ -285,8 +285,11 @@ class PermissionTests(unittest.TestCase):
     def tearDown(self):
         self.read.stop();self.store.close();self.tmp.cleanup()
 
-    def grant(self,decision="allow_once",todo="todo-a",address="t1"):
-        return self.store.grant_permission(todo,address,self.card,decision)["id"]
+    def native(self,todo="todo-a",target="t1"):
+        return call({"op":"native_request","root":self.root,"todo":todo,"target":target})
+
+    def authorize(self,request,todo="todo-a",target="t1"):
+        return call({"op":"authorize","root":self.root,"kind":"hoopoe.native","todo":todo,"target":target,"request":request})
 
     def permission(self,grant,operation="op-p1",todo="todo-a"):
         return call({"op":"permission","root":self.root,"todo":todo,"target":grant,"operationId":operation,
@@ -298,18 +301,88 @@ class PermissionTests(unittest.TestCase):
     def state(self,operation="op-p1"):
         return self.store.row("SELECT state FROM actions WHERE id=?",(superagent_bridge.action_id(operation),))["state"]
 
-    def test_an_allow_once_is_delivered_once_and_confirmed_by_the_native_result(self):
-        g=self.grant()
+    def test_the_native_request_is_the_live_approval_of_a_worker_bound_to_this_todo(self):
+        self.assertEqual(self.native(),(0,{"worker":"t1","binding":"B1","request":"r1","call":"toolu_1","tool":"Bash",
+                                           "command":"touch /tmp/sa-p2-x/ok"}))
+        for wrong in ({**card(),"state":"none"},card(kind="question"),card(tool="Write"),card(call_id=None)):
+            self.card=wrong
+            self.assertEqual(self.native()[1]["message"],"only a ready approval bound to one native call can be decided")
+        self.card=card()
+        self.assertEqual(self.native(target="t2")[1]["message"],"worker is not bound to this todo")
+        self.store.change_todo("todo-a",self.store.todo("todo-a")["revision"],authority=["send"])
+        self.assertEqual(self.native(),(2,{"error":"Rejected","message":"Todo does not grant native permission decisions"}))
+
+    def test_delivery_rechecks_the_live_request_the_binding_and_the_todo_authority(self):
+        decided=self.native()[1]
+        self.assertEqual(self.authorize(decided)[1]["decision"],"allow")
+        for changed in (card(request="r2"),card(command="touch /tmp/other"),card(call_id="toolu_2")):
+            self.card=changed
+            self.assertEqual(self.authorize(decided),(0,{"decision":"deny","reason":"the pending native request is not the one the person decided"}))
+        self.card={"state":"none"}
+        self.assertEqual(self.authorize(decided)[0],2)
+        self.card=card()
+        self.assertEqual(self.authorize(decided,todo="todo-b")[0],2)
+        self.store.change_todo("todo-a",self.store.todo("todo-a")["revision"],authority=["send"])
+        self.assertEqual(self.authorize(decided)[0],2)
+
+    def test_the_native_port_maps_herdr_receipts_and_proves_nothing_it_did_not_read(self):
+        decide={"op":"native_decide","root":self.root,"worker":"t1","binding":"B1","request":"r1","decision":"allow_once"}
         with mock.patch.object(superagent_bridge.HC,"herdr_respond",return_value=receipt()) as approve:
-            code,reply=self.permission(g)
-            self.assertEqual((code,reply["status"],reply["receipt"]["native_outcome"]),(0,"confirmed","ran"))
-            self.assertEqual(approve.call_args.args,("t1","B1","r1","allow_once",None))
-            self.assertEqual(self.permission(g),(0,reply))
-            self.assertEqual(self.permission(g,"op-p2")[1]["error"],"this permission grant already decided once")
-            self.assertEqual(approve.call_count,1)
-        self.assertEqual((self.state(),self.status()),("confirmed","confirmed"))
-        with mock.patch.object(superagent_bridge,"cwd_of",side_effect=HCError("offline")):
-            self.assertEqual(call({"op":"brief","root":self.root,"todo":"todo-a"})[1]["permissions"],[])
+            self.assertEqual(call(decide)[1],{"state":"returned","request":"r1","outcome":"ran","detail":receipt()[0]})
+        self.assertEqual(approve.call_args.args,("t1","B1","r1","allow_once"))
+        for unproven in (receipt("unconfirmed",None),receipt("already_claimed","ran"),receipt(action="question"),
+                         ({"request_id":"r1","action":"approval","submission":"hc_returned"},None)):
+            with mock.patch.object(superagent_bridge.HC,"herdr_respond",return_value=unproven):
+                self.assertIsNone(call(decide)[1]["outcome"])
+        with mock.patch.object(superagent_bridge.HC,"herdr_respond",return_value=(None,"changed")):
+            self.assertEqual(call(decide),(0,{"state":"refused","reason":"changed"}))
+        with mock.patch.object(superagent_bridge.HC,"herdr_respond",side_effect=HCError("lost","unconfirmed")):
+            self.assertEqual(call(decide)[0],3)
+
+    def test_the_native_outcome_is_herdr_tools_reading_of_the_bound_call_only(self):
+        outcome={"op":"native_outcome","root":self.root,"worker":"t1","call":"toolu_1"}
+        self.history=[{"kind":"tool_call","call_id":"toolu_1"},{"kind":"tool_result","call_id":"toolu_9","outcome":"ran"}]
+        self.assertEqual(call(outcome)[1],{"outcome":None})
+        self.history.append({"kind":"tool_result","call_id":"toolu_1","text":"The user doesn't want to proceed","is_error":True})
+        self.assertEqual(call(outcome)[1],{"outcome":None})
+        self.history.append({"kind":"tool_result","call_id":"toolu_1","outcome":"rejected"})
+        self.assertEqual(call(outcome)[1],{"outcome":"rejected"})
+
+    def test_a_person_decision_is_queued_for_superagent_and_never_stored_as_a_grant(self):
+        queued=self.store.queue_native_decision("todo-a","t1",self.card,"allow_once")
+        row=self.store.row("SELECT todo_id,kind,payload,settled FROM inbox WHERE id=?",(queued["queued"],))
+        self.assertEqual((row["todo_id"],row["kind"],row["settled"]),("todo-a","native.decision",0))
+        self.assertEqual(json.loads(row["payload"]),{"decision":"allow_once","request":self.native()[1]})
+        self.assertIn(queued["queued"],[e["id"] for e in self.store.pending_events()])
+        self.assertEqual(self.store.rows("SELECT id FROM permission_grants"),[])
+        self.assertEqual(self.store.queue_native_decision("todo-a","t1",self.card,"revoke")["decision"],"revoke")
+        for args,error in ((("todo-a","t1",self.card,"allow_always"),"allow_once or deny, or revoked"),
+                           (("todo-a","t2",self.card,"deny"),"worker is not bound to this todo"),
+                           (("todo-a","t1",card(kind="question"),"deny"),"only a ready approval")):
+            with self.assertRaisesRegex(Exception,error):
+                self.store.queue_native_decision(*args)
+        (Path(self.root)/"engine.json").write_text(json.dumps({"engine":"native"}))
+        with self.assertRaisesRegex(Exception,"not on the SuperAgent engine"):
+            self.store.queue_native_decision("todo-a","t1",self.card,"allow_once")
+
+    def test_only_a_person_at_a_separate_terminal_decides_through_the_cli(self):
+        from chief_time import cli
+        from chief_time import group as group_chat
+        base=["chief-time","--root",self.root,"grant-permission","--todo","todo-a","--worker","t1","--decision","allow_once"]
+        def run(argv,members=()):
+            with mock.patch.object(group_chat,"members",return_value=list(members)),mock.patch.dict("os.environ",{"HC_TERMINAL_ID":"t1"}),\
+                 mock.patch.object(cli.HC,"herdr_read",side_effect=lambda op,*a: self.card),mock.patch.object(sys,"argv",argv),\
+                 mock.patch("sys.stdout",io.StringIO()) as out,mock.patch("sys.stderr",io.StringIO()):
+                return cli.main(),out.getvalue()
+        self.assertEqual(run(base,[{"address":"t1"}])[0],2)
+        self.assertEqual(self.store.rows("SELECT id FROM inbox WHERE kind='native.decision'"),[])
+        code,out=run(base)
+        self.assertEqual((code,json.loads(out)["request"]["request"]),(0,"r1"))
+        self.assertEqual(run([*base[:-1],"deny","--answers","[]"])[0],2)
+        self.assertEqual(run(["chief-time","--root",self.root,"revoke-permission","--todo","todo-a","--worker","t1"])[0],0)
+        self.assertEqual(run(["chief-time","--root",self.root,"revoke-permission"])[0],2)
+        decisions=[json.loads(r["payload"])["decision"] for r in self.store.rows("SELECT payload FROM inbox WHERE kind='native.decision' ORDER BY created")]
+        self.assertEqual(decisions,["allow_once","revoke"])
 
     def test_the_brief_recalls_scoped_learning_that_grants_nothing(self):
         self.store.note("pref-1","preference","global","Prefer small diffs","user correction")
@@ -321,109 +394,22 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual((sorted(n["id"] for n in learning["notes"]),learning["authority"],reply["permissions"]),
                          (["lesson-a","pref-1"],"none",[]))
 
-    def test_a_deny_is_confirmed_only_by_an_explicit_native_rejection(self):
-        g=self.grant("deny")
-        with mock.patch.object(superagent_bridge.HC,"herdr_respond",return_value=receipt(outcome="rejected")) as approve:
-            self.assertEqual(self.permission(g)[1]["status"],"confirmed")
-        self.assertEqual(approve.call_args.args[3],"deny")
+    def answer(self,answers=({"question_id":"q0","picks":[1]},),todo="todo-a",address="t1"):
+        return self.store.grant_answer(todo,address,self.card,list(answers))["id"]
 
-    def test_only_an_exact_pending_request_bound_to_one_native_call_can_be_granted(self):
-        for wrong in ({**card(),"state":"none"},card(kind="question"),card(tool="Write"),card(call_id=None)):
-            self.card=wrong
-            with self.assertRaisesRegex(Exception,"only a ready approval bound to one native call"):
-                self.grant()
-        self.card=card()
-        with self.assertRaisesRegex(Exception,"worker is not bound to this todo"):
-            self.grant(address="t2")
-        with self.assertRaisesRegex(Exception,"allow_once or deny"):
-            self.grant("allow_always")
-
-    def test_a_replaced_or_changed_request_never_receives_the_old_decision(self):
-        g=self.grant()
-        with mock.patch.object(superagent_bridge.HC,"herdr_respond") as approve:
-            for i,changed in enumerate((card(request="r2"),card(command="touch /tmp/other"),card(call_id="toolu_2"),{"state":"none"})):
-                self.card=changed
-                reply=self.permission(g,"op-c%d"%i)[1]
-                self.assertEqual((reply["status"],reply["retryable"]),("failed",False))
-                self.assertEqual(self.state("op-c%d"%i),"cancelled")
-            self.assertEqual(approve.call_count,0)
-
-    def test_authority_revocation_and_another_todos_grant_make_no_call(self):
-        g=self.grant()
-        authorize={"op":"authorize","root":self.root,"kind":"hoopoe.permission","todo":"todo-a","target":g}
-        self.assertEqual(call(authorize)[1]["decision"],"allow")
-        self.assertEqual(call({**authorize,"todo":"todo-b"})[1]["decision"],"deny")
-        with mock.patch.object(superagent_bridge.HC,"herdr_respond") as approve:
-            self.store.revoke_permission(g)
-            self.assertEqual(call(authorize)[1]["decision"],"deny")
-            self.assertEqual(self.permission(g)[1]["error"],"permission decision is outside an active user grant")
-            self.assertEqual(self.permission(g,"op-p2",todo="todo-b")[1]["error"],"permission decision is outside an active user grant")
-            self.store.change_todo("todo-a",self.store.todo("todo-a")["revision"],authority=["send"])
-            self.assertEqual(call(authorize)[1]["decision"],"deny")
-            self.assertEqual(approve.call_count,0)
-
-    def test_only_a_structured_local_refusal_is_absent(self):
-        g=self.grant()
-        with mock.patch.object(superagent_bridge.HC,"herdr_respond",return_value=(None,"changed")):
-            reply=self.permission(g)[1]
-        self.assertEqual((reply["status"],reply["retryable"]),("failed",False))
-        self.assertEqual((self.state(),self.status()),("absent","absent"))
-
-    def test_an_unproven_decision_stays_unknown_and_is_never_sent_again(self):
-        older_component=({"request_id":"r6","action":"approval","submission":"hc_returned","native_result":"confirmed"},None)
-        outcomes=(HCError("herdr-tools approve outcome unknown","unconfirmed"),receipt("unconfirmed",None,"r1"),
-                  receipt("already_claimed",None,"r2"),receipt(outcome=None,request="r3"),receipt(outcome="aborted",request="r4"),
-                  receipt(request="another"),older_component,receipt(request="r7",action="question"))
-        for i,outcome in enumerate(outcomes):
-            self.card=card(request="r%d"%i,call_id="toolu_%d"%i)
-            g=self.grant()
-            operation="op-u%d"%i
-            effect={"side_effect":outcome} if isinstance(outcome,Exception) else {"return_value":outcome}
-            with mock.patch.object(superagent_bridge.HC,"herdr_respond",**effect) as approve:
-                self.assertEqual(self.permission(g,operation)[0],3)
-                self.assertEqual((self.state(operation),self.status(operation)),("unknown","unknown"))
-                self.assertEqual(self.permission(g,operation)[0],3)
-                self.assertEqual(self.permission(g,operation+"b")[1]["error"],"another action on this todo remains unresolved")
-                self.assertEqual(approve.call_count,1)
-            self.store.action_result(superagent_bridge.action_id(operation),"absent",{"evidence":"reconciled in test"})
-
-    def test_status_settles_unknown_only_from_the_bound_native_tool_result(self):
-        g=self.grant()
-        with mock.patch.object(superagent_bridge.HC,"herdr_respond",return_value=receipt(outcome=None)):
-            self.assertEqual(self.permission(g)[0],3)
-        self.history=[{"kind":"tool_call","call_id":"toolu_1"},{"kind":"tool_result","call_id":"toolu_9","text":"ok","outcome":"ran"}]
-        self.assertEqual(self.status(),"unknown")
-        self.history.append({"kind":"tool_result","call_id":"toolu_1","text":"","is_error":False})
-        self.assertEqual((self.status(),self.state()),("unknown","unknown"))
-        self.history[-1]={"kind":"tool_result","call_id":"toolu_1","text":"","outcome":"ran"}
-        self.assertEqual((self.status(),self.state()),("confirmed","confirmed"))
-
-    def test_a_deny_is_settled_only_by_an_explicit_rejection_never_by_text_or_an_error(self):
-        g=self.grant("deny")
-        with mock.patch.object(superagent_bridge.HC,"herdr_respond",return_value=receipt(outcome=None)):
-            self.assertEqual(self.permission(g)[0],3)
-        for event in ({"text":"Exit code 1","is_error":True,"outcome":"ran"},{"text":"aborted by user after 3.0s","outcome":"aborted"},
-                      {"text":"The user doesn't want to proceed with this tool use.","is_error":True}):
-            self.history=[{"kind":"tool_result","call_id":"toolu_1",**event}]
-            self.assertEqual(self.status(),"unknown")
-        self.history=[{"kind":"tool_result","call_id":"toolu_1","text":"","outcome":"rejected"}]
-        self.assertEqual(self.status(),"confirmed")
-
-    def test_a_crash_before_the_decision_is_absent_and_after_it_stays_unknown(self):
-        g=self.grant()
+    def test_a_crash_before_the_answer_is_absent_and_after_it_stays_unknown(self):
+        self.card=question()
+        g=self.answer()
         aid=superagent_bridge.action_id("op-p1");generation=self.store.profile()["generation"]
         self.store.prepare_action(generation,"todo-a",self.store.todo("todo-a")["revision"],aid,"permission",
-                                  {"grant":g,"address":"t1","request_id":"r1"},{"decision":"allow_once","operation":"op-p1"})
+                                  {"grant":g,"address":"t1","request_id":"q1"},{"decision":"answer","operation":"op-p1"})
         self.assertEqual((self.status(),self.state()),("absent","cancelled"))
         aid=superagent_bridge.action_id("op-p2")
         self.store.prepare_action(generation,"todo-a",self.store.todo("todo-a")["revision"],aid,"permission",
-                                  {"grant":g,"address":"t1","request_id":"r1"},{"decision":"allow_once","operation":"op-p2"})
+                                  {"grant":g,"address":"t1","request_id":"q1"},{"decision":"answer","operation":"op-p2"})
         self.store.begin_action(aid,generation,self.card)
-        with mock.patch.object(superagent_bridge.HC,"herdr_respond") as approve:
-            self.assertEqual((self.status("op-p2"),self.permission(g,"op-p2")[0],approve.call_count),("unknown",3,0))
-
-    def answer(self,answers=({"question_id":"q0","picks":[1]},)):
-        return self.store.grant_permission("todo-a","t1",self.card,"answer",list(answers))["id"]
+        with mock.patch.object(superagent_bridge.HC,"herdr_respond") as respond:
+            self.assertEqual((self.status("op-p2"),self.permission(g,"op-p2")[0],respond.call_count),("unknown",3,0))
 
     def test_a_person_answer_is_delivered_once_and_confirmed_only_by_the_exact_native_match(self):
         self.card=question()
@@ -464,10 +450,10 @@ class PermissionTests(unittest.TestCase):
             with self.assertRaisesRegex(Exception,"only a ready question bound to one native call"):
                 self.answer()
         self.card=question()
-        with self.assertRaisesRegex(Exception,"or answer with the person's answers"):
-            self.store.grant_permission("todo-a","t1",self.card,"answer")
-        with self.assertRaisesRegex(Exception,"or answer with the person's answers"):
-            self.store.grant_permission("todo-a","t1",card(),"allow_once",[])
+        with self.assertRaisesRegex(Exception,"answers must name every question"):
+            self.store.grant_answer("todo-a","t1",self.card,None)
+        with self.assertRaisesRegex(Exception,"worker is not bound to this todo"):
+            self.answer(address="t2")
 
     def test_a_changed_question_never_receives_the_old_answer(self):
         self.card=question()
@@ -478,12 +464,14 @@ class PermissionTests(unittest.TestCase):
                 self.assertEqual(self.permission(g,"op-c%d"%i)[1]["error"],"the pending native request is not the granted one")
             self.assertEqual(respond.call_count,0)
 
-    def test_another_todo_continues_while_one_decision_is_unknown(self):
-        g=self.grant()
+    def test_another_todo_continues_while_one_answer_is_unknown(self):
+        self.card=question()
+        g=self.answer()
         with mock.patch.object(superagent_bridge.HC,"herdr_respond",side_effect=HCError("lost","unconfirmed")):
             self.assertEqual(self.permission(g)[0],3)
-        other=self.grant(todo="todo-b",address="t2")
-        with mock.patch.object(superagent_bridge.HC,"herdr_respond",return_value=receipt()):
+        self.card=question(request="q2",call_id="toolu_q2")
+        other=self.answer(todo="todo-b",address="t2")
+        with mock.patch.object(superagent_bridge.HC,"herdr_respond",return_value=answered(request="q2")):
             self.assertEqual(self.permission(other,"op-b1",todo="todo-b")[1]["status"],"confirmed")
         with mock.patch.object(superagent_bridge.HC,"send",return_value={"started":True}):
             reply=call({"op":"send","root":self.root,"todo":"todo-b","target":"t2","operationId":"op-b2",

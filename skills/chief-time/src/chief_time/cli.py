@@ -449,7 +449,7 @@ def parser():
     cmd("revoke-environment","grant")
     p=cmd("grant-permission");p.add_argument("--todo",required=True);p.add_argument("--worker",required=True,help="bound worker address with a pending native approval or question");p.add_argument("--decision",choices=["allow_once","deny","answer"],required=True)
     p.add_argument("--answers",type=json.loads,help='with --decision answer: JSON [{"question_id":"q0","picks":[0],"other":"..."}]')
-    cmd("revoke-permission","grant")
+    p=cmd("revoke-permission");p.add_argument("grant",nargs="?",help="an answer grant id");p.add_argument("--todo");p.add_argument("--worker",help="bound worker address whose pending native approval you decided")
     p=cmd("note","id","kind","scope","body","source");p.add_argument("--generation",type=int)
     p=cmd("notes");p.add_argument("--scope")
     cmd("note-show","id");cmd("forget-note","id")
@@ -934,9 +934,18 @@ def main():
         elif c=="revoke-environment":
             group_chat.human_only(s);s.revoke_environment(a.grant);out({"revoked":a.grant})
         elif c=="grant-permission":
-            group_chat.human_only(s);out(s.grant_permission(a.todo,a.worker,h.herdr_read("card",a.worker),a.decision,a.answers))
+            group_chat.human_only(s)
+            if (a.decision=="answer")!=(a.answers is not None):raise Conflict("--answers goes with --decision answer, and only there")
+            card=h.herdr_read("card",a.worker)
+            out(s.grant_answer(a.todo,a.worker,card,a.answers) if a.decision=="answer" else s.queue_native_decision(a.todo,a.worker,card,a.decision))
         elif c=="revoke-permission":
-            group_chat.human_only(s);s.revoke_permission(a.grant);out({"revoked":a.grant})
+            group_chat.human_only(s)
+            if a.grant:
+                s.revoke_permission(a.grant);out({"revoked":a.grant})
+            elif a.todo and a.worker:
+                out(s.queue_native_decision(a.todo,a.worker,h.herdr_read("card",a.worker),"revoke"))
+            else:
+                raise Conflict("name an answer grant, or --todo and --worker for the pending native approval")
         elif c=="reconcile-action":
             if s.row("SELECT id FROM actions WHERE id=? AND kind='merge'",(a.action,)):
                 raise Conflict("use delivery-reconcile for actual remote merge evidence")

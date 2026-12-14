@@ -3,9 +3,9 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { SuperAgent, type Scope } from '@superagent/core';
+import { isSuperAgentError, SuperAgent, type Scope } from '@superagent/core';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
-import { claudeChief, codexChief, hoopoeDefinition, hoopoeExecutors } from './chief.ts';
+import { claudeChief, codexChief, decideNative, hoopoeDefinition, hoopoeExecutors, type PersonDecision } from './chief.ts';
 
 export type BridgeReply = { code: number; reply: Record<string, any> };
 
@@ -60,8 +60,18 @@ async function main() {
       scopes = [scopeOf(poll.profile, null), ...poll.todos.map(todo => scopeOf(poll.profile, todo))];
       if (!started) { agent.start(); started = true; }
       for (const row of poll.events) {
-        await agent.submit(scopeOf(poll.profile, row.todo), { eventId: 'hoopoe:inbox:' + row.id, source: 'hoopoe',
-          kind: row.kind, occurredAt: Math.round(row.created * 1000), payload: row });
+        const scope = scopeOf(poll.profile, row.todo);
+        const eventId = 'hoopoe:inbox:' + row.id;
+        if (row.kind === 'native.decision') {
+          // Only a final refusal is acked here; any other error stops the host so the supervisor retries this row.
+          try { log({ todo: row.todo, person: row.id, ...await decideNative(agent, scope, eventId, row.payload as PersonDecision) }); }
+          catch (error) {
+            if (!isSuperAgentError(error)) throw error;
+            log({ todo: row.todo, person: row.id, refused: error.code });
+          }
+          continue;
+        }
+        await agent.submit(scope, { eventId, source: 'hoopoe', kind: row.kind, occurredAt: Math.round(row.created * 1000), payload: row });
       }
       if (poll.events.length) {
         await bridge({ op: 'ack', ids: poll.events.map(row => row.id) });

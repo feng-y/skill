@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto';
 import type { DeferredOperation } from '../deferred.js';
 import type { EffectExecutor, EffectProbe, EffectRecord, EffectResult } from '../effects.js';
+import { scopeId, type Scope } from '../scope.js';
 
 /**
  * One pending permission prompt of a native agent runtime, as the host's native port identified it.
@@ -18,7 +20,6 @@ export type NativeReceipt =
   | { state: 'refused'; reason: string }
   | { state: 'returned'; request: string; outcome: NativeOutcome | null; detail?: unknown };
 
-/** The host's native port. SuperAgent never parses a runtime transcript; the port reports the outcome it owns. */
 export interface NativeInteractionPort {
   decide(request: NativeRequest, decision: NativeDecision): Promise<NativeReceipt>;
   /** The runtime's recorded outcome for the bound call, read later to settle an unknown delivery. */
@@ -30,6 +31,12 @@ const fields = ['worker', 'binding', 'request', 'call', 'tool', 'command'] as co
 /** The approval wait's operation for one native request; its digest binds the person's answer to this exact prompt. */
 export function nativeOperation(request: NativeRequest): DeferredOperation {
   return { connector: 'native', name: 'permission', params: JSON.stringify(fields.map(key => request[key])) };
+}
+
+/** One wait per native prompt in a scope, so whoever reaches it first (the agent or the person) names the same wait. */
+export function nativeWaitId(scope: Scope, request: NativeRequest): string {
+  const hex = createHash('sha256').update(JSON.stringify([scopeId(scope), request.worker, request.binding, request.request])).digest('hex');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20, 32)].join('-');
 }
 
 export function nativeRequestOf(operation: DeferredOperation): NativeRequest {
