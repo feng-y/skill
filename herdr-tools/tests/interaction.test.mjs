@@ -285,22 +285,24 @@ test('native answer maps keep the exact runtime labels', () => {
   assert.equal(answersMatch(codexPrompt, [{question_id: 'color', picks: [0]}], codexNative), false);
 });
 
-async function fixture(t, screen = bash, app = 'claude-code', codexApproval = false) {
+async function fixture(t, screen = bash, app = 'claude-code', codexApproval = false, question = null) {
   const dir = await mkdtemp(join(tmpdir(), 'herdr-interaction-'));
   t.after(() => rm(dir, {recursive: true, force: true}));
   const path = join(dir, 'native.jsonl'), entry = {type: 'assistant', uuid: 'u1',
     message: {role: 'assistant', content: [{type: 'tool_use', id: 'call_p', name: 'Bash',
       input: {command: 'printf x > /tmp/parity/perm.txt'}}]}};
-  const isCodex = app === 'codex', callId = isCodex && !codexApproval ? 'call_x' : 'call_p';
+  if (question) entry.message.content = [{type:'tool_use', id:question.call_id,
+    name:question.tool, input:JSON.parse(question.text)}];
+  const isCodex = app === 'codex', callId = question?.call_id ?? (isCodex && !codexApproval ? 'call_x' : 'call_p');
   const record = isCodex ? {type: 'response_item', payload: codexApproval
     ? {type: 'custom_tool_call', name: 'exec', call_id: callId,
       input: 'text(await tools.exec_command({cmd:"echo hi > /tmp/parity/outside.txt"}))'}
     : {type: 'function_call', name: 'request_user_input', call_id: callId,
       arguments: codexQuestion.text}} : entry;
   await writeFile(path, JSON.stringify(record) + '\n');
-  let shown = screen, state = 'blocked', statusMs = 2, sends = 0, lose = false, loseAfter = false, changeOnRead = 0, reads = 0;
-  let reply = null, replyRows = null, replyError = undefined;
-  let kind = codexApproval ? 'permission' : isCodex ? 'question' : 'permission', msg = '';
+  let shown = screen, state = 'blocked', statusMs = 2, sends = 0, lose = false, loseAfter = false, changeOnRead = 0, failOnRead = 0, reads = 0;
+  let reply = null, replyRows = null, replyError = undefined, onKeys = null;
+  let kind = question ? 'question' : codexApproval ? 'permission' : isCodex ? 'question' : 'permission', msg = '';
   const hc = async args => {
     if (args[0] === 'server') return {core: {id: 'core'}};
     if (args[0] === 'get') return {state: 'live', reported: true, created_ms: 1, pid: 11, foreground: {pid: 12},
@@ -308,12 +310,14 @@ async function fixture(t, screen = bash, app = 'claude-code', codexApproval = fa
     if (args[0] === 'read') {
       assert.deepEqual(args, ['read', '--json', '--lines', '0', 't1']);
       reads++;
+      if (failOnRead === reads) throw Error('inspection connection unavailable');
       if (changeOnRead === reads) shown = permission('Bash command', 'Write a test file under /tmp', ' printf other', 'Do you want to proceed?');
       return {complete: true, text: shown};
     }
     if (args[0] === 'keys') {
       sends++; assert.deepEqual(args.slice(0, 3), ['keys', '--json', 't1']);
       if (lose) throw Error('lost reply');
+      if (onKeys) await onKeys(args.slice(3), sends);
       if (replyRows !== null) for (const row of replyRows) await appendFile(path, JSON.stringify(row) + '\n');
       else if (reply !== null) await appendFile(path, JSON.stringify(isCodex
         ? {type: 'response_item', payload: {type: 'function_call_output', call_id: callId, output: reply}}
@@ -331,6 +335,8 @@ async function fixture(t, screen = bash, app = 'claude-code', codexApproval = fa
     loseAfter: () => { loseAfter = true; },
     reply: (x, isError) => { reply = x; replyError = isError; },
     replyRows: rows => { replyRows = rows; },
+    onKeys: fn => { onKeys = fn; },
+    failReadAt: n => { failOnRead = reads + n; },
     changeAt: n => { changeOnRead = reads + n; }, sends: () => sends};
 }
 
@@ -359,6 +365,15 @@ test('request changes after claim, before the key: zero dispatch', async t => {
   f.changeAt(1);
   await assert.rejects(c.approve('t1', card.binding, card.request_id, 'deny'), isCode('changed'));
   assert.equal(f.sends(), 0);
+  // Re-inspect after the original request returns. No key was attempted, so
+  // the earlier claim must not prevent this newly verified action.
+  f.setScreen(bash);
+  const fresh = f.create(), current = await fresh.card('t1');
+  assert.equal(current.request_id, card.request_id);
+  f.reply('(Bash completed with no output)', false);
+  const receipt = await fresh.approve('t1', current.binding, current.request_id, 'allow_once');
+  assert.equal(receipt.native_result, 'confirmed');
+  assert.equal(f.sends(), 1);
 });
 
 test('lost key receipt retains the claim and exposes partial state', async t => {
@@ -493,5 +508,68 @@ test('lost transport receipt after native Answer is correlated without redispatc
   const reconnect = f.create();
   // The native result closes the request; reconnect cannot replay it.
   await assert.rejects(reconnect.answer('t1', card.binding, card.request_id, answers), isCode('changed'));
+  assert.equal(f.sends(), 1);
+});
+
+
+test('lost approval receipt after native completion retains the executed result', async t => {
+  const f = await fixture(t), c = f.create(), card = await c.card('t1');
+  f.reply('(Bash completed with no output)', false);
+  f.loseAfter();
+  const receipt = await c.approve('t1', card.binding, card.request_id, 'allow_once');
+  assert.equal(receipt.submission, 'unconfirmed');
+  assert.equal(receipt.stopped, 'unconfirmed');
+  assert.equal(receipt.native_result, 'confirmed');
+  assert.equal(receipt.native_outcome, 'ran');
+  const fresh = f.create();
+  f.setStatus('working');
+  await assert.rejects(fresh.approve('t1', card.binding, card.request_id, 'allow_once'), isCode('changed'));
+  assert.equal(f.sends(), 1);
+});
+
+test('multi-question receipt loss retains partial progress and forbids replay', async t => {
+  const first = [bar, '  Ask  Color   Size   Submit', '', '  Pick a color?',
+    '  ❯ 1. Red', '       red', '    2. Blue', '       blue', '    3. Type something else', '',
+    '  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel'].join('\n');
+  const f = await fixture(t, first, 'claude-code', false, twoQuestions[0]);
+  const c = f.create(), card = await c.card('t1');
+  assert.equal(card.state, 'ready');
+  const actions = [];
+  f.onKeys((keys, count) => {
+    actions.push(keys);
+    if (count === 1) f.setScreen(claudeTabs);
+    else if (count === 2) throw Error('second step receipt lost');
+    else assert.fail('unexpected third step');
+  });
+  const answers = [{question_id:'q0',picks:[0]}, {question_id:'q1',picks:[1]}];
+  const receipt = await c.answer('t1', card.binding, card.request_id, answers);
+  assert.equal(receipt.submission, 'unconfirmed');
+  assert.equal(receipt.stopped, 'unconfirmed');
+  assert.equal(receipt.steps_sent, 1);
+  assert.equal(receipt.steps_total, 3);
+  assert.equal(receipt.native_result, 'pending');
+  assert.deepEqual(actions, [['1'], ['2']]);
+  const fresh = f.create(), remaining = await fresh.card('t1');
+  assert.equal(remaining.request_id, card.request_id);
+  assert.equal(remaining.prompt.current, 1);
+  const duplicate = await fresh.answer('t1', remaining.binding, remaining.request_id, answers);
+  assert.equal(duplicate.submission, 'already_claimed');
+  assert.equal(f.sends(), 2);
+});
+
+
+test('inspection connection loss before dispatch permits a newly verified request', async t => {
+  const f = await fixture(t), c = f.create(), card = await c.card('t1');
+  // First read checks the current request; second read occurs after claiming
+  // but before any key can leave the client.
+  f.failReadAt(2);
+  await assert.rejects(c.approve('t1', card.binding, card.request_id, 'allow_once'),
+    /inspection connection unavailable/);
+  assert.equal(f.sends(), 0);
+  const fresh = f.create(), current = await fresh.card('t1');
+  assert.equal(current.request_id, card.request_id);
+  f.reply('(Bash completed with no output)', false);
+  const receipt = await fresh.approve('t1', current.binding, current.request_id, 'allow_once');
+  assert.equal(receipt.native_result, 'confirmed');
   assert.equal(f.sends(), 1);
 });
