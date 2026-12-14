@@ -66,11 +66,11 @@ ct stop >/dev/null; wait_for 36 '! pgrep -f "chief_time --root $R driver|host.ts
 
 grep -o '"todo":"[^"]*","event":"[^"]*","outcome":"[^"]*","summary":"[^"]*"' "$T/driver.log" | sed 's/^/chief /'
 echo "permission effects: $(effects target hoopoe.permission) / $(effects state hoopoe.permission)"
-receipt() { q "SELECT json_extract(receipt,'\$.submission'),json_extract(receipt,'\$.native_result'),json_extract(receipt,'\$.atomic_session_check') FROM actions WHERE kind='permission' AND state='confirmed' AND json_extract(target,'\$.grant')='$1'"; }
-check "the Chief delivered both person decisions through confirmed Effects" \
-  "$(effects state hoopoe.permission "AND json_extract(content,'\$.target')='$GA'") $(effects state hoopoe.permission "AND json_extract(content,'\$.target')='$GB'")" "confirmed confirmed"
-check "allow_once is confirmed by the native tool result and the command ran" "$(receipt "$GA") $([ -e "$T/a/marker" ] && echo ran)" "hc_returned confirmed 0 ran"
-check "deny is confirmed by a declined native result and the command never ran" "$(receipt "$GB") $([ -e "$T/b/marker" ] && echo ran || echo absent)" "hc_returned declined 0 absent"
+receipt() { q "SELECT state,json_extract(receipt,'\$.submission'),json_extract(receipt,'\$.native_result'),json_extract(receipt,'\$.native_outcome'),json_extract(receipt,'\$.atomic_session_check') FROM actions WHERE kind='permission' AND json_extract(target,'\$.grant')='$1'"; }
+check "the Chief delivered both person decisions; Codex's abort leaves the deny unknown" \
+  "$(effects state hoopoe.permission "AND json_extract(content,'\$.target')='$GA'") $(effects state hoopoe.permission "AND json_extract(content,'\$.target')='$GB'")" "confirmed unknown"
+check "allow_once is confirmed by the native outcome ran and the command ran" "$(receipt "$GA") $([ -e "$T/a/marker" ] && echo ran)" "confirmed hc_returned confirmed ran 0 ran"
+check "deny keys reach the Worker, its aborted outcome proves no denial, and the command never ran" "$(receipt "$GB") $([ -e "$T/b/marker" ] && echo ran || echo absent)" "unknown hc_returned unknown aborted 0 absent"
 check "each grant decided once" "$(q "SELECT count(*) FROM actions WHERE kind='permission' GROUP BY json_extract(target,'\$.grant')" | tr ' ' ',')" "1,1"
 check "the Todo without a person grant got no decision and its command never ran" \
   "$(q "SELECT count(*) FROM actions WHERE kind='permission' AND todo_id='s3c-c'") $([ -e "$T/c/marker" ] && echo ran || echo absent) $(card "${W[c]}" "['state']")" "0 absent ready"
