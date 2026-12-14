@@ -297,6 +297,7 @@ command -v openssl >/dev/null || { echo "openssl missing" >&2; exit 1; }
 command -v curl >/dev/null || { echo "curl missing" >&2; exit 1; }
 command -v ss >/dev/null || { echo "ss missing" >&2; exit 1; }
 command -v journalctl >/dev/null || { echo "journalctl missing" >&2; exit 1; }
+command -v runuser >/dev/null || { echo "runuser missing" >&2; exit 1; }
 python3 - <<'PY'
 import sys
 raise SystemExit(0 if sys.version_info >= (3, 10) else "Python >= 3.10 required")
@@ -400,9 +401,14 @@ if [[ -e "$venv" ]]; then
     echo "venv already exists: $venv (use a new VERSION or roll back first)" >&2
     exit 1
 fi
-python3 -m venv "$venv"
-"$venv/bin/python" -m pip install --disable-pip-version-check --quiet "$wheel[$extras]"
-"$venv/bin/python" -c 'import rdr, sys; assert rdr.__version__ == sys.argv[1]' "$version"
+(
+    umask 022
+    python3 -m venv "$venv"
+    "$venv/bin/python" -m pip install --disable-pip-version-check --quiet "$wheel[$extras]"
+)
+runuser -u "$run_user" -g "$run_group" -- "$venv/bin/python" -c 'import rdr, rdr.gateway, sys; assert rdr.__version__ == sys.argv[1]' "$version"
+runuser -u "$run_user" -g "$run_group" -- "$venv/bin/rdr-gateway" --help >/dev/null
+echo "service-user preflight: PASS"
 
 for path in "$agent_cert" "$agent_key" "$http_cert" "$http_key" "$ca"; do
     [[ ! -L $path ]] || { echo "refusing symlink target: $path" >&2; exit 1; }
