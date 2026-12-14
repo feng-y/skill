@@ -388,17 +388,15 @@ export class EffectDispatcher {
       return;
     }
     try {
-      if (result.status === 'deferred') {
-        await this.commit(scope, async db => {
-          // Match answer's Wait-before-Effect lock order. A lost claim rolls back the release.
-          if (priorUncertain === false) await admission?.release?.(db);
-          return effects.settle(scope, effect.operationId, claimId, { state: 'deferred', retryDelayMs: this.retryDelayMs }, db);
-        });
-        return;
-      }
-      await this.commit(scope, db => effects.settle(scope, effect.operationId, claimId, result.status === 'confirmed'
-        ? { state: 'confirmed', ...(result.receipt !== undefined ? { receipt: result.receipt } : {}) }
-        : { state: 'failed', retryable: result.retryable, retryDelayMs: this.retryDelayMs, ...(result.error ? { error: result.error } : {}) }, db));
+      const notSent = result.status === 'deferred' || (result.status === 'failed' && result.retryable);
+      await this.commit(scope, async db => {
+        // Match answer's Wait-before-Effect lock order. A lost claim rolls back the release.
+        if (notSent && priorUncertain === false) await admission?.release?.(db);
+        return effects.settle(scope, effect.operationId, claimId, result.status === 'confirmed'
+          ? { state: 'confirmed', ...(result.receipt !== undefined ? { receipt: result.receipt } : {}) }
+          : result.status === 'deferred' ? { state: 'deferred', retryDelayMs: this.retryDelayMs }
+          : { state: 'failed', retryable: result.retryable, retryDelayMs: this.retryDelayMs, ...(result.error ? { error: result.error } : {}) }, db);
+      });
     } catch (error) {
       this.log('superagent_effect_receipt_failed', error);
       await this.commit(scope, db => effects.unknown(scope, effect.operationId, claimId, 'effect_receipt_lost', db));

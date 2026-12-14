@@ -368,3 +368,25 @@ test('N11: a custom Wait provider can admit a non-idempotent delivery through cl
   assert.equal((await agent.effects.get(repoA, 'deferred:' + id))?.state, 'confirmed');
   store.close();
 });
+
+for (const revoked of [false, true]) {
+  test(`N12: a retryable failure proves no call, so the retry ${revoked ? 'honours a revoke' : 'spends the same decision again'}`, async () => {
+    let now = 1000;
+    const calls: string[] = [];
+    const flaky: EffectExecutor = { idempotent: false, authorize: () => 'allow', async execute(effect) {
+      calls.push(effect.operationId);
+      return calls.length === 1 ? { status: 'failed', retryable: true, error: 'not sent' } : { status: 'confirmed' };
+    } };
+    const { agent, store } = host(new Port(), async () => ({ state: 'completed' }), { 'native.permission': flaky }, () => now);
+    const wait = nativeWait(repoA, request('r1'), 'native.permission');
+    const id = await agent.deferred.open(repoA, { ...wait, runId: 'run', eventId: 'event' });
+    await agent.answer(repoA, id, 'approve');
+    await agent.dispatchEffects();
+    if (revoked) assert.equal(await agent.deferred.revoke(repoA, id), 'invalidated');
+    now += 1000;
+    await agent.dispatchEffects();
+    const effect = await agent.effects.get(repoA, 'deferred:' + id);
+    assert.deepEqual([effect?.state, effect?.uncertain, calls.length], revoked ? ['denied', false, 1] : ['confirmed', false, 2]);
+    store.close();
+  });
+}
