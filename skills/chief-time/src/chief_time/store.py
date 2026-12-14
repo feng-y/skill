@@ -38,24 +38,18 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
 
-def question_answers(questions, answers):
-    """A person's answers in herdr-tools form: each question of the card exactly once, picks among its options."""
-    by_id={q["id"]:q for q in questions}
-    if not isinstance(answers,list) or sorted(a.get("question_id") for a in answers if isinstance(a,dict))!=sorted(by_id):
-        raise Conflict("answers must name every question of the card exactly once")
-    for a in answers:
-        q,picks,other=by_id[a["question_id"]],a.get("picks"),a.get("other")
-        if set(a)-{"question_id","picks","other"} or not isinstance(picks,list) or len(set(picks))!=len(picks) or \
-           any(type(p) is not int or not 0<=p<len(q["options"]) for p in picks) or (len(picks)>1 and not q["multi_select"]) or \
-           (other is not None and (not isinstance(other,str) or not other.strip())) or not (picks or other):
-            raise Conflict("answer to "+q["id"]+" is not a valid choice of that question")
-
-
-def native_approval(card):
+def native_prompt(card):
     prompt=card.get("prompt") or {}
-    if card.get("state")!="ready" or prompt.get("kind")!="approval" or not prompt.get("native_call_id") or prompt.get("tool") not in PERMISSION_TOOLS:
-        raise Conflict("only a ready approval bound to one native call can be decided")
-    return {"binding":card["binding"],"request":card["request_id"],"call":prompt["native_call_id"],"tool":prompt["tool"],"command":prompt["command"]}
+    bound={"binding":card.get("binding"),"request":card.get("request_id"),"call":prompt.get("native_call_id")}
+    if card.get("state")!="ready" or not bound["call"]:
+        raise Conflict("only a ready prompt bound to one native call can be decided")
+    if prompt.get("kind")=="approval" and prompt.get("tool") in PERMISSION_TOOLS:
+        return {**bound,"tool":prompt["tool"],"command":prompt["command"]}
+    if prompt.get("kind")=="question":
+        questions=[{"id":q["id"],"header":q["header"],"text":q["text"],"options":[o["label"] for o in q["options"]],
+                    "multiSelect":q["multi_select"],"allowOther":prompt["supports_other"]} for q in prompt["questions"]]
+        return {**bound,"tool":"question","command":json.dumps(questions,ensure_ascii=False,separators=(",",":"))}
+    raise Conflict("only a Bash or exec approval, or a question, can be decided")
 
 
 def decode(value):
@@ -141,11 +135,6 @@ CREATE TABLE IF NOT EXISTS environment_grants (
   id TEXT PRIMARY KEY, todo_id TEXT NOT NULL REFERENCES todos(id), host TEXT NOT NULL, runtime TEXT NOT NULL,
   home TEXT NOT NULL, claude_dir TEXT NOT NULL, operation TEXT NOT NULL, version TEXT NOT NULL,
   fingerprint TEXT NOT NULL, created REAL NOT NULL, revoked REAL
-);
-CREATE TABLE IF NOT EXISTS permission_grants (
-  id TEXT PRIMARY KEY, todo_id TEXT NOT NULL REFERENCES todos(id), address TEXT NOT NULL, binding TEXT NOT NULL,
-  request_id TEXT NOT NULL, native_call_id TEXT NOT NULL, tool TEXT NOT NULL, command TEXT NOT NULL,
-  decision TEXT NOT NULL CHECK(decision='answer'), answers TEXT, created REAL NOT NULL, revoked REAL
 );
 CREATE TABLE IF NOT EXISTS outbox (
   id TEXT PRIMARY KEY, todo_id TEXT REFERENCES todos(id),
@@ -1639,50 +1628,28 @@ class Store:
         if not self.row("SELECT 1 FROM workers WHERE todo_id=? AND address=? AND route_state='bound'",(todo_id,address)):
             raise Conflict("worker is not bound to this todo")
 
-    def queue_native_decision(self, todo_id, address, card, decision):
-        if decision not in ("allow_once","deny","revoke"):
-            raise Conflict("a native approval is decided allow_once or deny, or revoked")
+    def queue_native_decision(self, todo_id, address, card, decision, answers=None):
+        if decision not in ("allow_once","deny","answer","revoke"):
+            raise Conflict("a native prompt is decided allow_once, deny or answer, or revoked")
+        if (decision=="answer")!=(answers is not None):
+            raise Conflict("answers go with the decision answer, and only there")
         if engine(self.root)!="superagent":
-            raise Conflict("native approvals are decided through SuperAgent; this Profile is not on the SuperAgent engine")
-        request={"worker":address,**native_approval(card)}
+            raise Conflict("native prompts are decided through SuperAgent; this Profile is not on the SuperAgent engine")
+        request={"worker":address,**native_prompt(card)}
+        if decision!="revoke" and (decision=="answer")!=(request["tool"]=="question"):
+            raise Conflict("a question takes answers; an approval takes allow_once or deny")
+        payload={"decision":decision,"request":request}
+        if answers is not None:
+            # SuperAgent validates the answers against the question; this only renames herdr-tools' fields.
+            if not isinstance(answers,list) or not all(isinstance(a,dict) and set(a)<={"question_id","picks","other"} for a in answers):
+                raise Conflict('answers are a JSON list of {"question_id","picks","other"}')
+            payload["answers"]=[{"questionId":a.get("question_id"),"picks":a.get("picks"),**({"other":a["other"]} if a.get("other") is not None else {})}
+                                for a in answers]
         event_id="native-decision:"+uuid.uuid4().hex
         with self.tx():
             self.bound_worker(todo_id,address)
-            self._event(event_id,todo_id,"native.decision",{"decision":decision,"request":request})
-        return {"queued":event_id,"decision":decision,"request":request}
-
-    def grant_answer(self, todo_id, address, card, answers):
-        prompt=card.get("prompt") or {}
-        if card.get("state")!="ready" or not prompt.get("native_call_id") or prompt.get("kind")!="question":
-            raise Conflict("only a ready question bound to one native call can be granted")
-        question_answers(prompt["questions"],answers)
-        with self.tx():
-            self.bound_worker(todo_id,address)
-            gid=uuid.uuid4().hex
-            self.db.execute("INSERT INTO permission_grants(id,todo_id,address,binding,request_id,native_call_id,tool,command,decision,answers,created)"
-                            " VALUES(?,?,?,?,?,?,?,?,?,?,?)",(gid,todo_id,address,card["binding"],card["request_id"],prompt["native_call_id"],
-                                                              "question",encode(prompt["questions"]),"answer",encode(answers),now()))
-        return self.row("SELECT * FROM permission_grants WHERE id=?",(gid,))
-
-    def revoke_permission(self, grant_id):
-        with self.tx():
-            if not self.db.execute("UPDATE permission_grants SET revoked=? WHERE id=? AND revoked IS NULL",(now(),grant_id)).rowcount:
-                raise Conflict("no active permission grant "+grant_id)
-
-    def permission_scope(self, a, card):
-        target=decode(a["target"])
-        g=self.row("SELECT * FROM permission_grants WHERE id=? AND revoked IS NULL",(target.get("grant"),))
-        if not g or g["todo_id"]!=a["todo_id"] or decode(a["intent"]).get("decision")!=g["decision"]:
-            raise Conflict("permission decision is outside an active user grant")
-        if self.row("SELECT id FROM actions WHERE kind='permission' AND json_extract(target,'$.grant')=? AND id<>? AND state IN ('prepared','unknown','confirmed') LIMIT 1",
-                    (g["id"],a["id"])):
-            raise Conflict("this permission grant already decided once")
-        self.bound_worker(a["todo_id"],g["address"])
-        prompt=card.get("prompt") or {}
-        if (card.get("state"),card.get("request_id"),card.get("binding"),prompt.get("kind"),encode(prompt.get("questions")),prompt.get("native_call_id"))!=\
-           ("ready",g["request_id"],g["binding"],"question",g["command"],g["native_call_id"]):
-            raise Conflict("the pending native request is not the granted one")
-        return g
+            self._event(event_id,todo_id,"native.decision",payload)
+        return {"queued":event_id,**payload}
 
     def recheck_environment(self, action_id, generation, evidence):
         with self.tx():
@@ -1710,8 +1677,6 @@ class Store:
                     raise Conflict("action lost its wake")
             if a["kind"]=="environment":
                 self.environment_scope(a,evidence or {})
-            if a["kind"]=="permission":
-                self.permission_scope(a,evidence or {})
             if a["kind"]=="send":
                 target=decode(a["target"])
                 bound=self.row("SELECT binding FROM workers WHERE todo_id=? AND address=? AND route_state='bound'",(a["todo_id"],target["address"]))

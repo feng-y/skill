@@ -80,6 +80,22 @@ to this contract; a real-machine run is still open.
 - `npm run check` passes 69 tests (68 pass, 1 skipped). `npm run package:check` loads the new
   `./adapters/native-interaction` entry.
 
+Migration step 2 adds structured answers on the same contract.
+
+- `DeferredAsk.questions` and `answer(..., { answers })`. Core validates the answers against the
+  questions and puts them in the answer digest. An input wait carries a delivery only with
+  questions, and `claimDecision` spends it with the decision `answer`. `nativeWait` maps a native
+  approval or question to its wait. The port's `answer` confirms only on `answerMatch: true`, and
+  answer status stays unknown until a person settles it.
+- `test/native-decision.test.ts` N6 and N7 cover invalid answers, one exact delivery, repeat and
+  conflict, revoke after answer, a forged Effect on an unanswered question and an unmatched
+  receipt with no resend. Seven mutations of the answer rules each fail at least one test.
+- `formal/component/NativeDecision.tla` now has approvals, questions and answers: 2,200 distinct
+  states, depth 13, no error. New negatives `NativeReanswer` and `NativeAbsentOnUnproven` violate
+  `KeyMatchesDecision` and `RefusedOrDeniedNoKey`; `NativeConfirmUnproven` now confirms an
+  unmatched answer. The other models were unchanged and were not rerun.
+- `npm run check` passes 71 tests (70 pass, 1 skipped).
+
 ### Transaction contract
 
 The shared store contract now proves these behaviours on SQLite and MySQL:

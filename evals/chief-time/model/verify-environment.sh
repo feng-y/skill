@@ -4,7 +4,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 jar="${TLA2TOOLS:-/root/.local/share/to-pages/tla2tools-1.7.4.jar}"
 [ -f "$jar" ] || { echo "TLA2TOOLS jar not found; set TLA2TOOLS" >&2; exit 2; }
 out="${1:-$(mktemp -d /tmp/chief-environment-tlc-XXXXXX)}"
-models="${MODELS:-ChiefEnvironment ChiefRecovery ChiefArtifact ChiefPermission ChiefAnswer ChiefPolicy}"
+models="${MODELS:-ChiefEnvironment ChiefRecovery ChiefArtifact ChiefPolicy}"
 mkdir -p "$out"
 # TLC's state queue and fingerprints live under the work root and can grow past a small disk.
 # Each run needs min_free GB free there, is killed above max_state GB of state, and its state is
@@ -14,12 +14,8 @@ work="$(mktemp -d "$root/chief-tlc-work-XXXXXX")" || exit 2
 trap 'rm -rf "$work"' EXIT
 free_gb() { df -Pk "$root" | awk 'NR==2{print int($4/1048576)}'; }
 for m in $models; do cp "$here/$m".tla "$here/$m".*cfg "$work/"; done
-if [[ " $models " == *" ChiefAnswer "* ]]; then
-  if python3 "$here/same-actions.py" "$here/ChiefPermission.tla" "$here/ChiefAnswer.tla" > "$out/same-actions.log" 2>&1
-  then echo "PASS ChiefAnswer shares every other action with ChiefPermission"; else echo "FAIL ChiefAnswer differs from ChiefPermission"; cat "$out/same-actions.log"; failed_same=1; fi
-fi
 { java -version 2>&1; echo "tla2tools_sha256=$(sha256sum "$jar" | cut -d' ' -f1)"; } > "$out/toolchain.txt"
-failed=${failed_same:-0}
+failed=0
 for m in $models; do
   if (cd "$work" && java -cp "$jar" tla2sany.SANY "$m.tla") > "$out/$m.sany.log" 2>&1; then echo "PASS SANY $m"; else echo "FAIL SANY $m"; failed=1; fi
 done
@@ -67,21 +63,6 @@ run ChiefArtifact ChiefArtifact.profileLock.cfg "Invariant OneWriter is violated
 run ChiefArtifact ChiefArtifact.textRefusal.cfg "Action property AbsentIsRefusal is violated"
 run ChiefArtifact ChiefArtifact.parentLock.cfg "Invariant WriterHoldsLock is violated"
 run ChiefArtifact ChiefArtifact.statusNoLock.cfg "Invariant StatusSeesQuietTarget is violated"
-run ChiefPermission ChiefPermission.cfg "No error has been found"
-run ChiefPermission ChiefPermission.noBeginRecheck.cfg "Invariant KeyUnderGrant is violated"
-run ChiefPermission ChiefPermission.staleGrant.cfg "Invariant KeyUnderGrant is violated"
-run ChiefPermission ChiefPermission.resendUnknown.cfg "Invariant AbsentMeansNoKey is violated"
-run ChiefPermission ChiefPermission.confirmOnChange.cfg "Invariant NoFalseConfirm is violated"
-run ChiefPermission ChiefPermission.absentOnUnconfirmed.cfg "Invariant AbsentMeansNoKey is violated"
-run ChiefPermission ChiefPermission.errorIsDecline.cfg "Invariant NoFalseConfirm is violated"
-run ChiefPermission ChiefPermission.abortIsDecline.cfg "Invariant NoFalseConfirm is violated"
-run ChiefAnswer ChiefAnswer.cfg "No error has been found"
-run ChiefAnswer ChiefAnswer.noBeginRecheck.cfg "Invariant KeyUnderGrant is violated"
-run ChiefAnswer ChiefAnswer.staleGrant.cfg "Invariant KeyUnderGrant is violated"
-run ChiefAnswer ChiefAnswer.resendUnknown.cfg "Invariant AbsentMeansNoKey is violated"
-run ChiefAnswer ChiefAnswer.confirmOnChange.cfg "Invariant NoFalseConfirm is violated"
-run ChiefAnswer ChiefAnswer.absentOnUnconfirmed.cfg "Invariant AbsentMeansNoKey is violated"
-run ChiefAnswer ChiefAnswer.matchIgnored.cfg "Invariant NoFalseConfirm is violated"
 run ChiefPolicy ChiefPolicy.cfg "No error has been found"
 run ChiefPolicy ChiefPolicy.crossScope.cfg "Invariant KeyUnderPolicy is violated"
 run ChiefPolicy ChiefPolicy.wideMatcher.cfg "Invariant KeyUnderPolicy is violated"

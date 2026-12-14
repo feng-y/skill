@@ -3,9 +3,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { SuperAgent, type RuntimeOutcome } from '@superagent/core';
+import { SuperAgent, type DeferredAnswer, type DeferredQuestion, type RuntimeOutcome } from '@superagent/core';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
-import { nativeWaitId, type NativeRequest } from '@superagent/core/adapters/native-interaction';
+import { NATIVE_QUESTION, nativeWaitId, type NativeRequest } from '@superagent/core/adapters/native-interaction';
 import { decideNative, hoopoeDefinition, hoopoeExecutors, type Action, type Bridge, type NativeChief } from './chief.ts';
 import { scopeOf } from './host.ts';
 
@@ -24,7 +24,7 @@ test('the Chief asks, the person decides, SuperAgent delivers each decision once
   const keys: Array<[string, string]> = [];
   const bridge: Bridge = async request => {
     const target = request.target as string;
-    if (request.op === 'brief') return { code: 0, reply: { inspect: { todo: { revision: 1 } }, permissions: [] } };
+    if (request.op === 'brief') return { code: 0, reply: { inspect: { todo: { revision: 1 } } } };
     if (request.op === 'native_request') {
       return live[target] ? { code: 0, reply: live[target] } : { code: 2, reply: { message: 'only a ready approval bound to one native call can be decided' } };
     }
@@ -86,5 +86,44 @@ test('the Chief asks, the person decides, SuperAgent delivers each decision once
     { code: 'deferred_request_not_found' }, 'another Todo cannot reach this wait');
   await assert.rejects(decideNative(agent, todoA, 'hoopoe:inbox:12', { decision: 'allow_once', request: { ...live.w3, binding: '' } }),
     { code: 'invalid_native_decision' }, 'a malformed decision is a final refusal, not a crash loop');
+  store.close();
+});
+
+test('the Chief opens a native question, the person answers, SuperAgent delivers the exact answer once', async () => {
+  const questions: DeferredQuestion[] = [{ id: 'q0', header: 'Color', text: 'Pick a color', options: ['Red', 'Blue'], multiSelect: false, allowOther: true }];
+  const asked: NativeRequest = { worker: 'w1', binding: 'B-w1', request: 'q1', call: 'call-q1', tool: NATIVE_QUESTION, command: JSON.stringify(questions) };
+  const sent: unknown[] = [];
+  const bridge: Bridge = async request => {
+    if (request.op === 'brief') return { code: 0, reply: { inspect: { todo: { revision: 1 } } } };
+    if (request.op === 'native_request') return { code: 0, reply: asked };
+    if (request.op === 'authorize') return { code: 0, reply: { decision: JSON.stringify(asked) === JSON.stringify(request.request) ? 'allow' : 'deny' } };
+    if (request.op === 'native_decide') {
+      sent.push(request.answers ?? request.decision);
+      return { code: 0, reply: { state: 'returned', request: request.request, outcome: null, answerMatch: true } };
+    }
+    return { code: 2, reply: { message: 'unexpected ' + request.op } };
+  };
+  const chief: NativeChief = { async decide() { return { summary: 'a Worker asks a question', actions: [permission('w1')] }; } };
+  const store = new SqliteDocumentStore(join(dir, 'question.db'));
+  const agent: SuperAgent = new SuperAgent({ store, instanceId: 'hoopoe-question', scopes: [todoA], effectRetryDelayMs: 10,
+    definition: hoopoeDefinition(bridge, chief, () => agent, 'soul'), effects: hoopoeExecutors(bridge, () => agent) });
+
+  await agent.submit(todoA, { eventId: 'hoopoe:inbox:1', source: 'hoopoe', kind: 'worker.post', occurredAt: 1, payload: {} });
+  await agent.drain();
+  const waitId = nativeWaitId(todoA, asked);
+  const opened = await agent.deferred.get(todoA, waitId);
+  assert.deepEqual([opened?.state, opened?.kind, opened?.ask?.questions], ['open', 'input', questions], 'the Chief opened one input wait');
+
+  await assert.rejects(decideNative(agent, todoA, 'hoopoe:inbox:2', { decision: 'allow_once', request: asked }),
+    { code: 'invalid_deferred_answer' }, 'a question is answered, never approved');
+  await assert.rejects(decideNative(agent, todoA, 'hoopoe:inbox:3', { decision: 'answer', request: asked, answers: [{ questionId: 'q0', picks: [2] }] }),
+    { code: 'invalid_deferred_answer' }, 'an answer outside the options is refused');
+  const answers: DeferredAnswer[] = [{ questionId: 'q0', picks: [], other: 'teal' }];
+  await decideNative(agent, todoA, 'hoopoe:inbox:4', { decision: 'answer', request: asked, answers });
+  await decideNative(agent, todoA, 'hoopoe:inbox:5', { decision: 'answer', request: asked, answers });
+  await agent.dispatchEffects();
+  assert.deepEqual(sent, [answers], 'the exact answer reaches the Worker once');
+  assert.equal((await agent.effects.get(todoA, 'deferred:' + waitId))?.state, 'confirmed');
+  assert.equal((await agent.deferred.get(todoA, waitId))?.state, 'consumed');
   store.close();
 });

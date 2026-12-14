@@ -4,10 +4,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { SuperAgent, type AgentDefinition, type EffectExecutor, type RuntimeInput, type RuntimeOutcome, type Scope } from '../src/index.js';
+import {
+  SuperAgent, type AgentDefinition, type DeferredAnswer, type DeferredQuestion, type EffectExecutor, type RuntimeInput, type RuntimeOutcome, type Scope,
+} from '../src/index.js';
 import { SqliteDocumentStore } from '../src/adapters/sqlite.js';
 import {
-  nativeDecisionExecutor, nativeOperation, nativeWaitId, type NativeDecision, type NativeInteractionPort, type NativeOutcome, type NativeReceipt,
+  nativeDecisionExecutor, nativeOperation, nativeWait, nativeWaitId, type NativeDecision, type NativeInteractionPort, type NativeOutcome, type NativeReceipt,
   type NativeRequest,
 } from '../src/adapters/native-interaction.js';
 
@@ -23,8 +25,14 @@ class Port implements NativeInteractionPort {
   calls: Array<[string, NativeDecision]> = [];
   reply: (request: NativeRequest, decision: NativeDecision) => NativeReceipt =
     (request, decision) => ({ state: 'returned', request: request.request, outcome: decision === 'allow_once' ? 'ran' : 'rejected' });
+  answered: Array<[string, DeferredAnswer[]]> = [];
+  answerMatch = true;
   recorded?: NativeOutcome;
   async decide(request: NativeRequest, decision: NativeDecision) { this.calls.push([request.request, decision]); return this.reply(request, decision); }
+  async answer(request: NativeRequest, answers: DeferredAnswer[]): Promise<NativeReceipt> {
+    this.answered.push([request.request, answers]);
+    return { state: 'returned', request: request.request, outcome: 'ran', answerMatch: this.answerMatch };
+  }
   async outcome() { return this.recorded ?? null; }
 }
 
@@ -156,5 +164,77 @@ test('N5: the agent and the person name one wait per native prompt and scope', a
   await agent.submit(repoA, { eventId: 'blocked-1', source: 'agent', kind: 'agent.blocked', occurredAt: 1, payload: {} });
   await agent.drain();
   assert.equal((await agent.deferred.get(repoA, id))?.state, 'open', 'the derived id is a valid wait id');
+  store.close();
+});
+
+const questions: DeferredQuestion[] = [
+  { id: 'q0', header: 'Store', text: 'Which store?', options: ['sqlite', 'mysql'], multiSelect: false, allowOther: true },
+  { id: 'q1', header: 'Checks', text: 'Which checks?', options: ['lint', 'test', 'types'], multiSelect: true, allowOther: false },
+];
+const ask = (id: string): NativeRequest => ({ ...request(id), tool: 'question', command: JSON.stringify(questions) });
+
+test('N6: a native question is a structured input wait; exactly the person\'s valid answers are delivered once', async () => {
+  const port = new Port();
+  const [first, revoked, unproven] = [ask('q-1'), ask('q-2'), ask('q-3')];
+  const run = async (input: RuntimeInput): Promise<RuntimeOutcome> => input.event.kind === 'agent.blocked'
+    ? { state: 'completed', waits: [first, revoked, unproven, request('r1')].map(native => nativeWait(repoA, native, 'native.permission')) }
+    : { state: 'completed' };
+  const { agent, store } = host(port, run);
+  await agent.submit(repoA, { eventId: 'blocked-1', source: 'agent', kind: 'agent.blocked', occurredAt: 1, payload: {} });
+  await agent.drain();
+  const id = nativeWaitId(repoA, first);
+  assert.deepEqual((await agent.deferred.list(repoA, 'blocked-1')).map(wait => [wait.kind, wait.ask?.questions?.length ?? 0]),
+    [['input', 2], ['input', 2], ['input', 2], ['approval', 0]]);
+
+  const valid: DeferredAnswer[] = [{ questionId: 'q0', picks: [], other: 'postgres' }, { questionId: 'q1', picks: [0, 2] }];
+  for (const answers of [
+    [valid[0]!],
+    [valid[0]!, { questionId: 'q1', picks: [3] }],
+    [{ questionId: 'q0', picks: [0, 1] }, valid[1]!],
+    [valid[0]!, { questionId: 'q1', picks: [0], other: 'docs' }],
+    [valid[0]!, { questionId: 'q1', picks: [] }],
+  ] as DeferredAnswer[][]) {
+    await assert.rejects(agent.answer(repoA, id, 'answer', { answers }), { code: 'invalid_deferred_answer' });
+  }
+  await assert.rejects(agent.answer(repoA, id, 'approve'), { code: 'invalid_deferred_answer' }, 'a question takes structured answers');
+  assert.equal((await agent.effects.get(repoA, 'deferred:' + id)), undefined, 'a rejected answer records nothing');
+
+  assert.deepEqual(await agent.answer(repoA, id, 'answer', { answers: valid }), { operationId: 'deferred:' + id });
+  assert.deepEqual(await agent.answer(repoA, id, 'answer', { answers: valid }), { operationId: 'deferred:' + id }, 'a repeat is the same answer');
+  await assert.rejects(agent.answer(repoA, id, 'answer', { answers: [{ questionId: 'q0', picks: [0] }, valid[1]!] }),
+    { code: 'deferred_already_answered' });
+  await agent.answer(repoA, nativeWaitId(repoA, revoked), 'answer', { answers: valid });
+  assert.equal(await agent.deferred.revoke(repoA, nativeWaitId(repoA, revoked)), 'invalidated');
+  await agent.dispatchEffects();
+  assert.deepEqual(port.answered, [['q-1', valid]], 'one delivery of exactly the person\'s answers; the revoked one sent nothing');
+  assert.equal((await agent.effects.get(repoA, 'deferred:' + id))?.state, 'confirmed');
+  assert.equal((await agent.deferred.get(repoA, id))?.state, 'consumed');
+  assert.equal((await agent.effects.get(repoA, 'deferred:' + nativeWaitId(repoA, revoked)))?.state, 'denied');
+
+  port.answerMatch = false;
+  await agent.answer(repoA, nativeWaitId(repoA, unproven), 'answer', { answers: valid });
+  for (let i = 0; i < 3; i++) await agent.dispatchEffects();
+  assert.equal((await agent.effects.get(repoA, 'deferred:' + nativeWaitId(repoA, unproven)))?.state, 'unknown',
+    'answers the runtime did not record exactly stay unknown');
+  assert.equal(port.answered.length, 2, 'and are never sent again');
+  store.close();
+});
+
+test('N7: only a structured question can carry a delivery on an input wait, and only its answer is delivered', async () => {
+  const port = new Port();
+  const { agent, store } = host(port, async () => ({ state: 'completed' }));
+  const wait = nativeWait(repoA, ask('q-1'), 'native.permission');
+  await agent.deferred.open(repoA, { ...wait, runId: 'run-1', eventId: 'e-1' });
+  await agent.effects.record(repoA, { operationId: 'forged', kind: 'native.permission', target: 'agent-1', authorization: {},
+    wait: { waitId: wait.waitId, decision: 'answer', operation: wait.operation!, answers: [{ questionId: 'q0', picks: [0] }, { questionId: 'q1', picks: [1] }] } });
+  await agent.dispatchEffects();
+  assert.equal((await agent.effects.get(repoA, 'forged'))?.state, 'denied', 'an unanswered question delivers nothing');
+  assert.deepEqual(port.answered, []);
+  const plain = { runId: 'run-1', eventId: 'e-1', question: 'Why?', kind: 'input' as const };
+  await assert.rejects(agent.deferred.open(repoA, { ...plain, operation: nativeOperation(ask('q-1')), delivery: { kind: 'native.permission', target: 'agent-1' } }),
+    { code: 'invalid_deferred_request' });
+  await assert.rejects(agent.deferred.open(repoA, { ...plain, questions, operation: nativeOperation(ask('q-1')) }),
+    { code: 'invalid_deferred_request' }, 'an operation on an input wait needs a delivery');
+  await assert.rejects(agent.deferred.open(repoA, { ...plain, questions: [{ ...questions[0]!, options: [] }] }), { code: 'invalid_deferred_request' });
   store.close();
 });

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { SuperAgentError } from './errors.js';
 import type { Clock, DocumentStore, Logger, TransactionContext } from './ports.js';
 import { checkedScope, scopeId, type Scope } from './scope.js';
-import type { DeferredDecision, DeferredOperation } from './deferred.js';
+import type { DeferredAnswer, DeferredDecision, DeferredOperation } from './deferred.js';
 
 /**
  * One authorized external operation. Everything except `operationId` and `kind` is opaque to core
@@ -18,10 +18,10 @@ export type EffectIntent = {
   /** The basis the host rechecks before every attempt (grant ref, wait id, actor). */
   authorization: unknown;
   maxAttempts?: number;
-  /** Delivers a person's answer to this approval wait; the dispatcher claims it right before the call. */
+  /** Delivers a person's answer to this wait; the dispatcher claims it right before the call. */
   wait?: EffectWait;
 };
-export type EffectWait = { waitId: string; decision: DeferredDecision; operation: DeferredOperation };
+export type EffectWait = { waitId: string; decision: DeferredDecision; operation: DeferredOperation; answers?: DeferredAnswer[] };
 /** The dispatcher's view of Deferred: spend the answer of one wait, or learn that nothing may be delivered. */
 export type EffectWaits = {
   claimDecision(scope: Scope, waitId: string, operation: DeferredOperation): Promise<DeferredDecision | undefined>;

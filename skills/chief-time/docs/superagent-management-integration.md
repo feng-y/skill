@@ -8,14 +8,14 @@ Hoopoe's native interaction work is four internal components. They are boundarie
 
 | Component | Input | Output | Authority | Stops at |
 | --- | --- | --- | --- | --- |
-| Authorization | a person's confirmed decision (`ct grant-permission`, `ct revoke-permission`, `ct grant-environment`, `ct revoke-environment`), the Todo's authority, the live card | for a native approval, a `native.decision` inbox event; otherwise a grant row naming one exact request, and `permission_scope` or `environment_scope` at `begin_action` | the only source of a person's decision; the Chief cannot write it | a card that changed, a revoke, another Todo's Worker, a used grant |
+| Authorization | a person's confirmed decision (`ct grant-permission`, `ct revoke-permission`, `ct grant-environment`, `ct revoke-environment`), the Todo's authority, the live card | for a native approval or answer, a `native.decision` inbox event; for environment repair, a grant row naming one exact request, and `environment_scope` at `begin_action` | the only source of a person's decision; the Chief cannot write it | a card that changed, a revoke, another Todo's Worker, a used grant |
 | Approve | SuperAgent approval wait with a `hoopoe.native` delivery (migration step 1) | `nativeDecisionExecutor` over Hoopoe's native port (`native_decide`, `native_outcome`), no journal row | one `allow_once` or `deny` the person gave for one live request, after `claimDecision` and the bridge's live-card recheck | absent only on a pre-key refusal; every other unproven outcome is unknown |
 | Environment Repair | Effect `hoopoe.environment {todo, revision}` | `doctor` before and after, journal state | the operation, version and fingerprint of one environment grant | preflight refusal is absent; drift or a different artifact stays unknown |
-| Answer | Effect `hoopoe.permission {todo, revision}` on a grant whose decision is `answer` | `InteractionReceipt` of `herdr-tools answer` and a journal state | the person's exact answers to one native question, after the Authorization recheck of request, binding, call id and question content | confirmed only on `native_answer_match: true`; absent only on a pre-key refusal; every other outcome is unknown |
+| Answer | SuperAgent input wait with `questions` and a `hoopoe.native` delivery (migration step 2) | `nativeDecisionExecutor` calling the port's `answer` (`native_decide` with answers), no journal row | the person's exact answers to one live native question, validated by core against the questions, after `claimDecision` and the bridge's live-card recheck | confirmed only on `answerMatch: true`; absent only on a pre-key refusal; every other outcome is unknown |
 
 - Authorization reads only what a person confirmed. A Chief text, a model's decision or a Worker's request is never a grant. Workspace trust, login and global permission prompts are never decided by any component. With PR #241 merged, a card whose `blocker.kind` is `authentication`, `workspace_trust`, `runtime_error` or `unknown` is not an approval and goes to the person.
 - Approve trusts only the receipt fields herdr-tools states. `atomic_session_check` is false, so Approve never claims the card recheck and the keys were one atomic step.
-- Answer delivers only answers a person recorded with `ct grant-permission --decision answer --answers JSON` for one live question card. It reuses the grant table, the journal and the Effect of Approve. A Chief, a model or a Worker never supplies the answers. With no grant the Chief uses `ask`. Answer never approves, and Approve never answers.
+- Answer delivers only answers a person queued with `ct grant-permission --decision answer --answers JSON` for one live question card. It reuses the wait, the Effect and the executor of Approve. A Chief, a model or a Worker never supplies the answers. With no grant the Chief uses `ask`. Answer never approves, and Approve never answers.
 - No TypeScript types are added for the components. `chief.ts` already holds their typed Effect inputs and the executor table. A parallel TypeScript implementation of the Store transactions would make two implementations.
 
 ## S1. Management entry and single owner
@@ -403,7 +403,7 @@ Runs before revision 2 executed on an uncommitted tree over a base commit and di
 
 ## S3c. Request-scoped native permission
 
-Migration step 1 replaced the approval half of this stage. The design below, `permission_grants` for `allow_once` and `deny`, actions of kind `permission` for approvals, `permission_status` history settling and `s3c-acceptance.sh` describe the retired path and the evidence of runs 1 and 2. The current path is in [superagent-ownership-migration.md](superagent-ownership-migration.md#step-1-native-approve). Answers still use the grant path below until step 2.
+Migration step 1 replaced the approval half of this stage. The design below, `permission_grants` for `allow_once` and `deny`, actions of kind `permission` for approvals, `permission_status` history settling and `s3c-acceptance.sh` describe the retired path and the evidence of runs 1 and 2. The current path is in [superagent-ownership-migration.md](superagent-ownership-migration.md#step-1-native-approve). Migration step 2 retired the answer half too, including the Answer section below, `ChiefPermission` and `ChiefAnswer` ([step 2](superagent-ownership-migration.md#step-2-native-answer)). `s3c-acceptance.sh` revision 3 drives the current path.
 
 ### Current state (evidence)
 
@@ -511,6 +511,8 @@ Run 2 on 4f093f7 with a temp build of main (`s3c-run2-20261213.log`), 11/13.
 - The two failed checks expected a confirmed allow. Hoopoe cannot prove more than the component without parsing the transcript, so the script now accepts a confirmed allow with outcome `ran` or an unknown one with outcome `unknown`, and still requires one key and the command's effect. The real structure went to the component owner as a possible regression case. Any Codex approval that outlasts the 30 s `exec` yield cannot confirm today.
 
 ### Answer
+
+Retired by migration step 2. This records the grant-path Answer and its `ChiefAnswer` evidence.
 
 - `permission_grants.decision` accepts `answer`, and the new `answers` column holds the person's answers in the herdr-tools form `[{"question_id","picks","other"}]`. The table exists only in this branch, so no migration is needed.
 - `ct grant-permission --decision answer --answers JSON` reads the live card. It refuses a card that is not a ready question bound to one native call, answers that miss or repeat a question, a pick outside a question's options, more than one pick on a single-choice question, an empty answer and unknown keys. The grant stores the request id, binding, call id and the question content.

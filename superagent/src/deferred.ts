@@ -9,16 +9,20 @@ export type DeferredKind = 'input' | 'approval';
 export type DeferredAskOption = { id: string; label: string; description?: string; recommended?: boolean };
 /** Where the question really came from. A Task is recorded only when the source message carried one. */
 export type DeferredAskSource = { runId?: string; taskId?: number; botId?: string };
+/** One question of a structured Ask. A pick is an index into `options`; `allowOther` admits the person's own text. */
+export type DeferredQuestion = { id: string; header: string; text: string; options: string[]; multiSelect: boolean; allowOther: boolean };
+export type DeferredAnswer = { questionId: string; picks: number[]; other?: string };
 /** The structured form of an input wait. It adds presentation, never an execution grant. */
-export type DeferredAsk = { title?: string; options?: DeferredAskOption[]; source?: DeferredAskSource };
+export type DeferredAsk = { title?: string; options?: DeferredAskOption[]; questions?: DeferredQuestion[]; source?: DeferredAskSource };
 export type DeferredState = 'open' | 'answered' | 'approved' | 'denied' | 'consumed' | 'invalidated';
 /**
- * The Effect that delivers the person's answer to an approval wait: approve or deny both become
- * one Effect of this kind and target, recorded with the answer. Used when the decision itself is
- * the external action, such as answering a native runtime's permission prompt.
+ * The Effect that delivers the person's answer: approve, deny or a structured answer becomes one
+ * Effect of this kind and target, recorded with the answer. Used when the answer itself is the
+ * external action, such as answering a native runtime's permission prompt or question.
  */
 export type DeferredDelivery = { kind: string; target: string };
-export type DeferredDecision = 'approve' | 'deny';
+export type DeferredDecision = 'approve' | 'deny' | 'answer';
+export type DeferredChoice = { optionId?: string; answers?: DeferredAnswer[] };
 export type DeferredRequest = {
   waitId: string; workRef: string; sourceRunId: string; kind: DeferredKind; recipientRole: string;
   question: string; targetRevision: number; grantRef?: string; createdAt: number; state: DeferredState;
@@ -29,7 +33,7 @@ export type DeferredRequest = {
   /** Structured Ask fields for an input wait; absent on text waits saved before this field existed. */
   ask?: DeferredAsk;
   delivery?: DeferredDelivery;
-  answerText?: string; answerDigest?: string; answerOptionId?: string; answerEventId?: number; answerMessageId?: string; invalidated?: string;
+  answerText?: string; answerDigest?: string; answerOptionId?: string; answers?: DeferredAnswer[]; answerEventId?: number; answerMessageId?: string; invalidated?: string;
 };
 /** A caller's full binding: the owner plus the workRef prefix of the exact scope it may touch. */
 export type DeferredRef = { owner: string; workRefPrefix: string };
@@ -74,6 +78,17 @@ export function parseAskTitle(value: unknown): string | undefined {
   return value.trim();
 }
 
+export function checkDeferredQuestions(questions: unknown): asserts questions is DeferredQuestion[] {
+  if (!Array.isArray(questions) || !questions.length || questions.length > 10 ||
+    new Set(questions.map(question => question?.id)).size !== questions.length ||
+    questions.some(question => !question || typeof question !== 'object' || typeof question.id !== 'string' || !askOptionId.test(question.id) ||
+      typeof question.header !== 'string' || question.header.length > 200 ||
+      typeof question.text !== 'string' || !question.text || question.text.length > 2000 ||
+      !Array.isArray(question.options) || !question.options.length || question.options.length > 8 ||
+      question.options.some((option: unknown) => typeof option !== 'string' || !option || option.length > 200) ||
+      typeof question.multiSelect !== 'boolean' || typeof question.allowOther !== 'boolean')) throw new SuperAgentError(400, 'invalid_deferred_request');
+}
+
 function checkAsk(ask: DeferredAsk, kind: DeferredKind) {
   if (kind !== 'input') throw new SuperAgentError(400, 'invalid_deferred_request');
   if (ask.title !== undefined && (typeof ask.title !== 'string' || !ask.title || ask.title.length > 200)) throw new SuperAgentError(400, 'invalid_deferred_request');
@@ -82,10 +97,31 @@ function checkAsk(ask: DeferredAsk, kind: DeferredKind) {
       !askOptionId.test(option.id) || typeof option.label !== 'string' || !option.label || option.label.length > 200 ||
       option.description !== undefined && (typeof option.description !== 'string' || option.description.length > 500) ||
       option.recommended !== undefined && typeof option.recommended !== 'boolean'))) throw new SuperAgentError(400, 'invalid_deferred_request');
+  if (ask.questions !== undefined && ask.options !== undefined) throw new SuperAgentError(400, 'invalid_deferred_request');
+  if (ask.questions !== undefined) checkDeferredQuestions(ask.questions);
   if (ask.source !== undefined && (!ask.source || typeof ask.source !== 'object' ||
     ask.source.runId !== undefined && typeof ask.source.runId !== 'string' ||
     ask.source.taskId !== undefined && !Number.isSafeInteger(ask.source.taskId) ||
     ask.source.botId !== undefined && typeof ask.source.botId !== 'string')) throw new SuperAgentError(400, 'invalid_deferred_request');
+}
+
+/** Every question answered exactly once with a choice it allows. */
+function checkAnswers(questions: DeferredQuestion[], answers: unknown): asserts answers is DeferredAnswer[] {
+  if (!Array.isArray(answers) || answers.length !== questions.length) throw new SuperAgentError(400, 'invalid_deferred_answer');
+  const ids = new Set<string>();
+  for (const answer of answers) {
+    const question = answer && typeof answer === 'object' ? questions.find(item => item.id === answer.questionId) : undefined;
+    if (!question || ids.has(question.id) || Object.keys(answer).some(key => !['questionId', 'picks', 'other'].includes(key))) {
+      throw new SuperAgentError(400, 'invalid_deferred_answer');
+    }
+    ids.add(question.id);
+    const { picks, other } = answer;
+    if (!Array.isArray(picks) || new Set(picks).size !== picks.length ||
+      picks.some(pick => !Number.isSafeInteger(pick) || pick < 0 || pick >= question.options.length) ||
+      picks.length > 1 && !question.multiSelect ||
+      other !== undefined && (!question.allowOther || typeof other !== 'string' || !other.trim() || other.length > 2000) ||
+      !picks.length && other === undefined) throw new SuperAgentError(400, 'invalid_deferred_answer');
+  }
 }
 
 /** The user message quotes the question it answers, so the original Session can read the decision without the card UI. */
@@ -95,10 +131,11 @@ export function quoteDeferredQuestion(question: string, answer: string) {
 
 /** What the Web reads for one Wait; the answer fields only change through `answer`. */
 export type DeferredAskView = { waitId: string; question: string; state: DeferredState; targetRevision: number; sourceRunId: string; createdAt: number;
-  ask?: DeferredAsk; answerText?: string; answerOptionId?: string; answerMessageId?: string; invalidated?: string };
-export function deferredAskView({ waitId, question, state, targetRevision, sourceRunId, createdAt, ask, answerText, answerOptionId, answerMessageId, invalidated }: DeferredRequest): DeferredAskView {
+  ask?: DeferredAsk; answerText?: string; answerOptionId?: string; answers?: DeferredAnswer[]; answerMessageId?: string; invalidated?: string };
+export function deferredAskView({ waitId, question, state, targetRevision, sourceRunId, createdAt, ask, answerText, answerOptionId, answers, answerMessageId, invalidated }: DeferredRequest): DeferredAskView {
   return { waitId, question, state, targetRevision, sourceRunId, createdAt,
     ...(ask ? { ask } : {}), ...(answerText !== undefined ? { answerText } : {}), ...(answerOptionId ? { answerOptionId } : {}),
+    ...(answers ? { answers } : {}),
     ...(answerMessageId ? { answerMessageId } : {}), ...(invalidated ? { invalidated } : {}) };
 }
 
@@ -112,7 +149,7 @@ export class DeferredRequests {
   async open(ref: DeferredRef, input: DeferredOpen, db?: TransactionContext): Promise<{ request: DeferredRequest; duplicate: boolean }> {
     if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(input.waitId) || !input.workRef || input.workRef.length > 200 ||
       typeof input.question !== 'string' || !input.question || !Number.isSafeInteger(input.targetRevision) ||
-      (input.kind === 'approval') !== (input.operation !== undefined) ||
+      (input.kind === 'approval' ? input.operation === undefined : (input.operation !== undefined) !== (input.delivery !== undefined)) ||
       input.operation !== undefined && operationDigest(input.operation) !== input.operationDigest ||
       input.operation !== undefined && (!/^[a-z0-9][a-z0-9_-]*$/.test(input.operation.connector) ||
         !/^[A-Za-z0-9][\w.-]*$/.test(input.operation.name) || typeof input.operation.params !== 'string' ||
@@ -120,7 +157,7 @@ export class DeferredRequests {
       throw new SuperAgentError(400, 'invalid_deferred_request');
     }
     if (input.ask !== undefined) checkAsk(input.ask, input.kind);
-    if (input.delivery !== undefined && (input.kind !== 'approval' || !/^[a-z0-9][\w.-]{0,99}$/.test(input.delivery.kind) ||
+    if (input.delivery !== undefined && (input.kind === 'input' && !input.ask?.questions || !/^[a-z0-9][\w.-]{0,99}$/.test(input.delivery.kind) ||
       typeof input.delivery.target !== 'string' || !input.delivery.target || input.delivery.target.length > 500)) {
       throw new SuperAgentError(400, 'invalid_deferred_request');
     }
@@ -157,7 +194,7 @@ export class DeferredRequests {
   }
 
   /** The human answer. Input waits become `answered`; approvals become `approved` or `denied`. A repeat returns the first receipt. */
-  async answer(ref: DeferredRef, input: { waitId: string; role: string; text: string; optionId?: string; answerEventId?: number; answerMessageId?: string }, db?: TransactionContext) {
+  async answer(ref: DeferredRef, input: { waitId: string; role: string; text: string; answerEventId?: number; answerMessageId?: string } & DeferredChoice, db?: TransactionContext) {
     if (typeof input.text !== 'string' || !input.text) throw new SuperAgentError(400, 'invalid_deferred_answer');
     return this.documents.transaction(async db => {
       const current = await this.documents.readForUpdate<DeferredRequest | null>(scope, input.waitId, ref.owner, () => null, db);
@@ -168,8 +205,11 @@ export class DeferredRequests {
       if (input.optionId !== undefined && !request.ask?.options?.some(option => option.id === input.optionId)) {
         throw new SuperAgentError(400, 'invalid_deferred_answer');
       }
-      // An option is part of the answer: the same text under another choice is a different answer.
-      const answerDigest = digest(input.optionId === undefined ? input.text : input.text + '\n' + input.optionId);
+      if (request.ask?.questions) checkAnswers(request.ask.questions, input.answers);
+      else if (input.answers !== undefined) throw new SuperAgentError(400, 'invalid_deferred_answer');
+      // An option or structured answer is part of the answer: the same text under another choice is a different answer.
+      const answerDigest = digest((input.optionId === undefined ? input.text : input.text + '\n' + input.optionId) +
+        (input.answers ? '\n' + JSON.stringify(input.answers) : ''));
       if (request.state !== 'open') {
         if (request.answerDigest === answerDigest) return { state: request.state, duplicate: true as const };
         throw new SuperAgentError(409, 'deferred_already_answered');
@@ -178,6 +218,7 @@ export class DeferredRequests {
       if (request.kind === 'approval' && input.text !== 'approve' && input.text !== 'deny') throw new SuperAgentError(400, 'invalid_deferred_answer');
       const next: DeferredRequest = { ...request, state, answerText: input.text, answerDigest,
         ...(input.optionId !== undefined ? { answerOptionId: input.optionId } : {}),
+        ...(input.answers ? { answers: input.answers } : {}),
         ...(input.answerMessageId !== undefined ? { answerMessageId: input.answerMessageId } : {}),
         ...(input.answerEventId !== undefined ? { answerEventId: input.answerEventId } : {}) };
       await this.documents.write(scope, input.waitId, ref.owner, current.revision, next, db);
@@ -199,8 +240,9 @@ export class DeferredRequests {
   }
 
   /**
-   * The delivery Effect's permit, read immediately before the external call. An approval is spent
-   * here, so a revoke afterwards is too late; a denial stays denied. Undefined means nothing may be delivered.
+   * The delivery Effect's permit, read immediately before the external call. An approval or a
+   * structured answer is spent here, so a revoke afterwards is too late; a denial stays denied.
+   * Undefined means nothing may be delivered.
    */
   async claimDecision(ref: DeferredRef, waitId: string, operation: DeferredOperation, db?: TransactionContext):
   Promise<DeferredDecision | undefined> {
@@ -209,10 +251,11 @@ export class DeferredRequests {
       const request = current.value;
       if (!request || !inScope(ref, request) || !request.delivery || request.operationDigest !== operationDigest(operation)) return undefined;
       if (request.state === 'denied') return 'deny';
-      if (request.state === 'consumed') return 'approve';
-      if (request.state !== 'approved') return undefined;
+      const spent: DeferredDecision = request.kind === 'input' ? 'answer' : 'approve';
+      if (request.state === 'consumed') return spent;
+      if (request.state !== (request.kind === 'input' ? 'answered' : 'approved')) return undefined;
       await this.documents.write(scope, waitId, ref.owner, current.revision, { ...request, state: 'consumed' as const }, db);
-      return 'approve';
+      return spent;
     }, db);
   }
 

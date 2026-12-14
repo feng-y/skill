@@ -291,22 +291,18 @@ class PermissionTests(unittest.TestCase):
     def authorize(self,request,todo="todo-a",target="t1"):
         return call({"op":"authorize","root":self.root,"kind":"hoopoe.native","todo":todo,"target":target,"request":request})
 
-    def permission(self,grant,operation="op-p1",todo="todo-a"):
-        return call({"op":"permission","root":self.root,"todo":todo,"target":grant,"operationId":operation,
-                     "revision":self.store.todo(todo)["revision"]})
-
-    def status(self,operation="op-p1"):
-        return call({"op":"permission_status","root":self.root,"operationId":operation})[1]["status"]
-
-    def state(self,operation="op-p1"):
-        return self.store.row("SELECT state FROM actions WHERE id=?",(superagent_bridge.action_id(operation),))["state"]
-
-    def test_the_native_request_is_the_live_approval_of_a_worker_bound_to_this_todo(self):
+    def test_the_native_request_is_the_live_prompt_of_a_worker_bound_to_this_todo(self):
         self.assertEqual(self.native(),(0,{"worker":"t1","binding":"B1","request":"r1","call":"toolu_1","tool":"Bash",
                                            "command":"touch /tmp/sa-p2-x/ok"}))
-        for wrong in ({**card(),"state":"none"},card(kind="question"),card(tool="Write"),card(call_id=None)):
+        self.card=question()
+        self.assertEqual(self.native(),(0,{"worker":"t1","binding":"B1","request":"q1","call":"toolu_q","tool":"question",
+                                           "command":'[{"id":"q0","header":"Color","text":"Pick a color","options":["Red","Blue"],'
+                                                     '"multiSelect":false,"allowOther":true}]'}))
+        for wrong,error in (({**card(),"state":"none"},"only a ready prompt bound to one native call"),(card(call_id=None),"only a ready prompt"),
+                            (question(call_id=None),"only a ready prompt"),(card(tool="Write"),"only a Bash or exec approval, or a question"),
+                            (card(kind="other"),"only a Bash or exec approval, or a question")):
             self.card=wrong
-            self.assertEqual(self.native()[1]["message"],"only a ready approval bound to one native call can be decided")
+            self.assertIn(error,self.native()[1]["message"])
         self.card=card()
         self.assertEqual(self.native(target="t2")[1]["message"],"worker is not bound to this todo")
         self.store.change_todo("todo-a",self.store.todo("todo-a")["revision"],authority=["send"])
@@ -322,14 +318,31 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual(self.authorize(decided)[0],2)
         self.card=card()
         self.assertEqual(self.authorize(decided,todo="todo-b")[0],2)
+        self.store.change_todo("todo-a",self.store.todo("todo-a")["revision"],authority=["send","permission"])
+        self.card=question()
+        asked=self.native()[1]
+        self.assertEqual(self.authorize(asked)[1]["decision"],"allow")
+        for changed in (question(request="q2"),question(text="Pick a size"),question(multi=True),question(call_id="toolu_q2")):
+            self.card=changed
+            self.assertEqual(self.authorize(asked)[1]["decision"],"deny","a changed question never receives the old answer")
         self.store.change_todo("todo-a",self.store.todo("todo-a")["revision"],authority=["send"])
         self.assertEqual(self.authorize(decided)[0],2)
 
     def test_the_native_port_maps_herdr_receipts_and_proves_nothing_it_did_not_read(self):
         decide={"op":"native_decide","root":self.root,"worker":"t1","binding":"B1","request":"r1","decision":"allow_once"}
         with mock.patch.object(superagent_bridge.HC,"herdr_respond",return_value=receipt()) as approve:
-            self.assertEqual(call(decide)[1],{"state":"returned","request":"r1","outcome":"ran","detail":receipt()[0]})
-        self.assertEqual(approve.call_args.args,("t1","B1","r1","allow_once"))
+            self.assertEqual(call(decide)[1],{"state":"returned","request":"r1","outcome":"ran","answerMatch":None,"detail":receipt()[0]})
+        self.assertEqual(approve.call_args.args,("t1","B1","r1","allow_once",None))
+        answer={"op":"native_decide","root":self.root,"worker":"t1","binding":"B1","request":"q1",
+                "answers":[{"questionId":"q0","picks":[1]},{"questionId":"q1","picks":[],"other":"teal"}]}
+        with mock.patch.object(superagent_bridge.HC,"herdr_respond",return_value=answered()) as respond:
+            self.assertEqual(call(answer)[1],{"state":"returned","request":"q1","outcome":None,"answerMatch":True,"detail":answered()[0]})
+        self.assertEqual(respond.call_args.args,("t1","B1","q1",None,
+                                                 '[{"question_id": "q0", "picks": [1]}, {"question_id": "q1", "picks": [], "other": "teal"}]'))
+        for unmatched in (answered(False),answered(None),answered(action="approval"),
+                          ({**answered()[0],"submission":"unconfirmed"},None)):
+            with mock.patch.object(superagent_bridge.HC,"herdr_respond",return_value=unmatched):
+                self.assertIsNot(call(answer)[1]["answerMatch"],True)
         for unproven in (receipt("unconfirmed",None),receipt("already_claimed","ran"),receipt(action="question"),
                          ({"request_id":"r1","action":"approval","submission":"hc_returned"},None)):
             with mock.patch.object(superagent_bridge.HC,"herdr_respond",return_value=unproven):
@@ -348,19 +361,30 @@ class PermissionTests(unittest.TestCase):
         self.history.append({"kind":"tool_result","call_id":"toolu_1","outcome":"rejected"})
         self.assertEqual(call(outcome)[1],{"outcome":"rejected"})
 
-    def test_a_person_decision_is_queued_for_superagent_and_never_stored_as_a_grant(self):
+    def test_a_person_decision_or_answer_is_queued_for_superagent_and_never_stored_as_a_grant(self):
         queued=self.store.queue_native_decision("todo-a","t1",self.card,"allow_once")
         row=self.store.row("SELECT todo_id,kind,payload,settled FROM inbox WHERE id=?",(queued["queued"],))
         self.assertEqual((row["todo_id"],row["kind"],row["settled"]),("todo-a","native.decision",0))
         self.assertEqual(json.loads(row["payload"]),{"decision":"allow_once","request":self.native()[1]})
         self.assertIn(queued["queued"],[e["id"] for e in self.store.pending_events()])
-        self.assertEqual(self.store.rows("SELECT id FROM permission_grants"),[])
+        self.assertIsNone(self.store.row("SELECT name FROM sqlite_master WHERE name='permission_grants'"),"no Hoopoe grant table remains")
         self.assertEqual(self.store.queue_native_decision("todo-a","t1",self.card,"revoke")["decision"],"revoke")
-        for args,error in ((("todo-a","t1",self.card,"allow_always"),"allow_once or deny, or revoked"),
-                           (("todo-a","t2",self.card,"deny"),"worker is not bound to this todo"),
-                           (("todo-a","t1",card(kind="question"),"deny"),"only a ready approval")):
+        self.card=question()
+        queued=self.store.queue_native_decision("todo-a","t1",self.card,"answer",[{"question_id":"q0","picks":[1]},{"question_id":"q1","picks":[],"other":"teal"}])
+        self.assertEqual(json.loads(self.store.row("SELECT payload FROM inbox WHERE id=?",(queued["queued"],))["payload"]),
+                         {"decision":"answer","request":self.native()[1],
+                          "answers":[{"questionId":"q0","picks":[1]},{"questionId":"q1","picks":[],"other":"teal"}]})
+        for args,error in ((("todo-a","t1",card(),"allow_always"),"allow_once, deny or answer, or revoked"),
+                           (("todo-a","t2",card(),"deny"),"worker is not bound to this todo"),
+                           (("todo-a","t1",question(),"deny"),"a question takes answers"),
+                           (("todo-a","t1",card(),"answer",[]),"a question takes answers"),
+                           (("todo-a","t1",question(),"answer"),"answers go with the decision answer"),
+                           (("todo-a","t1",card(),"deny",[]),"answers go with the decision answer"),
+                           (("todo-a","t1",question(),"answer",{"q0":[1]}),"answers are a JSON list"),
+                           (("todo-a","t1",question(),"answer",[{"question_id":"q0","picks":[1],"note":"x"}]),"answers are a JSON list")):
             with self.assertRaisesRegex(Exception,error):
                 self.store.queue_native_decision(*args)
+        self.card=card()
         (Path(self.root)/"engine.json").write_text(json.dumps({"engine":"native"}))
         with self.assertRaisesRegex(Exception,"not on the SuperAgent engine"):
             self.store.queue_native_decision("todo-a","t1",self.card,"allow_once")
@@ -380,9 +404,12 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual((code,json.loads(out)["request"]["request"]),(0,"r1"))
         self.assertEqual(run([*base[:-1],"deny","--answers","[]"])[0],2)
         self.assertEqual(run(["chief-time","--root",self.root,"revoke-permission","--todo","todo-a","--worker","t1"])[0],0)
-        self.assertEqual(run(["chief-time","--root",self.root,"revoke-permission"])[0],2)
+        with self.assertRaises(SystemExit):
+            run(["chief-time","--root",self.root,"revoke-permission"])
+        self.card=question()
+        self.assertEqual(run([*base[:-1],"answer","--answers",'[{"question_id":"q0","picks":[0]}]'])[0],0)
         decisions=[json.loads(r["payload"])["decision"] for r in self.store.rows("SELECT payload FROM inbox WHERE kind='native.decision' ORDER BY created")]
-        self.assertEqual(decisions,["allow_once","revoke"])
+        self.assertEqual(decisions,["allow_once","revoke","answer"])
 
     def test_the_brief_recalls_scoped_learning_that_grants_nothing(self):
         self.store.note("pref-1","preference","global","Prefer small diffs","user correction")
@@ -391,93 +418,8 @@ class PermissionTests(unittest.TestCase):
         with mock.patch.object(superagent_bridge,"cwd_of",side_effect=HCError("offline")):
             reply=call({"op":"brief","root":self.root,"todo":"todo-a"})[1]
         learning=reply["inspect"]["learning"]
-        self.assertEqual((sorted(n["id"] for n in learning["notes"]),learning["authority"],reply["permissions"]),
-                         (["lesson-a","pref-1"],"none",[]))
-
-    def answer(self,answers=({"question_id":"q0","picks":[1]},),todo="todo-a",address="t1"):
-        return self.store.grant_answer(todo,address,self.card,list(answers))["id"]
-
-    def test_a_crash_before_the_answer_is_absent_and_after_it_stays_unknown(self):
-        self.card=question()
-        g=self.answer()
-        aid=superagent_bridge.action_id("op-p1");generation=self.store.profile()["generation"]
-        self.store.prepare_action(generation,"todo-a",self.store.todo("todo-a")["revision"],aid,"permission",
-                                  {"grant":g,"address":"t1","request_id":"q1"},{"decision":"answer","operation":"op-p1"})
-        self.assertEqual((self.status(),self.state()),("absent","cancelled"))
-        aid=superagent_bridge.action_id("op-p2")
-        self.store.prepare_action(generation,"todo-a",self.store.todo("todo-a")["revision"],aid,"permission",
-                                  {"grant":g,"address":"t1","request_id":"q1"},{"decision":"answer","operation":"op-p2"})
-        self.store.begin_action(aid,generation,self.card)
-        with mock.patch.object(superagent_bridge.HC,"herdr_respond") as respond:
-            self.assertEqual((self.status("op-p2"),self.permission(g,"op-p2")[0],respond.call_count),("unknown",3,0))
-
-    def test_a_person_answer_is_delivered_once_and_confirmed_only_by_the_exact_native_match(self):
-        self.card=question()
-        g=self.answer()
-        with mock.patch.object(superagent_bridge.HC,"herdr_respond",return_value=answered()) as respond:
-            code,reply=self.permission(g)
-            self.assertEqual((code,reply["status"],reply["receipt"]["native_answer_match"]),(0,"confirmed",True))
-            self.assertEqual(respond.call_args.args,("t1","B1","q1","answer",'[{"picks": [1], "question_id": "q0"}]'))
-            self.assertEqual(self.permission(g),(0,reply))
-            self.assertEqual(respond.call_count,1)
-        self.assertEqual((self.state(),self.status()),("confirmed","confirmed"))
-
-    def test_an_answer_without_an_exact_native_match_stays_unknown_and_is_never_sent_again(self):
-        for i,outcome in enumerate((answered(False),answered(None),answered(request="other"),answered(action="approval"),
-                                    receipt(request="q4"),HCError("herdr-tools answer outcome unknown","unconfirmed"))):
-            self.card=question(request="q%d"%i,call_id="toolu_q%d"%i)
-            g,operation=self.answer(),"op-a%d"%i
-            effect={"side_effect":outcome} if isinstance(outcome,Exception) else {"return_value":outcome}
-            with mock.patch.object(superagent_bridge.HC,"herdr_respond",**effect) as respond:
-                self.assertEqual(self.permission(g,operation)[0],3)
-                self.history=[{"kind":"tool_result","call_id":"toolu_q%d"%i,"text":"Your questions have been answered","outcome":"ran"}]
-                self.assertEqual((self.state(operation),self.status(operation)),("unknown","unknown"))
-                self.assertEqual(self.permission(g,operation)[0],3)
-                self.assertEqual(respond.call_count,1)
-            self.store.action_result(superagent_bridge.action_id(operation),"absent",{"evidence":"reconciled in test"})
-
-    def test_only_a_complete_valid_answer_to_a_ready_bound_question_can_be_granted(self):
-        self.card=question()
-        for wrong in ([],[{"question_id":"q1","picks":[0]}],[{"question_id":"q0","picks":[0]},{"question_id":"q0","picks":[1]}],
-                      [{"question_id":"q0","picks":[2]}],[{"question_id":"q0","picks":[0,1]}],[{"question_id":"q0","picks":[]}],
-                      [{"question_id":"q0","picks":[True]}],[{"question_id":"q0","picks":[0],"note":"x"}],[{"question_id":"q0","picks":[],"other":" "}]):
-            with self.assertRaisesRegex(Exception,"answer"):
-                self.answer(wrong)
-        self.card=question(multi=True)
-        self.answer([{"question_id":"q0","picks":[0,1],"other":"teal"}])
-        for wrong in (question(call_id=None),{**question(),"state":"none"},card()):
-            self.card=wrong
-            with self.assertRaisesRegex(Exception,"only a ready question bound to one native call"):
-                self.answer()
-        self.card=question()
-        with self.assertRaisesRegex(Exception,"answers must name every question"):
-            self.store.grant_answer("todo-a","t1",self.card,None)
-        with self.assertRaisesRegex(Exception,"worker is not bound to this todo"):
-            self.answer(address="t2")
-
-    def test_a_changed_question_never_receives_the_old_answer(self):
-        self.card=question()
-        g=self.answer()
-        with mock.patch.object(superagent_bridge.HC,"herdr_respond") as respond:
-            for i,changed in enumerate((question(request="q2"),question(text="Pick a size"),question(call_id="toolu_other"),card(request="q1"))):
-                self.card=changed
-                self.assertEqual(self.permission(g,"op-c%d"%i)[1]["error"],"the pending native request is not the granted one")
-            self.assertEqual(respond.call_count,0)
-
-    def test_another_todo_continues_while_one_answer_is_unknown(self):
-        self.card=question()
-        g=self.answer()
-        with mock.patch.object(superagent_bridge.HC,"herdr_respond",side_effect=HCError("lost","unconfirmed")):
-            self.assertEqual(self.permission(g)[0],3)
-        self.card=question(request="q2",call_id="toolu_q2")
-        other=self.answer(todo="todo-b",address="t2")
-        with mock.patch.object(superagent_bridge.HC,"herdr_respond",return_value=answered(request="q2")):
-            self.assertEqual(self.permission(other,"op-b1",todo="todo-b")[1]["status"],"confirmed")
-        with mock.patch.object(superagent_bridge.HC,"send",return_value={"started":True}):
-            reply=call({"op":"send","root":self.root,"todo":"todo-b","target":"t2","operationId":"op-b2",
-                        "revision":self.store.todo("todo-b")["revision"],"text":"go"})[1]
-        self.assertEqual((reply["status"],self.state()),("confirmed","unknown"))
-
+        self.assertEqual((sorted(n["id"] for n in learning["notes"]),learning["authority"],"permissions" in reply),
+                         (["lesson-a","pref-1"],"none",False))
 
 class HerdrApproveTests(unittest.TestCase):
     def approve(self,stdout,exit_code=0,address="t1"):
@@ -509,7 +451,7 @@ class HerdrApproveTests(unittest.TestCase):
             tool.write_text('#!/bin/sh\nprintf "%%s\\n" "$@" > %s/args\necho \'{"protocol":1,"ok":true,"result":{}}\'\n' % tmp)
             tool.chmod(0o755)
             with mock.patch.dict("os.environ",{"CHIEF_HERDR_TOOLS":str(tool)}):
-                superagent_bridge.HC("hc").herdr_respond("t1","B1","q1","answer",'[{"question_id":"q0","picks":[1]}]')
+                superagent_bridge.HC("hc").herdr_respond("t1","B1","q1",None,'[{"question_id":"q0","picks":[1]}]')
             self.assertEqual((Path(tmp)/"args").read_text().splitlines(),
                              ["answer","t1","--binding=B1","--request=q1",'--answers=[{"question_id":"q0","picks":[1]}]'])
 

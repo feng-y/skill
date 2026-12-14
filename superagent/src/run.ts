@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { DeferredRequests, operationDigest, type DeferredDecision, type DeferredDelivery, type DeferredOperation } from './deferred.js';
+import { DeferredRequests, operationDigest, type DeferredChoice, type DeferredDecision, type DeferredDelivery, type DeferredOperation,
+  type DeferredQuestion } from './deferred.js';
 import { SuperAgentError } from './errors.js';
 import type { AckOutcome, AgentEvent, EventLog, EventRecord } from './event-log.js';
 import type { Clock, DocumentStore, Logger, TransactionContext } from './ports.js';
@@ -221,6 +222,7 @@ export type DeferredOpenRequest = {
   kind?: 'input' | 'approval';
   operation?: DeferredOperation;
   options?: Array<{ id?: string; label: string; description?: string; recommended?: boolean }>;
+  questions?: DeferredQuestion[];
   /** Caller-chosen UUID, so a Run that opens a wait can name it in the same outcome. */
   waitId?: string;
   delivery?: DeferredDelivery;
@@ -251,6 +253,7 @@ export class DeferredCoordinator {
         ...(option.description ? { description: option.description } : {}),
         ...(option.recommended === true ? { recommended: true as const } : {}),
       })) } } : {}),
+      ...(request.questions ? { ask: { questions: request.questions } } : {}),
       sourceRequestId: request.eventId,
       ...(request.sessionId ? { sourceSessionId: request.sessionId } : {}),
       ...(request.delivery ? { delivery: request.delivery } : {}),
@@ -269,10 +272,10 @@ export class DeferredCoordinator {
     return this.waits.claimDecision(deferredRef(scope), waitId, operation, connection);
   }
 
-  async answer(scope: Scope, waitId: string, text: string, optionId?: string, connection?: TransactionContext): Promise<void> {
+  async answer(scope: Scope, waitId: string, text: string, choice: DeferredChoice = {}, connection?: TransactionContext): Promise<void> {
     checkedScope(scope);
     await this.waits.answer(deferredRef(scope), { waitId, role: 'owner', text,
-      answerMessageId: 'deferred-answer:' + waitId, ...(optionId ? { optionId } : {}) }, connection);
+      answerMessageId: 'deferred-answer:' + waitId, ...choice }, connection);
   }
 
   async recheck(scope: Scope, waitId: string, policy?: (operation: DeferredOperation) => Promise<'allow' | 'deny'>):

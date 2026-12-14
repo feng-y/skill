@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { DeferredRequests } from './deferred.js';
+import { DeferredRequests, type DeferredChoice } from './deferred.js';
 import { EffectDispatcher, EffectStore, type EffectExecutor, type EffectRecord } from './effects.js';
 import { EventLog, type AgentEvent } from './event-log.js';
 import { ScopeLanes } from './lanes.js';
@@ -172,17 +172,18 @@ export class SuperAgent {
    * A wait with a delivery instead records one delivery Effect with the answer; that Effect's
    * settlement event is the continuation, so no resume Run spends the approval before the dispatcher.
    */
-  async answer(scope: Scope, waitId: string, text: string, optionId?: string): Promise<{ eventId: string } | { operationId: string }> {
+  async answer(scope: Scope, waitId: string, text: string, choice: DeferredChoice = {}): Promise<{ eventId: string } | { operationId: string }> {
     checkedScope(scope);
     const request = await this.deferred.get(scope, waitId);
     if (request?.delivery && request.operation) {
       const { delivery, operation } = request;
       if (!this.options.effects?.[delivery.kind]) throw new SuperAgentError(400, 'effects_not_configured');
       const operationId = 'deferred:' + waitId;
+      const decision = request.kind === 'input' ? 'answer' : text === 'approve' ? 'approve' : 'deny';
       await this.options.store.transaction(async db => {
-        await this.deferred.answer(scope, waitId, text, optionId, db);
+        await this.deferred.answer(scope, waitId, text, choice, db);
         await this.effects.record(scope, { operationId, kind: delivery.kind, target: delivery.target, authorization: { waitId },
-          wait: { waitId, decision: text === 'approve' ? 'approve' : 'deny', operation } },
+          wait: { waitId, decision, operation, ...(choice.answers ? { answers: choice.answers } : {}) } },
         { runId: request.sourceRunId, ...(request.sourceSessionId ? { sessionId: request.sourceSessionId } : {}) }, db);
       });
       return { operationId };
@@ -190,10 +191,10 @@ export class SuperAgent {
     const eventId = 'deferred-answer:' + waitId;
     // The answer and its wake event commit together; a crash cannot leave an approval without work.
     await this.options.store.transaction(async db => {
-      await this.deferred.answer(scope, waitId, text, optionId, db);
+      await this.deferred.answer(scope, waitId, text, choice, db);
       await this.events.submitWithin(db, scope, {
         eventId, source: 'deferred', kind: 'deferred.answer', occurredAt: this.clock(),
-        payload: { waitId, text, ...(optionId ? { optionId } : {}) },
+        payload: { waitId, text, ...choice },
         ...(request?.sourceSessionId ? { sessionId: request.sourceSessionId } : {}),
       });
     });
