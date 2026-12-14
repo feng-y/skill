@@ -7,6 +7,8 @@ import { readSlice, piBranchRecords } from './transcript.js';
 import { processEnv } from './session.js';
 import type { RuntimeEnv } from './session.js';
 import { commandCatalog } from './native-catalog.js';
+import { interactionCapabilities } from './interaction.js';
+import type { InteractionCapabilities } from './interaction.js';
 
 export interface UsageFact {
   scope:'last_response'|'session_total'; input_tokens:number|null; output_tokens:number|null;
@@ -26,6 +28,7 @@ export interface CommandInfo {
 export interface ModelInfo {id:string; label:string; source:'native_config'|'native_cache'|'reference_alias';}
 export interface CapabilityInventory {
   agent:AgentInfo; commands:CommandInfo[]; models:ModelInfo[]; partial:boolean; limitations:string[];
+  interactions?: InteractionCapabilities;
 }
 const nonnegative=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)&&v>=0?v:null;
 const n=(v:unknown)=>{const value=int(v);return value!==undefined&&value>=0?value:null;};
@@ -236,5 +239,6 @@ export async function discoverCapabilities(agent:AgentInfo,id:Identity,options:{
       await scan(join(p,'.cursor/skills'),'skill',p===home?'user':'project','',1,'skill');
     }
   }else partial=true;
-  return {agent,commands:[...commands.values()].sort((a,b)=>a.name.localeCompare(b.name)),models:[...models.values()],partial,limitations};
+  return {agent,commands:[...commands.values()].sort((a,b)=>a.name.localeCompare(b.name)),models:[...models.values()],
+    interactions:interactionCapabilities(agent.app),partial,limitations};
 }

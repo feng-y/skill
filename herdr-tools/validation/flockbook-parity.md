@@ -143,6 +143,34 @@ Extended runtimes:
 
 Tests at this head: `npm test` 55 passed (including the placeholder-only queue, paste-envelope digest, queue log and withdrawal contract tests).
 
+## Claude Code 2.1.329 single-select layout (2026-12-13)
+
+Remote acceptance on main `84851a1` used the same CI tarball in isolated Node prefixes on two hosts. On one host, a disposable Claude Code 2.1.329 terminal had a real blocked `AskUserQuestion` and a resolved native session, but `card` returned `unsupported`. The visible screen had the left picker plus a fixed right stats sidebar. Sanitized left-side sequence:
+
+```
+────────
+☐ Color
+
+Choose the acceptance probe color
+❯ 1. Blue
+     <description>
+  2. Green
+     <description>
+  3. Type something.
+────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
+```
+
+The right sidebar started with `agent steps hit read write` / `turn steps hit span`; later rows contained only the fixed `│` column. The old parser required an `Ask ·` header and treated the last nonempty line as the footer, which selected a sidebar row.
+
+Fix: `projectFixedSidebar` strips a right pane only when one column carries a contiguous `│` border (at least 8 rows) and that pane carries both stats headers. It never strips pipes globally. The picker then accepts the `☐ <header>` form, stops options at the rule, treats `Chat about this` as a numbered non-option and rejects it if focused, and supports this layout only as single-select with the exact `Type something.` Other row. Existing native-log binding, request/identity gates, focus checks and screen-only rules are unchanged. Unsupported old layouts return `unsupported` with no keys.
+
+Focused regression: positive with the exact sidebar + layout; negatives for missing stats evidence (no projection), marked `Chat about this`, missing separator, and a multi-select log. `node --test tests/interaction.test.mjs` passed 13; `contract.test.mjs` passed 14. Build passed with TypeScript 5.9.3.
+
+Remote follow-up (PR #240): the `5c2d405` CI package resolved the original blocked Claude 2.1.329 question through the existing RDR process channel. Selecting Green with one numeric key returned `native_result: confirmed`, `native_answer_match: true`. The same session advanced to a Bash permission box with the fixed statistics sidebar and reversed `Esc to cancel · Tab to amend` footer. Source `4d12fde` adds a narrowly scoped legacy Bash approval adapter requiring that projection, the observed footer, the normal one-time/deny options, and exactly one outstanding native call whose single-line command exactly matches the screen. Unverified legacy Other/free-text input is rejected before any keys are sent. The candidate tarball (SHA-256 `539d3e91ebe142d8545e26aac8dcd9e98c1663395dff3a8c7349ca0f0ef2b782`) was checksum-verified on the remote host. A one-time approval returned `native_result: confirmed`; the exact marker file and native non-error tool result were independently verified, and the same Agent/session advanced to done. Focused interaction and contract tests passed 28/28; TypeScript build passed. No RDR changes or new Agent-specific remote interfaces were needed. Actual network interruption, legacy free-text and other legacy permission layouts remain unverified; no production CLI switch was performed.
+
 ## Background Web Push (Hoopoe application owner)
 
 User confirmed background push is required. Implemented TypeScript `HoopoePush`, same-host compatibility bridge, opt-in per-device subscription, test notification, service worker and Thread deep link. Triggers are canonical user-facing decisions and accepted Todo completion, not each HC Agent done/blocked transition. Reuses existing Hoopoe Web host and exact configured HTTPS origin; retires the foreground raw-Agent notification. Private persistent subscription state, provider allowlist, event deduplication, completion grouping, retry and expired subscription cleanup; partial Profile reads do not block healthy Threads. Uses pinned Web Push package included in the same coordinated release. See [Core deployment and acceptance](../../skills/chief-time/core/README.md#background-web-push). Actual closed-page iPhone/Android delivery, HTTPS proxy and notification deep-link need real device verification. No production install yet.
@@ -165,3 +193,35 @@ Candidate host (loopback, isolated catalog):
 - Navigating to `/?thread=thread-a` rendered the exact Thread. The OS notification-click handler itself was not executed in headless Chrome; only its target route and payload were verified.
 
 Deferred / not verified: iPhone Home Screen install and lock-screen delivery, mobile permission interaction, a real external push-provider acceptance, an actual notification click, and HTTPS Secure-cookie/Host through a reverse proxy. These are not claimed as passed and do not block the non-mobile code review.
+
+
+## Structured interaction evidence (2026-12-14)
+
+The Claude Code and Codex adapters now retain the HC 0.1.23 reported blocker on Agent observations and interaction cards, including non-actionable states. The reference interaction inventory is distinct from the live Card. A missing or unclassified HC kind, authentication, workspace-trust prompt or runtime error cannot enter the Answer/Approve path. Error state does not prove an environment root cause.
+
+Focused interaction, contract and metadata suites passed 34/34. New fixture-based checks cover both runtime families, stale-request rejection on non-actionable blockers, zero dispatched keys, Codex Card/Answer with an exact native answer receipt, and adapter capability differences. This is contract verification; live validation of the new candidate package and Hoopoe's automatic decision/authorization flow are separate acceptance work.
+
+## Native interaction outcome evidence (2026-12-14)
+
+The component now classifies the result of the bound native call instead of treating every `tool_result.is_error` or loose denial text as a user refusal. `ran`/`rejected`/`aborted`/`unknown` is carried on Claude and Codex `tool_result` events and as `InteractionReceipt.native_outcome`; `native_result` for an approval is derived only from that value. A missing result is `null`, not an outcome.
+
+Counterexamples covered:
+
+- Claude allow followed by `Exit code 1` (`is_error: true`) is `ran`/`confirmed`, not `declined`.
+- Claude hook block or `<tool_use_error>` (`is_error: true`) is `unknown`; it did not run.
+- Claude exact `The user doesn't want to proceed…` with `is_error: true` is `rejected`/`declined`; the same text without the native flag is `unknown`.
+- Codex `aborted by user after …` is `aborted`/`unknown`, never a confirmed denial; an interrupted run writes the same text.
+- Codex code-mode `Script running with cell ID …` is `unknown`. A completed bound `exec` wrapper with a parseable integer `exit_code` is `ran` (including nonzero); later wait/event records without the original call id are not attributed.
+- Codex answer output with an exact native `answers` map is `ran`; a question result without a parseable answer map is `unknown`.
+
+Local refusal contract (verified by the `respond` path and zero-send tests): `invalid`, `changed`, `not_agent`, `unresolved`, `ambiguous`, `unsupported`, `not_ready` and `limit` are thrown before the first key. After a key, request changes return a partial receipt rather than an `ok:false`; an HC transport failure is `unavailable` (or `unconfirmed` in the receipt), so the caller treats it as unknown. The CLI maps any non-HerdrError to `unavailable`.
+
+Live validation used disposable Claude Code 2.1.341 and Codex CLI 0.177.3 sessions with HC 0.1.23 and the locally packed candidate:
+
+- Claude question: `native_result: confirmed`, `native_outcome: ran`, exact Green answer `native_answer_match: true`.
+- Claude nonzero-exit Bash: `confirmed` / `ran`; explicit deny: `declined` / `rejected`, marker absent.
+- Codex Plan-mode question: `confirmed` / `ran`, exact Green answer.
+- Codex allowed command: `confirmed` / `ran`, marker present; denied command: `unknown` / `aborted`, marker absent; nonzero-exit allowed command: `confirmed` / `ran`.
+- `inspect` history exposed the same outcomes on the bound tool results.
+
+Focused suites (contract, interaction, history, extended runtimes, metadata) passed 48/48. t26m's frozen patch was used as reference only; the committed component defines `unknown` explicitly, preserves the exact native rejection requirement, and treats Codex abort as ambiguous.
