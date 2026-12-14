@@ -1008,7 +1008,7 @@ class Store:
             raise Conflict("invalid chief mode")
         with self.tx():
             if self.profile()["transfer_id"]:raise Conflict("profile exported; source is fenced")
-            if mode == "auto" and not self.profile()["binding"]:
+            if mode == "auto" and not self.profile()["binding"] and engine(self.root) != "superagent":
                 raise Conflict("activate a chief first")
             self.db.execute("UPDATE chief SET mode=? WHERE slot=1", (mode,))
             if mode != "auto":
@@ -1024,11 +1024,11 @@ class Store:
                         " AND todo_id IN (SELECT id FROM todos WHERE status IN ('completed','cancelled'))",(wake_id,))
         self.db.execute("UPDATE inbox SET wake_id=NULL WHERE wake_id=? AND settled=0",(wake_id,))
 
-    def _event(self, event_id, todo_id, kind, payload):
+    def _event(self, event_id, todo_id, kind, payload, force_pending=False):
         terminal = topic = None
         if todo_id:
             t = self.todo(todo_id)
-            terminal = t["status"] in ("completed","cancelled")
+            terminal = t["status"] in ("completed","cancelled") and not force_pending
             topic = t["topic_id"]
         self.db.execute("INSERT OR IGNORE INTO inbox(id,todo_id,topic_id,kind,payload,created,settled,disposition) VALUES(?,?,?,?,?,?,?,?)",
                         (event_id, todo_id, topic, kind, encode(payload), now(),int(bool(terminal)),
@@ -1428,7 +1428,7 @@ class Store:
         # autonomous work; pending events can be handled after resume.
         return [e for e in self.rows("SELECT i.* FROM inbox i LEFT JOIN todos t ON t.id=i.todo_id"
                          " WHERE i.settled=0 AND i.wake_id IS NULL ORDER BY COALESCE(t.priority,0) DESC,i.created,i.id")
-                if e["todo_id"] is None or self.ready(self.todo(e["todo_id"])) or
+                if e["todo_id"] is None or e["kind"]=="effect.resolve" or self.ready(self.todo(e["todo_id"])) or
                    (e["kind"]=="worker.post" and self.todo(e["todo_id"])["mode"]=="auto"
                     and self.todo(e["todo_id"])["status"] not in ("completed","cancelled")
                     and not self.transferred_out(e["todo_id"]))]
@@ -1650,6 +1650,23 @@ class Store:
             self.bound_worker(todo_id,address)
             self._event(event_id,todo_id,"native.decision",payload)
         return {"queued":event_id,**payload}
+
+    def queue_effect_resolution(self, todo_id, operation_id, outcome, evidence):
+        """A person's evidence settles one unknown SuperAgent effect through the host."""
+        if outcome not in ("confirmed","absent"):
+            raise Conflict("an effect resolution is confirmed or absent")
+        if not isinstance(operation_id,str) or not operation_id.strip() or len(operation_id)>200:
+            raise Conflict("an effect operation id is required")
+        if not isinstance(evidence,str) or not evidence.strip() or len(evidence)>8000:
+            raise Conflict("effect resolution requires concrete evidence")
+        if engine(self.root)!="superagent":
+            raise Conflict("effect resolution applies to the SuperAgent engine")
+        event_id="effect-resolve:"+uuid.uuid4().hex
+        payload={"operationId":operation_id.strip(),"outcome":outcome,"evidence":evidence.strip()}
+        with self.tx():
+            self.todo(todo_id)
+            self._event(event_id,todo_id,"effect.resolve",payload,force_pending=True)
+        return {"queued":event_id,"todo":todo_id,**payload}
 
     def recheck_environment(self, action_id, generation, evidence):
         with self.tx():

@@ -121,7 +121,8 @@ export class SuperAgent {
       source: 'effect', kind: 'effect.' + record.state, occurredAt: record.updatedAt,
       payload: { operationId: record.operationId, kind: record.kind, target: record.target, state: record.state,
         attempts: record.attempts, ...(record.receipt !== undefined ? { receipt: record.receipt } : {}),
-        ...(record.error ? { error: record.error } : {}), ...(record.settledBy ? { settledBy: record.settledBy } : {}) },
+        ...(record.error ? { error: record.error } : {}), ...(record.settledBy ? { settledBy: record.settledBy } : {}),
+        ...(record.personEvidence ? { personEvidence: record.personEvidence } : {}) },
       ...(record.source?.sessionId ? { sessionId: record.source.sessionId } : {}),
     });
   }
@@ -138,13 +139,15 @@ export class SuperAgent {
     this.runScheduler.wake();
   }
 
-  /** A person checked the receiver. The receipt event commits with the resolution. */
+  /** A person checked the receiver. The receipt event and the evidence commit with the resolution. */
   async resolveEffect(scope: Scope, operationId: string, outcome: 'confirmed' | 'absent', evidence: string): Promise<EffectRecord | undefined> {
     checkedScope(scope);
-    if (!evidence) throw new SuperAgentError(400, 'effect_evidence_required');
+    const checked = evidence.trim();
+    if (!checked) throw new SuperAgentError(400, 'effect_evidence_required');
     const record = await this.effects.transaction(async db => {
       const resolved = await this.effects.resolve(scope, operationId,
-        outcome === 'confirmed' ? { status: 'confirmed', receipt: { evidence } } : { status: 'absent' }, 'person', db);
+        outcome === 'confirmed' ? { status: 'confirmed', receipt: { evidence: checked }, evidence: checked } : { status: 'absent', evidence: checked },
+        'person', db);
       if (resolved) await this.submitReceipt(scope, resolved, db);
       return resolved;
     });

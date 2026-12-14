@@ -151,6 +151,127 @@ class SuperAgentBridgeTests(unittest.TestCase):
         self.assertEqual((reply["status"],reply["receipt"]["argv"]),("confirmed",["git","status","--short"]))
 
 
+class HumanSendTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.root=str(Path(self.tmp.name)/"chief")
+        self.store=Store(self.root)
+        self.store.create_todo("todo-a","goal","acceptance",["send"],auto=True)
+        self.store.bind("todo-a",{"address":"t1","core":"c","created_ms":1,"pid":1,"foreground_pid":1,"app":"w","session":None})
+        (Path(self.root)/"engine.json").write_text(json.dumps({"engine":"superagent"}))
+        self.store.engage_superagent()
+
+    def tearDown(self):
+        self.store.close();self.tmp.cleanup()
+
+    def poll(self):
+        with mock.patch("chief_time.identity.reconcile",return_value=[]),\
+             mock.patch("chief_time.group.sync",return_value=0),\
+             mock.patch("chief_time.cli.observe_workers"),\
+             mock.patch("chief_time.retirement.advance"):
+            return call({"op":"poll","root":self.root})[1]
+
+    def queued(self):
+        w=self.store.workers()[0]
+        return self.store.queue_human_send("todo-a",w["binding"],self.store.todo("todo-a")["revision"],"please inspect")
+
+    def test_a_queued_person_message_is_exposed_in_fifo_and_sent_through_its_action(self):
+        aid=self.queued()
+        reply=self.poll()
+        self.assertEqual(reply["human"],[{"id":aid,"todo":"todo-a","address":"t1","message":"please inspect","revision":self.store.todo("todo-a")["revision"]}])
+        with mock.patch.object(superagent_bridge.HC,"send",return_value={"started":True,"turn":2}) as sent:
+            self.assertEqual(call({"op":"human_send","root":self.root,"actionId":aid}),
+                             (0,{"status":"confirmed","receipt":{"action":aid,"turn":2,"address":"t1"}}))
+            self.assertEqual(sent.call_args.args[1],"please inspect\n\n[chief-msg:"+aid+"]")
+            self.assertEqual(call({"op":"human_send","root":self.root,"actionId":aid})[1]["status"],"confirmed")
+            self.assertEqual(sent.call_count,1)
+        self.assertEqual(self.store.row("SELECT state FROM actions WHERE id=?",(aid,))["state"],"confirmed")
+        self.assertEqual(self.poll()["human"],[])
+        self.assertEqual(call({"op":"human_status","root":self.root,"actionId":aid})[1]["status"],"confirmed")
+
+    def test_a_busy_target_keeps_the_message_queued_for_a_later_effect_retry(self):
+        aid=self.queued()
+        with mock.patch.object(superagent_bridge.HC,"send",side_effect=HCError("busy","not_ready_before_call")):
+            reply=call({"op":"human_send","root":self.root,"actionId":aid})[1]
+        self.assertEqual((reply["status"],reply["retryable"]),("failed",True))
+        self.assertEqual(self.store.row("SELECT state FROM actions WHERE id=?",(aid,))["state"],"prepared")
+        self.assertEqual(call({"op":"human_status","root":self.root,"actionId":aid})[1]["status"],"absent")
+        with mock.patch.object(superagent_bridge.HC,"send",return_value={"started":True,"turn":3}):
+            self.assertEqual(call({"op":"human_send","root":self.root,"actionId":aid})[1]["status"],"confirmed")
+
+    def test_an_unknown_person_send_is_never_resent(self):
+        aid=self.queued()
+        with mock.patch.object(superagent_bridge.HC,"send",side_effect=HCError("lost","unconfirmed")):
+            self.assertEqual(call({"op":"human_send","root":self.root,"actionId":aid})[0],3)
+        self.assertEqual((self.store.row("SELECT state FROM actions WHERE id=?",(aid,))["state"],
+                          call({"op":"human_status","root":self.root,"actionId":aid})[1]["status"]),("unknown","unknown"))
+        with mock.patch.object(superagent_bridge.HC,"send",return_value={"started":True}) as sent:
+            self.assertEqual(call({"op":"human_send","root":self.root,"actionId":aid})[0],3)
+            self.assertEqual(sent.call_count,0)
+        self.assertEqual(self.store.row("SELECT state FROM actions WHERE id=?",(aid,))["state"],"unknown")
+
+    def test_a_person_effect_resolution_also_closes_the_unknown_action(self):
+        aid=self.queued()
+        with mock.patch.object(superagent_bridge.HC,"send",side_effect=HCError("lost","unconfirmed")):
+            self.assertEqual(call({"op":"human_send","root":self.root,"actionId":aid})[0],3)
+        settled=call({"op":"human_settle","root":self.root,"actionId":aid,"outcome":"absent","evidence":"worker transcript has no such input"})
+        self.assertEqual(settled,(0,{"action":aid,"state":"absent"}))
+        self.assertEqual(self.store.row("SELECT state FROM actions WHERE id=?",(aid,))["state"],"absent")
+        self.assertEqual(call({"op":"human_settle","root":self.root,"actionId":aid,"outcome":"absent","evidence":"checked"})[1]["state"],"absent")
+
+    def test_the_last_busy_retry_releases_the_action_for_later_messages(self):
+        aid=self.queued()
+        with mock.patch.object(superagent_bridge.HC,"send",side_effect=HCError("busy","not_ready_before_call")):
+            reply=call({"op":"human_send","root":self.root,"actionId":aid,"attempts":10,"maxAttempts":10})[1]
+        self.assertEqual((reply["status"],reply["retryable"]),("failed",False))
+        self.assertEqual(self.store.row("SELECT state FROM actions WHERE id=?",(aid,))["state"],"absent")
+
+    def test_manual_mode_pauses_todos_and_still_admits_effect_resolution(self):
+        self.store.set_mode("manual")
+        self.assertEqual(self.poll()["todos"],[])
+        self.assertEqual(self.poll()["human"],[])
+        request={"op":"authorize","root":self.root,"kind":"hoopoe.send","todo":"todo-a","target":"t1"}
+        self.assertEqual(call(request)[0],3)
+        queued=self.store.queue_effect_resolution("todo-a","hoopoe:op-1","absent","worker transcript has no such input")
+        events=[e for e in self.poll()["events"] if e["kind"]=="effect.resolve"]
+        self.assertEqual([(e["id"],e["payload"]) for e in events],
+                         [(queued["queued"],{"operationId":"hoopoe:op-1","outcome":"absent","evidence":"worker transcript has no such input"})])
+        self.store.set_mode("auto")
+        self.assertEqual(self.poll()["todos"],["todo-a"])
+        self.assertEqual(call(request)[1]["decision"],"allow")
+
+    def test_effect_resolution_requires_a_person_evidence_and_an_unknown_effect_id(self):
+        from chief_time.store import Conflict
+        with self.assertRaisesRegex(Conflict,"concrete evidence"):
+            self.store.queue_effect_resolution("todo-a","hoopoe:op-1","absent","")
+        with self.assertRaisesRegex(Conflict,"confirmed or absent"):
+            self.store.queue_effect_resolution("todo-a","hoopoe:op-1","unknown","checked")
+        with self.assertRaisesRegex(Conflict,"operation id"):
+            self.store.queue_effect_resolution("todo-a","","absent","checked")
+        queued=self.store.queue_effect_resolution("todo-a","hoopoe:op-1","confirmed","worker screen shows the instruction")
+        self.assertEqual(self.store.row("SELECT kind FROM inbox WHERE id=?",(queued["queued"],))["kind"],"effect.resolve")
+
+    def test_effect_resolution_is_visible_after_the_todo_ends(self):
+        self.store.change_todo("todo-a",self.store.todo("todo-a")["revision"],status="completed",evidence=["tests"])
+        queued=self.store.queue_effect_resolution("todo-a","hoopoe:op-1","absent","worker transcript has no such input")
+        self.assertIn(queued["queued"],[e["id"] for e in self.store.pending_events()])
+        self.assertEqual(self.store.row("SELECT settled FROM inbox WHERE id=?",(queued["queued"],))["settled"],0)
+
+    def test_only_a_person_queues_effect_resolution_through_the_cli(self):
+        from chief_time import cli
+        argv=["chief-time","--root",self.root,"resolve-effect","--todo","todo-a","--operation","hoopoe:op-1",
+              "--outcome","absent","--evidence","worker transcript has no such input"]
+        with mock.patch.dict("os.environ",{},clear=False),mock.patch.object(sys,"argv",argv),\
+             mock.patch("sys.stdout",io.StringIO()) as out,mock.patch("sys.stderr",io.StringIO()):
+            os.environ.pop("HC_TERMINAL_ID",None)
+            self.assertEqual(cli.main(),0)
+        queued=json.loads(out.getvalue())["queued"]
+        row=self.store.row("SELECT kind,payload,settled FROM inbox WHERE id=?",(queued,))
+        self.assertEqual((row["kind"],row["settled"]),("effect.resolve",0))
+        self.assertEqual(json.loads(row["payload"]),{"operationId":"hoopoe:op-1","outcome":"absent",
+                                                     "evidence":"worker transcript has no such input"})
+
+
 class SuperAgentEngineTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()

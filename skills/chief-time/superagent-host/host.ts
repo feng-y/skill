@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { isSuperAgentError, SuperAgent, type Scope } from '@superagent/core';
+import { isSuperAgentError, SuperAgent, SuperAgentError, type EffectIntent, type Scope } from '@superagent/core';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
 import { claudeChief, codexChief, decideNative, hoopoeDefinition, hoopoeExecutors, type PersonDecision } from './chief.ts';
 
@@ -24,9 +24,35 @@ export function bridgeFor(root: string) {
 }
 
 type InboxRow = { id: string; todo: string | null; topic: string | null; kind: string; payload: unknown; created: number };
-type Poll = { profile: string; mode: string; todos: string[]; events: InboxRow[] };
+export type HumanSend = { id: string; todo: string; address: string; message: string; revision: number };
+export type Poll = { profile: string; mode: string; todos: string[]; events: InboxRow[]; human?: HumanSend[] };
 
 export const scopeOf = (profile: string, todo: string | null): Scope => ({ module: 'hoopoe', owner: profile, workRef: todo ?? 'profile' });
+
+/** A manual Profile pauses every Todo scope; auto resumes them without touching pending effects. */
+export function scopesFor(poll: Poll): Scope[] {
+  return [scopeOf(poll.profile, null), ...(poll.mode === 'auto' ? poll.todos.map(todo => scopeOf(poll.profile, todo)) : [])];
+}
+
+export function humanIntent(human: HumanSend): EffectIntent {
+  return {
+    operationId: 'hoopoe:human:' + human.id, kind: 'hoopoe.human', target: human.address,
+    input: { todo: human.todo, actionId: human.id, revision: human.revision },
+    authorization: { actionId: human.id, sender: 'human' }, maxAttempts: 10,
+  };
+}
+
+export async function recordHumanSends(agent: SuperAgent, profile: string, humans: HumanSend[]): Promise<void> {
+  for (const human of humans) await agent.effects.record(scopeOf(profile, human.todo), humanIntent(human));
+}
+
+export async function resolveFromInbox(agent: SuperAgent, scope: Scope, payload: unknown): Promise<ReturnType<SuperAgent['resolveEffect']>> {
+  const { operationId, outcome, evidence } = (payload ?? {}) as { operationId?: unknown; outcome?: unknown; evidence?: unknown };
+  if (typeof operationId !== 'string' || !operationId) throw new SuperAgentError(400, 'effect_operation_required');
+  if (outcome !== 'confirmed' && outcome !== 'absent') throw new SuperAgentError(400, 'effect_outcome_invalid');
+  if (typeof evidence !== 'string' || !evidence.trim()) throw new SuperAgentError(400, 'effect_evidence_required');
+  return agent.resolveEffect(scope, operationId, outcome, evidence);
+}
 
 async function main() {
   const { values } = parseArgs({ options: { root: { type: 'string' }, interval: { type: 'string', default: '10' } } });
@@ -57,11 +83,33 @@ async function main() {
     } else {
       const poll = reply as Poll;
       if (poll.mode === 'stopped') break;
-      scopes = [scopeOf(poll.profile, null), ...poll.todos.map(todo => scopeOf(poll.profile, todo))];
+      scopes = scopesFor(poll);
       if (!started) { agent.start(); started = true; }
+      if (poll.mode === 'auto' && poll.human?.length) {
+        await recordHumanSends(agent, poll.profile, poll.human);
+        await agent.dispatchEffects();
+        log({ human: poll.human.map(human => human.id) });
+      }
       for (const row of poll.events) {
         const scope = scopeOf(poll.profile, row.todo);
         const eventId = 'hoopoe:inbox:' + row.id;
+        if (row.kind === 'effect.resolve') {
+          try {
+            const payload = row.payload as { operationId?: string; outcome?: 'confirmed' | 'absent'; evidence?: string };
+            const resolved = await resolveFromInbox(agent, scope, row.payload);
+            const effect = resolved ?? (payload.operationId ? await agent.effects.get(scope, payload.operationId) : undefined);
+            if (effect?.kind === 'hoopoe.human') {
+              const { code, reply } = await bridge({ op: 'human_settle', actionId: (effect.input as { actionId?: string }).actionId,
+                outcome: payload.outcome, evidence: payload.evidence });
+              if (code !== 0) throw new Error('human_settle: ' + reply.message);
+              log({ todo: row.todo, resolve: row.id, state: effect.state, humanAction: reply.state });
+            } else log({ todo: row.todo, resolve: row.id, state: effect?.state ?? 'unchanged' });
+          } catch (error) {
+            if (!isSuperAgentError(error)) throw error;
+            log({ todo: row.todo, resolve: row.id, refused: error.code });
+          }
+          continue;
+        }
         if (row.kind === 'native.decision') {
           // Only a final refusal is acked here; any other error stops the host so the supervisor retries this row.
           try { log({ todo: row.todo, person: row.id, ...await decideNative(agent, scope, eventId, row.payload as PersonDecision) }); }

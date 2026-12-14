@@ -445,6 +445,8 @@ def parser():
     p=cmd("launch","id");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--cwd",required=True);p.add_argument("--on");p.add_argument("--intent-ref")
     group=p.add_mutually_exclusive_group(required=True);group.add_argument("--argv-json");group.add_argument("--profile")
     p=cmd("reconcile-action","action","state","evidence")
+    p=cmd("resolve-effect");p.add_argument("--todo",required=True);p.add_argument("--operation",required=True)
+    p.add_argument("--outcome",choices=["confirmed","absent"],required=True);p.add_argument("--evidence",required=True)
     p=cmd("grant-environment");p.add_argument("--todo",required=True);p.add_argument("--runtime",choices=["claude-code"],required=True);p.add_argument("--home",required=True);p.add_argument("--claude-dir",required=True);p.add_argument("--operation",choices=["install"],required=True)
     cmd("revoke-environment","grant")
     p=cmd("grant-permission");p.add_argument("--todo",required=True);p.add_argument("--worker",required=True,help="bound worker address with a pending native approval or question");p.add_argument("--decision",choices=["allow_once","deny","answer"],required=True)
@@ -949,6 +951,9 @@ def main():
             if a.state not in ("confirmed","absent") or not a.evidence.strip():
                 raise Conflict("reconcile requires confirmed/absent and concrete evidence")
             s.action_result(a.action,a.state,{"evidence":a.evidence});out({"action":a.action,"state":a.state})
+        elif c=="resolve-effect":
+            group_chat.human_only(s)
+            out(s.queue_effect_resolution(a.todo,a.operation,a.outcome,a.evidence))
         elif c=="note":
             if a.generation is not None:actor(s,h,a.generation)
             s.note(a.id,a.kind,a.scope,a.body,a.source);out({"note":a.id})
