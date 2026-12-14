@@ -1793,6 +1793,13 @@ class Store:
             self.db.execute("UPDATE actions SET state='unknown',updated=? WHERE id=?",(now(),aid))
             return {**a,"target":b,"intent":decode(a["intent"])}
 
+    def cancel_human_send(self,aid,reason):
+        with self.tx():
+            a=self.row("SELECT todo_id FROM actions WHERE id=? AND sender='human' AND state='prepared'",(aid,))
+            if not a:return
+            self.db.execute("UPDATE actions SET state='cancelled',receipt=?,updated=? WHERE id=?",(encode({"reason":reason}),now(),aid))
+            self._event("human-send-stale:"+aid,a["todo_id"],"human.send_cancelled",{"action":aid,"reason":reason})
+
     def defer_human_send(self,aid,reason):
         # Only called when the adapter proves that no send was attempted.
         with self.tx():

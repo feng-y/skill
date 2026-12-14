@@ -233,6 +233,8 @@ class HumanSendTests(unittest.TestCase):
             self.assertEqual(self.store.row("SELECT state FROM actions WHERE id=?",(head,))["state"],"cancelled")
             self.assertEqual([m["id"] for m in self.poll()["human"]],[following])
             send.assert_not_called()
+        self.assertEqual([json.loads(r["payload"])["action"] for r in self.store.rows(
+            "SELECT payload FROM inbox WHERE kind='human.send_cancelled'")],[head])
 
     def test_last_unadmitted_attempt_does_not_cancel_an_inflight_send(self):
         aid=self.queued()
@@ -245,6 +247,7 @@ class HumanSendTests(unittest.TestCase):
             self.assertEqual((code,reply["kind"]),(3,"human_send_unknown"))
             self.assertEqual(self.store.row("SELECT state FROM actions WHERE id=?",(aid,))["state"],"unknown")
             send.assert_not_called()
+        self.assertEqual(self.store.rows("SELECT id FROM inbox WHERE kind='human.send_cancelled'"),[])
 
     def test_the_last_busy_retry_releases_the_action_for_later_messages(self):
         aid=self.queued()

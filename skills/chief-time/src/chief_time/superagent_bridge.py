@@ -293,7 +293,7 @@ def human_send(req):
     admitted = store.admit_human_send(aid)
     if not admitted:
         if last_attempt:
-            store.cancel_action(aid, "human send was not admitted before its retry limit")
+            store.cancel_human_send(aid, "human send was not admitted before its retry limit")
         a = store.row("SELECT state,receipt FROM actions WHERE id=?", (aid,))
         if not a:
             return {"status": "failed", "retryable": False, "error": "human send action disappeared", "action": aid}

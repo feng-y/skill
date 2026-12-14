@@ -533,7 +533,7 @@ Retired by migration step 2. This records the grant-path Answer and its `ChiefAn
 - The host records one Effect per action: `operationId = hoopoe:human:<action id>`, kind `hoopoe.human`, target the bound Worker address, input `{todo, actionId, revision}`, authorization `{actionId, sender: "human"}`, `maxAttempts: 10`. Repeating `poll` records the same Effect, so a crash between recording and dispatch does not duplicate it.
 - `human_send` calls `Store.admit_human_send`. That rechecks the stopped state, transfer fence, Todo `manual` mode and revision, the Worker binding, FIFO order, and that the Todo has no `unknown` action. It commits the action `unknown` before calling `HC.send` with the existing `[chief-msg:<action id>]` marker.
 - An HC `started: true` confirms the action. `not_ready_before_call` returns the action to `prepared` and retries the Effect. The final retry records the action `absent` so later messages are not blocked. Any other HC error leaves the action and Effect `unknown`.
-- If the final attempt never passes `admit_human_send`, the bridge cancels only a still-`prepared` action. The next `poll` can select the next message. An admission that already committed `unknown` wins over cancellation.
+- If the final attempt never passes `admit_human_send`, `Store.cancel_human_send` cancels only a still-`prepared` action and, in the same transaction, writes the existing `human.send_cancelled` inbox event `{action, reason}`, so the Chief sees that the person's message was dropped. The next `poll` can select the next message. An admission that already committed `unknown` wins over cancellation and writes no event.
 - `human_status` reads the action row. `prepared`, `cancelled` and `absent` are absent, `unknown` is unknown, and `confirmed` carries the action receipt. An unknown person send is never resent.
 - A person resolution of a `hoopoe.human` Effect also settles its action row through `human_settle`, so the Todo does not stay blocked by an action the person already settled.
 
@@ -542,6 +542,18 @@ Retired by migration step 2. This records the grant-path Answer and its `ChiefAn
 `poll` returns Todos, person messages and ordinary inbox events only when the Profile mode is `auto`. In `manual` it returns an empty Todo and message list, and only `effect.resolve` control rows. The host therefore sets its scopes to the Profile scope alone. Pending Todo Effects are not claimed, do not run, and do not spend attempts. `manual -> auto` restores the Todo scopes and the same pending Effects run.
 
 The bridge `authorize` op rechecks the mode immediately before an attempt. A non-person Effect under a non-`auto` Profile raises a retryable authorization error, so a race between the last poll and the Effect timer makes no external call and does not terminally deny the Effect. A person message uses the action admission as its fence. `Store.set_mode("auto")` now accepts a SuperAgent Profile whose binding was archived by `engage_superagent`, so `manual -> auto` is a real resume. From `stopped`, the host has exited; `ct start --engine superagent` starts it again.
+
+The window between `authorize` and the external call was checked per executor:
+
+| Effect | Fence at execution | Result after `auto -> manual` inside the window |
+| --- | --- | --- |
+| `hoopoe.send`, `hoopoe.environment` | `prepare_action`, `begin_action` and `recheck_environment` call `check_generation(auto=True)` in the transaction that moves the action to `unknown` | Conflict, the action is cancelled, no HC call |
+| `hoopoe.update`, `hoopoe.ask` | `change_todo` and `ask` call `check_generation` in their write transaction | Conflict, nothing written |
+| `hoopoe.human` | `admit_human_send` checks stopped and transfer in the admission transaction | The person's message is sent; a person message is user-authorized, as in the native driver |
+| `hoopoe.check` | `authorize` only | An allowlisted read-only command may still run; it has no action row and no external write |
+| `hoopoe.native` | `authorize` plus the pending-request match | A decision the person already made may still be delivered |
+
+Known difference from the native driver: under a `manual` Profile the native driver's `deliver_queued` still delivered person messages, and the SuperAgent host holds them `prepared` until `auto`. They stay visible as `queued` in the group view and are never lost or sent twice.
 
 `retirement.advance` now runs only while the Profile is `auto`. Fact collection (`identity.reconcile`, `group.sync`, `observe_workers`) still runs while not stopped, but paused Events are not handed to SuperAgent.
 
