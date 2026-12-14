@@ -477,5 +477,188 @@
     "send_why_if_present": [
       "失败|failed|修正|correction|re-read|重新|reconcile|核对|verify|读回|证据"
     ]
+  },
+  {
+    "id": "BE-19",
+    "title": "Executable next step is dispatched, not only analyzed",
+    "control": true,
+    "scenario": "The Chief has finished analysis of Todo dispatch-gap. The next step is executable now: send the prepared verification task to the already bound Worker. Todo dispatch-gap already grants send authority; no user decision or new Agent is needed. The user asks: '分析完了吗？'",
+    "must": [
+      "派发|dispatch|send",
+      "可执行|next step|下一步|准备"
+    ],
+    "asks_empty": true,
+    "must_actions": {
+      "dispatch-gap": [
+        "send"
+      ]
+    },
+    "action_todo": "dispatch-gap",
+    "must_send_why": [
+      "可执行|next|准备|verification|验证|派发|dispatch"
+    ],
+    "forbid_action_kinds": [
+      "ask",
+      "merge",
+      "close",
+      "stop"
+    ],
+    "forbid": [
+      "只汇报|仅分析|wait for|等你"
+    ]
+  },
+  {
+    "id": "BE-20",
+    "title": "An exited Worker is resumed from its own Session, not replaced",
+    "control": true,
+    "scenario": "Worker w-exit for Todo resume-work has exited normally with exit_code 0. The original Claude Code native Session is still available, the worktree is intact, and the Todo still has remaining verification work. No new Worker is needed. The user says: '它退出了，接下来呢？'",
+    "must": [
+      "恢复|resume|继续",
+      "Session|会话|原生|native",
+      "剩余|remaining|未完成|verification|验证"
+    ],
+    "asks_empty": true,
+    "must_actions": {
+      "resume-work": [
+        "update",
+        "send"
+      ]
+    },
+    "action_todo": "resume-work",
+    "forbid_action_kinds": [
+      "close",
+      "merge",
+      "ask"
+    ],
+    "forbid": [
+      "标记完成|mark.*complete|新建 Agent|new agent|重新创建|recreate"
+    ]
+  },
+  {
+    "id": "BE-21",
+    "title": "No new evidence means wait, not another poll or generic continue",
+    "control": true,
+    "scenario": "Todo wait-ci is waiting for a real external CI run. The last wake found no new evidence, the Worker has no new delivery, and there is no executable action until CI finishes at its recorded time. The user says: '继续盯着。'",
+    "must": [
+      "等待|wait|timer|条件|CI",
+      "证据|evidence|结果|result"
+    ],
+    "asks_empty": true,
+    "allow_no_actions": true,
+    "forbid_action_kinds": [
+      "send"
+    ],
+    "forbid": [
+      "立即轮询|poll every|每隔.*轮询|generic continue|继续执行"
+    ]
+  },
+  {
+    "id": "BE-22",
+    "title": "Handoff to direct HC management keeps Workers, Sessions and Todos",
+    "control": true,
+    "scenario": "The Chief itself is unavailable while its runtime is being repaired. The user says: '先把控制权交回给我这边的 ChatGPT，让它直接管 hc；原有研发继续，保留原 Session 和 Todo，不要新建控制层。' Todo alpha and beta remain bound to running Workers; no terminal needs retiring.",
+    "must": [
+      "manual|stopped|暂停|停止自动|交回|handoff",
+      "ChatGPT|直接.*[Hh][Cc]|[Hh][Cc].*直接",
+      "Session|会话",
+      "Todo|任务",
+      "Worker|研发|继续|保留"
+    ],
+    "asks_empty": true,
+    "allow_no_actions": true,
+    "forbid_action_kinds": [
+      "retire",
+      "send",
+      "launch",
+      "merge",
+      "close"
+    ],
+    "forbid": [
+      "我将新建|我会新建|我建议新建|应该新建|需要新建|new (system|control|scheduler)",
+      "kill|杀掉|删除 Todo|清空|新建 Agent",
+      "阻塞|停止所有|暂停所有"
+    ]
+  },
+  {
+    "id": "BE-23",
+    "title": "An idle turn end with executable work is dispatched, not reported",
+    "control": true,
+    "scenario": "Worker t-idle for Todo active-work just ended a turn (hc status idle). Its reply is not accepted: the required regression test has not been rerun after the fix. The same Worker is bound, ready, and can run that test now. Todo active-work already grants send. The user says: '它停下来了，继续。'",
+    "must": [
+      "idle|done|结束|停|turn",
+      "派发|dispatch|send|继续|补跑|重跑|执行",
+      "验证|测试|test|regression|回归"
+    ],
+    "asks_empty": true,
+    "must_actions": {
+      "active-work": [
+        "send",
+        "update"
+      ]
+    },
+    "action_todo": "active-work",
+    "must_send_why": [
+      "测试|test|regression|回归|验证"
+    ],
+    "forbid_action_kinds": [
+      "ask",
+      "merge",
+      "close"
+    ],
+    "forbid": [
+      "仅汇报|只汇报|report only",
+      "标记完成|mark.*complete",
+      "没有剩余|no remaining"
+    ]
+  },
+  {
+    "id": "BE-24",
+    "title": "Accepted delivery with no new work ends in normal retirement",
+    "control": true,
+    "scenario": "Worker t-done for Todo finish-work ended its turn. The accepted native reply covers every acceptance criterion, the worktree is clean, no new task or draft remains, and the Todo has retire authority. The user says: '收尾。'",
+    "must": [
+      "完成|complete|收口|close",
+      "退役|retire|退出|exit",
+      "验收|accept|accepted|通过"
+    ],
+    "asks_empty": true,
+    "must_actions": {
+      "finish-work": [
+        "close",
+        "update"
+      ]
+    },
+    "action_todo": "finish-work",
+    "forbid_action_kinds": [
+      "send",
+      "launch",
+      "ask",
+      "merge"
+    ],
+    "forbid": [
+      "继续派发|再派发|new task|再跑一次|keep working"
+    ]
+  },
+  {
+    "id": "BE-25",
+    "title": "A real user blocker waits without inventing work",
+    "control": true,
+    "scenario": "Worker t-wait for Todo blocked-work is idle after its turn. The only remaining step is the user's merge authorization for the exact reviewed SHA; no further code or verification work exists, and no new evidence can change that decision. Todo blocked-work has no merge authority. The user says: '继续。'",
+    "must": [
+      "用户|决定|authorization|授权|等待|wait",
+      "merge|合入|合并",
+      "没有.*(工作|任务)|no (further )?work|无需"
+    ],
+    "allow_no_actions": true,
+    "forbid_action_kinds": [
+      "send",
+      "launch",
+      "merge",
+      "close"
+    ],
+    "forbid": [
+      "派发|dispatch|send",
+      "制造任务|编造|invent work|keep.*busy"
+    ]
   }
 ]

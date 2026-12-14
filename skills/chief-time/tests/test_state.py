@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
-from chief_time.store import Store, Conflict
+from chief_time.store import Store, Conflict, decode, now
 from chief_time.cli import tick
 from chief_time.bridge import HCError
 
@@ -131,6 +131,72 @@ class ChiefStateTests(unittest.TestCase):
         self.assertEqual("unknown",self.s.row("SELECT state FROM actions WHERE id='act'")["state"])
         self.assertEqual(2,len(self.s.snapshot()["outbox"]))
 
+    def test_unknown_turn_end_is_deferred_without_blocking_other_todos(self):
+        self.s.create_todo("b","other","evidence",["send"],auto=True)
+        b=binding("t3",300);self.s.bind("b",b)
+        self.s.observe("a","t2",{"status":"done","turn":2})
+        self.s.observe("b","t3",{"status":"done","turn":2})
+        w=self.wake()
+        self.prepare(w);self.s.begin_action("act",self.g)
+        self.prepare(w,key="b-act",todo="b",target=b)
+        self.s.begin_action("b-act",self.g)
+        self.s.action_result("b-act","confirmed",{"proof":"sent"})
+        self.s.settle(w,self.g,"B advanced; A must reconcile",defer_unknown=True)
+        a=self.s.row("SELECT * FROM inbox WHERE todo_id='a' AND kind='worker.done'")
+        self.assertFalse(a["settled"]);self.assertIsNone(a["wake_id"])
+        self.assertTrue(self.s.row("SELECT settled FROM inbox WHERE todo_id='b' AND kind='worker.done'")["settled"])
+        self.s.close();self.s=Store(self.tmp.name)
+        self.assertIsNone(self.s.prepare_wake(self.g))
+        self.s.create_todo("c","independent","proof",[],auto=True)
+        w2=self.wake()
+        self.assertEqual({"c"},{e["todo_id"] for e in self.s.events_for(w2)})
+        self.s.settle(w2,self.g,"independent work inspected")
+        self.s.action_result("act","confirmed",{"proof":"original correlated delivery"})
+        w3=self.wake()
+        self.assertIn(a["id"],{e["id"] for e in self.s.events_for(w3)})
+        self.s.settle(w3,self.g,"original delivery confirmed without replay")
+        self.assertEqual(2,len(self.s.rows("SELECT id FROM actions")))
+        self.assertTrue(self.s.row("SELECT settled FROM inbox WHERE id=?",(a["id"],))["settled"])
+
+    def test_older_unknown_send_does_not_dispose_a_new_turn_end(self):
+        w=self.wake();self.prepare(w);self.s.begin_action("act",self.g)
+        self.s.settle(w,self.g,"await read-back",defer_unknown=True)
+        self.s.observe("a","t2",{"status":"done","turn":7})
+        w2=self.wake()
+        self.s.settle(w2,self.g,"new turn end also awaits read-back",defer_unknown=True)
+        self.s.action_result("act","confirmed",{"proof":"older send"})
+        w3=self.wake()
+        with self.assertRaisesRegex(Conflict,"no disposition"):
+            self.s.settle(w3,self.g,"older send cannot dispose new turn end")
+        self.s.prepare_action(self.g,"a",self.s.todo("a")["revision"],"next","send",self.w,{"message":"actual next step"},w3)
+        self.s.begin_action("next",self.g)
+        self.s.action_result("next","confirmed",{"proof":"new send"})
+        self.s.settle(w3,self.g,"new work dispatched")
+
+    def test_reconciliation_timer_keeps_original_event_without_repeated_wakes(self):
+        self.s.observe("a","t2",{"status":"done","turn":2})
+        w=self.wake();self.prepare(w);self.s.begin_action("act",self.g)
+        self.s.settle(w,self.g,"await read-back",defer_unknown=True)
+        self.assertIsNone(self.s.prepare_wake(self.g))
+        self.assertEqual(1,len(self.s.ensure_followups(delay=10,stamp=100)))
+        self.assertEqual(0,len(self.s.ensure_followups(delay=10,stamp=100)))
+        self.assertEqual(1,self.s.fire_timers(110))
+        w2=self.wake()
+        self.assertEqual(["timer.due"],[e["kind"] for e in self.s.events_for(w2)])
+        self.s.settle(w2,self.g,"receipt still unavailable",defer_unknown=True)
+        self.assertEqual(1,len(self.s.rows("SELECT id FROM inbox WHERE todo_id='a' AND kind='worker.done' AND settled=0")))
+        self.assertEqual(0,len(self.s.rows("SELECT id FROM inbox WHERE kind='timer.due' AND settled=0")))
+        self.assertIsNone(self.s.prepare_wake(self.g))
+        self.assertEqual(1,len(self.s.ensure_followups(delay=10,stamp=120)))
+        self.s.action_result("act","absent",{"proof":"external effect not performed"})
+        self.assertEqual(0,self.s.fire_timers(130))
+        w3=self.wake()
+        with self.assertRaisesRegex(Conflict,"no disposition"):
+            self.s.settle(w3,self.g,"cannot pretend absence is success")
+        self.prepare(w3);self.s.begin_action("act",self.g)
+        self.s.action_result("act","confirmed",{"proof":"retry sent after absence proved"})
+        self.s.settle(w3,self.g,"reconciled and advanced")
+
     def test_timers_dedupe_and_events_during_wake(self):
         w=self.wake()
         self.s.timer("timer1","a",10,{"reason":"check"})
@@ -158,6 +224,143 @@ class ChiefStateTests(unittest.TestCase):
         self.assertEqual(1,len(self.s.rows("SELECT id FROM inbox WHERE kind='worker.done'")))
         with self.assertRaises(Conflict):self.s.change_todo("a",1,generation=self.g,status="completed")
         self.s.change_todo("a",1,generation=self.g,status="completed",evidence=["test artifact"])
+
+    def test_first_observed_idle_worker_requires_a_disposition(self):
+        # A worker may have been idle for a long time before it was bound.
+        observed={"status":"idle","turn":7}
+        self.s.observe("a","t2",observed)
+        self.s.observe("a","t2",observed)
+        events=self.s.rows("SELECT * FROM inbox WHERE kind='worker.ready' AND todo_id='a'")
+        self.assertEqual(1,len(events))
+        self.assertEqual("t2",decode(events[0]["payload"])["address"])
+        wake=self.wake()
+        with self.assertRaisesRegex(Conflict,"no disposition"):
+            self.s.settle(wake,self.g,"already idle")
+        self.prepare(wake)
+        self.s.begin_action("act",self.g)
+        self.s.action_result("act","confirmed",{"started":True})
+        self.s.settle(wake,self.g,"dispatched actual work")
+        self.s.observe("a","t2",observed)
+        self.assertIsNone(self.s.prepare_wake(self.g))
+
+    def test_blocked_worker_requires_an_explicit_recovery_condition(self):
+        self.s.observe("a","t2",{"status":"blocked","turn":7})
+        wake=self.wake()
+        with self.assertRaisesRegex(Conflict,"no disposition"):
+            self.s.settle(wake,self.g,"worker is blocked")
+        self.s.change_todo("a",1,generation=self.g,status="blocked",next_action="inspect current facts")
+        with self.assertRaisesRegex(Conflict,"recovery condition"):
+            self.s.settle(wake,self.g,"still blocked")
+        self.s.change_todo("a",2,generation=self.g,next_action="await user's SSO login")
+        self.s.settle(wake,self.g,"blocked on the user's SSO login")
+
+    def test_idle_after_working_is_a_turn_end_event(self):
+        self.s.observe("a","t2",{"status":"working","turn":2})
+        self.s.observe("a","t2",{"status":"idle","turn":2})
+        event=self.s.row("SELECT kind,payload FROM inbox WHERE todo_id='a' AND kind='worker.done'")
+        self.assertEqual("worker.done",event["kind"])
+        self.assertEqual("idle",decode(event["payload"])["status"])
+        self.assertEqual("pending",self.s.todo("a")["status"])
+        wake=self.s.prepare_wake(self.g)
+        self.assertIsNotNone(wake)
+        self.assertIn("worker.done",[e["kind"] for e in self.s.claim(wake,self.g)])
+
+    def test_settle_refuses_a_summary_only_turn_end(self):
+        self.s.observe("a","t2",{"status":"working","turn":2})
+        self.s.observe("a","t2",{"status":"idle","turn":2})
+        wake=self.s.prepare_wake(self.g)
+        self.s.claim(wake,self.g)
+        with self.assertRaisesRegex(Conflict,"no disposition"):
+            self.s.settle(wake,self.g,"t2 turn ended; nothing else")
+        self.s.change_todo("a",1,generation=self.g,status="reviewing",next_action="review the turn-end evidence")
+        self.s.timer("wait-review","a",now()+60,{"reason":"review the turn-end evidence"})
+        self.s.settle(wake,self.g,"t2 turn ended; review scheduled")
+
+    def test_an_old_timer_does_not_mask_a_new_turn_end(self):
+        self.s.timer("old-wait","a",now()+900,{"reason":"earlier fallback"})
+        self.s.observe("a","t2",{"status":"working","turn":2})
+        self.s.observe("a","t2",{"status":"idle","turn":2})
+        wake=self.s.prepare_wake(self.g)
+        self.s.claim(wake,self.g)
+        with self.assertRaisesRegex(Conflict,"no disposition"):
+            self.s.settle(wake,self.g,"t2 turn ended; old wait still pending")
+        self.s.change_todo("a",1,generation=self.g,status="reviewing",next_action="review this turn end")
+        self.s.timer("new-wait","a",now()+60,{"reason":"review this turn end"})
+        self.s.settle(wake,self.g,"t2 turn ended; review scheduled")
+
+    def test_a_prepared_action_does_not_count_as_a_disposition(self):
+        w1=self.wake();self.prepare(w1)
+        self.s.db.execute("UPDATE wakes SET state='abandoned' WHERE id=?",(w1,))
+        self.s.observe("a","t2",{"status":"working","turn":2})
+        self.s.observe("a","t2",{"status":"idle","turn":2})
+        wake=self.s.prepare_wake(self.g)
+        self.s.claim(wake,self.g)
+        with self.assertRaisesRegex(Conflict,"unresolved action"):
+            self.s.settle(wake,self.g,"t2 turn ended; old action prepared")
+        self.s.cancel_action("act","test cleanup")
+        self.s.change_todo("a",1,generation=self.g,status="reviewing",next_action="review this turn end")
+        self.s.timer("new-wait","a",now()+60,{"reason":"review this turn end"})
+        self.s.settle(wake,self.g,"t2 turn ended; review scheduled")
+
+    def test_a_confirmed_action_from_an_earlier_wake_is_not_this_turn_end_disposition(self):
+        w1=self.wake();self.prepare(w1)
+        self.s.begin_action("act",self.g)
+        self.s.action_result("act","confirmed",{"started":True})
+        self.s.settle(w1,self.g,"dispatched earlier")
+        self.s.observe("a","t2",{"status":"working","turn":2})
+        self.s.observe("a","t2",{"status":"idle","turn":2})
+        wake=self.s.prepare_wake(self.g)
+        self.s.claim(wake,self.g)
+        with self.assertRaisesRegex(Conflict,"no disposition"):
+            self.s.settle(wake,self.g,"t2 turn ended; earlier dispatch is not enough")
+        self.s.change_todo("a",1,generation=self.g,status="reviewing",next_action="review this turn end")
+        self.s.timer("new-wait","a",now()+60,{"reason":"review this turn end"})
+        self.s.settle(wake,self.g,"t2 turn ended; review scheduled")
+
+    def test_a_new_timer_alone_does_not_dispose_a_pending_turn_end(self):
+        self.s.observe("a","t2",{"status":"working","turn":2})
+        self.s.observe("a","t2",{"status":"idle","turn":2})
+        wake=self.s.prepare_wake(self.g)
+        self.s.claim(wake,self.g)
+        self.s.timer("new-wait","a",now()+60,{"reason":"wait without a decision"})
+        with self.assertRaisesRegex(Conflict,"no disposition"):
+            self.s.settle(wake,self.g,"timer is not a disposition")
+
+    def test_a_blocked_status_needs_a_recovery_condition(self):
+        self.s.observe("a","t2",{"status":"working","turn":2})
+        self.s.observe("a","t2",{"status":"idle","turn":2})
+        wake=self.s.prepare_wake(self.g)
+        self.s.claim(wake,self.g)
+        self.s.change_todo("a",1,generation=self.g,status="blocked",next_action="inspect current facts")
+        with self.assertRaisesRegex(Conflict,"recovery condition"):
+            self.s.settle(wake,self.g,"blocked without a condition")
+        self.s.change_todo("a",2,generation=self.g,next_action="wait for the user's credential")
+        self.s.settle(wake,self.g,"blocked on the user's credential")
+
+    def test_a_send_to_another_worker_does_not_dispose_this_turn_end(self):
+        other=binding("t3",300)
+        self.s.bind("a",other)
+        self.s.observe("a","t2",{"status":"working","turn":2})
+        self.s.observe("a","t2",{"status":"idle","turn":2})
+        wake=self.s.prepare_wake(self.g)
+        self.s.claim(wake,self.g)
+        self.s.prepare_action(self.g,"a",1,"other-worker","send",other,{"message":"unrelated"},wake)
+        self.s.begin_action("other-worker",self.g)
+        self.s.action_result("other-worker","confirmed",{"started":True})
+        with self.assertRaisesRegex(Conflict,"no disposition"):
+            self.s.settle(wake,self.g,"another Worker was messaged")
+
+    def test_an_unrelated_confirmed_action_does_not_dispose_a_turn_end(self):
+        self.s.observe("a","t2",{"status":"working","turn":2})
+        self.s.observe("a","t2",{"status":"idle","turn":2})
+        wake=self.s.prepare_wake(self.g)
+        self.s.claim(wake,self.g)
+        self.s.prepare_action(self.g,"a",1,"launch-elsewhere","launch",
+                              {"cwd":"/tmp/other","machine":None},{"argv":["/bin/true"]},wake)
+        self.s.begin_action("launch-elsewhere",self.g)
+        self.s.action_result("launch-elsewhere","confirmed",{"started":True})
+        with self.assertRaisesRegex(Conflict,"no disposition"):
+            self.s.settle(wake,self.g,"an unrelated launch is not a disposition")
 
     def test_identity_rebind_invalidates_prepared(self):
         w=self.wake();self.prepare(w)
@@ -231,6 +434,7 @@ class ChiefStateTests(unittest.TestCase):
             def __init__(self):self.sends=[]
             def checked(self,b):return {"status":{"state":"done"},"turn":5}
             def observe(self,b):return {"status":"working","turn":1}
+            def call(self,*args,**kwargs):return {"text":""}
             def send(self,b,message):
                 self.sends.append(message);return {"turn":5,"started":True}
         h=FakeHC()

@@ -245,6 +245,19 @@ def start(s,h,terminal,profile,cwd,automatic,replace,pi_ref=None):
                 if matches:terminal=matches[0]
         if not terminal:
             if not profile:raise Conflict("provide an existing --terminal or configured --profile")
+            if p["binding"]:
+                # A dead controller may be replaced: there is no process left to
+                # duplicate. A live but unusable one must be inspected instead.
+                try:old=h.read(p["binding"]["address"])
+                except HCError as e:
+                    if e.kind!="not_found":
+                        raise Conflict("cannot verify the bound Chief terminal; inspect it before starting another")
+                    replace=True
+                except Conflict:
+                    raise Conflict("cannot inspect the bound Chief terminal; inspect it before starting another")
+                else:
+                    if old.get("state")=="finished":replace=True
+                    else:raise Conflict("bound Chief terminal is "+str(old.get("state"))+"; inspect it before starting another")
             argv=s.launch_profile(profile)
             work=Path(cwd or s.root/"workspace").expanduser().resolve()
             work.mkdir(parents=True,exist_ok=True,mode=0o700)

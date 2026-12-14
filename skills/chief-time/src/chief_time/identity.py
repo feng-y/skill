@@ -249,8 +249,9 @@ def adopt_worker(s, h, todo_id, address, pi_ref=None):
                 raise Conflict("a Pi reference can only bind a local Pi terminal")
             pin,_=pi_session.live(t,path)
             b.update(pin)
-        if "retire" in s.todo(todo_id)["authority"] and not b.get("pi_ref"):
-            raise Conflict("normal retirement requires bind --pi-ref for a local Pi Worker")
+        if "retire" in s.todo(todo_id)["authority"] and (
+                b["app"] not in ("pi", "claude-code", "codex") or (b["app"] == "pi" and not b.get("pi_ref"))):
+            raise Conflict("normal retirement requires a supported native runtime")
         previous=s.row("SELECT binding FROM workers WHERE todo_id=? AND address=?",(todo_id,b["address"]))
         if previous and decode(previous["binding"])!=b:
             raise Conflict("release the previous Worker identity before binding a replacement")

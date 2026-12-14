@@ -36,6 +36,18 @@ class DriverTest(unittest.TestCase):
         self.assertEqual("inactive", result["state"])
         self.assertEqual("working", self.s.workers()[0]["observed"]["status"])
 
+    def test_due_followup_is_persisted_when_hc_observation_fails(self):
+        self.s.timer("followup", "t", now() - 1, {"reason": "recheck work"})
+        with patch.object(cli.identity, "reconcile", side_effect=OSError("HC unavailable")):
+            with self.assertRaisesRegex(OSError, "HC unavailable"):
+                cli.reconcile_once(self.s, self.h)
+        event = self.s.row("SELECT * FROM inbox WHERE id='timer:followup'")
+        self.assertIsNotNone(event)
+        self.assertFalse(event["settled"])
+        self.assertEqual(1, self.s.row("SELECT fired FROM timers WHERE id='followup'")["fired"])
+        self.assertEqual(0, self.s.fire_timers())
+        self.assertIsNone(self.s.open_wake())
+
     def test_pending_start_preserves_work_and_does_not_dispatch_a_wake(self):
         chief = binding("t1", 1)
         self.h.add(chief, "/chief")

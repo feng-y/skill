@@ -128,8 +128,8 @@ blob. The current `SKILL.md` and `local_goal_real.py` must still match those
 bytes. `operations.md` must be either the historical version or one of the
 reviewed revisions pinned in `LOCAL_GOAL_OPERATIONS_REVIEWED`: the
 `3a51c551…` Schema 11 command documentation, the GitHub-transport and
-start-recovery delta, and the `transfer-todo` delta. None of these document
-deltas reran the historical native eval. Any other revision of any input
+start-recovery delta, the `transfer-todo` delta, and the native-retirement
+delta. None of these document deltas reran the historical native eval. Any other revision of any input
 fails the gate. The
 current runner must also expose the same scoped commands, and the current
 contract must document all of them; that check is additive, not a replacement

@@ -182,8 +182,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", default=str(HERE))
     parser.add_argument("--parallel", type=int, default=3)
+    parser.add_argument("--case", action="append", default=[], help="run only these case ids")
     args = parser.parse_args()
     cases = json.loads((HERE / "cases.json").read_text())
+    if args.case: cases = [c for c in cases if c["id"] in args.case]
     contract = SKILL.read_text() + "\n\n" + OPERATIONS.read_text()
     contract_sha = hashlib.sha256(contract.encode()).hexdigest()
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.parallel)) as pool:
