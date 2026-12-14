@@ -124,6 +124,20 @@ test('Codex long approvals link only a unique wait result to the running cell', 
   assert.equal(await outcome([...running(), ...wait('1', 'call_B', 'aborted by user after 2.0s')]), 'unknown');
   assert.equal(await outcome([...running(),
     codex('custom_tool_call_output', {call_id: 'call_A', output: 'Process exited with code 0'}), ...wait()]), 'unknown');
+  assert.equal(await outcome([...running(),
+    codex('custom_tool_call', {name: 'exec', call_id: 'call_A', input: 'duplicate'}), ...wait()]), 'unknown');
+  assert.equal(await outcome([...running(), waitCall(), waitResult(), waitResult()]), 'unknown');
+  assert.equal(await outcome([
+    codex('custom_tool_call', {name: 'exec', call_id: 'call_A', input: 'x'.repeat(5000)}),
+    codex('custom_tool_call_output', {call_id: 'call_A',
+      output: 'Script running with cell ID 1\nWall time 31.0 seconds\nOutput:\n'}),
+    ...wait()]), 'unknown');
+  assert.equal(await outcome([
+    codex('custom_tool_call', {name: 'exec', call_id: 'call_A',
+      input: 'text(await tools.exec_command({cmd:"touch /tmp/marker"}))'}),
+    codex('custom_tool_call_output', {call_id: 'call_A',
+      output: 'Script running with cell ID 1\n' + 'x'.repeat(5000)}),
+    ...wait()]), 'unknown');
   assert.equal(await outcome([...running(), waitCall(), '{\n', waitResult()]), 'unknown');
   assert.equal(await outcome([...running(), waitCall(),
     {type: 'event_msg', payload: {type: 'task_complete', turn_id: 'next'}}, waitResult()]), 'unknown');
