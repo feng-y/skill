@@ -42,3 +42,15 @@ Shared Herdr Tools tarball SHA-256: 45ac457923139b6dfc17e5e1aba194c9b0152ba7efc7
 - Both Agents and their directories were disposable and cleaned after the test. No existing user Agent received input.
 
 Remaining acceptance: actual connection loss during native Answer/Approve key delivery. A proposed isolated TCP fault-injection execution was blocked before launch by the tool platform. The earlier RDR restart/recovery evidence and Herdr Tools lost-receipt regression remain valid, but neither constitutes this live interaction test. Do not claim physical or production network interruption was verified.
+
+## Native interaction recovery regression follow-up (2026-12-14)
+
+The normal automated test suites now cover the three interaction boundaries without manipulating a production connection:
+
+- Before dispatch: inspection failure after taking the request claim sends zero keys. A newly inspected matching request can be attempted once after inspection recovers.
+- After native dispatch: loss of a response for an Answer or an Approve does not erase the native result or permit a second submission. Confirmation depends on the exact native result.
+- Multi-question Answer: one acknowledged step and one unconfirmed step preserve partial progress (steps_sent=1, steps_total=3). The remaining step is not sent, and a fresh client cannot repeat the claimed request.
+
+Validation: TypeScript build and interaction tests (22/22) passed. Two existing RDR tests using real isolated TCP connections also passed: final output recovery after connection close and start acknowledgement loss with a single side effect.
+
+These are component-level interaction fault fixtures plus separate real TCP process recovery tests. They do not establish real connection loss during an actual native Answer or Approve. The previously blocked live test was not rerun or routed through another executor. No production service or user Agent was changed.
