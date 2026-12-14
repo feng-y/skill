@@ -288,11 +288,17 @@ def human_send(req):
         raise HCError("action " + aid + ": outcome is still unknown", "human_send_unknown")
     if a["state"] != "prepared":
         return {"status": "failed", "retryable": False, "error": "human send action is " + a["state"], "action": aid}
+    attempt, limit = req.get("attempts"), req.get("maxAttempts")
+    last_attempt = isinstance(attempt, int) and isinstance(limit, int) and attempt >= limit
     admitted = store.admit_human_send(aid)
     if not admitted:
-        a = store.row("SELECT state FROM actions WHERE id=?", (aid,))
+        if last_attempt:
+            store.cancel_action(aid, "human send was not admitted before its retry limit")
+        a = store.row("SELECT state,receipt FROM actions WHERE id=?", (aid,))
         if not a:
             return {"status": "failed", "retryable": False, "error": "human send action disappeared", "action": aid}
+        if a["state"] == "confirmed":
+            return {"status": "confirmed", "receipt": {"action": aid, **(decode(a["receipt"]) or {})}}
         if a["state"] == "unknown":
             raise HCError("action " + aid + ": outcome is still unknown", "human_send_unknown")
         if a["state"] == "prepared":
@@ -306,7 +312,7 @@ def human_send(req):
         return {"status": "failed", "retryable": False, "error": str(e), "action": aid}
     except HCError as e:
         if e.kind == "not_ready_before_call":
-            if isinstance(req.get("attempts"), int) and isinstance(req.get("maxAttempts"), int) and req["attempts"] >= req["maxAttempts"]:
+            if last_attempt:
                 store.action_result(aid, "absent", {"error": "human send was not delivered after its retry limit"})
                 return {"status": "failed", "retryable": False, "error": e.kind, "action": aid}
             store.defer_human_send(aid, str(e))

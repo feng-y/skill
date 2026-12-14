@@ -532,6 +532,7 @@ Retired by migration step 2. This records the grant-path Answer and its `ChiefAn
 - The host records one Effect per action: `operationId = hoopoe:human:<action id>`, kind `hoopoe.human`, target the bound Worker address, input `{todo, actionId, revision}`, authorization `{actionId, sender: "human"}`, `maxAttempts: 10`. Repeating `poll` records the same Effect, so a crash between recording and dispatch does not duplicate it.
 - `human_send` calls `Store.admit_human_send`. That rechecks the stopped state, transfer fence, Todo `manual` mode and revision, the Worker binding, FIFO order, and that the Todo has no `unknown` action. It commits the action `unknown` before calling `HC.send` with the existing `[chief-msg:<action id>]` marker.
 - An HC `started: true` confirms the action. `not_ready_before_call` returns the action to `prepared` and retries the Effect. The final retry records the action `absent` so later messages are not blocked. Any other HC error leaves the action and Effect `unknown`.
+- If the final attempt never passes `admit_human_send`, the bridge cancels only a still-`prepared` action. The next `poll` can select the next message. An admission that already committed `unknown` wins over cancellation.
 - `human_status` reads the action row. `prepared`, `cancelled` and `absent` are absent, `unknown` is unknown, and `confirmed` carries the action receipt. An unknown person send is never resent.
 - A person resolution of a `hoopoe.human` Effect also settles its action row through `human_settle`, so the Todo does not stay blocked by an action the person already settled.
 
@@ -562,7 +563,8 @@ The Effect state machine does not change. Person `confirmed` and `absent` still 
 
 ### Acceptance
 
-- `python3 -m unittest skills.chief-time.tests.test_superagent_bridge`: 51 pass. The new cases cover a person message delivered once through its action row, a busy target retried and then confirmed, an unknown send never resent, the final busy retry releasing the action, a person resolution closing the action, manual pause and auto resume, a resolution row on a completed Todo, and the CLI `resolve-effect` path.
+- `HumanSendTests`: 11 pass after the FIFO fix. A detached Worker held the first message at `prepared` before the fix. At the retry limit the fixed bridge exposes the next message without calling HC. A competing admission leaves the first action `unknown`.
+- `python3 -m unittest skills.chief-time.tests.test_superagent_bridge` at `68f9580`: 51 pass. The new cases cover a person message delivered once through its action row, a busy target retried and then confirmed, an unknown send never resent, the final busy retry releasing the action, a person resolution closing the action, manual pause and auto resume, a resolution row on a completed Todo, and the CLI `resolve-effect` path.
 - `node --import tsx --test superagent/test/effects.test.ts`: 11 pass, including F6 and F6b. F6 checks confirmed evidence survives in the receipt; F6b checks a person's absent evidence settles `failed` and never resends.
 - `node --test native.test.ts human.test.ts` in `skills/chief-time/superagent-host`: 5 pass. The new host cases cover one Effect for repeated person polls, no Chief authorize gate on a person message, manual and auto scopes, and resolution payload validation.
 - Affected Chief Time suites `test_deployment`, `test_state`, `test_mailbox`: 35 pass.

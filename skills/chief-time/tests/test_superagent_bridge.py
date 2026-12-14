@@ -219,6 +219,33 @@ class HumanSendTests(unittest.TestCase):
         self.assertEqual(self.store.row("SELECT state FROM actions WHERE id=?",(aid,))["state"],"absent")
         self.assertEqual(call({"op":"human_settle","root":self.root,"actionId":aid,"outcome":"absent","evidence":"checked"})[1]["state"],"absent")
 
+    def test_last_unadmitted_attempt_releases_the_fifo_head_without_sending(self):
+        head=self.queued()
+        following=self.queued()
+        self.store.db.execute("UPDATE workers SET route_state='detached' WHERE address='t1'")
+        req={"op":"human_send","root":self.root,"actionId":head,"maxAttempts":2}
+        with mock.patch.object(superagent_bridge.HC,"send") as send:
+            first=call({**req,"attempts":1})[1]
+            self.assertTrue(first["retryable"])
+            self.assertEqual([m["id"] for m in self.poll()["human"]],[head])
+            last=call({**req,"attempts":2})[1]
+            self.assertEqual((last["status"],last["retryable"]),("failed",False))
+            self.assertEqual(self.store.row("SELECT state FROM actions WHERE id=?",(head,))["state"],"cancelled")
+            self.assertEqual([m["id"] for m in self.poll()["human"]],[following])
+            send.assert_not_called()
+
+    def test_last_unadmitted_attempt_does_not_cancel_an_inflight_send(self):
+        aid=self.queued()
+        admit=Store.admit_human_send
+        def competing_admission(store, action):
+            self.assertTrue(admit(self.store,action))
+            return admit(store,action)
+        with mock.patch.object(Store,"admit_human_send",competing_admission),mock.patch.object(superagent_bridge.HC,"send") as send:
+            code,reply=call({"op":"human_send","root":self.root,"actionId":aid,"attempts":2,"maxAttempts":2})
+            self.assertEqual((code,reply["kind"]),(3,"human_send_unknown"))
+            self.assertEqual(self.store.row("SELECT state FROM actions WHERE id=?",(aid,))["state"],"unknown")
+            send.assert_not_called()
+
     def test_the_last_busy_retry_releases_the_action_for_later_messages(self):
         aid=self.queued()
         with mock.patch.object(superagent_bridge.HC,"send",side_effect=HCError("busy","not_ready_before_call")):
