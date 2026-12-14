@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { checkDeferredQuestions, type DeferredAnswer, type DeferredOperation } from '../deferred.js';
-import type { EffectExecutor, EffectProbe, EffectRecord, EffectResult } from '../effects.js';
+import type { EffectAuthorization, EffectExecutor, EffectProbe, EffectRecord, EffectResult } from '../effects.js';
 import type { RuntimeWait } from '../run.js';
 import { scopeId, type Scope } from '../scope.js';
 
@@ -14,13 +14,15 @@ export type NativeDecision = 'allow_once' | 'deny';
 /** What a native tool call ended as. Only `ran` and `rejected` say which decision the runtime acted on. */
 export type NativeOutcome = 'ran' | 'rejected' | 'aborted' | 'unknown';
 /**
- * The port's receipt. `refused` means the port proved no key reached the runtime. `returned` means the
+ * The port's receipt. `refused` means the port proved no key reached the runtime. `deferred` means the host
+ * paused admission before any key; the spent wait is claimed again on the next attempt. `returned` means the
  * port submitted the decision; `outcome` is what the runtime then recorded for the bound call, if known.
  * `answerMatch` is true only when the runtime recorded exactly the answers that were sent.
  * A port throws when it cannot tell whether the decision reached the runtime.
  */
 export type NativeReceipt =
   | { state: 'refused'; reason: string }
+  | { state: 'deferred' }
   | { state: 'returned'; request: string; outcome: NativeOutcome | null; answerMatch?: boolean | null; detail?: unknown };
 
 export interface NativeInteractionPort {
@@ -71,7 +73,7 @@ const expected: Record<NativeDecision, NativeOutcome> = { allow_once: 'ran', den
  * before any key; and otherwise throws so the Effect stays unknown and is never sent again.
  */
 export function nativeDecisionExecutor(port: NativeInteractionPort,
-  authorize: (effect: EffectRecord) => Promise<'allow' | 'deny'> | 'allow' | 'deny' = () => 'allow'): EffectExecutor {
+  authorize: (effect: EffectRecord) => Promise<EffectAuthorization> | EffectAuthorization = () => 'allow'): EffectExecutor {
   const plan = (effect: EffectRecord) => {
     if (!effect.wait) throw new Error('native decision without a wait');
     const request = nativeRequestOf(effect.wait.operation);
@@ -87,6 +89,7 @@ export function nativeDecisionExecutor(port: NativeInteractionPort,
     async execute(effect): Promise<EffectResult> {
       const step = plan(effect);
       const receipt = 'answers' in step ? await port.answer(step.request, step.answers) : await port.decide(step.request, step.decision);
+      if (receipt.state === 'deferred') return { status: 'deferred' };
       if (receipt.state === 'refused') return { status: 'failed', retryable: false, error: 'native_refused:' + receipt.reason };
       const proven = 'answers' in step ? receipt.answerMatch === true : receipt.outcome === expected[step.decision];
       if (receipt.request === step.request.request && proven) {

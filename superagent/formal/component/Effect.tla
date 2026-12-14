@@ -9,9 +9,9 @@ Idempotent == [s \in Scopes |-> s \in IdempotentScopes]
 States == {"none", "pending", "claimed", "confirmed", "failed", "unknown", "denied"}
 Terminal == {"confirmed", "failed", "denied"}
 
-VARIABLES eff, run, grant, delivered, inflight, clock, unauth
+VARIABLES eff, run, grant, delivered, inflight, clock, unauth, paused, pauseSpent
 
-vars == <<eff, run, grant, delivered, inflight, clock, unauth>>
+vars == <<eff, run, grant, delivered, inflight, clock, unauth, paused, pauseSpent>>
 
 None == [state |-> "none", attempts |-> 0, worker |-> "none", until |-> 0,
          checked |-> FALSE, executed |-> FALSE, uncertain |-> FALSE]
@@ -24,6 +24,8 @@ Init ==
   /\ inflight = [s \in Scopes |-> 0]
   /\ clock = 0
   /\ unauth = FALSE
+  /\ paused = FALSE
+  /\ pauseSpent = FALSE
 
 TypeOK ==
   /\ eff \in [Scopes -> [state : States, attempts : 0..MaxAttempts + 1,
@@ -35,6 +37,8 @@ TypeOK ==
   /\ inflight \in [Scopes -> 0..3]
   /\ clock \in 0..MaxClock
   /\ unauth \in BOOLEAN
+  /\ paused \in BOOLEAN
+  /\ pauseSpent \in BOOLEAN
 
 Live(w, s) == eff[s].state = "claimed" /\ eff[s].worker = w /\ eff[s].until > clock
 
@@ -79,10 +83,12 @@ Claim(w, s) ==
              !.worker = w, !.until = clock + Lease, !.checked = FALSE, !.executed = FALSE]]
   /\ UNCHANGED <<run, grant, delivered, inflight, clock, unauth>>
 
+\* Admission: the live grant and a running (not paused) host are read right before the call.
 Recheck(w, s) ==
   /\ Live(w, s)
   /\ ~eff[s].checked
   /\ grant[s]
+  /\ ~paused
   /\ eff' = [eff EXCEPT ![s].checked = TRUE]
   /\ UNCHANGED <<run, grant, delivered, inflight, clock, unauth>>
 
@@ -178,7 +184,30 @@ Tick ==
   /\ clock' = clock + 1
   /\ UNCHANGED <<eff, run, grant, delivered, inflight, unauth>>
 
-Next ==
+Pause ==
+  /\ ~paused
+  /\ paused' = TRUE
+  /\ UNCHANGED <<eff, run, grant, delivered, inflight, clock, unauth, pauseSpent>>
+
+Resume ==
+  /\ paused
+  /\ paused' = FALSE
+  /\ UNCHANGED <<eff, run, grant, delivered, inflight, clock, unauth, pauseSpent>>
+
+\* A paused host refuses admission before any call, at authorize or right before the call.
+\* The attempt goes back; only Bug "pause_spends" counts it as a retryable failure.
+Defer(w, s) ==
+  /\ Live(w, s)
+  /\ ~eff[s].executed
+  /\ paused
+  /\ IF Bug = "pause_spends"
+       THEN /\ eff' = [eff EXCEPT ![s] = Settle(s, Retry(s), eff[s].uncertain)]
+            /\ pauseSpent' = TRUE
+       ELSE /\ eff' = [eff EXCEPT ![s] = [Settle(s, "pending", eff[s].uncertain) EXCEPT !.attempts = eff[s].attempts - 1]]
+            /\ UNCHANGED pauseSpent
+  /\ UNCHANGED <<run, grant, delivered, inflight, clock, unauth, paused>>
+
+Core ==
   \/ \E s \in Scopes:
        \/ StartRun(s) \/ Decide(s) \/ Commit(s) \/ CrashRun(s) \/ Deliver(s) \/ Expire(s)
        \/ ReconcileConfirmed(s) \/ ReconcileAbsent(s) \/ RequeueIdempotent(s) \/ PersonResolve(s)
@@ -187,6 +216,11 @@ Next ==
        \/ Claim(w, s) \/ Recheck(w, s) \/ Deny(w, s) \/ Execute(w, s) \/ Confirm(w, s)
        \/ UnknownOwnClaim(w, s) \/ Fail(w, s, TRUE) \/ Fail(w, s, FALSE)
   \/ Tick
+
+Next ==
+  \/ Core /\ UNCHANGED <<paused, pauseSpent>>
+  \/ Pause \/ Resume
+  \/ \E w \in Workers, s \in Scopes: Defer(w, s)
 
 Spec == Init /\ [][Next]_vars
 
@@ -199,6 +233,8 @@ FailedNoEffect == \A s \in Scopes: eff[s].state = "failed" => delivered[s] = 0 /
 DeniedNoEffect == \A s \in Scopes: eff[s].state = "denied" => delivered[s] = 0 /\ inflight[s] = 0
 
 ExecuteAfterRecheck == ~unauth
+
+PauseKeepsAttempt == ~pauseSpent
 
 IntentWithAck == \A s \in Scopes: (run[s] = "done") <=> (eff[s].state /= "none")
 

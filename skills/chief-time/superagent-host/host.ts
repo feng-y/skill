@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { isSuperAgentError, SuperAgent, SuperAgentError, type EffectIntent, type Scope } from '@superagent/core';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
-import { claudeChief, codexChief, decideNative, hoopoeDefinition, hoopoeExecutors, type PersonDecision } from './chief.ts';
+import { claudeChief, codexChief, decideNative, hoopoeDefinition, hoopoeExecutors, type Bridge, type PersonDecision } from './chief.ts';
 
 export type BridgeReply = { code: number; reply: Record<string, any> };
 
@@ -29,9 +29,16 @@ export type Poll = { profile: string; mode: string; todos: string[]; events: Inb
 
 export const scopeOf = (profile: string, todo: string | null): Scope => ({ module: 'hoopoe', owner: profile, workRef: todo ?? 'profile' });
 
-/** A manual Profile pauses every Todo scope; auto resumes them without touching pending effects. */
+/** A manual Profile pauses every Todo Run; auto resumes them without touching pending effects. */
 export function scopesFor(poll: Poll): Scope[] {
   return [scopeOf(poll.profile, null), ...(poll.mode === 'auto' ? poll.todos.map(todo => scopeOf(poll.profile, todo)) : [])];
+}
+
+/** Under manual, only Todos with a person's queued message dispatch effects; their other effects defer at authorize. */
+export function effectScopesFor(poll: Poll): Scope[] {
+  if (poll.mode === 'auto') return scopesFor(poll);
+  const todos = [...new Set((poll.human ?? []).map(human => human.todo))];
+  return [scopeOf(poll.profile, null), ...todos.map(todo => scopeOf(poll.profile, todo))];
 }
 
 export function humanIntent(human: HumanSend): EffectIntent {
@@ -54,6 +61,19 @@ export async function resolveFromInbox(agent: SuperAgent, scope: Scope, payload:
   return agent.resolveEffect(scope, operationId, outcome, evidence);
 }
 
+/** Closes a person's action only for this settlement, or for a crash replay of the same persisted one. */
+export async function settleFromInbox(agent: SuperAgent, bridge: Bridge, scope: Scope, payload: unknown) {
+  const resolved = await resolveFromInbox(agent, scope, payload);
+  const { operationId, outcome, evidence } = payload as { operationId: string; outcome: 'confirmed' | 'absent'; evidence: string };
+  const effect = resolved ?? await agent.effects.get(scope, operationId);
+  const replay = !resolved && effect?.settledBy === 'person' && effect.personEvidence === evidence.trim()
+    && effect.state === (outcome === 'confirmed' ? 'confirmed' : 'failed');
+  if (effect?.kind !== 'hoopoe.human' || !(resolved || replay)) return { state: effect?.state ?? 'unchanged' };
+  const { code, reply } = await bridge({ op: 'human_settle', actionId: (effect.input as { actionId?: string }).actionId, outcome, evidence });
+  if (code !== 0) throw new Error('human_settle: ' + reply.message);
+  return { state: effect.state, humanAction: reply.state as string };
+}
+
 async function main() {
   const { values } = parseArgs({ options: { root: { type: 'string' }, interval: { type: 'string', default: '10' } } });
   if (!values.root) throw new Error('--root is required');
@@ -63,12 +83,14 @@ async function main() {
   mkdirSync(join(root, 'superagent'), { recursive: true, mode: 0o700 });
   const store = new SqliteDocumentStore(join(root, 'superagent', 'superagent.db'));
   let scopes: Scope[] = [];
+  let effectScopes: Scope[] = [];
   const here = dirname(fileURLToPath(import.meta.url));
   const soul = [readFileSync(join(here, '..', 'SKILL.md'), 'utf8'), readFileSync(join(here, 'chief.md'), 'utf8')].join('\n\n');
   const chiefDir = join(root, 'superagent', 'chief');
   const chief = process.env.CHIEF_SUPERAGENT_RUNTIME === 'claude-code' ? claudeChief(chiefDir) : codexChief(chiefDir);
   const log = (value: object) => console.log(JSON.stringify({ at: new Date().toISOString(), ...value }));
   const agent: SuperAgent = new SuperAgent({ store, instanceId: 'hoopoe-' + process.pid, scopes: async () => scopes,
+    effectScopes: async () => effectScopes,
     definition: { ...hoopoeDefinition(bridge, chief, () => agent, soul),
       onOutcome: (scope, event, outcome) => log({ todo: scope.workRef, event: event.eventId, outcome: outcome.state,
         summary: outcome.state === 'completed' ? outcome.summary : undefined,
@@ -84,8 +106,9 @@ async function main() {
       const poll = reply as Poll;
       if (poll.mode === 'stopped') break;
       scopes = scopesFor(poll);
+      effectScopes = effectScopesFor(poll);
       if (!started) { agent.start(); started = true; }
-      if (poll.mode === 'auto' && poll.human?.length) {
+      if (poll.human?.length) {
         await recordHumanSends(agent, poll.profile, poll.human);
         await agent.dispatchEffects();
         log({ human: poll.human.map(human => human.id) });
@@ -95,15 +118,7 @@ async function main() {
         const eventId = 'hoopoe:inbox:' + row.id;
         if (row.kind === 'effect.resolve') {
           try {
-            const payload = row.payload as { operationId?: string; outcome?: 'confirmed' | 'absent'; evidence?: string };
-            const resolved = await resolveFromInbox(agent, scope, row.payload);
-            const effect = resolved ?? (payload.operationId ? await agent.effects.get(scope, payload.operationId) : undefined);
-            if (effect?.kind === 'hoopoe.human') {
-              const { code, reply } = await bridge({ op: 'human_settle', actionId: (effect.input as { actionId?: string }).actionId,
-                outcome: payload.outcome, evidence: payload.evidence });
-              if (code !== 0) throw new Error('human_settle: ' + reply.message);
-              log({ todo: row.todo, resolve: row.id, state: effect.state, humanAction: reply.state });
-            } else log({ todo: row.todo, resolve: row.id, state: effect?.state ?? 'unchanged' });
+            log({ todo: row.todo, resolve: row.id, ...await settleFromInbox(agent, bridge, scope, row.payload) });
           } catch (error) {
             if (!isSuperAgentError(error)) throw error;
             log({ todo: row.todo, resolve: row.id, refused: error.code });

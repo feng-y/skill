@@ -529,31 +529,33 @@ Retired by migration step 2. This records the grant-path Answer and its `ChiefAn
 
 `ct say @worker` still runs `Store.queue_human_send`: it puts the Todo in `manual`, cancels prepared Chief actions, and writes one `sender='human'` action row. The SuperAgent host now owns its delivery instead of leaving it in a queue that the native driver alone drained.
 
-- `poll` returns `human`: the first `prepared` person message per Todo, when the Profile is `auto`, the Todo is `manual`, and the Todo has no `unknown` action. Later messages keep FIFO order.
+- `poll` returns `human`: the first `prepared` person message per Todo, when the Profile is not `stopped`, the Todo is `manual`, and the Todo has no `unknown` action. Later messages keep FIFO order.
 - The host records one Effect per action: `operationId = hoopoe:human:<action id>`, kind `hoopoe.human`, target the bound Worker address, input `{todo, actionId, revision}`, authorization `{actionId, sender: "human"}`, `maxAttempts: 10`. Repeating `poll` records the same Effect, so a crash between recording and dispatch does not duplicate it.
 - `human_send` calls `Store.admit_human_send`. That rechecks the stopped state, transfer fence, Todo `manual` mode and revision, the Worker binding, FIFO order, and that the Todo has no `unknown` action. It commits the action `unknown` before calling `HC.send` with the existing `[chief-msg:<action id>]` marker.
 - An HC `started: true` confirms the action. `not_ready_before_call` returns the action to `prepared` and retries the Effect. The final retry records the action `absent` so later messages are not blocked. Any other HC error leaves the action and Effect `unknown`.
-- If the final attempt never passes `admit_human_send`, `Store.cancel_human_send` cancels only a still-`prepared` action and, in the same transaction, writes the existing `human.send_cancelled` inbox event `{action, reason}`, so the Chief sees that the person's message was dropped. The next `poll` can select the next message. An admission that already committed `unknown` wins over cancellation and writes no event.
+- If the final attempt never passes `admit_human_send`, `Store.cancel_human_send` cancels only a still-`prepared` action and, in the same transaction, writes the existing `human.send_cancelled` inbox event `{action, reason}`. The Todo inbox therefore records that the person's message was dropped. A `manual` Todo's events stay out of `pending_events`, so the Chief reads this record only after the Todo returns to `auto`. The next `poll` can select the next message. An admission that already committed `unknown` wins over cancellation and writes no event. Under a `stopped` Profile the attempt defers instead, so a stop never cancels a person's message.
 - `human_status` reads the action row. `prepared`, `cancelled` and `absent` are absent, `unknown` is unknown, and `confirmed` carries the action receipt. An unknown person send is never resent.
-- A person resolution of a `hoopoe.human` Effect also settles its action row through `human_settle`, so the Todo does not stay blocked by an action the person already settled.
+- A person resolution of a `hoopoe.human` Effect also settles its action row through `human_settle`. The host calls it only when that resolution settled the Effect, or when it replays the same person settlement (same outcome and trimmed evidence) after a crash. A resolution that the Effect refused, because it is pending, claimed or settled differently, leaves the action row alone.
 
-### Manual pauses Todo work without losing it
+### Manual pauses Chief automatic work, not person messages
 
-`poll` returns Todos, person messages and ordinary inbox events only when the Profile mode is `auto`. In `manual` it returns an empty Todo and message list, and only `effect.resolve` control rows. The host therefore sets its scopes to the Profile scope alone. Pending Todo Effects are not claimed, do not run, and do not spend attempts. `manual -> auto` restores the Todo scopes and the same pending Effects run.
+`references/operations.md` defines `manual` as a pause of the Chief's automatic work. A person's `ct say @Worker` is still delivered, as the native driver's `deliver_queued` did. `stopped` and an export transfer block both.
 
-The bridge `authorize` op rechecks the mode immediately before an attempt. A non-person Effect under a non-`auto` Profile raises a retryable authorization error, so a race between the last poll and the Effect timer makes no external call and does not terminally deny the Effect. A person message uses the action admission as its fence. `Store.set_mode("auto")` now accepts a SuperAgent Profile whose binding was archived by `engage_superagent`, so `manual -> auto` is a real resume. From `stopped`, the host has exited; `ct start --engine superagent` starts it again.
+`poll` returns Todos and ordinary inbox events only when the Profile mode is `auto`. In `manual` it returns no Todos, the person messages, and only `effect.resolve` control rows. The host gives SuperAgent two scope sets. Run scopes are the Profile scope alone, so no Chief Run starts. Effect scopes (`SuperAgentOptions.effectScopes`) are the Profile scope plus each Todo that has a queued person message, so its `hoopoe.human` Effect dispatches. `manual -> auto` restores the Todo scopes and the same pending Effects run.
 
-The window between `authorize` and the external call was checked per executor:
+A pause never spends an Effect attempt. SuperAgent core gained one outcome for this. `authorize` may return `defer`, and an executor may return `{status: "deferred"}`. Both settle the Effect back to `pending` with the claimed attempt returned and a retry delay, and write no receipt. A paused final attempt therefore stays `pending` and runs once after resume. The bridge `authorize` op returns `defer` for any non-person Effect under a non-`auto` Profile, so a race between the last poll and the Effect timer makes no external call. A person message uses the action admission as its fence. `Store.set_mode("auto")` now accepts a SuperAgent Profile whose binding was archived by `engage_superagent`, so `manual -> auto` is a real resume. From `stopped`, the host has exited; `ct start --engine superagent` starts it again.
+
+The window between `authorize` and the external call was checked per executor. Each executor reads the pause again right before its call:
 
 | Effect | Fence at execution | Result after `auto -> manual` inside the window |
 | --- | --- | --- |
-| `hoopoe.send`, `hoopoe.environment` | `prepare_action`, `begin_action` and `recheck_environment` call `check_generation(auto=True)` in the transaction that moves the action to `unknown` | Conflict, the action is cancelled, no HC call |
-| `hoopoe.update`, `hoopoe.ask` | `change_todo` and `ask` call `check_generation` in their write transaction | Conflict, nothing written |
-| `hoopoe.human` | `admit_human_send` checks stopped and transfer in the admission transaction | The person's message is sent; a person message is user-authorized, as in the native driver |
-| `hoopoe.check` | `authorize` only | An allowlisted read-only command may still run; it has no action row and no external write |
-| `hoopoe.native` | `authorize` plus the pending-request match | A decision the person already made may still be delivered |
+| `hoopoe.send`, `hoopoe.environment` | `paused()` before the action row; `prepare_action`, `begin_action` and `recheck_environment` call `check_generation(auto=True)` in the transaction that moves the action to `unknown` | Deferred, the action is cancelled if it was prepared, no HC call |
+| `hoopoe.update`, `hoopoe.ask` | `change_todo` and `ask` call `check_generation` in their write transaction | Deferred, nothing written |
+| `hoopoe.check` | `paused()` before the command | Deferred, no command runs |
+| `hoopoe.native` | `native_decide` reads `paused()` before any key; the claimed wait decision is reused on the next attempt | Deferred, no key sent |
+| `hoopoe.human` | `admit_human_send` checks stopped and transfer in the admission transaction | Under `manual` the person's message is sent; under `stopped` the attempt defers |
 
-Known difference from the native driver: under a `manual` Profile the native driver's `deliver_queued` still delivered person messages, and the SuperAgent host holds them `prepared` until `auto`. They stay visible as `queued` in the group view and are never lost or sent twice.
+A small window remains between the last `paused()` read and the HC or command call. HC has no fencing token, so the bridge cannot close it.
 
 `retirement.advance` now runs only while the Profile is `auto`. Fact collection (`identity.reconcile`, `group.sync`, `observe_workers`) still runs while not stopped, but paused Events are not handed to SuperAgent.
 
@@ -564,11 +566,13 @@ Known difference from the native driver: under a `manual` Profile the native dri
 - The evidence is stored on the Effect as `personEvidence`, in the settlement receipt event payload, and in the inbox row. A later status settlement or confirmed receipt does not erase it.
 - `confirmed` settles the Effect `confirmed` with `settledBy: person`. `absent` settles it `failed` with `settledBy: person`. Absent is final, so the native executor is never resent.
 - The settlement receipt commits with the resolution and wakes the next Run. Refusals are logged and the row is acked; a non-SuperAgent failure stops the host so the supervisor retries the same row.
-- For a person message, the host also calls `human_settle` so the action row moves to the same `confirmed` or `absent` state.
+- For a person message, the host also calls `human_settle` under the rule above, so the action row moves to the same `confirmed` or `absent` state.
 
 ### Formal note
 
-The Effect state machine does not change. Person `confirmed` and `absent` still map to the existing `PersonResolve` transitions in `superagent/formal/component/Effect.tla`, and an absent person decision remains terminal. Manual mode is a scheduler eligibility gate, not a new Effect state. The new `personEvidence` field is audit metadata. No TLA+ model or SANY run was required for this slice.
+Person `confirmed` and `absent` still map to the existing `PersonResolve` transitions in `superagent/formal/component/Effect.tla`, and an absent person decision remains terminal. The new `personEvidence` field is audit metadata.
+
+The pause changes the Effect state machine, so `Effect.tla` now models it. `Pause` and `Resume` flip a host `paused` flag. `Recheck`, the read right before the call, requires the host not paused. `Defer` takes a claimed, unexecuted Effect under a pause back to `pending` with its attempt returned. With `Defer` refunding attempts, every existing Effect invariant, including `OneEffect` and `AttemptsBound`, still holds in the positive model. `PauseKeepsAttempt` is a flag that only the buggy settlement sets. The negative model `negative/EffectPauseSpends` settles a deferred attempt as a retry, and TLC finds a `PauseKeepsAttempt` counterexample. `NativeDecision.tla` gains `Defer`, which returns a claimed Effect whose wait decision is already spent; `OneKey` and `KeyMatchesDecision` still hold.
 
 ### Changed files
 
@@ -581,3 +585,15 @@ The Effect state machine does not change. Person `confirmed` and `absent` still 
 - `node --import tsx --test superagent/test/effects.test.ts`: 11 pass, including F6 and F6b. F6 checks confirmed evidence survives in the receipt; F6b checks a person's absent evidence settles `failed` and never resends.
 - `node --test native.test.ts human.test.ts` in `skills/chief-time/superagent-host`: 5 pass. The new host cases cover one Effect for repeated person polls, no Chief authorize gate on a person message, manual and auto scopes, and resolution payload validation.
 - Affected Chief Time suites `test_deployment`, `test_state`, `test_mailbox`: 35 pass.
+
+### Revision 2 after the independent review of `6e6d313`
+
+The reviewer held `6e6d313` on five points. A pause had no fence at `check` and `native` execution. A pause burned attempts, because `authorize` threw and the last attempt became terminal. Manual held person messages that the operations reference says it delivers. `human_settle` closed an action whose Effect the resolution had refused. The cancel bullet said the Chief sees an event that a `manual` Todo hides. This revision fixes all five as described above.
+
+Changed files: `superagent/src/{effects.ts,superagent.ts,adapters/native-interaction.ts}` (`defer` authorization, `deferred` result and settlement, `effectScopes`, native `deferred` receipt), `superagent/formal/component/{Effect.tla,Effect.cfg,NativeDecision.tla}`, `superagent/formal/negative/EffectPauseSpends.{tla,cfg}`, `superagent/formal/verify-formal.sh`, the bridge executors, `host.ts` (`effectScopesFor`, `settleFromInbox`), `chief.ts`, and tests.
+
+- `superagent/test/effects.test.ts` F11: a paused admission on the only attempt stays `pending` with attempts 0, no call and no receipt, then runs once after resume. Removing the attempt refund fails F11. F12: Effect scopes drain one Todo's Effects while Run scopes are empty.
+- `superagent/test/native-decision.test.ts` N8: a host pause after the wait is spent returns the attempt; the next attempt claims the same wait and sends one key.
+- `superagent-host/human.test.ts`: manual Effect scopes include only Todos with a queued person message. `settleFromInbox` calls `human_settle` for a settled or replayed person resolution, and not for a refused one. Removing that guard fails the test.
+- `test_superagent_bridge.py`: 55 pass. New cases cover every executor deferring under a pause with no HC call, command or action row; manual delivering a person message; and `stopped` deferring it without cancelling. Removing the `check` pause read fails the executor case.
+- Formal: `verify-formal.sh` passed and regenerated `superagent/formal/evidence`. `Effect` explored 28,460,096 distinct states with no error in 13 min 03 s, close to the script's 900 s timeout. `NativeDecision` explored 2,784. `EffectPauseSpends` violates `PauseKeepsAttempt`, and every other negative violates its named invariant (`summary.tsv`).

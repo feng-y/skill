@@ -238,3 +238,32 @@ test('N7: only a structured question can carry a delivery on an input wait, and 
   await assert.rejects(agent.deferred.open(repoA, { ...plain, questions: [{ ...questions[0]!, options: [] }] }), { code: 'invalid_deferred_request' });
   store.close();
 });
+
+test('N8: a host pause after the wait is spent returns the attempt; the next attempt claims the same wait and keys once', async () => {
+  const port = new Port();
+  const w = randomUUID();
+  const run = async (input: RuntimeInput): Promise<RuntimeOutcome> => input.event.kind === 'agent.blocked'
+    ? { state: 'completed', waits: waitsFor({ [w]: request('r1') }) } : { state: 'completed' };
+  const { agent, store } = host(port, run);
+  await agent.submit(repoA, { eventId: 'blocked-1', source: 'agent', kind: 'agent.blocked', occurredAt: 1, payload: {} });
+  await agent.drain();
+  await agent.answer(repoA, w, 'approve');
+  const keyed = port.reply;
+  const keys: string[] = [];
+  let paused = true;
+  port.reply = (native, decision) => {
+    if (paused) return { state: 'deferred' };
+    keys.push(native.request);
+    return keyed(native, decision);
+  };
+  await agent.dispatchEffects();
+  const held = await agent.effects.get(repoA, 'deferred:' + w);
+  assert.deepEqual([held?.state, held?.attempts, keys], ['pending', 0, []]);
+  assert.equal((await agent.deferred.get(repoA, w))?.state, 'consumed');
+  paused = false;
+  await new Promise(resolve => setTimeout(resolve, 20));
+  await agent.dispatchEffects();
+  assert.equal((await agent.effects.get(repoA, 'deferred:' + w))?.state, 'confirmed');
+  assert.deepEqual(keys, ['r1']);
+  store.close();
+});

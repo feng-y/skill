@@ -1,8 +1,8 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
 Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
 (Use the -nowarning option to disable this warning.)
-Running breadth-first search Model-Checking with fp 114 and seed 496775587186700081 with 8 workers on 48 cores with 30688MB heap and 64MB offheap memory [pid: 47996] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file /tmp/superagent-formal-5Ztltz/Memory/src/Memory.tla
+Running breadth-first search Model-Checking with fp 6 and seed -6355792596891490471 with 4 workers on 48 cores with 30688MB heap and 64MB offheap memory [pid: 22446] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/superagent-formal-y97v8J/Memory/src/Memory.tla
 Parsing file /tmp/Naturals.tla
 Parsing file /tmp/FiniteSets.tla
 Parsing file /tmp/Sequences.tla
@@ -10,9 +10,9 @@ Semantic processing of module Naturals
 Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module Memory
-Starting... (2026-12-13 06:15:21)
+Starting... (2026-12-14 00:00:30)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-13 06:15:22.
+Finished computing initial states: 1 distinct state generated at 2026-12-14 00:00:30.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
@@ -20,4 +20,4 @@ Model checking completed. No error has been found.
 23809 states generated, 2304 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 13.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 10 and the 95th percentile is 3).
-Finished in 00s at (2026-12-13 06:15:22)
+Finished in 00s at (2026-12-14 00:00:30)

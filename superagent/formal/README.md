@@ -37,7 +37,7 @@ scope-free event writes, resend from `unconfirmed`, re-claim of an expired outbo
 foreign-scope answer, admit without the one-active-run guard, release of an expired Run
 lease, delivery without advancing a timer, and for `Effect`: re-execution of an expired
 claim, `absent` accepted while a send is in flight, blind requeue of a non-idempotent
-`unknown`, execute without the allow recheck, and an external call inside the Run. Their TLC logs contain the counterexample
+`unknown`, execute without the allow recheck, an external call inside the Run, and a host pause that spends the attempt. Their TLC logs contain the counterexample
 traces that the script requires.
 
 ## Actions → implementation → tests
@@ -53,6 +53,7 @@ traces that the script requires.
 | `Memory.Remember/Duplicate/Report` | `MemoryStore.remember/recordReported` | processed digest map; reported only after dispatcher success | Memory test 7 |
 | `Outbox.Enqueue/Claim/SendExternal/RecordSent/RecordUnknown/RecordFailed/Expire/Crash/Reconcile/Report` | `OutboxStore.*`, `OutboxDispatcher.*` | message doc + index; fenced claim; external send is a separate step from the receipt; expired claim becomes `unconfirmed` and never resends blindly | Outbox test 8 |
 | `Effect.Commit/Claim/Recheck/Deny/Execute/Confirm/Fail/Unknown/Expire/Reconcile*/RequeueIdempotent/PersonResolve/Revoke` | `RunPipeline.apply` (intents), `EffectStore.*`, `EffectDispatcher.*`, `SuperAgent.resolveEffect` | effect doc + index; intent in the Run completion transaction; fenced claim; execute is a separate step from its receipt; every settlement submits one receipt event in the same transaction | `test/effects.test.ts` F1–F9 |
+| `Effect.Pause/Resume/Defer` | `EffectAuthorization` `defer`, `EffectResult` `deferred`, `SuperAgentOptions.effectScopes` | a deferred settlement returns the claimed attempt and submits no receipt | `test/effects.test.ts` F11–F12, `test/native-decision.test.ts` N8 |
 | `Lifecycle.Start/Begin/Finish/DeliverTimer/SendOutbox/Stop/Restart` | `SuperAgent.start/stop/tick/restart`, `RunScheduler`/`TimerScheduler` | durable work outlives stop; in-flight Run is awaited | SuperAgent test 9 |
 | `CompositionAtomic.*` | `RunPipeline.apply`, `SuperAgent.submit/schedule/answer`, `OutboxDispatcher` | event+memory+outbox+run release in one transaction; timer event+advance in one transaction | X01, X03, X04, X05, X06 |
 | `CompositionDeferred.*` | `RunPipeline.execute` deferred branch, `DeferredCoordinator.recheck/consume` | answer+wake atomic; consume before runtime; receipt dedupe | X02 |

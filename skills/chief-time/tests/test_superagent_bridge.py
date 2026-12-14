@@ -219,6 +219,17 @@ class HumanSendTests(unittest.TestCase):
         self.assertEqual(self.store.row("SELECT state FROM actions WHERE id=?",(aid,))["state"],"absent")
         self.assertEqual(call({"op":"human_settle","root":self.root,"actionId":aid,"outcome":"absent","evidence":"checked"})[1]["state"],"absent")
 
+    def test_manual_still_delivers_a_person_message_and_stopped_holds_it(self):
+        aid=self.queued()
+        self.store.set_mode("manual")
+        self.assertEqual([m["id"] for m in self.poll()["human"]],[aid])
+        self.store.set_mode("stopped")
+        self.assertEqual(self.poll()["human"],[])
+        with mock.patch.object(superagent_bridge.HC,"send") as send:
+            self.assertEqual(call({"op":"human_send","root":self.root,"actionId":aid,"attempts":2,"maxAttempts":2})[1],{"status":"deferred"})
+            send.assert_not_called()
+        self.assertEqual(self.store.row("SELECT state FROM actions WHERE id=?",(aid,))["state"],"prepared")
+
     def test_last_unadmitted_attempt_releases_the_fifo_head_without_sending(self):
         head=self.queued()
         following=self.queued()
@@ -261,7 +272,7 @@ class HumanSendTests(unittest.TestCase):
         self.assertEqual(self.poll()["todos"],[])
         self.assertEqual(self.poll()["human"],[])
         request={"op":"authorize","root":self.root,"kind":"hoopoe.send","todo":"todo-a","target":"t1"}
-        self.assertEqual(call(request)[0],3)
+        self.assertEqual(call(request)[1]["decision"],"defer")
         queued=self.store.queue_effect_resolution("todo-a","hoopoe:op-1","absent","worker transcript has no such input")
         events=[e for e in self.poll()["events"] if e["kind"]=="effect.resolve"]
         self.assertEqual([(e["id"],e["payload"]) for e in events],
@@ -269,6 +280,20 @@ class HumanSendTests(unittest.TestCase):
         self.store.set_mode("auto")
         self.assertEqual(self.poll()["todos"],["todo-a"])
         self.assertEqual(call(request)[1]["decision"],"allow")
+
+    def test_a_pause_after_admission_defers_every_executor_before_any_call(self):
+        self.store.set_mode("manual")
+        native={"op":"native_decide","root":self.root,"worker":"t1","binding":"B1","request":"r1","decision":"allow_once"}
+        check={"op":"check","root":self.root,"todo":"todo-a","target":"t1","argv":["git","status"]}
+        with mock.patch.object(superagent_bridge.HC,"send") as sent,\
+             mock.patch.object(superagent_bridge.HC,"herdr_respond") as responded,\
+             mock.patch.object(superagent_bridge,"run") as ran:
+            self.assertEqual(call({"op":"send","root":self.root,"todo":"todo-a","target":"t1","operationId":"op-paused",
+                                   "revision":self.store.todo("todo-a")["revision"],"text":"go"})[1],{"status":"deferred"})
+            self.assertEqual(call(check)[1],{"status":"deferred"})
+            self.assertEqual(call(native)[1],{"state":"deferred"})
+            sent.assert_not_called();responded.assert_not_called();ran.assert_not_called()
+        self.assertIsNone(self.store.row("SELECT id FROM actions WHERE id=?",(superagent_bridge.action_id("op-paused"),)))
 
     def test_effect_resolution_requires_a_person_evidence_and_an_unknown_effect_id(self):
         from chief_time.store import Conflict

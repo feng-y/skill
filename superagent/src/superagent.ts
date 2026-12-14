@@ -17,6 +17,8 @@ export type SuperAgentOptions = {
   store: DocumentStore;
   instanceId: string;
   scopes: Scope[] | (() => Promise<Scope[]>);
+  /** Scopes whose effects dispatch; defaults to `scopes`. Lets a host pause Runs while chosen effects still drain. */
+  effectScopes?: () => Promise<Scope[]>;
   definition: AgentDefinition;
   outbox?: OutboxTransport;
   /** One executor per effect kind. Without it, Runs cannot record effects. */
@@ -131,7 +133,7 @@ export class SuperAgent {
   async dispatchEffects(): Promise<void> {
     const dispatcher = this.effectDispatcher;
     if (!dispatcher) return;
-    const scopes = await this.scopes();
+    const scopes = await (this.options.effectScopes ?? this.scopes)();
     await Promise.all(scopes.map(scope => this.effectLanes.joinOrStart(scope, async () => {
       await dispatcher.dispatch(scope).catch(error => (this.options.logger ?? console).error('superagent_effects_failed', error));
       await dispatcher.reconcile(scope).catch(error => (this.options.logger ?? console).error('superagent_effects_reconcile_failed', error));

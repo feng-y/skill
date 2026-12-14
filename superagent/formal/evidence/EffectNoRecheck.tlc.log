@@ -1,21 +1,27 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
 Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
 (Use the -nowarning option to disable this warning.)
-Running breadth-first search Model-Checking with fp 129 and seed 8413980872932873058 with 8 workers on 48 cores with 30688MB heap and 64MB offheap memory [pid: 22547] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file /tmp/superagent-formal-5Ztltz/EffectNoRecheck/src/EffectNoRecheck.tla
-Parsing file /tmp/superagent-formal-5Ztltz/EffectNoRecheck/src/Effect.tla
+Running breadth-first search Model-Checking with fp 40 and seed -7994254750370933200 with 4 workers on 48 cores with 30688MB heap and 64MB offheap memory [pid: 15705] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/superagent-formal-y97v8J/EffectNoRecheck/src/EffectNoRecheck.tla
+Parsing file /tmp/superagent-formal-y97v8J/EffectNoRecheck/src/Effect.tla
 Parsing file /tmp/Naturals.tla
 Semantic processing of module Naturals
 Semantic processing of module Effect
 Semantic processing of module EffectNoRecheck
-Starting... (2026-12-13 06:18:36)
+Starting... (2026-12-14 00:14:11)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-13 06:18:36.
+Finished computing initial states: 1 distinct state generated at 2026-12-14 00:14:12.
 Error: Invariant ExecuteAfterRecheck is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
+/\ unauth = FALSE
+/\ paused = FALSE
+/\ delivered = (hc :> 0)
+/\ clock = 0
+/\ pauseSpent = FALSE
 /\ inflight = (hc :> 0)
 /\ run = (hc :> "idle")
+/\ grant = (hc :> TRUE)
 /\ eff = ( hc :>
       [ state |-> "none",
         attempts |-> 0,
@@ -24,14 +30,16 @@ State 1: <Initial predicate>
         checked |-> FALSE,
         executed |-> FALSE,
         uncertain |-> FALSE ] )
-/\ grant = (hc :> TRUE)
+
+State 2: <Next line 221, col 6 to line 221, col 45 of module Effect>
+/\ unauth = FALSE
+/\ paused = FALSE
 /\ delivered = (hc :> 0)
 /\ clock = 0
-/\ unauth = FALSE
-
-State 2: <StartRun line 51, col 3 to line 53, col 65 of module Effect>
+/\ pauseSpent = FALSE
 /\ inflight = (hc :> 0)
 /\ run = (hc :> "running")
+/\ grant = (hc :> TRUE)
 /\ eff = ( hc :>
       [ state |-> "none",
         attempts |-> 0,
@@ -40,14 +48,16 @@ State 2: <StartRun line 51, col 3 to line 53, col 65 of module Effect>
         checked |-> FALSE,
         executed |-> FALSE,
         uncertain |-> FALSE ] )
-/\ grant = (hc :> TRUE)
+
+State 3: <Next line 221, col 6 to line 221, col 45 of module Effect>
+/\ unauth = FALSE
+/\ paused = FALSE
 /\ delivered = (hc :> 0)
 /\ clock = 0
-/\ unauth = FALSE
-
-State 3: <Decide line 56, col 3 to line 61, col 55 of module Effect>
+/\ pauseSpent = FALSE
 /\ inflight = (hc :> 0)
 /\ run = (hc :> "decided")
+/\ grant = (hc :> TRUE)
 /\ eff = ( hc :>
       [ state |-> "none",
         attempts |-> 0,
@@ -56,14 +66,16 @@ State 3: <Decide line 56, col 3 to line 61, col 55 of module Effect>
         checked |-> FALSE,
         executed |-> FALSE,
         uncertain |-> FALSE ] )
-/\ grant = (hc :> TRUE)
+
+State 4: <Next line 221, col 6 to line 221, col 45 of module Effect>
+/\ unauth = FALSE
+/\ paused = FALSE
 /\ delivered = (hc :> 0)
 /\ clock = 0
-/\ unauth = FALSE
-
-State 4: <Commit line 64, col 3 to line 67, col 60 of module Effect>
+/\ pauseSpent = FALSE
 /\ inflight = (hc :> 0)
 /\ run = (hc :> "done")
+/\ grant = (hc :> TRUE)
 /\ eff = ( hc :>
       [ state |-> "pending",
         attempts |-> 0,
@@ -72,14 +84,16 @@ State 4: <Commit line 64, col 3 to line 67, col 60 of module Effect>
         checked |-> FALSE,
         executed |-> FALSE,
         uncertain |-> FALSE ] )
-/\ grant = (hc :> TRUE)
+
+State 5: <Next line 221, col 6 to line 221, col 45 of module Effect>
+/\ unauth = FALSE
+/\ paused = FALSE
 /\ delivered = (hc :> 0)
 /\ clock = 0
-/\ unauth = FALSE
-
-State 5: <Claim line 75, col 3 to line 80, col 65 of module Effect>
+/\ pauseSpent = FALSE
 /\ inflight = (hc :> 0)
 /\ run = (hc :> "done")
+/\ grant = (hc :> TRUE)
 /\ eff = ( hc :>
       [ state |-> "claimed",
         attempts |-> 1,
@@ -88,14 +102,16 @@ State 5: <Claim line 75, col 3 to line 80, col 65 of module Effect>
         checked |-> FALSE,
         executed |-> FALSE,
         uncertain |-> FALSE ] )
-/\ grant = (hc :> TRUE)
+
+State 6: <Next line 221, col 6 to line 221, col 45 of module Effect>
+/\ unauth = TRUE
+/\ paused = FALSE
 /\ delivered = (hc :> 0)
 /\ clock = 0
-/\ unauth = FALSE
-
-State 6: <Execute line 98, col 3 to line 104, col 47 of module Effect>
+/\ pauseSpent = FALSE
 /\ inflight = (hc :> 1)
 /\ run = (hc :> "done")
+/\ grant = (hc :> TRUE)
 /\ eff = ( hc :>
       [ state |-> "claimed",
         attempts |-> 1,
@@ -104,12 +120,8 @@ State 6: <Execute line 98, col 3 to line 104, col 47 of module Effect>
         checked |-> FALSE,
         executed |-> TRUE,
         uncertain |-> FALSE ] )
-/\ grant = (hc :> TRUE)
-/\ delivered = (hc :> 0)
-/\ clock = 0
-/\ unauth = TRUE
 
-114 states generated, 67 distinct states found, 24 states left on queue.
-The depth of the complete state graph search is 8.
-The average outdegree of the complete state graph is 2 (minimum is 1, the maximum 5 and the 95th percentile is 4).
-Finished in 00s at (2026-12-13 06:18:36)
+97 states generated, 51 distinct states found, 23 states left on queue.
+The depth of the complete state graph search is 7.
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 5 and the 95th percentile is 5).
+Finished in 00s at (2026-12-14 00:14:12)

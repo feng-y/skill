@@ -1,16 +1,16 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
 Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
 (Use the -nowarning option to disable this warning.)
-Running breadth-first search Model-Checking with fp 32 and seed -3649025867162497767 with 4 workers on 48 cores with 30688MB heap and 64MB offheap memory [pid: 24398] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file /tmp/superagent-formal-eM51pS/NativeConfirmUnproven/src/NativeConfirmUnproven.tla
-Parsing file /tmp/superagent-formal-eM51pS/NativeConfirmUnproven/src/NativeDecision.tla
+Running breadth-first search Model-Checking with fp 100 and seed -3702852950553729781 with 4 workers on 48 cores with 30688MB heap and 64MB offheap memory [pid: 16703] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/superagent-formal-y97v8J/NativeConfirmUnproven/src/NativeConfirmUnproven.tla
+Parsing file /tmp/superagent-formal-y97v8J/NativeConfirmUnproven/src/NativeDecision.tla
 Parsing file /tmp/Naturals.tla
 Semantic processing of module Naturals
 Semantic processing of module NativeDecision
 Semantic processing of module NativeConfirmUnproven
-Starting... (2026-12-13 22:04:00)
+Starting... (2026-12-14 00:14:18)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-13 22:04:00.
+Finished computing initial states: 1 distinct state generated at 2026-12-14 00:14:18.
 Error: Invariant NoFalseConfirm is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -68,20 +68,9 @@ State 5: <Key line 111, col 3 to line 120, col 43 of module NativeDecision>
 /\ badKey = FALSE
 /\ stage = (q1 :> "keyed")
 
-State 6: <Replace line 76, col 3 to line 78, col 69 of module NativeDecision>
+State 6: <Receipt line 123, col 3 to line 127, col 74 of module NativeDecision>
 /\ dec = (q1 :> a1)
-/\ replaced = (q1 :> TRUE)
-/\ eff = (q1 :> "claimed")
-/\ recorded = (q1 :> "other")
-/\ ans = (q1 :> a1)
-/\ wait = (q1 :> "consumed")
-/\ keys = (q1 :> 1)
-/\ badKey = FALSE
-/\ stage = (q1 :> "keyed")
-
-State 7: <Receipt line 123, col 3 to line 127, col 74 of module NativeDecision>
-/\ dec = (q1 :> a1)
-/\ replaced = (q1 :> TRUE)
+/\ replaced = (q1 :> FALSE)
 /\ eff = (q1 :> "confirmed")
 /\ recorded = (q1 :> "other")
 /\ ans = (q1 :> a1)
@@ -90,7 +79,7 @@ State 7: <Receipt line 123, col 3 to line 127, col 74 of module NativeDecision>
 /\ badKey = FALSE
 /\ stage = (q1 :> "keyed")
 
-40 states generated, 27 distinct states found, 0 states left on queue.
+54 states generated, 31 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 7.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 3 and the 95th percentile is 3).
-Finished in 00s at (2026-12-13 22:04:00)
+Finished in 00s at (2026-12-14 00:14:18)

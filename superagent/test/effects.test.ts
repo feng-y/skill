@@ -326,3 +326,49 @@ test('F10: a settled effect wakes the next Run after its receipt commits', async
   assert.deepEqual(runs, ['obs-1', 'effect:op:todo-a:obs-1:1:confirmed']);
   store.close();
 });
+
+test('F11: a paused admission returns the attempt, even the last one, and runs once after resume', async () => {
+  const clock = { now: 1_000_000 };
+  const upstream = new Upstream();
+  let gate: 'defer' | 'call-defer' | 'open' = 'defer';
+  const paused: EffectExecutor = {
+    idempotent: false,
+    authorize: () => gate === 'defer' ? 'defer' : 'allow',
+    async execute(effect) {
+      if (gate === 'call-defer') return { status: 'deferred' };
+      upstream.apply(effect.operationId);
+      return { status: 'confirmed' };
+    },
+  };
+  const { agent, store } = host(dbPath(), clock, sendOnBlocked, { 'worker.send': paused });
+  await agent.effects.record(todoA, intent('op-pause', { maxAttempts: 1 }));
+  for (const step of ['defer', 'defer', 'call-defer', 'call-defer'] as const) {
+    gate = step;
+    await agent.dispatchEffects();
+    clock.now += 1_000;
+  }
+  const held = await agent.effects.get(todoA, 'op-pause');
+  assert.deepEqual([held?.state, held?.attempts, upstream.calls.length], ['pending', 0, 0]);
+  assert.deepEqual(await receipts(agent, todoA), []);
+  gate = 'open';
+  await agent.dispatchEffects();
+  const done = await agent.effects.get(todoA, 'op-pause');
+  assert.deepEqual([done?.state, done?.attempts, upstream.calls], ['confirmed', 1, ['op-pause']]);
+  store.close();
+});
+
+test('F12: effect scopes drain effects while Run scopes are paused', async () => {
+  const clock = { now: 1_000_000 };
+  const upstream = new Upstream();
+  const store = new SqliteDocumentStore(dbPath());
+  const definition: AgentDefinition = { instructions: () => 'supervise', runtime: () => ({ run: sendOnBlocked }), approve: () => 'allow' };
+  const agent = new SuperAgent({ store, instanceId: 'host-scopes', scopes: [], effectScopes: async () => [todoA], clock: () => clock.now,
+    definition, effects: { 'worker.send': executor(upstream, { grant: true }) } });
+  await agent.effects.record(todoA, intent('op-a'));
+  await agent.effects.record(todoB, intent('op-b'));
+  await agent.dispatchEffects();
+  assert.deepEqual(upstream.calls, ['op-a']);
+  assert.deepEqual(await receipts(agent, todoA), ['effect.confirmed']);
+  assert.equal(await agent.drain(), 0);
+  store.close();
+});

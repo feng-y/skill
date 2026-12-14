@@ -35,6 +35,16 @@ def managed_store(root):
     return Store(Path(root).resolve())
 
 
+# The Effect goes back to pending without spending its attempt; nothing was called.
+DEFERRED = {"status": "deferred"}
+
+
+def paused(store):
+    """A person paused this Profile; an exported Profile is fenced instead."""
+    p = store.profile()
+    return p["mode"] != "auto" and not p["transfer_id"]
+
+
 def poll(req):
     """One fact pass of the native driver without its wake and send steps."""
     from . import cli, identity, retirement
@@ -53,7 +63,7 @@ def poll(req):
     events = [e for e in store.pending_events() if active or e["kind"] == "effect.resolve"]
     return {"profile": p["id"], "mode": p["mode"],
             "todos": [r["id"] for r in store.rows("SELECT id FROM todos WHERE status NOT IN ('completed','cancelled') ORDER BY id")] if active else [],
-            "human": human_sends(store) if active else [],
+            "human": human_sends(store) if p["mode"] != "stopped" else [],
             "events": [{"id": e["id"], "todo": e["todo_id"], "topic": e["topic_id"], "kind": e["kind"],
                         "payload": decode(e["payload"]), "created": e["created"]} for e in events]}
 
@@ -177,10 +187,10 @@ def brief(req):
 def authorize(req):
     store = managed_store(req["root"])
     p = store.profile()
-    if p["mode"] == "stopped" or p["transfer_id"]:
-        raise HCError("Profile is not running; no effect executes", "profile_not_auto")
-    if req["kind"] != "hoopoe.human" and p["mode"] != "auto":
-        raise HCError("Profile is not automatic; no effect executes", "profile_not_auto")
+    if p["transfer_id"]:
+        raise HCError("Profile is exported; no effect executes", "profile_transferred")
+    if p["mode"] != "auto":
+        return {"decision": "defer", "reason": "Profile is " + p["mode"]}
     t = store.todo(req["todo"])
     if not store.ready(t):
         return {"decision": "deny", "reason": "Todo is not automatically managed or awaits a decision"}
@@ -208,6 +218,8 @@ def native_request(req):
 
 
 def native_decide(req):
+    if paused(managed_store(req["root"])):
+        return {"state": "deferred"}
     answers = req.get("answers")
     herdr_answers = None if answers is None else json.dumps(
         [{"question_id": a["questionId"], "picks": a["picks"], **({"other": a["other"]} if "other" in a else {})} for a in answers])
@@ -234,6 +246,8 @@ def action_id(operation_id):
 def send(req):
     from .group import marked
     store = managed_store(req["root"])
+    if paused(store):
+        return DEFERRED
     w = bound(store, req["todo"], req["target"])
     aid, generation = action_id(req["operationId"]), store.profile()["generation"]
     try:
@@ -241,6 +255,8 @@ def send(req):
         target = store.begin_action(aid, generation)["target"]
     except Conflict as e:
         store.cancel_action(aid, str(e))
+        if paused(store):
+            return DEFERRED
         return {"status": "failed", "retryable": False, "error": str(e), "action": aid}
     try:
         r = HC().send(target, marked(req["text"], "chief-msg", aid), ready_only=True)
@@ -292,6 +308,9 @@ def human_send(req):
     last_attempt = isinstance(attempt, int) and isinstance(limit, int) and attempt >= limit
     admitted = store.admit_human_send(aid)
     if not admitted:
+        p = store.profile()
+        if p["mode"] == "stopped" and not p["transfer_id"]:
+            return DEFERRED
         if last_attempt:
             store.cancel_human_send(aid, "human send was not admitted before its retry limit")
         a = store.row("SELECT state,receipt FROM actions WHERE id=?", (aid,))
@@ -372,6 +391,8 @@ def target_lock(g):
 
 def repair(req):
     store = managed_store(req["root"])
+    if paused(store):
+        return DEFERRED
     g = store.row("SELECT * FROM environment_grants WHERE id=?", (req["target"],))
     if not g:
         return {"status": "failed", "retryable": False, "error": "unknown environment grant"}
@@ -395,6 +416,8 @@ def repair(req):
                     store.begin_action(aid, generation, evidence(g, before, fingerprint, op))
             except Conflict as e:
                 store.cancel_action(aid, str(e))
+                if paused(store):
+                    return DEFERRED
                 return {"status": "failed", "retryable": False, "error": str(e), "action": aid}
             code, installed = environment(script, "install", *target_of(g), lock=lock)
             after = environment(script, "doctor", *target_of(g), lock=lock)[1]
@@ -442,6 +465,8 @@ def update(req):
         t = store.todo(req["todo"])
         if all(t[k] == v for k, v in wanted.items() if k != "delivery"):
             return {"status": "confirmed", "receipt": {"revision": t["revision"], "applied": "earlier"}}
+        if paused(store):
+            return DEFERRED
         return {"status": "failed", "retryable": False, "error": str(e)}
     return {"status": "confirmed", "receipt": {"revision": t["revision"], "status": t["status"]}}
 
@@ -452,12 +477,16 @@ def ask(req):
         t = store.ask(req["todo"], req["revision"], store.profile()["generation"], req["question"], req["basis"],
                       req.get("options") or (), ask_key=req["operationId"])
     except Conflict as e:
+        if paused(store):
+            return DEFERRED
         return {"status": "failed", "retryable": False, "error": str(e)}
     return {"status": "confirmed", "receipt": {"revision": t["revision"], "decision": t["decision"]}}
 
 
 def check(req):
     store = managed_store(req["root"])
+    if paused(store):
+        return DEFERRED
     argv = [str(a) for a in req["argv"]]
     if not any(tuple(argv[:len(prefix)]) == prefix for prefix in CHECKS):
         return {"status": "failed", "retryable": False, "error": "check command is not on the allowlist"}

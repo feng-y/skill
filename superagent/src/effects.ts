@@ -48,23 +48,30 @@ export type EffectRecord = EffectIntent & {
   updatedAt: number;
 };
 
-/** `failed` claims the external call provably did not happen. Throwing means the outcome is unknown. */
+/**
+ * `failed` claims the external call provably did not happen. Throwing means the outcome is unknown.
+ * `deferred` claims the host paused admission before any call; the attempt is returned, not spent.
+ */
 export type EffectResult =
   | { status: 'confirmed'; receipt?: unknown }
-  | { status: 'failed'; retryable: boolean; error?: string };
+  | { status: 'failed'; retryable: boolean; error?: string }
+  | { status: 'deferred' };
 /** `absent` is allowed only when no earlier attempt can still reach the receiver. */
 export type EffectProbe = { status: 'confirmed'; receipt?: unknown } | { status: 'absent' } | { status: 'unknown' };
 
 export interface EffectExecutor {
   /** Two executions with the same operationId have one external effect. */
   readonly idempotent: boolean;
-  /** Re-reads live authorization immediately before execute. */
-  authorize(effect: EffectRecord): Promise<'allow' | 'deny'> | 'allow' | 'deny';
+  /** Re-reads live authorization immediately before execute. `defer` pauses it without spending the attempt. */
+  authorize(effect: EffectRecord): Promise<EffectAuthorization> | EffectAuthorization;
   execute(effect: EffectRecord, signal: AbortSignal): Promise<EffectResult>;
   status?(effect: EffectRecord): Promise<EffectProbe>;
 }
 
+export type EffectAuthorization = 'allow' | 'deny' | 'defer';
+
 type Settlement =
+  | { state: 'deferred'; retryDelayMs: number }
   | { state: 'confirmed'; receipt?: unknown }
   | { state: 'failed'; retryable: boolean; error?: string; retryDelayMs: number }
   | { state: 'denied'; error?: string };
@@ -178,6 +185,9 @@ export class EffectStore {
         throw new SuperAgentError(409, 'effect_claim_lost');
       }
       const { claim: _claim, ...base } = value;
+      if (outcome.state === 'deferred') {
+        return { ...base, state: 'pending', attempts: value.attempts - 1, dueAt: now + outcome.retryDelayMs, updatedAt: now };
+      }
       if (outcome.state === 'confirmed') {
         return { ...base, state: 'confirmed', uncertain: false, settledBy: 'execute',
           ...(outcome.receipt !== undefined ? { receipt: outcome.receipt } : {}), updatedAt: now };
@@ -319,11 +329,15 @@ export class EffectDispatcher {
         { state: 'failed', retryable: false, error: 'effect_executor_missing', retryDelayMs: 0 }, db));
       return;
     }
-    let decision: 'allow' | 'deny';
+    let decision: EffectAuthorization;
     try { decision = await executor.authorize(effect); }
     catch (error) {
       await this.commit(scope, db => effects.settle(scope, effect.operationId, claimId,
         { state: 'failed', retryable: true, error: message(error, 'effect_authorize_failed'), retryDelayMs: this.retryDelayMs }, db));
+      return;
+    }
+    if (decision === 'defer') {
+      await this.commit(scope, db => effects.settle(scope, effect.operationId, claimId, { state: 'deferred', retryDelayMs: this.retryDelayMs }, db));
       return;
     }
     if (decision !== 'allow') {
@@ -359,6 +373,7 @@ export class EffectDispatcher {
     try {
       await this.commit(scope, db => effects.settle(scope, effect.operationId, claimId, result.status === 'confirmed'
         ? { state: 'confirmed', ...(result.receipt !== undefined ? { receipt: result.receipt } : {}) }
+        : result.status === 'deferred' ? { state: 'deferred', retryDelayMs: this.retryDelayMs }
         : { state: 'failed', retryable: result.retryable, retryDelayMs: this.retryDelayMs, ...(result.error ? { error: result.error } : {}) }, db));
     } catch (error) {
       this.log('superagent_effect_receipt_failed', error);

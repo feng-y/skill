@@ -6,7 +6,9 @@ import { after, test } from 'node:test';
 import { SuperAgent, type AgentDefinition } from '@superagent/core';
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
 import { hoopoeExecutors, type Bridge } from './chief.ts';
-import { humanIntent, recordHumanSends, resolveFromInbox, scopeOf, scopesFor, type HumanSend, type Poll } from './host.ts';
+import {
+  effectScopesFor, humanIntent, recordHumanSends, resolveFromInbox, scopeOf, scopesFor, settleFromInbox, type HumanSend, type Poll,
+} from './host.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'hoopoe-human-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -46,6 +48,37 @@ test('manual mode removes every Todo scope and auto restores the same pending ef
   assert.deepEqual(scopesFor(manual), [scopeOf(profile, null)]);
   const auto: Poll = { ...manual, mode: 'auto' };
   assert.deepEqual(scopesFor(auto), [scopeOf(profile, null), todoA]);
+});
+
+test('manual pauses Chief Runs but still dispatches the effects of a Todo with a queued person message', () => {
+  const manual: Poll = { profile, mode: 'manual', todos: [], events: [], human: [human, { ...human, id: 'message-2' }] };
+  assert.deepEqual(scopesFor(manual), [scopeOf(profile, null)]);
+  assert.deepEqual(effectScopesFor(manual), [scopeOf(profile, null), todoA]);
+  const auto: Poll = { profile, mode: 'auto', todos: ['todo-a', 'todo-b'], events: [], human: [] };
+  assert.deepEqual(effectScopesFor(auto), scopesFor(auto));
+});
+
+test('a person settlement closes the action only when it settled the effect, or replays that same settlement', async () => {
+  const settles: unknown[] = [];
+  const bridge: Bridge = async request => {
+    if (request.op === 'human_settle') { settles.push([request.outcome, request.evidence]); return { code: 0, reply: { state: request.outcome } }; }
+    return { code: 2, reply: { message: 'unexpected ' + request.op } };
+  };
+  const store = new SqliteDocumentStore(join(dir, 'settle.db'));
+  const agent: SuperAgent = new SuperAgent({ store, instanceId: 'hoopoe-settle', scopes: [todoA], definition, effects: hoopoeExecutors(bridge, () => agent) });
+  const operationId = humanIntent(human).operationId;
+  await agent.effects.record(todoA, humanIntent(human));
+  const [claimed] = await agent.effects.claim(todoA, { instance: 'in-flight' });
+  assert.deepEqual(await settleFromInbox(agent, bridge, todoA, { operationId, outcome: 'absent', evidence: 'no message on screen' }), { state: 'claimed' });
+  assert.deepEqual(settles, [], 'an in-flight send keeps its action');
+  await agent.effects.unknown(todoA, operationId, claimed!.claim!.id, 'receipt lost');
+  assert.deepEqual(await settleFromInbox(agent, bridge, todoA, { operationId, outcome: 'absent', evidence: ' no message on screen ' }),
+    { state: 'failed', humanAction: 'absent' });
+  assert.deepEqual(await settleFromInbox(agent, bridge, todoA, { operationId, outcome: 'absent', evidence: 'no message on screen' }),
+    { state: 'failed', humanAction: 'absent' }, 'a crash replay of the same settlement closes the action again');
+  assert.deepEqual(await settleFromInbox(agent, bridge, todoA, { operationId, outcome: 'confirmed', evidence: 'it arrived' }), { state: 'failed' });
+  assert.deepEqual(settles, [['absent', ' no message on screen '], ['absent', 'no message on screen']]);
+  store.close();
 });
 
 test('an inbox resolution is validated before it reaches the effect store', async () => {

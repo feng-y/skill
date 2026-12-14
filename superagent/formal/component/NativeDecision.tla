@@ -126,6 +126,14 @@ Receipt(r) ==
        ELSE IF Bug = "absentOnUnproven" THEN "failed" ELSE "unknown"]
   /\ UNCHANGED <<wait, dec, ans, stage, keys, badKey, replaced, recorded>>
 
+\* The host paused admission before any key. The Effect goes back to pending; a spent wait stays
+\* consumed and the next ClaimDecision permits the same decision again.
+Defer(r) ==
+  /\ eff[r] = "claimed" /\ stage[r] \in {"idle", "permitted"}
+  /\ eff' = [eff EXCEPT ![r] = "pending"]
+  /\ stage' = [stage EXCEPT ![r] = "idle"]
+  /\ UNCHANGED <<wait, dec, ans, keys, badKey, replaced, recorded>>
+
 LoseClaimAfterKey(r) ==
   /\ eff[r] = "claimed" /\ stage[r] = "keyed"
   /\ eff' = [eff EXCEPT ![r] = "unknown"]
@@ -143,7 +151,7 @@ Next ==
   \E r \in Reqs:
     \/ \E d \in {"approve", "deny"}: Decide(r, d)
     \/ \E a \in Answers: Answer(r, a) \/ Reanswer(r, a)
-    \/ Revoke(r) \/ Replace(r) \/ Claim(r) \/ ClaimDecision(r) \/ Key(r) \/ Receipt(r) \/ LoseClaimAfterKey(r) \/ Settle(r)
+    \/ Revoke(r) \/ Replace(r) \/ Claim(r) \/ ClaimDecision(r) \/ Defer(r) \/ Key(r) \/ Receipt(r) \/ LoseClaimAfterKey(r) \/ Settle(r)
 
 Spec == Init /\ [][Next]_vars
 

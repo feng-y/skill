@@ -1,16 +1,16 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
 Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
 (Use the -nowarning option to disable this warning.)
-Running breadth-first search Model-Checking with fp 125 and seed -5335529089223617374 with 4 workers on 48 cores with 30688MB heap and 64MB offheap memory [pid: 24597] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file /tmp/superagent-formal-eM51pS/NativeReanswer/src/NativeReanswer.tla
-Parsing file /tmp/superagent-formal-eM51pS/NativeReanswer/src/NativeDecision.tla
+Running breadth-first search Model-Checking with fp 104 and seed 1929673876251096630 with 4 workers on 48 cores with 30688MB heap and 64MB offheap memory [pid: 16987] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/superagent-formal-y97v8J/NativeReanswer/src/NativeReanswer.tla
+Parsing file /tmp/superagent-formal-y97v8J/NativeReanswer/src/NativeDecision.tla
 Parsing file /tmp/Naturals.tla
 Semantic processing of module Naturals
 Semantic processing of module NativeDecision
 Semantic processing of module NativeReanswer
-Starting... (2026-12-13 22:04:01)
+Starting... (2026-12-14 00:14:20)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-13 22:04:01.
+Finished computing initial states: 1 distinct state generated at 2026-12-14 00:14:20.
 Error: Invariant KeyMatchesDecision is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -79,7 +79,7 @@ State 6: <Key line 111, col 3 to line 120, col 43 of module NativeDecision>
 /\ badKey = TRUE
 /\ stage = (q1 :> "keyed")
 
-137 states generated, 78 distinct states found, 0 states left on queue.
-The depth of the complete state graph search is 7.
+193 states generated, 94 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 8.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 4 and the 95th percentile is 3).
-Finished in 00s at (2026-12-13 22:04:01)
+Finished in 00s at (2026-12-14 00:14:20)

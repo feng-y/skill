@@ -18,7 +18,7 @@ fi
 if [ ! -f "$JAR" ]; then echo "TLA2TOOLS jar not found; set TLA2TOOLS" >&2; exit 2; fi
 
 POSITIVE="${FORMAL_POSITIVE-component/DocumentStore component/EventLog component/TimerStore component/RunHost component/Deferred component/Memory component/Outbox component/Effect component/Lifecycle component/NativeDecision composition/CompositionAtomic composition/CompositionDeferred}"
-NEGATIVE="${FORMAL_NEGATIVE-negative/EventLogScopeBug negative/OutboxResend negative/OutboxExpiredReclaim negative/DeferredForeign negative/RunDouble negative/RunReleaseExpired negative/TimerDouble negative/EffectExpiredReclaim negative/EffectAbsentInflight negative/EffectBlindRequeue negative/EffectNoRecheck negative/EffectInRun negative/NativeNoClaim negative/NativeResendUnknown negative/NativeConfirmUnproven negative/NativeReanswer negative/NativeAbsentOnUnproven}"
+NEGATIVE="${FORMAL_NEGATIVE-negative/EventLogScopeBug negative/OutboxResend negative/OutboxExpiredReclaim negative/DeferredForeign negative/RunDouble negative/RunReleaseExpired negative/TimerDouble negative/EffectExpiredReclaim negative/EffectAbsentInflight negative/EffectBlindRequeue negative/EffectNoRecheck negative/EffectInRun negative/EffectPauseSpends negative/NativeNoClaim negative/NativeResendUnknown negative/NativeConfirmUnproven negative/NativeReanswer negative/NativeAbsentOnUnproven}"
 
 "$JAVA" -version > "$EVIDENCE/toolchain.txt" 2>&1
 echo "tla2tools=$JAR" >> "$EVIDENCE/toolchain.txt"

@@ -3,8 +3,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
-  AgentDefinition, AgentEvent, DeferredAnswer, EffectExecutor, EffectIntent, EffectProbe, EffectRecord, RuntimeInput, RuntimeOutcome, RuntimeWait, Scope,
-  SuperAgent,
+  AgentDefinition, AgentEvent, DeferredAnswer, EffectAuthorization, EffectExecutor, EffectIntent, EffectProbe, EffectRecord, EffectResult, RuntimeInput,
+  RuntimeOutcome, RuntimeWait, Scope, SuperAgent,
 } from '@superagent/core';
 import { isSuperAgentError, SuperAgentError } from '@superagent/core';
 import {
@@ -237,7 +237,7 @@ function viaBridge(bridge: Bridge, op: string) {
       attempts: effect.attempts, maxAttempts: effect.maxAttempts, ...(effect.input as object) });
     if (code !== 0 && code !== 2) throw new Error(`${op} outcome unknown: ${reply.message ?? 'bridge exited ' + code}`);
     if (code !== 0) return { status: 'failed' as const, retryable: false, error: reply.message as string };
-    return reply as { status: 'confirmed'; receipt?: unknown } | { status: 'failed'; retryable: boolean; error?: string };
+    return reply as EffectResult;
   };
 }
 
@@ -261,7 +261,7 @@ export function hoopoeExecutors(bridge: Bridge, agent: () => SuperAgent): Record
     const { code, reply } = await bridge({ op: 'authorize', kind: effect.kind, todo: effect.scope.workRef, target: effect.target,
       ...(effect.wait ? { request: nativeRequestOf(effect.wait.operation) } : {}) });
     if (code === 3) throw new Error('authorize unknown: ' + reply.message);
-    return code === 0 ? reply.decision as 'allow' | 'deny' : 'deny';
+    return code === 0 ? reply.decision as EffectAuthorization : 'deny';
   };
   return {
     'hoopoe.send': { idempotent: false, authorize, execute: viaBridge(bridge, 'send'), status: probe(bridge, 'status') },

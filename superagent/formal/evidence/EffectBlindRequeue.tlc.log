@@ -1,21 +1,27 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
 Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
 (Use the -nowarning option to disable this warning.)
-Running breadth-first search Model-Checking with fp 93 and seed 7914909300662736932 with 8 workers on 48 cores with 30688MB heap and 64MB offheap memory [pid: 22373] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file /tmp/superagent-formal-5Ztltz/EffectBlindRequeue/src/EffectBlindRequeue.tla
-Parsing file /tmp/superagent-formal-5Ztltz/EffectBlindRequeue/src/Effect.tla
+Running breadth-first search Model-Checking with fp 91 and seed 6580455631869389669 with 4 workers on 48 cores with 30688MB heap and 64MB offheap memory [pid: 14826] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/superagent-formal-y97v8J/EffectBlindRequeue/src/EffectBlindRequeue.tla
+Parsing file /tmp/superagent-formal-y97v8J/EffectBlindRequeue/src/Effect.tla
 Parsing file /tmp/Naturals.tla
 Semantic processing of module Naturals
 Semantic processing of module Effect
 Semantic processing of module EffectBlindRequeue
-Starting... (2026-12-13 06:18:35)
+Starting... (2026-12-14 00:14:10)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-13 06:18:35.
+Finished computing initial states: 1 distinct state generated at 2026-12-14 00:14:10.
 Error: Invariant OneEffect is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
+/\ unauth = FALSE
+/\ paused = FALSE
+/\ delivered = (person :> 0)
+/\ clock = 0
+/\ pauseSpent = FALSE
 /\ inflight = (person :> 0)
 /\ run = (person :> "idle")
+/\ grant = (person :> TRUE)
 /\ eff = ( person :>
       [ state |-> "none",
         attempts |-> 0,
@@ -24,14 +30,16 @@ State 1: <Initial predicate>
         checked |-> FALSE,
         executed |-> FALSE,
         uncertain |-> FALSE ] )
-/\ grant = (person :> TRUE)
+
+State 2: <Next line 221, col 6 to line 221, col 45 of module Effect>
+/\ unauth = FALSE
+/\ paused = FALSE
 /\ delivered = (person :> 0)
 /\ clock = 0
-/\ unauth = FALSE
-
-State 2: <StartRun line 51, col 3 to line 53, col 65 of module Effect>
+/\ pauseSpent = FALSE
 /\ inflight = (person :> 0)
 /\ run = (person :> "running")
+/\ grant = (person :> TRUE)
 /\ eff = ( person :>
       [ state |-> "none",
         attempts |-> 0,
@@ -40,14 +48,16 @@ State 2: <StartRun line 51, col 3 to line 53, col 65 of module Effect>
         checked |-> FALSE,
         executed |-> FALSE,
         uncertain |-> FALSE ] )
-/\ grant = (person :> TRUE)
+
+State 3: <Next line 221, col 6 to line 221, col 45 of module Effect>
+/\ unauth = FALSE
+/\ paused = FALSE
 /\ delivered = (person :> 0)
 /\ clock = 0
-/\ unauth = FALSE
-
-State 3: <Decide line 56, col 3 to line 61, col 55 of module Effect>
+/\ pauseSpent = FALSE
 /\ inflight = (person :> 0)
 /\ run = (person :> "decided")
+/\ grant = (person :> TRUE)
 /\ eff = ( person :>
       [ state |-> "none",
         attempts |-> 0,
@@ -56,14 +66,16 @@ State 3: <Decide line 56, col 3 to line 61, col 55 of module Effect>
         checked |-> FALSE,
         executed |-> FALSE,
         uncertain |-> FALSE ] )
-/\ grant = (person :> TRUE)
+
+State 4: <Next line 221, col 6 to line 221, col 45 of module Effect>
+/\ unauth = FALSE
+/\ paused = FALSE
 /\ delivered = (person :> 0)
 /\ clock = 0
-/\ unauth = FALSE
-
-State 4: <Commit line 64, col 3 to line 67, col 60 of module Effect>
+/\ pauseSpent = FALSE
 /\ inflight = (person :> 0)
 /\ run = (person :> "done")
+/\ grant = (person :> TRUE)
 /\ eff = ( person :>
       [ state |-> "pending",
         attempts |-> 0,
@@ -72,14 +84,16 @@ State 4: <Commit line 64, col 3 to line 67, col 60 of module Effect>
         checked |-> FALSE,
         executed |-> FALSE,
         uncertain |-> FALSE ] )
-/\ grant = (person :> TRUE)
+
+State 5: <Next line 221, col 6 to line 221, col 45 of module Effect>
+/\ unauth = FALSE
+/\ paused = FALSE
 /\ delivered = (person :> 0)
 /\ clock = 0
-/\ unauth = FALSE
-
-State 5: <Claim line 75, col 3 to line 80, col 65 of module Effect>
+/\ pauseSpent = FALSE
 /\ inflight = (person :> 0)
 /\ run = (person :> "done")
+/\ grant = (person :> TRUE)
 /\ eff = ( person :>
       [ state |-> "claimed",
         attempts |-> 1,
@@ -88,14 +102,16 @@ State 5: <Claim line 75, col 3 to line 80, col 65 of module Effect>
         checked |-> FALSE,
         executed |-> FALSE,
         uncertain |-> FALSE ] )
-/\ grant = (person :> TRUE)
+
+State 6: <Next line 221, col 6 to line 221, col 45 of module Effect>
+/\ unauth = FALSE
+/\ paused = FALSE
 /\ delivered = (person :> 0)
 /\ clock = 0
-/\ unauth = FALSE
-
-State 6: <Recheck line 83, col 3 to line 87, col 65 of module Effect>
+/\ pauseSpent = FALSE
 /\ inflight = (person :> 0)
 /\ run = (person :> "done")
+/\ grant = (person :> TRUE)
 /\ eff = ( person :>
       [ state |-> "claimed",
         attempts |-> 1,
@@ -104,14 +120,16 @@ State 6: <Recheck line 83, col 3 to line 87, col 65 of module Effect>
         checked |-> TRUE,
         executed |-> FALSE,
         uncertain |-> FALSE ] )
-/\ grant = (person :> TRUE)
+
+State 7: <Next line 221, col 6 to line 221, col 45 of module Effect>
+/\ unauth = FALSE
+/\ paused = FALSE
 /\ delivered = (person :> 0)
 /\ clock = 0
-/\ unauth = FALSE
-
-State 7: <Execute line 98, col 3 to line 104, col 47 of module Effect>
+/\ pauseSpent = FALSE
 /\ inflight = (person :> 1)
 /\ run = (person :> "done")
+/\ grant = (person :> TRUE)
 /\ eff = ( person :>
       [ state |-> "claimed",
         attempts |-> 1,
@@ -120,30 +138,34 @@ State 7: <Execute line 98, col 3 to line 104, col 47 of module Effect>
         checked |-> TRUE,
         executed |-> TRUE,
         uncertain |-> FALSE ] )
-/\ grant = (person :> TRUE)
-/\ delivered = (person :> 0)
-/\ clock = 0
-/\ unauth = FALSE
 
-State 8: <Deliver line 107, col 3 to line 110, col 49 of module Effect>
-/\ inflight = (person :> 0)
-/\ run = (person :> "done")
-/\ eff = ( person :>
-      [ state |-> "claimed",
-        attempts |-> 1,
-        worker |-> w1,
-        until |-> 1,
-        checked |-> TRUE,
-        executed |-> TRUE,
-        uncertain |-> FALSE ] )
-/\ grant = (person :> TRUE)
+State 8: <Next line 221, col 6 to line 221, col 45 of module Effect>
+/\ unauth = FALSE
+/\ paused = FALSE
 /\ delivered = (person :> 1)
 /\ clock = 0
-/\ unauth = FALSE
-
-State 9: <UnknownOwnClaim line 127, col 3 to line 131, col 65 of module Effect>
+/\ pauseSpent = FALSE
 /\ inflight = (person :> 0)
 /\ run = (person :> "done")
+/\ grant = (person :> TRUE)
+/\ eff = ( person :>
+      [ state |-> "claimed",
+        attempts |-> 1,
+        worker |-> w1,
+        until |-> 1,
+        checked |-> TRUE,
+        executed |-> TRUE,
+        uncertain |-> FALSE ] )
+
+State 9: <Next line 221, col 6 to line 221, col 45 of module Effect>
+/\ unauth = FALSE
+/\ paused = FALSE
+/\ delivered = (person :> 1)
+/\ clock = 0
+/\ pauseSpent = FALSE
+/\ inflight = (person :> 0)
+/\ run = (person :> "done")
+/\ grant = (person :> TRUE)
 /\ eff = ( person :>
       [ state |-> "unknown",
         attempts |-> 1,
@@ -152,14 +174,16 @@ State 9: <UnknownOwnClaim line 127, col 3 to line 131, col 65 of module Effect>
         checked |-> FALSE,
         executed |-> FALSE,
         uncertain |-> TRUE ] )
-/\ grant = (person :> TRUE)
+
+State 10: <Next line 221, col 6 to line 221, col 45 of module Effect>
+/\ unauth = FALSE
+/\ paused = FALSE
 /\ delivered = (person :> 1)
 /\ clock = 0
-/\ unauth = FALSE
-
-State 10: <RequeueIdempotent line 157, col 3 to line 162, col 65 of module Effect>
+/\ pauseSpent = FALSE
 /\ inflight = (person :> 0)
 /\ run = (person :> "done")
+/\ grant = (person :> TRUE)
 /\ eff = ( person :>
       [ state |-> "pending",
         attempts |-> 1,
@@ -168,14 +192,16 @@ State 10: <RequeueIdempotent line 157, col 3 to line 162, col 65 of module Effec
         checked |-> FALSE,
         executed |-> FALSE,
         uncertain |-> TRUE ] )
-/\ grant = (person :> TRUE)
+
+State 11: <Next line 221, col 6 to line 221, col 45 of module Effect>
+/\ unauth = FALSE
+/\ paused = FALSE
 /\ delivered = (person :> 1)
 /\ clock = 0
-/\ unauth = FALSE
-
-State 11: <Claim line 75, col 3 to line 80, col 65 of module Effect>
+/\ pauseSpent = FALSE
 /\ inflight = (person :> 0)
 /\ run = (person :> "done")
+/\ grant = (person :> TRUE)
 /\ eff = ( person :>
       [ state |-> "claimed",
         attempts |-> 2,
@@ -184,14 +210,16 @@ State 11: <Claim line 75, col 3 to line 80, col 65 of module Effect>
         checked |-> FALSE,
         executed |-> FALSE,
         uncertain |-> TRUE ] )
-/\ grant = (person :> TRUE)
+
+State 12: <Next line 221, col 6 to line 221, col 45 of module Effect>
+/\ unauth = FALSE
+/\ paused = FALSE
 /\ delivered = (person :> 1)
 /\ clock = 0
-/\ unauth = FALSE
-
-State 12: <Recheck line 83, col 3 to line 87, col 65 of module Effect>
+/\ pauseSpent = FALSE
 /\ inflight = (person :> 0)
 /\ run = (person :> "done")
+/\ grant = (person :> TRUE)
 /\ eff = ( person :>
       [ state |-> "claimed",
         attempts |-> 2,
@@ -200,14 +228,16 @@ State 12: <Recheck line 83, col 3 to line 87, col 65 of module Effect>
         checked |-> TRUE,
         executed |-> FALSE,
         uncertain |-> TRUE ] )
-/\ grant = (person :> TRUE)
+
+State 13: <Next line 221, col 6 to line 221, col 45 of module Effect>
+/\ unauth = FALSE
+/\ paused = FALSE
 /\ delivered = (person :> 1)
 /\ clock = 0
-/\ unauth = FALSE
-
-State 13: <Execute line 98, col 3 to line 104, col 47 of module Effect>
+/\ pauseSpent = FALSE
 /\ inflight = (person :> 1)
 /\ run = (person :> "done")
+/\ grant = (person :> TRUE)
 /\ eff = ( person :>
       [ state |-> "claimed",
         attempts |-> 2,
@@ -216,28 +246,26 @@ State 13: <Execute line 98, col 3 to line 104, col 47 of module Effect>
         checked |-> TRUE,
         executed |-> TRUE,
         uncertain |-> TRUE ] )
-/\ grant = (person :> TRUE)
-/\ delivered = (person :> 1)
-/\ clock = 0
-/\ unauth = FALSE
 
-State 14: <Deliver line 107, col 3 to line 110, col 49 of module Effect>
-/\ inflight = (person :> 0)
-/\ run = (person :> "done")
-/\ eff = ( person :>
-      [ state |-> "claimed",
-        attempts |-> 2,
-        worker |-> w1,
-        until |-> 1,
-        checked |-> TRUE,
-        executed |-> TRUE,
-        uncertain |-> TRUE ] )
-/\ grant = (person :> TRUE)
+State 14: <Next line 221, col 6 to line 221, col 45 of module Effect>
+/\ unauth = FALSE
+/\ paused = FALSE
 /\ delivered = (person :> 2)
 /\ clock = 0
-/\ unauth = FALSE
+/\ pauseSpent = FALSE
+/\ inflight = (person :> 0)
+/\ run = (person :> "done")
+/\ grant = (person :> TRUE)
+/\ eff = ( person :>
+      [ state |-> "claimed",
+        attempts |-> 2,
+        worker |-> w1,
+        until |-> 1,
+        checked |-> TRUE,
+        executed |-> TRUE,
+        uncertain |-> TRUE ] )
 
-1845 states generated, 732 distinct states found, 101 states left on queue.
-The depth of the complete state graph search is 15.
-The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 5 and the 95th percentile is 3).
-Finished in 00s at (2026-12-13 06:18:35)
+3944 states generated, 1212 distinct states found, 239 states left on queue.
+The depth of the complete state graph search is 14.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 6 and the 95th percentile is 4).
+Finished in 00s at (2026-12-14 00:14:10)
