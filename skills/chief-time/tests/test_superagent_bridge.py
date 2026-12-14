@@ -311,6 +311,16 @@ class PermissionTests(unittest.TestCase):
         with mock.patch.object(superagent_bridge,"cwd_of",side_effect=HCError("offline")):
             self.assertEqual(call({"op":"brief","root":self.root,"todo":"todo-a"})[1]["permissions"],[])
 
+    def test_the_brief_recalls_scoped_learning_that_grants_nothing(self):
+        self.store.note("pref-1","preference","global","Prefer small diffs","user correction")
+        self.store.note("lesson-a","lesson","todo-a","Run unittest before review","verified run")
+        self.store.note("lesson-b","lesson","todo-b","Other Todo only","verified run")
+        with mock.patch.object(superagent_bridge,"cwd_of",side_effect=HCError("offline")):
+            reply=call({"op":"brief","root":self.root,"todo":"todo-a"})[1]
+        learning=reply["inspect"]["learning"]
+        self.assertEqual((sorted(n["id"] for n in learning["notes"]),learning["authority"],reply["permissions"]),
+                         (["lesson-a","pref-1"],"none",[]))
+
     def test_a_deny_is_confirmed_only_by_an_explicit_native_rejection(self):
         g=self.grant("deny")
         with mock.patch.object(superagent_bridge.HC,"herdr_respond",return_value=receipt(outcome="rejected")) as approve:

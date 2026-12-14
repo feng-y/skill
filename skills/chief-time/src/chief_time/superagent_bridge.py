@@ -150,7 +150,7 @@ def brief(req):
     permissions = store.rows("SELECT id,address,tool,command,decision,answers,created FROM permission_grants WHERE todo_id=? AND revoked IS NULL"
                              " AND id NOT IN (SELECT json_extract(target,'$.grant') FROM actions WHERE kind='permission' AND state IN ('unknown','confirmed'))",
                              (req["todo"],)) if "permission" in authority else []
-    return {"generation": store.profile()["generation"], "inspect": inspect_todo(store, req["todo"]), "environment": environment_facts,
+    return {"generation": store.profile()["generation"], "inspect": inspect_todo(store, req["todo"], include_learning=True), "environment": environment_facts,
             "permissions": permissions,
             "replies": [{**r, "body": r["body"][-4000:]} for r in replies], "workspaces": workspaces}
 
