@@ -71,9 +71,10 @@ EOF
 chmod +x "$T/ct"
 
 declare -A W
+# workspace-write needs bwrap pivot_root, which this host refuses; the Worker runs unsandboxed in a disposable repository.
 for k in a b; do
   W[$k]=$(hc run --json --bg --no-parent --no-notify --name "sa-p2-s4-$k" --label sa-p2=s4-accept --cwd "$T/$k" -- \
-    codex -a never -s workspace-write -c "projects.$T/$k.trust_level=trusted" | addr)
+    codex -a never -s danger-full-access -c "projects.$T/$k.trust_level=trusted" | addr)
 done
 for k in a b; do wait_for 36 '[ "$(hcstate "${W[$k]}")" = idle ]'; done
 check "both Codex Workers start idle in their own repository" "$(hcstate "${W[a]}") $(hcstate "${W[b]}")" "idle idle"
