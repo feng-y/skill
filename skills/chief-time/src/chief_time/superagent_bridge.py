@@ -147,7 +147,7 @@ def brief(req):
         workspaces.append({"address": w["address"], "cwd": cwd, **evidence})
     authority = store.todo(req["todo"])["authority"]
     environment_facts = grants(store, req["todo"]) if "environment" in authority else []
-    permissions = store.rows("SELECT id,address,tool,command,decision,created FROM permission_grants WHERE todo_id=? AND revoked IS NULL"
+    permissions = store.rows("SELECT id,address,tool,command,decision,answers,created FROM permission_grants WHERE todo_id=? AND revoked IS NULL"
                              " AND id NOT IN (SELECT json_extract(target,'$.grant') FROM actions WHERE kind='permission' AND state IN ('unknown','confirmed'))",
                              (req["todo"],)) if "permission" in authority else []
     return {"generation": store.profile()["generation"], "inspect": inspect_todo(store, req["todo"]), "environment": environment_facts,
@@ -313,6 +313,13 @@ def decided_as_granted(g, outcome):
     return DECIDED_BY.get(outcome) == g["decision"]
 
 
+# An answer is proven only by herdr-tools' exact comparison of the native answer map with the granted answers.
+def proven(g, receipt):
+    if g["decision"] == "answer":
+        return receipt.get("action") == "question" and receipt.get("native_answer_match") is True
+    return receipt.get("action") == "approval" and decided_as_granted(g, receipt.get("native_outcome"))
+
+
 def permission(req):
     store = managed_store(req["root"])
     g = store.row("SELECT * FROM permission_grants WHERE id=?", (req["target"],))
@@ -337,7 +344,7 @@ def permission(req):
         store.cancel_action(aid, str(e))
         return {"status": "failed", "retryable": False, "error": str(e), "action": aid}
     try:
-        receipt, refused = HC().herdr_approve(g["address"], g["binding"], g["request_id"], g["decision"])
+        receipt, refused = HC().herdr_respond(g["address"], g["binding"], g["request_id"], g["decision"], g["answers"])
     except HCError as e:
         store.action_result(aid, "unknown", {"action": aid, "error": e.kind})
         raise HCError("action " + aid + ": " + str(e), "unconfirmed")
@@ -345,8 +352,7 @@ def permission(req):
         store.action_result(aid, "absent", {"action": aid, "refused": refused})
         return {"status": "failed", "retryable": False, "error": "herdr-tools refused before any key: " + refused, "action": aid}
     receipt = {"action": aid, **receipt}
-    if (receipt.get("request_id") == g["request_id"] and receipt.get("action") == "approval"
-            and receipt.get("submission") == "hc_returned" and decided_as_granted(g, receipt.get("native_outcome"))):
+    if receipt.get("request_id") == g["request_id"] and receipt.get("submission") == "hc_returned" and proven(g, receipt):
         store.action_result(aid, "confirmed", receipt)
         return {"status": "confirmed", "receipt": receipt}
     store.action_result(aid, "unknown", receipt)

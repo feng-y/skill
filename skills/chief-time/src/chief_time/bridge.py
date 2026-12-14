@@ -121,24 +121,25 @@ class HC:
         except (OSError,ValueError,TypeError,KeyError,subprocess.TimeoutExpired) as e:
             raise HCError("Herdr observation unavailable; install herdr-tools on the HC host","helper_unavailable") from e
 
-    def herdr_approve(self,address,binding,request,decision):
-        """One native approval through herdr-tools. Returns (receipt, None), or (None, code) for a
-        structured local refusal that sent no key. Anything else raises: the outcome is unknown."""
+    def herdr_respond(self,address,binding,request,decision,answers=None):
+        """One native approval, or with answers one native question answer, through herdr-tools. Returns (receipt, None),
+        or (None, code) for a structured local refusal that sent no key. Anything else raises: the outcome is unknown."""
         env=dict(os.environ,HERDR_HC=self.executable)
         executable=os.environ.get("CHIEF_HERDR_TOOLS") or shutil.which("herdr-tools") or str(Path.home()/".local/bin/herdr-tools")
+        verb,choice=("approve","--decision="+decision) if answers is None else ("answer","--answers="+answers)
         try:
-            p=subprocess.run([executable,"approve",address,"--binding="+binding,"--request="+request,"--decision="+decision],
+            p=subprocess.run([executable,verb,address,"--binding="+binding,"--request="+request,choice],
                              capture_output=True,text=True,timeout=120,env=env)
             value=json.loads(p.stdout)
             if value["protocol"]!=1:raise ValueError("protocol")
         except (OSError,ValueError,TypeError,KeyError,subprocess.TimeoutExpired) as e:
-            raise HCError("herdr-tools approve returned no receipt","unconfirmed") from e
+            raise HCError("herdr-tools "+verb+" returned no receipt","unconfirmed") from e
         if value["ok"] and p.returncode==0 and isinstance(value.get("result"),dict):
             return value["result"],None
         code=(value.get("error") or {}).get("code")
         if not value["ok"] and p.returncode==1 and "/" not in address and code in PRE_KEY_REFUSALS:
             return None,code
-        raise HCError("herdr-tools approve outcome unknown","unconfirmed")
+        raise HCError("herdr-tools "+verb+" outcome unknown","unconfirmed")
 
     def locations(self):
         local=self.call("server","status")["core"]["id"]

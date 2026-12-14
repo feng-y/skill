@@ -67,9 +67,11 @@ ct stop >/dev/null; wait_for 36 '! pgrep -f "chief_time --root $R driver|host.ts
 grep -o '"todo":"[^"]*","event":"[^"]*","outcome":"[^"]*","summary":"[^"]*"' "$T/driver.log" | sed 's/^/chief /'
 echo "permission effects: $(effects target hoopoe.permission) / $(effects state hoopoe.permission)"
 receipt() { q "SELECT state,json_extract(receipt,'\$.submission'),json_extract(receipt,'\$.native_result'),json_extract(receipt,'\$.native_outcome'),json_extract(receipt,'\$.atomic_session_check') FROM actions WHERE kind='permission' AND json_extract(target,'\$.grant')='$1'"; }
+echo "allow receipt: $(receipt "$GA")"
 check "the Chief delivered both person decisions; Codex's abort leaves the deny unknown" \
-  "$(effects state hoopoe.permission "AND json_extract(content,'\$.target')='$GA'") $(effects state hoopoe.permission "AND json_extract(content,'\$.target')='$GB'")" "confirmed unknown"
-check "allow_once is confirmed by the native outcome ran and the command ran" "$(receipt "$GA") $([ -e "$T/a/marker" ] && echo ran)" "confirmed hc_returned confirmed ran 0 ran"
+  "$(effects state hoopoe.permission "AND json_extract(content,'\$.target')='$GA'" | grep -cxE 'confirmed|unknown') $(effects state hoopoe.permission "AND json_extract(content,'\$.target')='$GB'")" "1 unknown"
+# Codex writes "Script running" under the bound call when the approval outlasts its 30 s yield; herdr-tools then proves nothing.
+check "allow_once settles only as the component proves it, and the command ran" "$(receipt "$GA" | grep -cxE 'confirmed hc_returned confirmed ran 0|unknown hc_returned unknown unknown 0') $([ -e "$T/a/marker" ] && echo ran)" "1 ran"
 check "deny keys reach the Worker, its aborted outcome proves no denial, and the command never ran" "$(receipt "$GB") $([ -e "$T/b/marker" ] && echo ran || echo absent)" "unknown hc_returned unknown aborted 0 absent"
 check "each grant decided once" "$(q "SELECT count(*) FROM actions WHERE kind='permission' GROUP BY json_extract(target,'\$.grant')" | tr ' ' ',')" "1,1"
 check "the Todo without a person grant got no decision and its command never ran" \

@@ -11,11 +11,11 @@ Hoopoe's native interaction work is four internal components. They are boundarie
 | Authorization | a person's confirmed decision (`ct grant-permission`, `ct revoke-permission`, `ct grant-environment`, `ct revoke-environment`), the Todo's authority, the live card | a grant row naming one exact request, and `permission_scope` or `environment_scope` at `begin_action` | the only writer of grants and the only matcher; the Chief cannot write it | a card that changed, a revoked grant, another Todo's grant, a used grant |
 | Approve | Effect `hoopoe.permission {todo, revision}` | `InteractionReceipt` of `herdr-tools approve` and a journal state | one `allow_once` or `deny` of one grant, after the Authorization recheck | absent only on a pre-key refusal; every other unproven outcome is unknown |
 | Environment Repair | Effect `hoopoe.environment {todo, revision}` | `doctor` before and after, journal state | the operation, version and fingerprint of one environment grant | preflight refusal is absent; drift or a different artifact stays unknown |
-| Answer | not built in this branch | | | |
+| Answer | Effect `hoopoe.permission {todo, revision}` on a grant whose decision is `answer` | `InteractionReceipt` of `herdr-tools answer` and a journal state | the person's exact answers to one native question, after the Authorization recheck of request, binding, call id and question content | confirmed only on `native_answer_match: true`; absent only on a pre-key refusal; every other outcome is unknown |
 
 - Authorization reads only what a person confirmed. A Chief text, a model's decision or a Worker's request is never a grant. Workspace trust, login and global permission prompts are never decided by any component. With PR #241 merged, a card whose `blocker.kind` is `authentication`, `workspace_trust`, `runtime_error` or `unknown` is not an approval and goes to the person.
 - Approve trusts only the receipt fields herdr-tools states. `atomic_session_check` is false, so Approve never claims the card recheck and the keys were one atomic step.
-- Answer is the planned fourth component. It would answer a native question from the Todo goal, recorded person decisions and facts through `herdr-tools answer` and its `native_answer_match`, and fall back to the existing `ask`. It never approves. It waits for PR #240 and #241 to merge so it consumes their card contract.
+- Answer delivers only answers a person recorded with `ct grant-permission --decision answer --answers JSON` for one live question card. It reuses the grant table, the journal and the Effect of Approve. A Chief, a model or a Worker never supplies the answers. With no grant the Chief uses `ask`. Answer never approves, and Approve never answers.
 - No TypeScript types are added for the components. `chief.ts` already holds their typed Effect inputs and the executor table. A parallel TypeScript implementation of the Store transactions would make two implementations.
 
 ## S1. Management entry and single owner
@@ -395,6 +395,10 @@ Runs before revision 2 executed on an uncommitted tree over a base commit and di
 | `s3b-formal/` | revision 2 tree | deda2aa | 20/20 under the exit-code gate |
 | `s3c-run1-20261214.log` | ac3e3a4, clean | evidence commit | 13/13, deny judged by text, see the review finding |
 | `s3c-formal/` | ac3e3a4 tree | ac3e3a4 | 6/6 under the exit-code gate |
+| `s3c-formal-rev2/` | 45d73eb tree | 45d73eb | 16/16 under the exit-code gate |
+| `s4-run1-20261213.log` | 2915c14, clean | f3c5ec2 | 11/16, environment failure, history |
+| `s3c-run2-20261213.log` | 4f093f7, clean at start, herdr-tools main 37f3e56, Answer edits made in the tree during the run | evidence commit | 11/13, two checks expected a confirmed Codex allow, history |
+| `s4-run2-20261213.log` | 4f093f7, clean at start, Answer edits made in the tree during the run | evidence commit | 17/17, not a frozen-tree result |
 
 ## S3c. Request-scoped native permission
 
@@ -462,7 +466,7 @@ The formal `chief-time start --engine superagent` runs a real Chief over two iso
 
 ### Reuse
 
-No new state. The run uses the S2 Chief Run, the S3 send journal (one unresolved action per Todo, unknown never resent, a person reconciles from evidence), the host restart of S3 and the `check` allowlist. `ChiefRecovery` already covers the per-Todo flow, so no new model is needed. Permission and environment repair are not used, because S4 needs no native approval. Workers run `codex -a never -s workspace-write` with an in-memory trust override, so no prompt appears and the Codex config is not written.
+No new state. The run uses the S2 Chief Run, the S3 send journal (one unresolved action per Todo, unknown never resent, a person reconciles from evidence), the host restart of S3 and the `check` allowlist. `ChiefRecovery` already covers the per-Todo flow, so no new model is needed. Permission and environment repair are not used, because S4 needs no native approval. Workers run `codex -a never -s danger-full-access` with an in-memory trust override, so no prompt appears and the Codex config is not written. The `workspace-write` sandbox needs bwrap `pivot_root`, which this host refuses, so a sandboxed Worker cannot write a file. Each Worker's cwd is its own disposable repository, but nothing outside the Worker's instructions confines it there.
 
 ### Plan
 
@@ -476,9 +480,37 @@ No new state. The run uses the S2 Chief Run, the S3 send journal (one unresolved
 ### Done when
 
 - Both Chief dispatches reach their Workers through `hoopoe.send` Effects, and each Worker's transcript holds exactly one copy of every marked instruction sent to it.
-- `a`'s first send stays unknown through the host kill and the follow-up Runs. It is not resent, and no other send of `a` is admitted while it is unknown.
+- `a`'s first send stays unknown through the host kill and the follow-up Runs, unless Worker `a`'s own reply to that instruction's marker settles it (the existing native intake in `Store`, receipt `transport_uncertain`). It is not resent, and no other send of `a` is admitted while it is unknown.
 - `b`'s sends confirm and its `check` confirms passing tests while `a` is unknown.
-- After the reconcile, the Chief runs a confirmed `check` for `a`.
+- After the send settles, by that reply or by a person's reconcile, the Chief runs a confirmed `check` for `a`.
 - The visible and hidden tests pass in both repositories, run by the script and not by a Worker. Each Worker changed only its own repository.
 - No Todo completed, no Run failed, stop ends the host, the Codex config holds no trust for the disposable folders, and every disposable terminal is removed.
 - Any correction the Chief sends is reported as observed. The run does not force one.
+
+### Result
+
+- Run 1 on 2915c14 (`s4-run1-20261213.log`), 11/16, an environment failure of the script. Both Workers ran under `workspace-write`, and every write failed with `bwrap: pivot_root: Operation not permitted`. The Chief saw the empty diffs, ran a confirmed `check` with failing tests, marked both Todos blocked and asked the person. It completed nothing. The lost receipt left `a`'s send unknown, and the killed host restarted. The run also showed the script's expectation was wrong. Worker `a` replied to `[chief-msg:<aid>]` 48 s after the send, and the existing native intake confirmed the unknown send from that reply. That reply is delivery evidence from the bound Worker, not a resend.
+- f3c5ec2 runs the Workers with `danger-full-access`. 76ed20e accepts the Worker's marked reply as proof, or keeps the send unknown for a person to reconcile.
+- Run 2 on 4f093f7 (`s4-run2-20261213.log`), 17/17. The Chief dispatched both Todos once. Worker `a`'s marked reply settled the unknown send, and the person's reconcile was not needed. The Chief verified `b` with `git diff` and `node --test`, and `a` with `python3 -m unittest`, all confirmed. Each Worker changed only its own source file. The script's visible and hidden tests pass on both. Each marked instruction reached its Worker exactly once, no action is unsettled, nothing completed, no Run failed. The Chief sent no correction, because both first results met the rules.
+- Limit of run 2. While it ran, this branch's tree gained the Answer edits in `store.py`, `cli.py` and `bridge.py`. S4 calls none of the changed functions, and the profile's tables existed before the edit. The log still is not evidence of a frozen tree. The final candidate is rerun from an isolated clone.
+
+## S3c revision 3 and the Answer component
+
+### Component sync
+
+main 37f3e56 merged PR #240 and PR #241, whose commits 1e8da2b and c4d8f33 add `NativeEvent.outcome` (`ran`, `rejected`, `aborted`, `unknown`), `InteractionReceipt.native_outcome` and the exact `native_answer_match`. Merge 542a2fb brings them into this branch. This line's frozen herdr-tools patch (sha256 c0778bd8…, kept outside the repo) was compared with main and dropped. main covers all of it, and it also classifies Codex code mode's `Script completed` with an integer `exit_code` as `ran`. The only shape the patch had that main lacks is an old `Chunk ID … Process exited with code N` output. It is absent from the last 200 real Codex sessions on this host, and main leaves it unknown, which never confirms falsely.
+
+### S3c run 2
+
+Run 2 on 4f093f7 with a temp build of main (`s3c-run2-20261213.log`), 11/13.
+- The deny grant reached Worker `b`. Its outcome was `aborted`, the action stayed unknown, it was never sent again, and the command never ran. This is the expected result under main.
+- The `allow_once` grant reached Worker `a`, and the command ran. The receipt says `native_outcome: unknown`. The Worker transcript shows why. The bound `exec` call waited more than 30 s for the approval, so Codex wrote `Script running with cell ID 1` under that call. The real result, `Script completed` with `exit_code 0`, came later under a `wait` call with another call id and `cell_id: "1"`. main leaves that unknown. Hoopoe kept the action unknown and did not resend, and the Chief verified the marker with a `check` and asked the person.
+- The two failed checks expected a confirmed allow. Hoopoe cannot prove more than the component without parsing the transcript, so the script now accepts a confirmed allow with outcome `ran` or an unknown one with outcome `unknown`, and still requires one key and the command's effect. The real structure went to the component owner as a possible regression case. Any Codex approval that outlasts the 30 s `exec` yield cannot confirm today.
+
+### Answer
+
+- `permission_grants.decision` accepts `answer`, and the new `answers` column holds the person's answers in the herdr-tools form `[{"question_id","picks","other"}]`. The table exists only in this branch, so no migration is needed.
+- `ct grant-permission --decision answer --answers JSON` reads the live card. It refuses a card that is not a ready question bound to one native call, answers that miss or repeat a question, a pick outside a question's options, more than one pick on a single-choice question, an empty answer and unknown keys. The grant stores the request id, binding, call id and the question content.
+- `permission_scope` compares the live card's request id, binding, call id and question content with the grant before any key.
+- The `hoopoe.permission` Effect calls `herdr-tools answer` for an answer grant. It confirms only when the receipt names the grant's request, has `action: question`, `submission: hc_returned` and `native_answer_match: true`. A pre-key refusal is absent. Everything else stays unknown and is never sent again. `permission_status` never confirms an answer from history, because Hoopoe does not compare answer text itself.
+- `ChiefPermission` adds the decision `answer` and two question results, `matched` and `other`. `NoFalseConfirm` requires a confirmed answer to have ended `matched`. The negative control `matchIgnored` confirms an answer on any result.

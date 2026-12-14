@@ -447,7 +447,8 @@ def parser():
     p=cmd("reconcile-action","action","state","evidence")
     p=cmd("grant-environment");p.add_argument("--todo",required=True);p.add_argument("--runtime",choices=["claude-code"],required=True);p.add_argument("--home",required=True);p.add_argument("--claude-dir",required=True);p.add_argument("--operation",choices=["install"],required=True)
     cmd("revoke-environment","grant")
-    p=cmd("grant-permission");p.add_argument("--todo",required=True);p.add_argument("--worker",required=True,help="bound worker address with a pending native approval");p.add_argument("--decision",choices=["allow_once","deny"],required=True)
+    p=cmd("grant-permission");p.add_argument("--todo",required=True);p.add_argument("--worker",required=True,help="bound worker address with a pending native approval or question");p.add_argument("--decision",choices=["allow_once","deny","answer"],required=True)
+    p.add_argument("--answers",type=json.loads,help='with --decision answer: JSON [{"question_id":"q0","picks":[0],"other":"..."}]')
     cmd("revoke-permission","grant")
     p=cmd("note","id","kind","scope","body","source");p.add_argument("--generation",type=int)
     p=cmd("notes");p.add_argument("--scope")
@@ -933,7 +934,7 @@ def main():
         elif c=="revoke-environment":
             group_chat.human_only(s);s.revoke_environment(a.grant);out({"revoked":a.grant})
         elif c=="grant-permission":
-            group_chat.human_only(s);out(s.grant_permission(a.todo,a.worker,h.herdr_read("card",a.worker),a.decision))
+            group_chat.human_only(s);out(s.grant_permission(a.todo,a.worker,h.herdr_read("card",a.worker),a.decision,a.answers))
         elif c=="revoke-permission":
             group_chat.human_only(s);s.revoke_permission(a.grant);out({"revoked":a.grant})
         elif c=="reconcile-action":
