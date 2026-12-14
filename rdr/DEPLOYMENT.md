@@ -620,6 +620,28 @@ staging 可以使用真实 IdP fixture，也可以使用 loopback signed test is
 4. 在 staging 验证真实 IdP 登录、两个 owner 的隔离、未知账号拒绝、撤销和重连。获得明确批准后，再备份现有 registry 和服务配置，并为已确认身份的设备绑定 owner。
 5. 回退时先停止账号 Gateway，再恢复原服务配置及 legacy registry。恢复前核对备份后的撤销记录，避免重新启用已撤销的设备。账号模式新登记的设备留在账号 registry。
 
+### 已运行 account Gateway 的版本升级
+
+对于已完成账号迁移的 Linux systemd 服务，使用 [account-gateway-release.sh](scripts/account-gateway-release.sh)。
+该脚本接管原先手工维护的 production wheel 部署、预检和回退步骤；不创建新的 Gateway 服务，也不修改 registry、认证、TLS 或设备 Runtime/Relay。
+
+在 Gateway 主机上使用 root 执行。COMMIT 和 SHA256 来自已验证的联合发布 manifest：
+
+```bash
+bash scripts/account-gateway-release.sh stage "$WHEEL" "$SHA256" "$COMMIT"
+bash scripts/account-gateway-release.sh preflight "$COMMIT"
+bash scripts/account-gateway-release.sh activate "$COMMIT" "$CURRENT_VENV_BASENAME" "$HTTPS_MCP_URL"
+# 回退到本次切换前的 unit 配置（保留两个版本的 wheel 和 venv）
+bash scripts/account-gateway-release.sh rollback "$COMMIT" "$HTTPS_MCP_URL"
+```
+
+- 新 venv 仅安装代码依赖时使用 022 umask；凭据及 registry 权限不变。
+- stage 和 activate 必须使用 systemd 的实际 User/Group 完成 Python import 及 CLI 入口检查；预检失败不切换生产。
+- activate 校验当前版本、候选 wheel SHA-256，并保存原 unit。只改 ExecStart 的 venv 路径，原子替换 unit；启动或 HTTPS 未认证 401 检查失败自动恢复。
+- 401 是认证入口健康检查，不能代替已认证 MCP、设备 Ready、执行及 Agent 交互验收。切换后的设备状态仍需独立核验。
+- 有 drop-in 或非标准 ExecStart 时脚本拒绝自动修改。备份已存在时先核对前次切换结果，不覆盖回退依据。保留原 venv，避免原地升级。
+- staging 也使用实际服务用户预检。正常的 Python 环境安装权限不应传播到私有配置。
+
 ## Herdr Tools 共享发布（可选）
 
 Agent 专用 MCP 工具在选定设备上调用共享 CLI；RDR Core 不依赖 Node 或 Herdr。采用[联合发布](../scripts/README.md)中的同一个 Herdr Tools tarball。设备安装后，通过目标服务环境 `RDR_HERDR_TOOLS` 指定已验证 CLI 的绝对路径，或将其加入 PATH。未安装共享 CLI 的设备仍保留原有 RDR 通用能力。
