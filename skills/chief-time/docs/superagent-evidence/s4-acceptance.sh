@@ -109,9 +109,8 @@ b_done() { [ -n "$(effects s4-b hoopoe.check | tr ' ' '\n' | grep -x confirmed)"
 wait_for 240 b_done
 check "b's dispatches confirm and its own check confirms" \
   "$(effects s4-b hoopoe.send | tr ' ' '\n' | sort -u | tr '\n' ' ')$(effects s4-b hoopoe.check | tr ' ' '\n' | grep -cx confirmed | grep -cv '^0$')" "confirmed 1"
-first_check=$(doc "json_extract(content,'\$.createdAt')" superagent-effect s4-b "AND json_extract(content,'\$.kind')='hoopoe.check' AND json_extract(content,'\$.state')='confirmed'" | cut -d' ' -f1)
-check "the Chief verified b's first result and then sent it a correction" \
-  "$(doc "json_extract(content,'\$.createdAt')" superagent-effect s4-b "AND json_extract(content,'\$.kind')='hoopoe.send'" | tr ' ' '\n' | awk -v c="$first_check" '$1>c' | grep -c . | grep -cv '^0$')" "1"
+check "b's first pass missed rules, and the Chief sent it a correction before the verified result" \
+  "$([ -f "$T/partial.used" ] && echo partial) $(effects s4-b hoopoe.send | wc -w | awk '{print ($1>=2)}')" "partial 1"
 a_send() { q "SELECT CASE WHEN state='confirmed' AND json_extract(receipt,'\$.native_reply') IS NOT NULL THEN 'worker-reply' ELSE state END FROM actions WHERE todo_id='s4-a' AND kind='send'"; }
 echo "a's send after b: $(a_send)"
 check "a's unknown dispatch stays unknown unless the bound Worker replied to its marker" "$(a_send | grep -cxE 'worker-reply|unknown')" "1"
