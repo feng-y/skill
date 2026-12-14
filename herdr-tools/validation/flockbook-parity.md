@@ -193,3 +193,35 @@ Candidate host (loopback, isolated catalog):
 - Navigating to `/?thread=thread-a` rendered the exact Thread. The OS notification-click handler itself was not executed in headless Chrome; only its target route and payload were verified.
 
 Deferred / not verified: iPhone Home Screen install and lock-screen delivery, mobile permission interaction, a real external push-provider acceptance, an actual notification click, and HTTPS Secure-cookie/Host through a reverse proxy. These are not claimed as passed and do not block the non-mobile code review.
+
+
+## Structured interaction evidence (2026-12-14)
+
+The Claude Code and Codex adapters now retain the HC 0.1.23 reported blocker on Agent observations and interaction cards, including non-actionable states. The reference interaction inventory is distinct from the live Card. A missing or unclassified HC kind, authentication, workspace-trust prompt or runtime error cannot enter the Answer/Approve path. Error state does not prove an environment root cause.
+
+Focused interaction, contract and metadata suites passed 34/34. New fixture-based checks cover both runtime families, stale-request rejection on non-actionable blockers, zero dispatched keys, Codex Card/Answer with an exact native answer receipt, and adapter capability differences. This is contract verification; live validation of the new candidate package and Hoopoe's automatic decision/authorization flow are separate acceptance work.
+
+## Native interaction outcome evidence (2026-12-14)
+
+The component now classifies the result of the bound native call instead of treating every `tool_result.is_error` or loose denial text as a user refusal. `ran`/`rejected`/`aborted`/`unknown` is carried on Claude and Codex `tool_result` events and as `InteractionReceipt.native_outcome`; `native_result` for an approval is derived only from that value. A missing result is `null`, not an outcome.
+
+Counterexamples covered:
+
+- Claude allow followed by `Exit code 1` (`is_error: true`) is `ran`/`confirmed`, not `declined`.
+- Claude hook block or `<tool_use_error>` (`is_error: true`) is `unknown`; it did not run.
+- Claude exact `The user doesn't want to proceed…` with `is_error: true` is `rejected`/`declined`; the same text without the native flag is `unknown`.
+- Codex `aborted by user after …` is `aborted`/`unknown`, never a confirmed denial; an interrupted run writes the same text.
+- Codex code-mode `Script running with cell ID …` is `unknown`. A completed bound `exec` wrapper with a parseable integer `exit_code` is `ran` (including nonzero); later wait/event records without the original call id are not attributed.
+- Codex answer output with an exact native `answers` map is `ran`; a question result without a parseable answer map is `unknown`.
+
+Local refusal contract (verified by the `respond` path and zero-send tests): `invalid`, `changed`, `not_agent`, `unresolved`, `ambiguous`, `unsupported`, `not_ready` and `limit` are thrown before the first key. After a key, request changes return a partial receipt rather than an `ok:false`; an HC transport failure is `unavailable` (or `unconfirmed` in the receipt), so the caller treats it as unknown. The CLI maps any non-HerdrError to `unavailable`.
+
+Live validation used disposable Claude Code 2.1.341 and Codex CLI 0.177.3 sessions with HC 0.1.23 and the locally packed candidate:
+
+- Claude question: `native_result: confirmed`, `native_outcome: ran`, exact Green answer `native_answer_match: true`.
+- Claude nonzero-exit Bash: `confirmed` / `ran`; explicit deny: `declined` / `rejected`, marker absent.
+- Codex Plan-mode question: `confirmed` / `ran`, exact Green answer.
+- Codex allowed command: `confirmed` / `ran`, marker present; denied command: `unknown` / `aborted`, marker absent; nonzero-exit allowed command: `confirmed` / `ran`.
+- `inspect` history exposed the same outcomes on the bound tool results.
+
+Focused suites (contract, interaction, history, extended runtimes, metadata) passed 48/48. t26m's frozen patch was used as reference only; the committed component defines `unknown` explicitly, preserves the exact native rejection requirement, and treats Codex abort as ambiguous.

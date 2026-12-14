@@ -89,3 +89,22 @@ Native read adapters cover Claude, Codex, Pi and the new OMP, Grok, Cursor and A
 ### Native queue
 
 `herdr-tools queue <terminal>` observes the native queue, reconstructing Claude enqueue/remove/dequeue/popAll events and checking the current screen. Codex and Grok are screen-only and cannot be safely withdrawn. `pull-queue <terminal> --binding HASH --request HASH` is available only for an exact verified Claude queue and empty native input. It uses Up, verifies the recovered text and durably saves the receipt, then clears only the exact observed input with individually gated Ctrl-U keys. Unknown/partial outcomes retain the text and never blindly retry; `queue-receipt` reads the stored result. The global Hoopoe Viewer only reads queue content. Live Claude 2.1.341 verification covered two queued messages: exact log plus placeholder read, Up plus gated Ctrl-U withdrawal, native `popAll` removal, empty composer/log, and an idempotent repeated request with no new keys.
+
+
+## Structured blocking and interaction capabilities
+
+\`list\`, \`inspect\` and \`status\` expose \`agent.blocker\` when HC reports \`blocked\` or \`error\`. The blocker records the reported HC kind, bounded message, turn and status timestamp. Its classified kind is question, permission, authentication, workspace_trust, runtime_error or unknown. This is reported evidence, not a root-cause diagnosis or authorization.
+
+\`card\` retains the blocker even when the native interaction is unsupported or unresolved. Only reported question/permission episodes with a supported current native screen can return a ready request. Authentication, workspace trust, unknown blocked kinds and runtime errors are not Answer/Approve operations. A previous request cannot be used to act on a different kind of blocker.
+
+\`commands\` includes \`interactions\`, a reference inventory of the Claude Code and Codex adapters. It is not a declaration that every installed version or live session supports every variant. The current ready Card determines the available options, whether free text is accepted, and whether one-time approval or denial is available. Consumers must not synthesize an answer from the inventory alone.
+
+Hoopoe owns the decision to answer or approve and its durable authorization/acceptance records. Reuse \`binding\`, \`request_id\`, \`answer\`, \`approve\` and the native receipt; do not route a blocked question through ordinary Send, interpret an unresolved response as success, or add Agent-specific RDR semantics. Missing blocker/inventory fields from an older protocol-v1 helper mean unknown, not supported.
+
+### Native interaction outcome
+
+Every Claude and Codex tool result carries \`outcome\` on the native event: \`ran\` (the bound call executed, including a nonzero exit), \`rejected\` (Claude's exact native rejection text with \`is_error: true\`), \`aborted\` (Codex's ambiguous \`aborted by user\`, which may also be an interrupted run), or \`unknown\` (a result exists but does not prove either). A missing result is not an outcome.
+
+\`InteractionReceipt.native_outcome\` carries the same value for the request's \`native_call_id\`, or \`null\` when no result was observed. For approvals, \`native_result\` is derived only from it: \`ran\` → \`confirmed\`, \`rejected\` → \`declined\`, everything else → \`unknown\`. A command failure with a nonzero exit is \`ran\`/\`confirmed\`; a hook block or tool error is \`unknown\`; \`aborted\` is \`unknown\` and must not be resent. For questions, an exact native answer map is required for \`confirmed\`; a missing map stays \`unknown\`.
+
+Codex code-mode output is \`ran\` only when the bound \`exec\` result is a completed wrapper with a parseable integer \`exit_code\`; \`Script running\` and later wait/event records without the original call id are \`unknown\`. Do not infer a result from prompt disappearance, generic error text, or \`is_error\` alone.

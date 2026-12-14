@@ -48,4 +48,14 @@ test('Codex skills are not misrepresented as slash commands',async t=>{
   const r=await discoverCapabilities(agent('codex',cwd),id,{home,env:{CODEX_HOME:codex}});
   assert.ok(r.commands.some(x=>x.name==='build'&&x.invocation==='skill'));
   assert.ok(r.models.some(x=>x.id==='model-x'&&x.source==='native_cache'));
+  assert.equal(r.interactions.adapter,'codex');
+  assert.equal(r.interactions.current_card_required,true);
+  assert.ok(r.interactions.question_variants.includes('choice_with_note'));
+  assert.ok(!r.interactions.question_variants.includes('multi_select'));
+  assert.deepEqual(r.interactions.approval_tools,['exec']);
+  const claude=await discoverCapabilities(agent('claude-code',cwd),id,{home,env:{CLAUDE_CONFIG_DIR:join(home,'.claude')}});
+  assert.ok(claude.interactions.question_variants.includes('multi_select'));
+  assert.deepEqual(claude.interactions.approval_actions,['allow_once','deny']);
+  assert.ok(claude.interactions.approval_tools.includes('Bash'));
+  assert.ok(!claude.interactions.question_variants.includes('choice_with_note'));
 });

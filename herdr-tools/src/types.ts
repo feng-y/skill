@@ -62,9 +62,19 @@ export function address(value: string): string {
 export interface Identity {
   address: string; core: string; created_ms: number; pid: number; foreground_pid: number; app: string;
 }
+/** HC's reported reason, not a diagnosis or authority to respond. */
+export interface BlockerInfo {
+  kind: 'question' | 'permission' | 'authentication' | 'workspace_trust' | 'runtime_error' | 'unknown';
+  native_kind: string | null;
+  message: string | null;
+  source: 'hc_status';
+  turn: number | null;
+  status_ms: number | null;
+}
 export interface AgentInfo {
   address: string; app: string | null; status: string | null; turn: number | null;
   status_ms: number | null; name: string | null; title: string | null; cwd: string | null; managed: boolean;
+  blocker?: BlockerInfo;
 }
 export interface SessionRef {
   format: Runtime; session: string; path: string;
@@ -72,10 +82,14 @@ export interface SessionRef {
   leaf?: string | null;
 }
 export interface MediaRef { index: number; sha256: string; mime: 'image/png'|'image/jpeg'|'image/gif'|'image/webp'; bytes: number }
+/** What a tool result proves about the bound call. `unknown` means a result
+ * exists but the runtime did not record enough to classify it. */
+export type ToolOutcome = 'ran' | 'rejected' | 'aborted' | 'unknown';
 export interface NativeEvent {
   kind: 'user' | 'queued' | 'assistant' | 'tool_call' | 'tool_result' | 'boundary' | 'turn_end' | 'gap' | 'media';
   text: string; timestamp: string | null; native_id: string; truncated: boolean;
-  event_id?: string; call_id?: string | null; tool?: string | null; is_error?: boolean | null; media?: MediaRef; input_sha256?: string;
+  event_id?: string; call_id?: string | null; tool?: string | null; is_error?: boolean | null;
+  outcome?: ToolOutcome; media?: MediaRef; input_sha256?: string;
 }
 export type Cursor =
   | {binding: string; inode: string; offset: number; anchor: string}
