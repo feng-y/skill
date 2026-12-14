@@ -52,6 +52,53 @@ function codexOutcome(text: string): ToolOutcome {
   }
   return 'unknown';
 }
+export function runningCell(text: string): string | null {
+  const line = text.trim().split('\n', 1)[0];
+  const m = /^Script running with cell ID (\S+)$/.exec(line ?? '');
+  return m ? m[1]! : null;
+}
+function waitCell(text: string): string | null {
+  try {
+    const id = obj(JSON.parse(text)).cell_id;
+    return typeof id === 'string' || typeof id === 'number' ? String(id) : null;
+  } catch { return null; }
+}
+// Codex code mode yields a running cell instead of the bound call's result when
+// a command exceeds the exec yield. Only an exact, unique cell-id link to a
+// later `wait` result may turn that unknown into a run; everything else stays
+// unknown. This does not infer a result from `event_msg` records, which carry
+// no call id.
+function linkCodexCells(events: NativeEvent[]): void {
+  const origins = new Map<string, {event: NativeEvent; index: number}[]>();
+  events.forEach((result, index) => {
+    if (result.kind !== 'tool_result' || result.outcome !== 'unknown' || result.truncated) return;
+    const id = runningCell(result.text);
+    if (!id) return;
+    const calls = events.filter(e => e.kind === 'tool_call' && e.call_id === result.call_id);
+    if (calls.length !== 1 || calls[0]!.tool !== 'exec') return;
+    origins.set(id, [...(origins.get(id) ?? []), {event: result, index}]);
+  });
+  if (!origins.size) return;
+  const waits = new Map<string, {call: number; result: {event: NativeEvent; index: number}}[]>();
+  events.forEach((call, index) => {
+    if (call.kind !== 'tool_call' || call.tool !== 'wait' || !call.call_id || call.truncated) return;
+    const id = waitCell(call.text);
+    if (!id) return;
+    const results = events.flatMap((result, i) => i > index &&
+      result.kind === 'tool_result' && result.call_id === call.call_id && !result.truncated ?
+      [{event: result, index: i}] : []);
+    if (results.length !== 1) return;
+    waits.set(id, [...(waits.get(id) ?? []), {call: index, result: results[0]!}]);
+  });
+  for (const [id, found] of origins) {
+    const waiting = waits.get(id);
+    if (found.length !== 1 || waiting?.length !== 1) continue;
+    const origin = found[0]!, match = waiting[0]!;
+    if (match.call <= origin.index || match.result.index <= match.call) continue;
+    if (events.slice(origin.index + 1, match.call).some(e => e.kind === 'turn_end')) continue;
+    if (match.result.event.outcome === 'ran') origin.event.outcome = 'ran';
+  }
+}
 function blocks(msg: RecordValue, stamp: unknown, rid: unknown): NativeEvent[] {
   const role = str(msg.role);
   if (role === 'toolResult') return [event('tool_result', textOf(msg.content), stamp, rid,
@@ -281,6 +328,7 @@ export async function readEvents(ref: SessionRef, binding: unknown, cursor?: unk
       const observed = await readSlice(f, end - tail.length, tail.length);
       if (!tail.equals(observed)) throw new HerdrError('changed', 'native log rewritten during read');
     }
+    if (ref.format === 'codex') linkCodexCells(events);
     return {events, cursor: {binding: token, inode, offset: end, anchor: await anchor(f, end)},
       reset: !valid, history_truncated: historyTruncated, more: end < Number(after.size)};
   } finally { await f.close(); }

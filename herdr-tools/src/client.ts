@@ -7,7 +7,7 @@ import { HcClient, describe, statusOf, blockerOf } from './hc.js';
 import type { HcCall } from './hc.js';
 import { resolveSession } from './session.js';
 import type { SessionResolver } from './session.js';
-import { readEvents, bounded } from './transcript.js';
+import { readEvents, bounded, runningCell } from './transcript.js';
 import { observations } from './observation.js';
 import { readHistory, searchPage } from './history.js';
 import type { HistoryOptions, HistoryPage, SearchPage } from './history.js';
@@ -320,7 +320,9 @@ export class HerdrClient implements HerdrReader {
     Promise<{result: NativeResult; outcome: ToolOutcome|null; answers: Record<string, string[]>|null}> {
     if(!callId || !ref || !binding) return {result:'unknown', outcome:null, answers:null};
     // The runtime appends its result after the picker closes; a tool call may
-    // take a few seconds more. Bounded: absence is reported as pending.
+    // take a few seconds more. Bounded: absence is reported as pending. A
+    // Codex running cell is not a result, so keep polling for its wait link.
+    let unresolved: {outcome: ToolOutcome|null}|null = null;
     for(let i=0;i<10;i++){
       try {
         const page=await readEvents(ref,binding,undefined,MAX_EVENTS);
@@ -331,17 +333,20 @@ export class HerdrClient implements HerdrReader {
             // An answer map is the only proof of a question result; a missing
             // map is not a denial and must stay unknown.
             const answers=nativeAnswers(prompt,row.text);
-            return answers ? {result:'confirmed', outcome:'ran', answers}
-              : {result:'unknown', outcome:row.outcome ?? 'unknown', answers:null};
+            if(answers) return {result:'confirmed', outcome:'ran', answers};
+            return {result:'unknown', outcome:row.outcome ?? 'unknown', answers:null};
           }
           const outcome=row.outcome ?? 'unknown';
-          return {result: outcome==='ran' ? 'confirmed' : outcome==='rejected' ? 'declined' : 'unknown',
-            outcome, answers:null};
+          if(!(outcome==='unknown' && runningCell(row.text)))
+            return {result: outcome==='ran' ? 'confirmed' : outcome==='rejected' ? 'declined' : 'unknown',
+              outcome, answers:null};
+          unresolved = {outcome};
         }
       } catch { return {result:'unknown', outcome:null, answers:null}; }
       if(i<9) await new Promise(r=>setTimeout(r,300));
     }
-    return {result:'pending', outcome:null, answers:null};
+    return unresolved ? {result:'unknown', outcome:unresolved.outcome, answers:null}
+      : {result:'pending', outcome:null, answers:null};
   }
   async card(addr: string): Promise<InteractionCard> {
     const {machine,local}=split(addr);

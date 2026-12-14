@@ -81,6 +81,41 @@ test('tool outcomes distinguish a run, a rejection and an ambiguous abort', () =
     {type: 'input_text', text: '{"chunk_id":"x","exit_code":0,"output":""}'}]})), 'ran');
   assert.equal(outcome('codex', codexOutput('{"answers":{"color":{"answers":["Green"]}}}')), 'ran');
 });
+test('Codex long approvals link only a unique wait result to the running cell', async t => {
+  const {path, ref} = await fixture(t, 'codex');
+  const running = (callId = 'call_A', tool = 'exec') => [
+    codex('custom_tool_call', {name: tool, call_id: callId,
+      input: 'text(await tools.exec_command({cmd:"touch /tmp/marker"}))'}),
+    codex('custom_tool_call_output', {call_id: callId,
+      output: 'Script running with cell ID 1\nWall time 31.0 seconds\nOutput:\n'}),
+  ];
+  const wait = (cellId = '1', callId = 'call_B', output = [
+    {type: 'input_text', text: 'Script completed\nWall time 0.0 seconds\nOutput:\n'},
+    {type: 'input_text', text: '{"chunk_id":"x","exit_code":0,"output":""}'}]) => [
+    codex('function_call', {name: 'wait', call_id: callId,
+      arguments: JSON.stringify({cell_id: cellId, yield_time_ms: 10000})}),
+    codex('function_call_output', {call_id: callId, output}),
+  ];
+  const outcome = async rows => {
+    await writeFile(path, lines(rows));
+    return (await readEvents(ref, 'same')).events
+      .find(e => e.kind === 'tool_result' && e.call_id === 'call_A')?.outcome;
+  };
+
+  assert.equal(await outcome([...running(), ...wait()]), 'ran');
+  assert.equal(await outcome(running()), 'unknown');
+  assert.equal(await outcome([...running(), ...wait('2')]), 'unknown');
+  assert.equal(await outcome([...running('call_A', 'shell'), ...wait()]), 'unknown');
+  assert.equal(await outcome([...running(), ...running('call_C'), ...wait()]), 'unknown');
+  assert.equal(await outcome([...wait(), ...running()]), 'unknown');
+  assert.equal(await outcome([...running(),
+    {type: 'event_msg', payload: {type: 'task_complete', turn_id: 'next'}}, ...wait()]), 'unknown');
+  assert.equal(await outcome([...running(), ...wait(), ...wait('1', 'call_C')]), 'unknown');
+  assert.equal(await outcome([...running(), ...wait('1', 'call_B', [
+    {type: 'input_text', text: 'Script completed\nWall time 0.0 seconds\nOutput:\n'},
+    {type: 'input_text', text: '{"chunk_id":"x","output":"no exit code"}'}])]), 'unknown');
+  assert.equal(await outcome([...running(), ...wait('1', 'call_B', 'aborted by user after 2.0s')]), 'unknown');
+});
 test('test execution is not an acceptance verdict, pipelines remain unknown', () => {
   const rows = [
     codex('function_call', {name: 'exec_command', call_id: 'c', arguments: '{"command":"pytest | tee out"}'}),
