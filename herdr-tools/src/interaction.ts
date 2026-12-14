@@ -144,22 +144,28 @@ function claudeWebSearch(ls: string[], ask: number, events: NativeEvent[]): Pars
 }
 
 function claudeApproval(screen: string, events: NativeEvent[]): Parsed | null {
-  const ls = textLines(screen), foot = last(ls);
-  if (!permissionFooter(ls[foot])) return null;
+  const raw = textLines(screen), projected = projectFixedSidebar(raw);
+  // The observed 2.1.329 Bash permission pane reverses the footer hints.
+  // Only the evidenced stats projection may opt into this legacy layout.
+  const legacy = projected !== null && /^esc to cancel · tab to amend$/i.test(flat(projected[last(projected)] ?? ''));
+  const ls = legacy ? projected! : raw, foot = last(ls);
+  if (!legacy && !permissionFooter(ls[foot])) return null;
   const ask = ls.findLastIndex((x, i) => i < foot && /^Do you want to .+\?$/.test(x.trim()));
   if (ask < 0) return null;
   const rows = approvalRows(ls, ask, foot);
   if (!rows || !claudeOptions(rows)) return null;
-  const fetch = claudeFetch(ls, ask, events);
-  if (fetch) return fetch;
-  const search = claudeWebSearch(ls, ask, events);
-  if (search) return search;
+  if (!legacy) {
+    const fetch = claudeFetch(ls, ask, events);
+    if (fetch) return fetch;
+    const search = claudeWebSearch(ls, ask, events);
+    if (search) return search;
+  }
   const top = ls.findLastIndex((x, i) => i < ask && solid(x));
   if (top < 0) return null;
   const body = ls.slice(top + 1, ask).map(x => x.trim()).filter(x => x && !x.startsWith('Tip:') && !x.startsWith('⚠'));
   const title = body[0];
   const tool = title ? PERMISSION_TOOLS[title] : undefined;
-  if (!title || !tool) return null; // unverified layout stays unsupported
+  if (!title || !tool || (legacy && tool !== 'Bash')) return null; // unverified layout stays unsupported
   const rules = body.map((x, i) => dashed(x) ? i : -1).filter(i => i >= 0);
   if (rules.length !== 2) return null;
   const target = body[1] ?? '';
@@ -174,11 +180,14 @@ function claudeApproval(screen: string, events: NativeEvent[]): Parsed | null {
     if (c.tool !== tool) return false;
     const input = inputOf(c.text);
     if (!input) return false;
-    if (tool === 'Bash') return flat(str(input.command) ?? '') === flat(guttered.join('\n'));
+    if (tool === 'Bash') return legacy
+      ? guttered.length === 1 && str(input.command) === command
+      : flat(str(input.command) ?? '') === flat(guttered.join('\n'));
     const path = str(input.file_path) ?? str(input.path) ?? '';
     const name = path.split('/').filter(Boolean).at(-1) ?? '';
     return !!name && flat(command).includes(flat(name));
   });
+  if (legacy && candidates.length !== 1) return null;
   return {prompt: {kind: 'approval', title, tool, command, display, actions: ['allow_once', 'deny'],
     native_call_id: candidates.length === 1 ? candidates[0]!.call_id : null},
   stable: {kind: 'approval', title, command, body, labels: rows.map(x => x.label)}};
@@ -219,11 +228,41 @@ function claudeLog(events: NativeEvent[]): {call_id: string; questions: Question
   return out;
 }
 
+/** Claude Code 2.1.329 renders a fixed right stats panel. Strip that panel
+ * only when one column is a shared `│` border on a long contiguous run and
+ * its right side carries the stats headers; never strip pipes globally. */
+function projectFixedSidebar(ls: string[]): string[] | null {
+  let found: {col: number} | null = null;
+  for (let col = 1; col < 240; col++) {
+    let run = -1, best = -1, to = -1;
+    for (let i = 0; i <= ls.length; i++) {
+      if (i < ls.length && ls[i]![col] === '│') {
+        if (run < 0) run = i;
+        if (i - run > best) { best = i - run; to = i; }
+      } else run = -1;
+    }
+    if (best < 7) continue;
+    const from = to - best;
+    const right = ls.slice(from, to + 1).map(x => flat(x.slice(col + 1)));
+    const left = ls.slice(from, to + 1).map(x => x.slice(0, col));
+    if (!right.some(x => /^agent\s+steps\s+hit\b/.test(x)) ||
+        !right.some(x => /^turn\s+steps\s+hit\b/.test(x)) ||
+        right.filter(Boolean).length < 3 || left.filter(x => x.trim()).length < 5 ||
+        left.some(x => x.includes('│'))) continue;
+    found = {col};
+    break;
+  }
+  if (!found) return null;
+  return ls.map(line => line[found!.col] === '│' ? line.slice(0, found!.col).trimEnd() : line);
+}
+
 function claudePicker(screen: string, events: NativeEvent[]): Parsed | null {
-  const ls = textLines(screen), foot = last(ls), mode = questionMode(ls[foot]);
+  const raw = textLines(screen), ls = projectFixedSidebar(raw) ?? raw;
+  const foot = last(ls), mode = questionMode(ls[foot]);
   if (!mode.ok) return null;
   // Picker head: "Ask · <header>" or a multi-question tab bar "Ask  <h1>  <h2>  Submit".
-  let bar = -1, headers: string[] = [];
+  // 2.1.329 uses a plain "☐ <header>" line instead.
+  let bar = -1, headers: string[] = [], legacy = false;
   for (let i = foot - 1; i >= 0; i--) {
     const line = ls[i]!;
     const s = /^\s*Ask\s+·\s+(.+?)\s*$/.exec(line);
@@ -234,16 +273,21 @@ function claudePicker(screen: string, events: NativeEvent[]): Parsed | null {
       headers = m[1]!.split(/\s{2,}/).map(x => x.replace(/\s*[✔✓]\s*$/, '').trim()).filter(x => x && x !== 'Submit');
       break;
     }
+    const h = /^\s*[☐☑]\s+(.+?)\s*$/.exec(line);
+    if (h && !optionRow(line)) { bar = i; headers = [h[1]!.trim()]; legacy = true; break; }
   }
   if (bar < 0 || !headers.length) return null;
+  if (legacy && mode.submit) return null;
   const review = ls.slice(bar + 1, foot).some(x => /^\s*(?:❯|›)?\s*1\.\s+Submit answers\s*$/.test(x));
   const first = ls.findIndex((x, i) => i > bar && i < foot && !!optionRow(x));
   if (first < 0) return null;
   const text = flat(ls.slice(bar + 1, first).join(' '));
   if (!text) return null;
   const rows: {mark: string | null; boxed: boolean; checked: boolean; label: string; description: string}[] = [];
-  let submit = false, submitFocus = false;
-  for (const raw of ls.slice(first, foot)) {
+  let submit = false, submitFocus = false, meta = foot;
+  for (let i = first; i < foot; i++) {
+    const raw = ls[i]!;
+    if (legacy && solid(raw)) { meta = i; break; }
     if (!raw.trim()) continue;
     const row = optionRow(raw);
     if (row) {
@@ -256,6 +300,12 @@ function claudePicker(screen: string, events: NativeEvent[]): Parsed | null {
     const prev = rows.at(-1);
     if (!prev || !/^\s{3,}\S/.test(raw) || /^[❯›]/.test(raw.trim())) return null;
     prev.description = flat(prev.description + ' ' + raw.trim());
+  }
+  if (legacy) {
+    // After the rule, only the numbered non-option "Chat about this" row.
+    const tail = ls.slice(meta, foot).map(x => x.trim()).filter(Boolean);
+    const chat = /^(\d+)\. Chat about this$/.exec(tail[1] ?? '');
+    if (!solid(tail[0] ?? '') || tail.length !== 2 || !chat || Number(chat[1]) !== rows.length + 1) return null;
   }
   if (!rows.length || rows.filter(x => x.mark).length + (submitFocus ? 1 : 0) !== 1 || mode.submit !== submitFocus) {
     // The Other editor keeps its row focused and shows Submit unfocused.
@@ -283,6 +333,8 @@ function claudePicker(screen: string, events: NativeEvent[]): Parsed | null {
   if (rows.length < 2) return null;
   const options = rows.slice(0, -1);
   const isMulti = rows.some(x => x.boxed) || (bound?.questions.length === 1 ? bound.questions[0]!.multi_select : false);
+  // 2.1.329 single-select only: no boxes, no Submit, exact Other placeholder.
+  if (legacy && (isMulti || submit || !/^Type something\.?$/.test(rows.at(-1)!.label))) return null;
   if (bound) {
     if (bound.questions.length !== headers.length ||
         bound.questions.some((q, i) => flat(q.header) !== flat(headers[i] ?? ''))) return null;
@@ -292,7 +344,7 @@ function claudePicker(screen: string, events: NativeEvent[]): Parsed | null {
     if (matches.length !== 1) return null;
     const {q, k} = matches[0]!;
     return {prompt: {kind: 'question', agent: 'claude', questions: bound.questions, native_call_id: bound.call_id, display,
-      supports_other: true, current: k, stage: 'question'},
+      supports_other: !legacy, current: k, stage: 'question'},
     stable: {kind: 'question', native_call_id: bound.call_id, questions: bound.questions}};
   }
   // Screen-only: one question is all this screen can prove.
@@ -300,7 +352,7 @@ function claudePicker(screen: string, events: NativeEvent[]): Parsed | null {
   const q: Question = {id: 'q0', header: headers[0]!, text,
     options: options.map((o, i) => ({index: i, label: o.label, description: o.description})), multi_select: isMulti};
   return {prompt: {kind: 'question', agent: 'claude', questions: [q], native_call_id: null, display,
-    supports_other: true, current: 0, stage: 'question'},
+    supports_other: !legacy, current: 0, stage: 'question'},
   stable: {kind: 'question', questions: [q]}};
 }
 
@@ -528,6 +580,8 @@ export function inputSteps(prompt: Prompt, action: InteractionAction): InputStep
   }
   if (prompt.kind === 'question' && action.kind === 'question') {
     if (prompt.stage === 'review') throw new HerdrError('changed', 'the request is on its review screen');
+    if (!prompt.supports_other && action.answers.some(a => a.other?.trim()))
+      throw new HerdrError('unsupported', 'this question layout has no verified free-text input');
     return prompt.agent === 'codex' ? codexSteps(prompt, action.answers) : claudeSteps(prompt, action.answers);
   }
   throw new HerdrError('invalid', 'invalid interaction action');

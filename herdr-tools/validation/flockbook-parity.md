@@ -143,6 +143,34 @@ Extended runtimes:
 
 Tests at this head: `npm test` 55 passed (including the placeholder-only queue, paste-envelope digest, queue log and withdrawal contract tests).
 
+## Claude Code 2.1.329 single-select layout (2026-12-13)
+
+Remote acceptance on main `84851a1` used the same CI tarball in isolated Node prefixes on two hosts. On one host, a disposable Claude Code 2.1.329 terminal had a real blocked `AskUserQuestion` and a resolved native session, but `card` returned `unsupported`. The visible screen had the left picker plus a fixed right stats sidebar. Sanitized left-side sequence:
+
+```
+────────
+☐ Color
+
+Choose the acceptance probe color
+❯ 1. Blue
+     <description>
+  2. Green
+     <description>
+  3. Type something.
+────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
+```
+
+The right sidebar started with `agent steps hit read write` / `turn steps hit span`; later rows contained only the fixed `│` column. The old parser required an `Ask ·` header and treated the last nonempty line as the footer, which selected a sidebar row.
+
+Fix: `projectFixedSidebar` strips a right pane only when one column carries a contiguous `│` border (at least 8 rows) and that pane carries both stats headers. It never strips pipes globally. The picker then accepts the `☐ <header>` form, stops options at the rule, treats `Chat about this` as a numbered non-option and rejects it if focused, and supports this layout only as single-select with the exact `Type something.` Other row. Existing native-log binding, request/identity gates, focus checks and screen-only rules are unchanged. Unsupported old layouts return `unsupported` with no keys.
+
+Focused regression: positive with the exact sidebar + layout; negatives for missing stats evidence (no projection), marked `Chat about this`, missing separator, and a multi-select log. `node --test tests/interaction.test.mjs` passed 13; `contract.test.mjs` passed 14. Build passed with TypeScript 5.9.3.
+
+Remote follow-up (PR #240): the `5c2d405` CI package resolved the original blocked Claude 2.1.329 question through the existing RDR process channel. Selecting Green with one numeric key returned `native_result: confirmed`, `native_answer_match: true`. The same session advanced to a Bash permission box with the fixed statistics sidebar and reversed `Esc to cancel · Tab to amend` footer. Source `4d12fde` adds a narrowly scoped legacy Bash approval adapter requiring that projection, the observed footer, the normal one-time/deny options, and exactly one outstanding native call whose single-line command exactly matches the screen. Unverified legacy Other/free-text input is rejected before any keys are sent. The candidate tarball (SHA-256 `539d3e91ebe142d8545e26aac8dcd9e98c1663395dff3a8c7349ca0f0ef2b782`) was checksum-verified on the remote host. A one-time approval returned `native_result: confirmed`; the exact marker file and native non-error tool result were independently verified, and the same Agent/session advanced to done. Focused interaction and contract tests passed 28/28; TypeScript build passed. No RDR changes or new Agent-specific remote interfaces were needed. Actual network interruption, legacy free-text and other legacy permission layouts remain unverified; no production CLI switch was performed.
+
 ## Background Web Push (Hoopoe application owner)
 
 User confirmed background push is required. Implemented TypeScript `HoopoePush`, same-host compatibility bridge, opt-in per-device subscription, test notification, service worker and Thread deep link. Triggers are canonical user-facing decisions and accepted Todo completion, not each HC Agent done/blocked transition. Reuses existing Hoopoe Web host and exact configured HTTPS origin; retires the foreground raw-Agent notification. Private persistent subscription state, provider allowlist, event deduplication, completion grouping, retry and expired subscription cleanup; partial Profile reads do not block healthy Threads. Uses pinned Web Push package included in the same coordinated release. See [Core deployment and acceptance](../../skills/chief-time/core/README.md#background-web-push). Actual closed-page iPhone/Android delivery, HTTPS proxy and notification deep-link need real device verification. No production install yet.
