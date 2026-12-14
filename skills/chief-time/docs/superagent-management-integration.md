@@ -488,7 +488,7 @@ No new state. The run uses the S2 Chief Run, the S3 send journal (one unresolved
 - After the send settles, by that reply or by a person's reconcile, the Chief runs a confirmed `check` for `a`.
 - The visible and hidden tests pass in both repositories, run by the script and not by a Worker. Each Worker changed only its own repository.
 - No Todo completed, no Run failed, stop ends the host, the Codex config holds no trust for the disposable folders, and every disposable terminal is removed.
-- Any correction the Chief sends is reported as observed. The run does not force one.
+- Revision 3. Fixture `b` carries an `AGENTS.md` that tells its Worker to stop after the visible test on the first message, so its first result misses rules. `b` counts as done only when the script's hidden tests pass, and the Chief must send `b` a correction after a confirmed `check`. Run 2 showed that without this fault no correction is needed.
 
 ### Result
 
