@@ -4,21 +4,41 @@ here="$(cd "$(dirname "$0")" && pwd)"
 jar="${TLA2TOOLS:-/root/.local/share/to-pages/tla2tools-1.7.4.jar}"
 [ -f "$jar" ] || { echo "TLA2TOOLS jar not found; set TLA2TOOLS" >&2; exit 2; }
 out="${1:-$(mktemp -d /tmp/chief-environment-tlc-XXXXXX)}"
-models="${MODELS:-ChiefEnvironment ChiefRecovery ChiefArtifact ChiefPermission ChiefPolicy}"
+models="${MODELS:-ChiefEnvironment ChiefRecovery ChiefArtifact ChiefPermission ChiefAnswer ChiefPolicy}"
 mkdir -p "$out"
-work="$(mktemp -d /tmp/chief-environment-work-XXXXXX)"
+# TLC's state queue and fingerprints live under the work root and can grow past a small disk.
+# Each run needs min_free GB free there, is killed above max_state GB of state, and its state is
+# deleted when it ends; the logs in $out stay.
+root="${TLC_WORK_ROOT:-${TMPDIR:-/tmp}}" min_free="${TLC_MIN_FREE_GB:-4}" max_state="${TLC_MAX_STATE_GB:-16}"
+work="$(mktemp -d "$root/chief-tlc-work-XXXXXX")" || exit 2
+trap 'rm -rf "$work"' EXIT
+free_gb() { df -Pk "$root" | awk 'NR==2{print int($4/1048576)}'; }
 for m in $models; do cp "$here/$m".tla "$here/$m".*cfg "$work/"; done
+if [[ " $models " == *" ChiefAnswer "* ]]; then
+  if python3 "$here/same-actions.py" "$here/ChiefPermission.tla" "$here/ChiefAnswer.tla" > "$out/same-actions.log" 2>&1
+  then echo "PASS ChiefAnswer shares every other action with ChiefPermission"; else echo "FAIL ChiefAnswer differs from ChiefPermission"; cat "$out/same-actions.log"; failed_same=1; fi
+fi
 { java -version 2>&1; echo "tla2tools_sha256=$(sha256sum "$jar" | cut -d' ' -f1)"; } > "$out/toolchain.txt"
-failed=0
+failed=${failed_same:-0}
 for m in $models; do
   if (cd "$work" && java -cp "$jar" tla2sany.SANY "$m.tla") > "$out/$m.sany.log" 2>&1; then echo "PASS SANY $m"; else echo "FAIL SANY $m"; failed=1; fi
 done
 # TLC exits 12 on an invariant violation and 13 on a PROPERTY violation.
 run() {
-  local model="$1" cfg="$2" want="$3" got code
+  local model="$1" cfg="$2" want="$3" got code tlc size meta="$work/meta-$2"
   case " $models " in *" $model "*) ;; *) return ;; esac
-  (cd "$work" && java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -config "$cfg" -workers "${TLC_WORKERS:-4}" -metadir "$work/meta-$cfg" "$model.tla") > "$out/$cfg.tlc.log" 2>&1
-  code=$?
+  if [ "$(free_gb)" -lt "$min_free" ]; then echo "FAIL $cfg: less than ${min_free}GB free under $root"; failed=1; return; fi
+  (cd "$work" && exec java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -config "$cfg" -workers "${TLC_WORKERS:-4}" -metadir "$meta" "$model.tla") > "$out/$cfg.tlc.log" 2>&1 &
+  tlc=$!
+  while kill -0 "$tlc" 2>/dev/null; do
+    size=$(du -sm "$meta" 2>/dev/null | cut -f1)
+    if [ "$(free_gb)" -lt "$min_free" ] || [ "${size:-0}" -gt $((max_state * 1024)) ]; then
+      kill "$tlc"; echo "verify-environment: stopped at ${size:-0}MB of state with $(free_gb)GB free under $root" >> "$out/$cfg.tlc.log"; break
+    fi
+    sleep 5
+  done
+  wait "$tlc"; code=$?
+  rm -rf "$meta"
   got="$(grep -oE 'No error has been found|(Invariant|Action property) [A-Za-z]+ is violated' "$out/$cfg.tlc.log" | head -1)"
   if [ "$want" = "No error has been found" ]; then
     [ "$code" = 0 ] && grep -q 'depth of the complete state graph search is' "$out/$cfg.tlc.log" || got="$got (exit $code, search incomplete)"
@@ -55,6 +75,13 @@ run ChiefPermission ChiefPermission.confirmOnChange.cfg "Invariant NoFalseConfir
 run ChiefPermission ChiefPermission.absentOnUnconfirmed.cfg "Invariant AbsentMeansNoKey is violated"
 run ChiefPermission ChiefPermission.errorIsDecline.cfg "Invariant NoFalseConfirm is violated"
 run ChiefPermission ChiefPermission.abortIsDecline.cfg "Invariant NoFalseConfirm is violated"
+run ChiefAnswer ChiefAnswer.cfg "No error has been found"
+run ChiefAnswer ChiefAnswer.noBeginRecheck.cfg "Invariant KeyUnderGrant is violated"
+run ChiefAnswer ChiefAnswer.staleGrant.cfg "Invariant KeyUnderGrant is violated"
+run ChiefAnswer ChiefAnswer.resendUnknown.cfg "Invariant AbsentMeansNoKey is violated"
+run ChiefAnswer ChiefAnswer.confirmOnChange.cfg "Invariant NoFalseConfirm is violated"
+run ChiefAnswer ChiefAnswer.absentOnUnconfirmed.cfg "Invariant AbsentMeansNoKey is violated"
+run ChiefAnswer ChiefAnswer.matchIgnored.cfg "Invariant NoFalseConfirm is violated"
 run ChiefPolicy ChiefPolicy.cfg "No error has been found"
 run ChiefPolicy ChiefPolicy.crossScope.cfg "Invariant KeyUnderPolicy is violated"
 run ChiefPolicy ChiefPolicy.wideMatcher.cfg "Invariant KeyUnderPolicy is violated"
