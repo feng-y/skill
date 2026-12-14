@@ -298,7 +298,7 @@ async function fixture(t, screen = bash, app = 'claude-code', codexApproval = fa
     : {type: 'function_call', name: 'request_user_input', call_id: callId,
       arguments: codexQuestion.text}} : entry;
   await writeFile(path, JSON.stringify(record) + '\n');
-  let shown = screen, state = 'blocked', statusMs = 2, sends = 0, lose = false, changeOnRead = 0, reads = 0;
+  let shown = screen, state = 'blocked', statusMs = 2, sends = 0, lose = false, loseAfter = false, changeOnRead = 0, reads = 0;
   let reply = null, replyError = undefined;
   let kind = codexApproval ? 'permission' : isCodex ? 'question' : 'permission', msg = '';
   const hc = async args => {
@@ -318,6 +318,7 @@ async function fixture(t, screen = bash, app = 'claude-code', codexApproval = fa
         ? {type: 'response_item', payload: {type: 'function_call_output', call_id: callId, output: reply}}
         : {type: 'user', uuid: 'r' + sends, timestamp: new Date().toISOString(),
           message: {role: 'user', content: [{type: 'tool_result', tool_use_id: callId, content: reply, is_error: replyError}]}}) + '\n');
+      if (loseAfter) throw Error('lost reply after native dispatch');
       return {ok: true};
     }
     throw Error('unexpected HC operation ' + args[0]);
@@ -326,6 +327,7 @@ async function fixture(t, screen = bash, app = 'claude-code', codexApproval = fa
     claimsDir: join(dir, 'claims')});
   return {create, setScreen: x => { shown = x; }, setStatus: x => { state = x; },
     setKind: (k, m = '') => { kind = k; msg = m; }, lose: () => { lose = true; },
+    loseAfter: () => { loseAfter = true; },
     reply: (x, isError) => { reply = x; replyError = isError; },
     changeAt: n => { changeOnRead = reads + n; }, sends: () => sends};
 }
@@ -457,5 +459,22 @@ test('Codex structured Card to Answer correlates its native result', async t => 
   const receipt = await c.answer('t1', card.binding, card.request_id, [{question_id:'color',picks:[1]}]);
   assert.equal(receipt.native_result, 'confirmed');
   assert.equal(receipt.native_answer_match, true);
+  assert.equal(f.sends(), 1);
+});
+
+test('lost transport receipt after native Answer is correlated without redispatch', async t => {
+  const f = await fixture(t, codex, 'codex'), c = f.create();
+  const card = await c.card('t1');
+  assert.equal(card.state, 'ready');
+  f.reply(JSON.stringify({answers:{color:{answers:['Blue']}}}));
+  f.loseAfter();
+  const answers = [{question_id:'color',picks:[1]}];
+  const receipt = await c.answer('t1', card.binding, card.request_id, answers);
+  assert.equal(receipt.submission, 'unconfirmed');
+  assert.equal(receipt.native_result, 'confirmed');
+  assert.equal(receipt.native_answer_match, true);
+  const reconnect = f.create();
+  // The native result closes the request; reconnect cannot replay it.
+  await assert.rejects(reconnect.answer('t1', card.binding, card.request_id, answers), isCode('changed'));
   assert.equal(f.sends(), 1);
 });

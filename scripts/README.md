@@ -29,3 +29,6 @@ The installer creates a **new** prefix, uses only local tarballs, and never chan
 ## Inspect, upgrade and remove the shared helper
 
 `node scripts/agent-release-node.mjs status PREFIX` reports the installed package version, protocol and recorded Git/tarball provenance. An upgrade installs the newly verified release into a new prefix using the existing installer; switch the consumer's explicit path after verification. It never replaces the active prefix. On an authorized host, after consumers have switched away from the old prefix, `node scripts/agent-release-node.mjs remove PREFIX` uninstalls only the two managed Node packages; the prefix and unrelated files are retained. The removal refuses a prefix without the installer marker and refuses a different installed package version. Remote distribution uses RDR's existing file transfer and execution, not a new download service.
+
+
+For an existing Linux account Gateway, use [the versioned Gateway release procedure](../rdr/DEPLOYMENT.md#已运行-account-gateway-的版本升级) rather than editing the systemd unit by hand. The builder and shared CLI installer remain deployment-free.
