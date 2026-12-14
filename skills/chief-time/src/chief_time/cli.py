@@ -583,7 +583,7 @@ def main():
             out(s.set_mode(a.mode))
         elif c=="status":out(s.snapshot())
         elif c=="brief":out(brief(s))
-        elif c=="inspect":out(inspect_todo(s,a.id))
+        elif c=="inspect":out(inspect_todo(s,a.id,include_learning=True))
         elif c=="history":out(history(s,a.todo,max(1,min(a.limit,200))))
         elif c=="discover":out(h.discover(a.project))
         elif c in ("survey","survey-read","survey-status","survey-assess","survey-watch","survey-watch-status"):

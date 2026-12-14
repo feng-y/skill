@@ -158,6 +158,45 @@ class ProductTests(unittest.TestCase):
         self.assertIn("等待依赖",page)
         self.assertNotIn("not loaded wholesale",page)
 
+    def test_learning_context_is_scoped_bounded_and_never_authority(self):
+        self.add("a");self.add("b")
+        self.s.note("todo-pref","preference","a","specific preference","human decision")
+        self.s.note("project-ref","project","project","canonical contract","repository evidence")
+        self.s.note("todo-lesson","lesson","a","verify native result","verified receipt")
+        self.s.note("project-lesson","lesson","project","check current candidate","verified artifact")
+        self.s.note("retired","lesson","a","old rule","old evidence")
+        self.s.retire_note("retired")
+        self.s.note("unrelated","lesson","other","wrong project","other evidence")
+        self.s.note("other-todo","lesson","b","wrong todo","other evidence")
+        for i in range(8):
+            self.s.note("global-lesson-"+str(i),"lesson","global","x"*1100,"source")
+        before=self.s.todo("a")["authority"]
+        detail=inspect_todo(self.s,"a",include_learning=True)
+        learning=detail["learning"]
+        self.assertEqual("none",learning["authority"])
+        self.assertEqual(before,detail["todo"]["authority"])
+        self.assertEqual(before,self.s.todo("a")["authority"])
+        ids=[n["id"] for n in learning["notes"]]
+        self.assertEqual(["todo-pref","project-ref","todo-lesson","project-lesson"],ids[:4])
+        self.assertEqual(6,len(ids))
+        self.assertTrue(all(n["source"] for n in learning["notes"]))
+        self.assertTrue(all(len(n["body"])<=1000 for n in learning["notes"]))
+        self.assertTrue(all(n["truncated"] for n in learning["notes"] if n["id"].startswith("global-lesson")))
+        self.assertNotIn("learning",inspect_todo(self.s,"a"))
+        self.assertNotIn("x"*1000,render_page(self.s))
+        # An accumulation of scoped lessons must not starve transferable
+        # global lessons and explicit user preferences.
+        for i in range(8):
+            self.s.note("specific-lesson-"+str(i),"lesson","a","local method","proof")
+            self.s.note("specific-pref-"+str(i),"preference","a","local choice","human")
+        self.s.note("global-pref","preference","global","shared choice","human")
+        self.s.note("global-project","project","global","shared contract","repo")
+        rows=inspect_todo(self.s,"a",include_learning=True)["learning"]["notes"]
+        self.assertLessEqual(len(rows),10)
+        self.assertEqual(2,sum(n["kind"]=="lesson" and n["scope"]=="global" for n in rows))
+        self.assertIn("global-pref",[n["id"] for n in rows])
+        self.assertIn("global-project",[n["id"] for n in rows])
+
     def test_recovery_observation_creates_one_new_event(self):
         self.add("a");self.s.bind("a",binding("t2",2))
         self.s.observe("a","t2",{"status":"blocked","turn":1})
