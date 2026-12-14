@@ -522,3 +522,50 @@ Retired by migration step 2. This records the grant-path Answer and its `ChiefAn
 - The formal gate is a separate model, `ChiefAnswer`. Folding answers into `ChiefPermission` gave more than 179 million distinct states before the disk filled, and that run never finished, so it proves nothing. `ChiefAnswer` keeps the same Todos, executors, requests, replacement, revoke and crashes. Its grant decision is only `answer`, and a question ends `matched`, `other` or `aborted`. `NoFalseConfirm` requires a confirmed answer to have ended `matched`. `evals/chief-time/model/same-actions.py` runs first in the gate and fails unless every definition `ChiefAnswer` does not list as redefined (`Obs`, `Init`, `Resolve`, `Classify`, `PersonDecides`, `Grant`, `TypeOK`, `NoFalseConfirm`) is textually identical to `ChiefPermission`. 25 definitions are shared, including `Begin`, `Check`, `Key`, `Deliver`, `Crash`, `Replace`, `Revoke` and the invariants `KeyUnderGrant`, `OneKey` and `AbsentMeansNoKey`. `ChiefPermission` itself is unchanged since 45d73eb (sha256 402468aa…), so its `s3c-formal-rev2` result still holds and was not rerun.
 - `ChiefAnswer` is exhaustive with no error: 11,841,609 distinct states, 74,738,765 generated, depth 29. Its six negative controls each violate their named rule: `noBeginRecheck` and `staleGrant` violate `KeyUnderGrant`, `resendUnknown` and `absentOnUnconfirmed` violate `AbsentMeansNoKey`, `confirmOnChange` and `matchIgnored` (an answer confirmed on any result) violate `NoFalseConfirm`. SANY, the positive run and the six controls make 8 of 8, and the shared-definition check also passed.
 - `verify-environment.sh` now puts TLC state in a private `mktemp -d` under `TLC_WORK_ROOT`, refuses to start below `TLC_MIN_FREE_GB`, stops TLC when free space drops below it or the state exceeds `TLC_MAX_STATE_GB`, and removes the state on every exit. Logs stay. A run stopped this way fails, because only a complete search passes.
+
+## S5. Person message effects, manual pause, unknown settlement
+
+### Person messages stay a direct interaction
+
+`ct say @worker` still runs `Store.queue_human_send`: it puts the Todo in `manual`, cancels prepared Chief actions, and writes one `sender='human'` action row. The SuperAgent host now owns its delivery instead of leaving it in a queue that the native driver alone drained.
+
+- `poll` returns `human`: the first `prepared` person message per Todo, when the Profile is `auto`, the Todo is `manual`, and the Todo has no `unknown` action. Later messages keep FIFO order.
+- The host records one Effect per action: `operationId = hoopoe:human:<action id>`, kind `hoopoe.human`, target the bound Worker address, input `{todo, actionId, revision}`, authorization `{actionId, sender: "human"}`, `maxAttempts: 10`. Repeating `poll` records the same Effect, so a crash between recording and dispatch does not duplicate it.
+- `human_send` calls `Store.admit_human_send`. That rechecks the stopped state, transfer fence, Todo `manual` mode and revision, the Worker binding, FIFO order, and that the Todo has no `unknown` action. It commits the action `unknown` before calling `HC.send` with the existing `[chief-msg:<action id>]` marker.
+- An HC `started: true` confirms the action. `not_ready_before_call` returns the action to `prepared` and retries the Effect. The final retry records the action `absent` so later messages are not blocked. Any other HC error leaves the action and Effect `unknown`.
+- If the final attempt never passes `admit_human_send`, the bridge cancels only a still-`prepared` action. The next `poll` can select the next message. An admission that already committed `unknown` wins over cancellation.
+- `human_status` reads the action row. `prepared`, `cancelled` and `absent` are absent, `unknown` is unknown, and `confirmed` carries the action receipt. An unknown person send is never resent.
+- A person resolution of a `hoopoe.human` Effect also settles its action row through `human_settle`, so the Todo does not stay blocked by an action the person already settled.
+
+### Manual pauses Todo work without losing it
+
+`poll` returns Todos, person messages and ordinary inbox events only when the Profile mode is `auto`. In `manual` it returns an empty Todo and message list, and only `effect.resolve` control rows. The host therefore sets its scopes to the Profile scope alone. Pending Todo Effects are not claimed, do not run, and do not spend attempts. `manual -> auto` restores the Todo scopes and the same pending Effects run.
+
+The bridge `authorize` op rechecks the mode immediately before an attempt. A non-person Effect under a non-`auto` Profile raises a retryable authorization error, so a race between the last poll and the Effect timer makes no external call and does not terminally deny the Effect. A person message uses the action admission as its fence. `Store.set_mode("auto")` now accepts a SuperAgent Profile whose binding was archived by `engage_superagent`, so `manual -> auto` is a real resume. From `stopped`, the host has exited; `ct start --engine superagent` starts it again.
+
+`retirement.advance` now runs only while the Profile is `auto`. Fact collection (`identity.reconcile`, `group.sync`, `observe_workers`) still runs while not stopped, but paused Events are not handed to SuperAgent.
+
+### Unknown Effects have a human, auditable settlement
+
+`ct resolve-effect --todo <id> --operation <operationId> --outcome confirmed|absent --evidence <text>` is human-only and requires the SuperAgent engine. It writes one `effect.resolve` inbox row with force-pending visibility, including a completed Todo. The host takes that row before the ordinary event path and calls `SuperAgent.resolveEffect(scope, operationId, outcome, evidence)`.
+
+- The evidence is stored on the Effect as `personEvidence`, in the settlement receipt event payload, and in the inbox row. A later status settlement or confirmed receipt does not erase it.
+- `confirmed` settles the Effect `confirmed` with `settledBy: person`. `absent` settles it `failed` with `settledBy: person`. Absent is final, so the native executor is never resent.
+- The settlement receipt commits with the resolution and wakes the next Run. Refusals are logged and the row is acked; a non-SuperAgent failure stops the host so the supervisor retries the same row.
+- For a person message, the host also calls `human_settle` so the action row moves to the same `confirmed` or `absent` state.
+
+### Formal note
+
+The Effect state machine does not change. Person `confirmed` and `absent` still map to the existing `PersonResolve` transitions in `superagent/formal/component/Effect.tla`, and an absent person decision remains terminal. Manual mode is a scheduler eligibility gate, not a new Effect state. The new `personEvidence` field is audit metadata. No TLA+ model or SANY run was required for this slice.
+
+### Changed files
+
+`superagent/src/effects.ts` (`personEvidence`, evidence on `resolve`), `superagent/src/superagent.ts` (evidence in the settlement receipt), `skills/chief-time/src/chief_time/superagent_bridge.py` (`poll` mode gate and `human` list, `human_send`, `human_status`, `human_settle`, mode recheck in `authorize`), `skills/chief-time/src/chief_time/store.py` (`set_mode` resume, force-pending `_event`, `queue_effect_resolution`, `effect.resolve` visibility), `skills/chief-time/src/chief_time/cli.py` (`resolve-effect`), `skills/chief-time/superagent-host/{host.ts,chief.ts}` (person Effect recording, scope gate, resolution handling, `hoopoe.human` executor), tests and this record.
+
+### Acceptance
+
+- `HumanSendTests`: 11 pass after the FIFO fix. A detached Worker held the first message at `prepared` before the fix. At the retry limit the fixed bridge exposes the next message without calling HC. A competing admission leaves the first action `unknown`.
+- `python3 -m unittest skills.chief-time.tests.test_superagent_bridge` at `68f9580`: 51 pass. The new cases cover a person message delivered once through its action row, a busy target retried and then confirmed, an unknown send never resent, the final busy retry releasing the action, a person resolution closing the action, manual pause and auto resume, a resolution row on a completed Todo, and the CLI `resolve-effect` path.
+- `node --import tsx --test superagent/test/effects.test.ts`: 11 pass, including F6 and F6b. F6 checks confirmed evidence survives in the receipt; F6b checks a person's absent evidence settles `failed` and never resends.
+- `node --test native.test.ts human.test.ts` in `skills/chief-time/superagent-host`: 5 pass. The new host cases cover one Effect for repeated person polls, no Chief authorize gate on a person message, manual and auto scopes, and resolution payload validation.
+- Affected Chief Time suites `test_deployment`, `test_state`, `test_mailbox`: 35 pass.

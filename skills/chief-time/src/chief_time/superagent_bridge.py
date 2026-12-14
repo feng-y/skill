@@ -40,17 +40,40 @@ def poll(req):
     from . import cli, identity, retirement
     from . import group as group_chat
     store = managed_store(req["root"])
-    if store.profile()["mode"] != "stopped":
+    before = store.profile()
+    if before["mode"] != "stopped":
         hc = HC()
         identity.reconcile(store, hc)
         group_chat.sync(store, hc)
         cli.observe_workers(store, hc)
-        retirement.advance(store, hc)
+        if before["mode"] == "auto":
+            retirement.advance(store, hc)
     p = store.profile()
+    active = p["mode"] == "auto"
+    events = [e for e in store.pending_events() if active or e["kind"] == "effect.resolve"]
     return {"profile": p["id"], "mode": p["mode"],
-            "todos": [r["id"] for r in store.rows("SELECT id FROM todos WHERE status NOT IN ('completed','cancelled') ORDER BY id")],
+            "todos": [r["id"] for r in store.rows("SELECT id FROM todos WHERE status NOT IN ('completed','cancelled') ORDER BY id")] if active else [],
+            "human": human_sends(store) if active else [],
             "events": [{"id": e["id"], "todo": e["todo_id"], "topic": e["topic_id"], "kind": e["kind"],
-                        "payload": decode(e["payload"]), "created": e["created"]} for e in store.pending_events()]}
+                        "payload": decode(e["payload"]), "created": e["created"]} for e in events]}
+
+
+def human_sends(store):
+    """The first queued person message per Todo; later ones wait in FIFO order."""
+    out, seen = [], set()
+    for a in store.queued_human():
+        todo = a["todo_id"]
+        if todo in seen:
+            continue
+        t = store.todo(todo)
+        if t["status"] in ("completed", "cancelled"):
+            continue
+        if store.row("SELECT id FROM actions WHERE todo_id=? AND state='unknown' LIMIT 1", (todo,)):
+            continue
+        seen.add(todo)
+        out.append({"id": a["id"], "todo": todo, "address": a["target"]["address"],
+                    "message": a["intent"]["message"], "revision": a["revision"]})
+    return out
 
 
 def ack(req):
@@ -153,6 +176,11 @@ def brief(req):
 
 def authorize(req):
     store = managed_store(req["root"])
+    p = store.profile()
+    if p["mode"] == "stopped" or p["transfer_id"]:
+        raise HCError("Profile is not running; no effect executes", "profile_not_auto")
+    if req["kind"] != "hoopoe.human" and p["mode"] != "auto":
+        raise HCError("Profile is not automatic; no effect executes", "profile_not_auto")
     t = store.todo(req["todo"])
     if not store.ready(t):
         return {"decision": "deny", "reason": "Todo is not automatically managed or awaits a decision"}
@@ -242,6 +270,85 @@ def status(req):
     if a["state"] == "confirmed":
         return {"status": "confirmed", "receipt": {"action": aid, **(decode(a["receipt"]) or {})}}
     return {"status": "unknown", "action": aid}
+
+
+def human_send(req):
+    """Deliver one queued person message through its action row, never a second dispatcher."""
+    from .group import marked
+    store = managed_store(req["root"])
+    aid = req.get("actionId")
+    if not isinstance(aid, str) or not aid:
+        raise Rejected("human send action is required")
+    a = store.row("SELECT * FROM actions WHERE id=? AND sender='human' AND kind='send'", (aid,))
+    if not a:
+        return {"status": "failed", "retryable": False, "error": "unknown human send action", "action": aid}
+    if a["state"] == "confirmed":
+        return {"status": "confirmed", "receipt": {"action": aid, **(decode(a["receipt"]) or {})}}
+    if a["state"] == "unknown":
+        raise HCError("action " + aid + ": outcome is still unknown", "human_send_unknown")
+    if a["state"] != "prepared":
+        return {"status": "failed", "retryable": False, "error": "human send action is " + a["state"], "action": aid}
+    attempt, limit = req.get("attempts"), req.get("maxAttempts")
+    last_attempt = isinstance(attempt, int) and isinstance(limit, int) and attempt >= limit
+    admitted = store.admit_human_send(aid)
+    if not admitted:
+        if last_attempt:
+            store.cancel_action(aid, "human send was not admitted before its retry limit")
+        a = store.row("SELECT state,receipt FROM actions WHERE id=?", (aid,))
+        if not a:
+            return {"status": "failed", "retryable": False, "error": "human send action disappeared", "action": aid}
+        if a["state"] == "confirmed":
+            return {"status": "confirmed", "receipt": {"action": aid, **(decode(a["receipt"]) or {})}}
+        if a["state"] == "unknown":
+            raise HCError("action " + aid + ": outcome is still unknown", "human_send_unknown")
+        if a["state"] == "prepared":
+            return {"status": "failed", "retryable": True, "error": "human send is waiting for its turn", "action": aid}
+        return {"status": "failed", "retryable": False, "error": "human send action is " + a["state"], "action": aid}
+    target = admitted["target"]
+    try:
+        r = HC().send(target, marked(admitted["intent"]["message"], "chief-msg", aid), ready_only=True)
+    except Conflict as e:
+        store.action_result(aid, "absent", {"error": str(e)})
+        return {"status": "failed", "retryable": False, "error": str(e), "action": aid}
+    except HCError as e:
+        if e.kind == "not_ready_before_call":
+            if last_attempt:
+                store.action_result(aid, "absent", {"error": "human send was not delivered after its retry limit"})
+                return {"status": "failed", "retryable": False, "error": e.kind, "action": aid}
+            store.defer_human_send(aid, str(e))
+            return {"status": "failed", "retryable": True, "error": e.kind, "action": aid}
+        store.action_result(aid, "unknown", {"error": str(e)})
+        raise HCError("action " + aid + ": " + str(e), e.kind)
+    if not (isinstance(r, dict) and r.get("started") is True):
+        store.action_result(aid, "unknown", r or {"reason": "empty receipt"})
+        raise HCError("action " + aid + ": hc did not report a started turn", "unconfirmed")
+    store.action_result(aid, "confirmed", r)
+    return {"status": "confirmed", "receipt": {"action": aid, "turn": r.get("turn"), "address": target["address"]}}
+
+
+def human_status(req):
+    store = managed_store(req["root"])
+    a = store.row("SELECT state,receipt FROM actions WHERE id=? AND sender='human' AND kind='send'", (req.get("actionId"),))
+    if not a or a["state"] in ("prepared", "cancelled", "absent"):
+        return {"status": "absent"}
+    if a["state"] == "confirmed":
+        return {"status": "confirmed", "receipt": {"action": req["actionId"], **(decode(a["receipt"]) or {})}}
+    return {"status": "unknown", "action": req["actionId"]}
+
+
+def human_settle(req):
+    """A person's effect resolution also closes the action row that keeps the Todo blocked."""
+    store = managed_store(req["root"])
+    outcome, evidence, aid = req.get("outcome"), req.get("evidence"), req.get("actionId")
+    if outcome not in ("confirmed", "absent") or not isinstance(evidence, str) or not evidence.strip():
+        raise Rejected("a human action settlement needs confirmed or absent and concrete evidence")
+    a = store.row("SELECT state FROM actions WHERE id=? AND sender='human' AND kind='send'", (aid,))
+    if not a:
+        return {"action": aid, "state": "missing"}
+    if a["state"] == "unknown":
+        store.action_result(aid, outcome, {"evidence": evidence.strip()})
+        return {"action": aid, "state": outcome}
+    return {"action": aid, "state": a["state"]}
 
 
 @contextmanager
@@ -358,7 +465,9 @@ def check(req):
     return {"status": "confirmed", "receipt": {"argv": argv, **run(argv, cwd_of(w["address"]))}}
 
 
-OPS = {"poll": poll, "ack": ack, "brief": brief, "authorize": authorize, "send": send, "status": status, "repair": repair, "repair_status": repair_status,
+OPS = {"poll": poll, "ack": ack, "brief": brief, "authorize": authorize, "send": send, "status": status,
+       "human_send": human_send, "human_status": human_status, "human_settle": human_settle,
+       "repair": repair, "repair_status": repair_status,
        "native_request": native_request, "native_decide": native_decide,
        "native_outcome": native_outcome, "update": update, "ask": ask, "check": check}
 

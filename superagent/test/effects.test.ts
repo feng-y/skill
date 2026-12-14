@@ -195,7 +195,36 @@ test('F6: unknown without status or idempotency is never resent; a person resolv
   await assert.rejects(second.agent.resolveEffect(todoA, 'op:todo-a:obs-1', 'confirmed', ''), /effect_evidence_required/);
   const resolved = await second.agent.resolveEffect(todoA, 'op:todo-a:obs-1', 'confirmed', 'worker screen shows the instruction');
   assert.equal(resolved?.settledBy, 'person');
+  assert.equal(resolved?.personEvidence, 'worker screen shows the instruction');
+  const confirmed = (await second.agent.events.list(todoA)).find(event => event.kind === 'effect.confirmed');
+  assert.equal((confirmed?.payload as Record<string, unknown>).personEvidence, 'worker screen shows the instruction');
   assert.deepEqual(await receipts(second.agent, todoA), ['effect.unknown', 'effect.confirmed']);
+  second.store.close();
+  first.store.close();
+});
+
+test('F6b: a person proves a native call absent and the effect stays failed with its evidence', async () => {
+  const clock = { now: 1_000_000 };
+  const path = dbPath();
+  const upstream = new Upstream();
+  const first = host(path, clock, sendOnBlocked, { 'worker.send': executor(upstream, { grant: true, hang: 'after', status: false }) });
+  await first.agent.submit(todoA, observation('obs-1'));
+  await first.agent.drain(todoA);
+  void first.agent.dispatchEffects();
+  while (!upstream.calls.length) await new Promise(resolve => setTimeout(resolve, 5));
+  clock.now += 10_000;
+  const second = host(path, clock, sendOnBlocked, { 'worker.send': executor(upstream, { grant: true, status: false }) });
+  for (let pass = 0; pass < 3; pass++) { await second.agent.dispatchEffects(); clock.now += 1_000; }
+  assert.equal((await second.agent.effects.get(todoA, 'op:todo-a:obs-1'))?.state, 'unknown');
+  const resolved = await second.agent.resolveEffect(todoA, 'op:todo-a:obs-1', 'absent', 'worker transcript has no such instruction');
+  assert.deepEqual([resolved?.state, resolved?.settledBy, resolved?.personEvidence, upstream.calls.length],
+    ['failed', 'person', 'worker transcript has no such instruction', 1], 'person absent is final and never resends');
+  await second.agent.dispatchEffects();
+  assert.equal(upstream.calls.length, 1);
+  const receipt = (await second.agent.events.list(todoA)).find(event => event.kind === 'effect.failed');
+  const payload = receipt?.payload as Record<string, unknown>;
+  assert.deepEqual([payload.operationId, payload.state, payload.settledBy, payload.personEvidence, payload.attempts],
+    ['op:todo-a:obs-1', 'failed', 'person', 'worker transcript has no such instruction', resolved?.attempts]);
   second.store.close();
   first.store.close();
 });

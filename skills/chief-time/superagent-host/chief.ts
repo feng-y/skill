@@ -120,7 +120,8 @@ export function claudeChief(dir: string, bin = process.env.CHIEF_CLAUDE_BIN ?? '
 
 const OPEN = new Set(['pending', 'claimed', 'unknown']);
 const brief = (effect: EffectRecord) => ({ operationId: effect.operationId, kind: effect.kind, target: effect.target,
-  state: effect.state, input: effect.input, receipt: effect.receipt, error: effect.error, settledBy: effect.settledBy });
+  state: effect.state, input: effect.input, receipt: effect.receipt, error: effect.error, settledBy: effect.settledBy,
+  personEvidence: effect.personEvidence });
 
 export function hoopoeDefinition(bridge: Bridge, chief: NativeChief, agent: () => SuperAgent, soul: string): AgentDefinition {
   async function run(input: RuntimeInput): Promise<RuntimeOutcome> {
@@ -232,7 +233,8 @@ function nativePort(bridge: Bridge): NativeInteractionPort {
 
 function viaBridge(bridge: Bridge, op: string) {
   return async (effect: EffectRecord) => {
-    const { code, reply } = await bridge({ op, operationId: effect.operationId, target: effect.target, ...(effect.input as object) });
+    const { code, reply } = await bridge({ op, operationId: effect.operationId, target: effect.target,
+      attempts: effect.attempts, maxAttempts: effect.maxAttempts, ...(effect.input as object) });
     if (code !== 0 && code !== 2) throw new Error(`${op} outcome unknown: ${reply.message ?? 'bridge exited ' + code}`);
     if (code !== 0) return { status: 'failed' as const, retryable: false, error: reply.message as string };
     return reply as { status: 'confirmed'; receipt?: unknown } | { status: 'failed'; retryable: boolean; error?: string };
@@ -249,6 +251,8 @@ function probe(bridge: Bridge, op: string) {
 
 export function hoopoeExecutors(bridge: Bridge, agent: () => SuperAgent): Record<string, EffectExecutor> {
   const authorize = async (effect: EffectRecord) => {
+    // A person's queued message is authorized by its own action row in human_send.
+    if (effect.kind === 'hoopoe.human') return 'allow' as const;
     if (effect.kind === 'hoopoe.update' && (effect.input as { status?: string }).status === 'completed') {
       const open = (await agent().effects.list(effect.scope))
         .filter(other => other.operationId !== effect.operationId && OPEN.has(other.state));
@@ -261,6 +265,7 @@ export function hoopoeExecutors(bridge: Bridge, agent: () => SuperAgent): Record
   };
   return {
     'hoopoe.send': { idempotent: false, authorize, execute: viaBridge(bridge, 'send'), status: probe(bridge, 'status') },
+    'hoopoe.human': { idempotent: false, authorize, execute: viaBridge(bridge, 'human_send'), status: probe(bridge, 'human_status') },
     'hoopoe.environment': { idempotent: true, authorize, execute: viaBridge(bridge, 'repair'), status: probe(bridge, 'repair_status') },
     [NATIVE]: nativeDecisionExecutor(nativePort(bridge), authorize),
     'hoopoe.update': { idempotent: true, authorize, execute: viaBridge(bridge, 'update') },

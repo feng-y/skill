@@ -41,6 +41,8 @@ export type EffectRecord = EffectIntent & {
   receipt?: unknown;
   error?: string;
   settledBy?: 'execute' | 'status' | 'person';
+  /** What the person checked when they settled an unknown effect. Kept after later status evidence. */
+  personEvidence?: string;
   source?: EffectSource;
   createdAt: number;
   updatedAt: number;
@@ -209,7 +211,7 @@ export class EffectStore {
    * executors and keeps the record uncertain. Returns undefined when nothing changed.
    */
   async resolve(scope: Scope, operationId: string,
-    answer: { status: 'confirmed'; receipt?: unknown } | { status: 'absent' } | { status: 'requeue' },
+    answer: { status: 'confirmed'; receipt?: unknown; evidence?: string } | { status: 'absent'; evidence?: string } | { status: 'requeue' },
     by: 'status' | 'person', connection?: TransactionContext): Promise<EffectRecord | undefined> {
     checkedScope(scope);
     let changed = true;
@@ -217,7 +219,8 @@ export class EffectStore {
       if (value.state !== 'unknown') { changed = false; return value; }
       if (answer.status === 'confirmed') {
         return { ...value, state: 'confirmed', uncertain: false, settledBy: by,
-          ...(answer.receipt !== undefined ? { receipt: answer.receipt } : {}), updatedAt: now };
+          ...(answer.receipt !== undefined ? { receipt: answer.receipt } : {}),
+          ...(answer.evidence ? { personEvidence: answer.evidence } : {}), updatedAt: now };
       }
       const canRetry = value.attempts < value.maxAttempts;
       if (answer.status === 'requeue') {
@@ -226,7 +229,7 @@ export class EffectStore {
       }
       const statusRetries = by === 'status' && canRetry;
       return { ...value, state: statusRetries ? 'pending' : 'failed', uncertain: false,
-        dueAt: now, settledBy: by, updatedAt: now };
+        dueAt: now, settledBy: by, ...(answer.evidence ? { personEvidence: answer.evidence } : {}), updatedAt: now };
     });
     return changed ? record : undefined;
   }
