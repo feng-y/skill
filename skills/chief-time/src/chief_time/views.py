@@ -63,10 +63,33 @@ def brief(s):
     }
 
 
-def inspect_todo(s,todo_id):
+def recall_memory(s,todo):
+    """Bounded, scoped guidance from existing notes; never an authority source.
+
+    Specific Todo/project notes take precedence within each kind while
+    retaining space for global guidance in this Profile. Leave the rest
+    in the existing index for explicit note-show.
+    """
+    scopes=tuple(dict.fromkeys(x for x in (todo["id"],todo["project"]) if x and x!="global"))
+    marks=",".join("?" for _ in scopes)
+    order="CASE scope "+" ".join("WHEN ? THEN "+str(i) for i in range(len(scopes)))+" END"
+    select=("SELECT id,kind,scope,substr(body,1,1000) AS body,substr(source,1,512) AS source,"
+            "updated,(length(body)>1000 OR length(source)>512) AS truncated "
+            "FROM memory WHERE active=1 AND kind=? AND ")
+    result=[]
+    for kind,limit,reserve in (("preference",4,2),("project",2,1),("lesson",4,2)):
+        shared=s.rows(select+"scope='global' ORDER BY updated DESC,id LIMIT ?",(kind,limit))
+        specific=s.rows(select+"scope IN ("+marks+") ORDER BY "+order+",updated DESC,id LIMIT ?",
+                        (kind,*scopes,*scopes,limit-min(reserve,len(shared)))) if scopes else []
+        result.extend(specific)
+        result.extend(shared[:limit-len(specific)])
+    return result
+
+
+def inspect_todo(s,todo_id,*,include_learning=False):
     t=s.todo(todo_id)
     scopes=tuple(dict.fromkeys(["global",todo_id,t["project"]]));marks=",".join("?" for _ in scopes)
-    return {"todo":t,"eligible":s.ready(t),
+    detail={"todo":t,"eligible":s.ready(t),
             "topic":s.row("SELECT * FROM topics WHERE id=?",(t["topic_id"],)) if t["topic_id"] else None,
             "workers":[w for w in s.workers(active_only=False) if w["todo_id"]==todo_id],
             "history":history(s,todo_id,12),"timers":s.rows("SELECT id,due,payload FROM timers WHERE todo_id=? AND fired=0 AND cancelled=0 ORDER BY due",(todo_id,)),
@@ -75,6 +98,11 @@ def inspect_todo(s,todo_id):
             "worktrees":s.rows("SELECT * FROM worktrees WHERE todo_id=? ORDER BY updated DESC",(todo_id,)),
             "delivery_target":s.row("SELECT * FROM delivery_targets WHERE todo_id=?",(todo_id,)),
             "reviews":s.rows("SELECT * FROM delivery_reviews WHERE todo_id=? ORDER BY created DESC LIMIT 10",(todo_id,))}
+    # Only decision-context callers request bodies. The default Web Todo
+    # and management overview continue exposing their existing memory views.
+    if include_learning:
+        detail["learning"]={"notes":recall_memory(s,t),"authority":"none"}
+    return detail
 
 
 
