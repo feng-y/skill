@@ -52,6 +52,35 @@ test('Codex response and tool-result normalization', () => {
   assert.deepEqual(rows.map(x => x.kind), ['tool_call', 'tool_result', 'assistant', 'turn_end']);
   assert.equal(observations(rows).test_commands[0].state, 'tool_returned_without_error');
 });
+test('tool outcomes distinguish a run, a rejection and an ambiguous abort', () => {
+  const outcome = (fmt, row) => parseRecord(fmt, row).find(x => x.kind === 'tool_result').outcome;
+  const claudeResult = (text, is_error) => claude('user', 'r',
+    [{type: 'tool_result', tool_use_id: 'x', content: text, is_error}]);
+  assert.equal(outcome('claude', claudeResult('(Bash completed with no output)', false)), 'ran');
+  assert.equal(outcome('claude', claudeResult('Exit code 1\nboom', true)), 'ran');
+  assert.equal(outcome('claude', claudeResult(
+    "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP", true)), 'rejected');
+  assert.equal(outcome('claude', claudeResult('<tool_use_error>blocked</tool_use_error>', true)), 'unknown');
+  assert.equal(outcome('claude', claudeResult('PreToolUse:Bash hook error: blocked', true)), 'unknown');
+  assert.equal(outcome('claude', claudeResult(
+    "The user doesn't want to proceed with this tool use. The tool use was rejected.", undefined)), 'unknown');
+  assert.equal(outcome('claude', claudeResult(
+    'Your questions have been answered: "Which color?"="Green". You can now continue with these answers in mind.', undefined)), 'ran');
+
+  const codexOutput = output => codex('custom_tool_call_output', {call_id: 'c', output});
+  assert.equal(outcome('codex', codexOutput('Process exited with code 0\nok')), 'ran');
+  assert.equal(outcome('codex', codexOutput('Exit code: 2\nfail')), 'ran');
+  assert.equal(outcome('codex', codexOutput('aborted by user after 4.1s')), 'aborted');
+  assert.equal(outcome('codex', codexOutput('Script running with cell ID 1\nWall time 31.0 seconds\nOutput:\n')), 'unknown');
+  assert.equal(outcome('codex', codexOutput('Script completed\nWall time 6.3 seconds\nOutput:\n\n' +
+    '{"chunk_id":"x","exit_code":1,"output":"fail"}')), 'ran');
+  assert.equal(outcome('codex', codexOutput('Script completed\nWall time 0.0 seconds\nOutput:\n\n' +
+    '{"chunk_id":"x","output":"no exit code"}')), 'unknown');
+  assert.equal(outcome('codex', codex('custom_tool_call_output', {call_id: 'c', output: [
+    {type: 'input_text', text: 'Script completed\nWall time 0.3 seconds\nOutput:\n'},
+    {type: 'input_text', text: '{"chunk_id":"x","exit_code":0,"output":""}'}]})), 'ran');
+  assert.equal(outcome('codex', codexOutput('{"answers":{"color":{"answers":["Green"]}}}')), 'ran');
+});
 test('test execution is not an acceptance verdict, pipelines remain unknown', () => {
   const rows = [
     codex('function_call', {name: 'exec_command', call_id: 'c', arguments: '{"command":"pytest | tee out"}'}),

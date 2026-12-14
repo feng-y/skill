@@ -2,7 +2,7 @@ import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { address, digest, HerdrError, obj, str, int, PROTOCOL, MAX_EVENTS, inputDigest } from './types.js';
-import type { Identity, SessionRef, Snapshot, AgentInfo, Observation, Pending, RecordValue, Cursor } from './types.js';
+import type { Identity, SessionRef, Snapshot, AgentInfo, Observation, Pending, RecordValue, Cursor, ToolOutcome } from './types.js';
 import { HcClient, describe, statusOf, blockerOf } from './hc.js';
 import type { HcCall } from './hc.js';
 import { resolveSession } from './session.js';
@@ -316,8 +316,9 @@ export class HerdrClient implements HerdrReader {
       await new Promise(r=>setTimeout(r,100));
     }
   }
-  private async nativeOutcome(prompt: Prompt, ref: SessionRef|undefined, binding: RecordValue|undefined, callId: string|null|undefined): Promise<{result: NativeResult; answers: Record<string, string[]>|null}> {
-    if(!callId || !ref || !binding) return {result:'unknown', answers:null};
+  private async nativeOutcome(prompt: Prompt, ref: SessionRef|undefined, binding: RecordValue|undefined, callId: string|null|undefined):
+    Promise<{result: NativeResult; outcome: ToolOutcome|null; answers: Record<string, string[]>|null}> {
+    if(!callId || !ref || !binding) return {result:'unknown', outcome:null, answers:null};
     // The runtime appends its result after the picker closes; a tool call may
     // take a few seconds more. Bounded: absence is reported as pending.
     for(let i=0;i<10;i++){
@@ -326,15 +327,21 @@ export class HerdrClient implements HerdrReader {
         const results=page.events.filter(e=>e.kind==='tool_result' && e.call_id===callId);
         if(results.length){
           const row=results.at(-1)!;
-          // Claude/Codex write a denial as text, not always as is_error.
-          const declined = row.is_error===true ||
-            /the user doesn't want to proceed|aborted by user|user rejected|rejected by user/i.test(row.text);
-          return {result: declined ? 'declined' : 'confirmed', answers: declined ? null : nativeAnswers(prompt, row.text)};
+          if(prompt.kind==='question'){
+            // An answer map is the only proof of a question result; a missing
+            // map is not a denial and must stay unknown.
+            const answers=nativeAnswers(prompt,row.text);
+            return answers ? {result:'confirmed', outcome:'ran', answers}
+              : {result:'unknown', outcome:row.outcome ?? 'unknown', answers:null};
+          }
+          const outcome=row.outcome ?? 'unknown';
+          return {result: outcome==='ran' ? 'confirmed' : outcome==='rejected' ? 'declined' : 'unknown',
+            outcome, answers:null};
         }
-      } catch { return {result:'unknown', answers:null}; }
+      } catch { return {result:'unknown', outcome:null, answers:null}; }
       if(i<9) await new Promise(r=>setTimeout(r,300));
     }
-    return {result:'pending', answers:null};
+    return {result:'pending', outcome:null, answers:null};
   }
   async card(addr: string): Promise<InteractionCard> {
     const {machine,local}=split(addr);
@@ -372,7 +379,7 @@ export class HerdrClient implements HerdrReader {
       request_id:request,action:action.kind,submission,native_delivery:'unconfirmed',
       atomic_session_check:false,prompt_state:'unknown',duplicate,
       steps_sent:0,steps_total:steps.length,stopped:null,native_result:'unknown',
-      native_answer:null,native_answer_match:null});
+      native_outcome:null,native_answer:null,native_answer_match:null});
     if(!await this.claims.claim(first.claim,request,binding,action))
       return result('already_claimed',true);
     let fresh:Awaited<ReturnType<typeof checked>>;
@@ -392,6 +399,7 @@ export class HerdrClient implements HerdrReader {
     const recordNative=async(prompt:Prompt)=>{
       const outcome=await this.nativeOutcome(prompt,ref,sessionBinding,nativeCallOf(prompt));
       receipt.native_result=outcome.result;
+      receipt.native_outcome=outcome.outcome;
       receipt.native_answer=outcome.answers;
       receipt.native_answer_match=prompt.kind==='question' && action.kind==='question'
         ? answersMatch(prompt,action.answers,outcome.answers) : null;

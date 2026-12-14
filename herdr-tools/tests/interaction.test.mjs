@@ -285,18 +285,22 @@ test('native answer maps keep the exact runtime labels', () => {
   assert.equal(answersMatch(codexPrompt, [{question_id: 'color', picks: [0]}], codexNative), false);
 });
 
-async function fixture(t, screen = bash, app = 'claude-code') {
+async function fixture(t, screen = bash, app = 'claude-code', codexApproval = false) {
   const dir = await mkdtemp(join(tmpdir(), 'herdr-interaction-'));
   t.after(() => rm(dir, {recursive: true, force: true}));
   const path = join(dir, 'native.jsonl'), entry = {type: 'assistant', uuid: 'u1',
     message: {role: 'assistant', content: [{type: 'tool_use', id: 'call_p', name: 'Bash',
       input: {command: 'printf x > /tmp/parity/perm.txt'}}]}};
-  const isCodex = app === 'codex';
-  const record = isCodex ? {type: 'response_item', payload: {type: 'function_call',
-    name: 'request_user_input', call_id: 'call_x', arguments: codexQuestion.text}} : entry;
+  const isCodex = app === 'codex', callId = isCodex && !codexApproval ? 'call_x' : 'call_p';
+  const record = isCodex ? {type: 'response_item', payload: codexApproval
+    ? {type: 'custom_tool_call', name: 'exec', call_id: callId,
+      input: 'text(await tools.exec_command({cmd:"echo hi > /tmp/parity/outside.txt"}))'}
+    : {type: 'function_call', name: 'request_user_input', call_id: callId,
+      arguments: codexQuestion.text}} : entry;
   await writeFile(path, JSON.stringify(record) + '\n');
-  let shown = screen, state = 'blocked', statusMs = 2, sends = 0, lose = false, changeOnRead = 0, reads = 0, reply = null;
-  let kind = isCodex ? 'question' : 'permission', msg = '';
+  let shown = screen, state = 'blocked', statusMs = 2, sends = 0, lose = false, changeOnRead = 0, reads = 0;
+  let reply = null, replyError = undefined;
+  let kind = codexApproval ? 'permission' : isCodex ? 'question' : 'permission', msg = '';
   const hc = async args => {
     if (args[0] === 'server') return {core: {id: 'core'}};
     if (args[0] === 'get') return {state: 'live', reported: true, created_ms: 1, pid: 11, foreground: {pid: 12},
@@ -311,9 +315,9 @@ async function fixture(t, screen = bash, app = 'claude-code') {
       sends++; assert.deepEqual(args.slice(0, 3), ['keys', '--json', 't1']);
       if (lose) throw Error('lost reply');
       if (reply !== null) await appendFile(path, JSON.stringify(isCodex
-        ? {type: 'response_item', payload: {type: 'function_call_output', call_id: 'call_x', output: reply}}
+        ? {type: 'response_item', payload: {type: 'function_call_output', call_id: callId, output: reply}}
         : {type: 'user', uuid: 'r' + sends, timestamp: new Date().toISOString(),
-          message: {role: 'user', content: [{type: 'tool_result', tool_use_id: 'call_p', content: reply}]}}) + '\n');
+          message: {role: 'user', content: [{type: 'tool_result', tool_use_id: callId, content: reply, is_error: replyError}]}}) + '\n');
       return {ok: true};
     }
     throw Error('unexpected HC operation ' + args[0]);
@@ -322,7 +326,8 @@ async function fixture(t, screen = bash, app = 'claude-code') {
     claimsDir: join(dir, 'claims')});
   return {create, setScreen: x => { shown = x; }, setStatus: x => { state = x; },
     setKind: (k, m = '') => { kind = k; msg = m; }, lose: () => { lose = true; },
-    reply: x => { reply = x; }, changeAt: n => { changeOnRead = reads + n; }, sends: () => sends};
+    reply: (x, isError) => { reply = x; replyError = isError; },
+    changeAt: n => { changeOnRead = reads + n; }, sends: () => sends};
 }
 
 test('card is read-only and a stale request never sends', async t => {
@@ -367,13 +372,41 @@ test('lost key receipt retains the claim and exposes partial state', async t => 
   assert.equal(f.sends(), 1);
 });
 
-test('a runtime denial written only as text is declined, not confirmed', async t => {
-  const f = await fixture(t), c = f.create(), card = await c.card('t1');
-  f.reply("The user doesn't want to proceed with this tool use. The tool use was rejected.");
-  const receipt = await c.approve('t1', card.binding, card.request_id, 'deny');
-  assert.equal(receipt.native_result, 'declined');
-  assert.equal(receipt.native_answer, null);
-  assert.equal(receipt.native_answer_match, null);
+test('only an explicit native rejection is declined; failures and aborts stay unknown', async t => {
+  const rejection = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file).";
+  for (const [text, isError, result, outcome] of [
+    ['Exit code 1\nboom', true, 'confirmed', 'ran'],
+    ['(Bash completed with no output)', false, 'confirmed', 'ran'],
+    [rejection, true, 'declined', 'rejected'],
+    ['<tool_use_error>blocked</tool_use_error>', true, 'unknown', 'unknown'],
+    ['PreToolUse:Bash hook error: blocked', true, 'unknown', 'unknown'],
+    [rejection, undefined, 'unknown', 'unknown'],
+  ]) {
+    const f = await fixture(t), c = f.create(), card = await c.card('t1');
+    f.reply(text, isError);
+    const receipt = await c.approve('t1', card.binding, card.request_id, 'allow_once');
+    assert.equal(receipt.native_result, result);
+    assert.equal(receipt.native_outcome, outcome);
+    assert.equal(receipt.native_answer, null);
+    assert.equal(receipt.native_answer_match, null);
+  }
+});
+
+test('Codex approval outcomes use the bound call, not aborted text alone', async t => {
+  const f = await fixture(t, codexApproval, 'codex', true), c = f.create(), card = await c.card('t1');
+  assert.equal(card.state, 'ready');
+  assert.equal(card.prompt.native_call_id, 'call_p');
+  f.reply('Script completed\nWall time 6.3 seconds\nOutput:\n\n' +
+    '{"chunk_id":"x","exit_code":1,"output":"fail"}');
+  const ran = await c.approve('t1', card.binding, card.request_id, 'allow_once');
+  assert.equal(ran.native_result, 'confirmed');
+  assert.equal(ran.native_outcome, 'ran');
+
+  const g = await fixture(t, codexApproval, 'codex', true), d = g.create(), next = await d.card('t1');
+  g.reply('aborted by user after 4.1s');
+  const aborted = await d.approve('t1', next.binding, next.request_id, 'deny');
+  assert.equal(aborted.native_result, 'unknown');
+  assert.equal(aborted.native_outcome, 'aborted');
 });
 
 test('unsupported and unblocked prompts are explicit, not guessed or sent', async t => {

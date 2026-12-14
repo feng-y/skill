@@ -82,10 +82,14 @@ export interface SessionRef {
   leaf?: string | null;
 }
 export interface MediaRef { index: number; sha256: string; mime: 'image/png'|'image/jpeg'|'image/gif'|'image/webp'; bytes: number }
+/** What a tool result proves about the bound call. `unknown` means a result
+ * exists but the runtime did not record enough to classify it. */
+export type ToolOutcome = 'ran' | 'rejected' | 'aborted' | 'unknown';
 export interface NativeEvent {
   kind: 'user' | 'queued' | 'assistant' | 'tool_call' | 'tool_result' | 'boundary' | 'turn_end' | 'gap' | 'media';
   text: string; timestamp: string | null; native_id: string; truncated: boolean;
-  event_id?: string; call_id?: string | null; tool?: string | null; is_error?: boolean | null; media?: MediaRef; input_sha256?: string;
+  event_id?: string; call_id?: string | null; tool?: string | null; is_error?: boolean | null;
+  outcome?: ToolOutcome; media?: MediaRef; input_sha256?: string;
 }
 export type Cursor =
   | {binding: string; inode: string; offset: number; anchor: string}

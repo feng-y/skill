@@ -2,7 +2,7 @@ import { open } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { arr, obj, str, int, digest, HerdrError, MAX_READ, MAX_LINE, MAX_BODY, MAX_EVENTS, isTreeRuntime, structuredRuntime, inputDigest } from './types.js';
-import type { RecordValue, Runtime, NativeEvent, EventPage, SessionRef } from './types.js';
+import type { RecordValue, Runtime, NativeEvent, EventPage, SessionRef, ToolOutcome } from './types.js';
 
 import { imagesInRecord } from './media.js';
 import { extendedRecord, extendedRows } from './extended-events.js';
@@ -23,6 +23,35 @@ function event(kind: NativeEvent['kind'], body: unknown, at: unknown, rid: unkno
     ...((kind==='user'||kind==='queued')&&typeof body==='string'?{input_sha256:inputDigest(body)}:{}), ...extra};
 }
 function isError(v: unknown): boolean | null { return typeof v === 'boolean' ? v : null; }
+const CLAUDE_REJECTED = "The user doesn't want to proceed with this tool use. The tool use was rejected";
+function claudeOutcome(isErr: boolean | null, text: string): ToolOutcome {
+  if (isErr === true && text.startsWith(CLAUDE_REJECTED)) return 'rejected';
+  if (isErr === true && /^Exit code -?\d+(?:\n|$)/.test(text)) return 'ran';
+  if (isErr === false) return 'ran';
+  if (isErr !== true && text.startsWith('Your questions have been answered:')) return 'ran';
+  return 'unknown';
+}
+function codexOutcome(text: string): ToolOutcome {
+  const body = text.trim();
+  if (/^aborted by user(?: after \d+(?:\.\d+)?s)?$/.test(body)) return 'aborted';
+  if (/^(?:Process exited with code|Exit code:)\s*-?\d+(?:\n|$)/.test(body)) return 'ran';
+  // Code mode returns the nested command's exit code under the bound `exec`
+  // call. "Script running" is not a result and stays unknown.
+  const start = body.indexOf('\nOutput:\n');
+  if (start >= 0 && body.startsWith('Script completed\n')) {
+    try {
+      const result = obj(JSON.parse(body.slice(start + 9).trim()));
+      if (Number.isInteger(result.exit_code)) return 'ran';
+    } catch { /* incomplete or non-JSON output proves nothing */ }
+  }
+  if (body.startsWith('{')) {
+    try {
+      const result = obj(JSON.parse(body));
+      if (Object.keys(obj(result.answers)).length) return 'ran';
+    } catch { /* not a completed question result */ }
+  }
+  return 'unknown';
+}
 function blocks(msg: RecordValue, stamp: unknown, rid: unknown): NativeEvent[] {
   const role = str(msg.role);
   if (role === 'toolResult') return [event('tool_result', textOf(msg.content), stamp, rid,
@@ -35,8 +64,11 @@ function blocks(msg: RecordValue, stamp: unknown, rid: unknown): NativeEvent[] {
       return [event(role, b.text, stamp, id)];
     if (b.type === 'tool_use' || b.type === 'toolCall')
       return [event('tool_call', b.input ?? b.arguments ?? {}, stamp, id, {call_id: str(b.id) ?? null, tool: str(b.name) ?? null})];
-    if (b.type === 'tool_result')
-      return [event('tool_result', textOf(b.content), stamp, id, {call_id: str(b.tool_use_id) ?? null, is_error: isError(b.is_error)})];
+    if (b.type === 'tool_result') {
+      const text = textOf(b.content), is_error = isError(b.is_error);
+      return [event('tool_result', text, stamp, id, {call_id: str(b.tool_use_id) ?? null, is_error,
+        outcome: claudeOutcome(is_error, text)})];
+    }
     return []; // excludes reasoning, private thinking, and non-text attachments
   });
 }
@@ -70,8 +102,10 @@ function parseTextRecord(fmt: Runtime, value: unknown): NativeEvent[] {
     if (p.type === 'function_call' || p.type === 'custom_tool_call')
       return [event('tool_call', p.arguments ?? p.input ?? '', stamp, p.id, {call_id: str(p.call_id) ?? null, tool: str(p.name) ?? null})];
     if (p.type === 'function_call_output' || p.type === 'custom_tool_call_output') {
-      const body = Array.isArray(p.output) ? textOf(p.output) : p.output ?? '', match = /(?:Process exited with code|Exit code:)\s*(-?\d+)/.exec(String(body).slice(0, 500));
-      return [event('tool_result', body, stamp, p.id, {call_id: str(p.call_id) ?? null, is_error: match ? Number(match[1]) !== 0 : null})];
+      const body = String(Array.isArray(p.output) ? textOf(p.output) : p.output ?? '');
+      const match = /(?:Process exited with code|Exit code:)\s*(-?\d+)/.exec(body.slice(0, 500));
+      return [event('tool_result', body, stamp, p.id, {call_id: str(p.call_id) ?? null,
+        is_error: match ? Number(match[1]) !== 0 : null, outcome: codexOutcome(body)})];
     }
   }
   if (r.type === 'event_msg' && p.type === 'task_complete')

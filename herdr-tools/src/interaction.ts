@@ -2,7 +2,7 @@ import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { arr, digest, int, obj, str, HerdrError } from './types.js';
-import type { NativeEvent, RecordValue, BlockerInfo } from './types.js';
+import type { NativeEvent, RecordValue, BlockerInfo, ToolOutcome } from './types.js';
 
 export interface Choice {
   index: number; label: string; description: string;
@@ -64,6 +64,8 @@ export interface InteractionReceipt {
   steps_sent: number; steps_total: number;
   stopped: 'changed' | 'stuck' | 'unconfirmed' | null;
   native_result: NativeResult;
+  /** What the bound native call's result proves; null means no result observed. */
+  native_outcome: ToolOutcome | null;
   /** Exact labels the runtime recorded for the bound call, keyed by question id. */
   native_answer: Record<string, string[]> | null;
   native_answer_match: boolean | null;
