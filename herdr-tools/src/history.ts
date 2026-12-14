@@ -2,7 +2,7 @@ import { open } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { digest, int, obj, HerdrError, MAX_READ, MAX_LINE, MAX_EVENTS, structuredRuntime } from './types.js';
 import type { NativeEvent, SessionRef } from './types.js';
-import { readSlice, anchor, byteSize, structuredRows, parseRecord } from './transcript.js';
+import { readSlice, anchor, byteSize, structuredRows, parseRecord, runningCell, linkCodexCells } from './transcript.js';
 
 const PAGE_BYTES = 240_000;
 export type HistoryDirection = 'older' | 'newer';
@@ -145,7 +145,25 @@ export async function readHistory(ref:SessionRef,binding:unknown,options:History
     }
     // A trailing incomplete line is not another page of completed events.
     const hasNewer=end<size&&(!incomplete||direction==='older'&&end<(at??size)&&at!==undefined);
-    return {session:ref.session,events:groups.flat(),older_cursor:cursorValue(token,inode,start,await anchor(f,start)),
+    const events=groups.flat();
+    // Match inspect/readEvents: a running cell can be confirmed only from a
+    // complete session read, even when this history page is a smaller slice.
+    if(ref.format==='codex'&&events.some(e=>e.kind==='tool_result'&&runningCell(e.text))&&size<=MAX_READ){
+      try{
+        const data=await readSlice(f,0,size);
+        if(data.length===size&&data.at(-1)===10){
+          const evidence:NativeEvent[]=[];let p=0;
+          while(p<data.length){
+            const lineEnd=data.indexOf(10,p);
+            if(lineEnd<0)break;
+            evidence.push(...parseLine(ref,data.subarray(p,lineEnd),p,inode));
+            p=lineEnd+1;
+          }
+          if(p===data.length){await verifyRange(f,0,data,inode);linkCodexCells(events,evidence);}
+        }
+      }catch{/* incomplete, changed or oversized evidence stays unknown */}
+    }
+    return {session:ref.session,events,older_cursor:cursorValue(token,inode,start,await anchor(f,start)),
       newer_cursor:cursorValue(token,inode,end,await anchor(f,end)),has_older:start>0,has_newer:hasNewer,
       scanned_bytes:scanEnd-scanStart,incomplete_tail:incomplete};
   }finally{await f.close();}

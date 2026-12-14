@@ -68,18 +68,35 @@ function waitCell(text: string): string | null {
 // later `wait` result may turn that unknown into a run; everything else stays
 // unknown. This does not infer a result from `event_msg` records, which carry
 // no call id.
-function linkCodexCells(events: NativeEvent[]): void {
+function completedExitCode(text: string): boolean {
+  const body = text.trim(), start = body.indexOf('\nOutput:\n');
+  if (start < 0 || !body.startsWith('Script completed\n')) return false;
+  try {
+    const result = obj(JSON.parse(body.slice(start + 9).trim()));
+    return Number.isInteger(result.exit_code);
+  } catch { return false; }
+}
+function cellOutcomes(events: NativeEvent[]): Map<string, ToolOutcome> {
+  const linked = new Map<string, ToolOutcome>();
   const origins = new Map<string, {event: NativeEvent; index: number}[]>();
   events.forEach((result, index) => {
-    if (result.kind !== 'tool_result' || result.outcome !== 'unknown' || result.truncated) return;
+    if (result.kind !== 'tool_result' || result.outcome !== 'unknown' || result.truncated ||
+        !result.event_id) return;
     const id = runningCell(result.text);
     if (!id) return;
-    const calls = events.filter(e => e.kind === 'tool_call' && e.call_id === result.call_id);
-    if (calls.length !== 1 || calls[0]!.tool !== 'exec') return;
+    const calls = events.flatMap((event, i) =>
+      event.kind === 'tool_call' && event.call_id === result.call_id ? [{event, index: i}] : []);
+    const results = events.flatMap((event, i) =>
+      event.kind === 'tool_result' && event.call_id === result.call_id ? [{event, index: i}] : []);
+    if (calls.length !== 1 || calls[0]!.event.tool !== 'exec' || calls[0]!.event.truncated ||
+        calls[0]!.index >= index) return;
+    if (results.length !== 1 || results[0]!.event !== result) return;
+    if (events.slice(calls[0]!.index + 1, index)
+      .some(e => e.kind === 'gap' || e.kind === 'turn_end')) return;
     origins.set(id, [...(origins.get(id) ?? []), {event: result, index}]);
   });
-  if (!origins.size) return;
-  const waits = new Map<string, {call: number; result: {event: NativeEvent; index: number}}[]>();
+  if (!origins.size) return linked;
+  const waits = new Map<string, {call: number; results: {event: NativeEvent; index: number}[]}[]>();
   events.forEach((call, index) => {
     if (call.kind !== 'tool_call' || call.tool !== 'wait' || !call.call_id || call.truncated) return;
     const id = waitCell(call.text);
@@ -87,17 +104,26 @@ function linkCodexCells(events: NativeEvent[]): void {
     const results = events.flatMap((result, i) => i > index &&
       result.kind === 'tool_result' && result.call_id === call.call_id && !result.truncated ?
       [{event: result, index: i}] : []);
-    if (results.length !== 1) return;
-    waits.set(id, [...(waits.get(id) ?? []), {call: index, result: results[0]!}]);
+    waits.set(id, [...(waits.get(id) ?? []), {call: index, results}]);
   });
   for (const [id, found] of origins) {
     const waiting = waits.get(id);
-    if (found.length !== 1 || waiting?.length !== 1) continue;
-    const origin = found[0]!, match = waiting[0]!;
-    if (match.call <= origin.index || match.result.index <= match.call) continue;
-    if (events.slice(origin.index + 1, match.call).some(e => e.kind === 'turn_end')) continue;
-    if (match.result.event.outcome === 'ran') origin.event.outcome = 'ran';
+    if (found.length !== 1 || waiting?.length !== 1 || waiting[0]!.results.length !== 1) continue;
+    const origin = found[0]!, wait = waiting[0]!, result = wait.results[0]!;
+    if (wait.call <= origin.index || result.index <= wait.call) continue;
+    if (events.slice(origin.index + 1, result.index)
+      .some(e => e.kind === 'gap' || e.kind === 'turn_end')) continue;
+    if (result.event.outcome === 'ran' && completedExitCode(result.event.text) && origin.event.event_id)
+      linked.set(origin.event.event_id, 'ran');
   }
+  return linked;
+}
+export function linkCodexCells(page: NativeEvent[], evidence: NativeEvent[]): void {
+  const linked = cellOutcomes(evidence);
+  if (!linked.size) return;
+  for (const event of page)
+    if (event.kind === 'tool_result' && event.outcome === 'unknown' && event.event_id &&
+        linked.has(event.event_id)) event.outcome = 'ran';
 }
 function blocks(msg: RecordValue, stamp: unknown, rid: unknown): NativeEvent[] {
   const role = str(msg.role);
@@ -293,7 +319,7 @@ export async function readEvents(ref: SessionRef, binding: unknown, cursor?: unk
       if (end < 0) throw new HerdrError('limit', 'no complete native record in bounded tail');
       pos = end + 1;
     }
-    const events: NativeEvent[] = [];
+    const events: NativeEvent[] = [], evidence: NativeEvent[] = [];
     let bytes = 0;
     while (pos < data.length) {
       const end = data.indexOf(10, pos);
@@ -312,7 +338,7 @@ export async function readEvents(ref: SessionRef, binding: unknown, cursor?: unk
       const cost = byteSize(rows);
       if (rows.length > MAX_EVENTS || cost > MAX_PAGE_BYTES) throw new HerdrError('limit', 'one native record exceeds event page limit');
       if (valid && events.length && (events.length + rows.length > limit || bytes + cost > MAX_PAGE_BYTES)) break;
-      events.push(...rows); bytes += cost; pos = end + 1;
+      evidence.push(...rows); events.push(...rows); bytes += cost; pos = end + 1;
       if (!valid) {
         while (events.length > limit || bytes > MAX_PAGE_BYTES) {
           bytes -= byteSize([events.shift()!]); historyTruncated = true;
@@ -328,7 +354,11 @@ export async function readEvents(ref: SessionRef, binding: unknown, cursor?: unk
       const observed = await readSlice(f, end - tail.length, tail.length);
       if (!tail.equals(observed)) throw new HerdrError('changed', 'native log rewritten during read');
     }
-    if (ref.format === 'codex') linkCodexCells(events);
+    // A cell link is evidence about the whole session: only read from the
+    // beginning and to the end of the file, otherwise an earlier duplicate
+    // origin or a later wait could be outside the observed records.
+    if (ref.format === 'codex' && start === 0 && data.length === size && pos === data.length)
+      linkCodexCells(events, evidence);
     return {events, cursor: {binding: token, inode, offset: end, anchor: await anchor(f, end)},
       reset: !valid, history_truncated: historyTruncated, more: end < Number(after.size)};
   } finally { await f.close(); }
