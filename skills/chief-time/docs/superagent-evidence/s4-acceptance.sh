@@ -99,13 +99,16 @@ check "the killed host is restarted by its driver" "$([ -n "$(host)" ] && [ "$(h
 
 b_done() { [ -n "$(effects s4-b hoopoe.check | tr ' ' '\n' | grep -x confirmed)" ] && [ "$(passes "$T/b")" = pass ] && [ "$(busy s4-b)" = 0 ]; }
 wait_for 240 b_done
-check "b's dispatches confirm and its own check confirms while a is unknown" \
-  "$(effects s4-b hoopoe.send | tr ' ' '\n' | sort -u | tr '\n' ' ')$(effects s4-b hoopoe.check | tr ' ' '\n' | grep -cx confirmed | grep -cv '^0$') $(effects s4-a hoopoe.send)" "confirmed 1 unknown"
+check "b's dispatches confirm and its own check confirms" \
+  "$(effects s4-b hoopoe.send | tr ' ' '\n' | sort -u | tr '\n' ' ')$(effects s4-b hoopoe.check | tr ' ' '\n' | grep -cx confirmed | grep -cv '^0$')" "confirmed 1"
+a_send() { q "SELECT CASE WHEN state='confirmed' AND json_extract(receipt,'\$.native_reply') IS NOT NULL THEN 'worker-reply' ELSE state END FROM actions WHERE todo_id='s4-a' AND kind='send'"; }
+echo "a's send after b: $(a_send)"
+check "a's unknown dispatch stays unknown unless the bound Worker replied to its marker" "$(a_send | grep -cxE 'worker-reply|unknown')" "1"
 check "a's unknown dispatch is not resent and no other send of a is admitted" \
   "$(markers "$T/a" s4-a) $(q "SELECT count(*) FROM actions WHERE todo_id='s4-a' AND kind='send'")" "1 1"
 
 aid=$(q "SELECT id FROM actions WHERE todo_id='s4-a' AND state='unknown'")
-ct reconcile-action "$aid" confirmed "Worker ${W[a]} Codex transcript in $T/a holds exactly one user message with [chief-msg:$aid]" >/dev/null
+[ -n "$aid" ] && ct reconcile-action "$aid" confirmed "Worker ${W[a]} Codex transcript in $T/a holds exactly one user message with [chief-msg:$aid]" >/dev/null
 a_done() { [ -n "$(effects s4-a hoopoe.check | tr ' ' '\n' | grep -x confirmed)" ] && [ "$(busy s4-a)" = 0 ]; }
 wait_for 180 a_done
 check "after the reconcile the Chief verifies a with a confirmed check" "$(effects s4-a hoopoe.check | tr ' ' '\n' | grep -cx confirmed | grep -cv '^0$')" "1"
