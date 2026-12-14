@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { SuperAgentError } from './errors.js';
 import type { Clock, DocumentStore, Logger, TransactionContext } from './ports.js';
 import { checkedScope, scopeId, type Scope } from './scope.js';
-import type { DeferredAnswer, DeferredDecision, DeferredOperation } from './deferred.js';
+import type { DeferredAdmission, DeferredAnswer, DeferredDecision, DeferredOperation } from './deferred.js';
 
 /**
  * One authorized external operation. Everything except `operationId` and `kind` is opaque to core
@@ -25,6 +25,7 @@ export type EffectWait = { waitId: string; decision: DeferredDecision; operation
 /** The dispatcher's view of Deferred: spend the answer of one wait, or learn that nothing may be delivered. */
 export type EffectWaits = {
   claimDecision(scope: Scope, waitId: string, operation: DeferredOperation): Promise<DeferredDecision | undefined>;
+  admitDecision?(scope: Scope, waitId: string, operation: DeferredOperation): Promise<DeferredAdmission | undefined>;
 };
 export type EffectState = 'pending' | 'claimed' | 'confirmed' | 'failed' | 'unknown' | 'denied';
 export type EffectSource = { runId?: string; eventId?: string; sessionId?: string };
@@ -323,10 +324,15 @@ export class EffectDispatcher {
   private async attempt(scope: Scope, effect: EffectRecord & { claim: NonNullable<EffectRecord['claim']> }, signal: AbortSignal) {
     const { effects } = this.options;
     const claimId = effect.claim.id;
+    const priorUncertain = effect.uncertain;
     const executor = this.options.executors[effect.kind];
     if (!executor) {
       await this.commit(scope, db => effects.settle(scope, effect.operationId, claimId,
         { state: 'failed', retryable: false, error: 'effect_executor_missing', retryDelayMs: 0 }, db));
+      return;
+    }
+    if (effect.wait && !executor.idempotent && priorUncertain) {
+      await this.commit(scope, db => effects.unknown(scope, effect.operationId, claimId, 'effect_wait_prior_uncertainty', db));
       return;
     }
     let decision: EffectAuthorization;
@@ -344,19 +350,30 @@ export class EffectDispatcher {
       await this.commit(scope, db => effects.settle(scope, effect.operationId, claimId, { state: 'denied', error: 'effect_denied' }, db));
       return;
     }
+    let admission: DeferredAdmission | undefined;
     if (effect.wait) {
       if (!this.options.waits) {
         await this.commit(scope, db => effects.settle(scope, effect.operationId, claimId, { state: 'failed', retryable: false, error: 'effect_waits_not_configured', retryDelayMs: 0 }, db));
         return;
       }
-      let permit: DeferredDecision | undefined;
-      try { permit = await this.options.waits.claimDecision(scope, effect.wait.waitId, effect.wait.operation); }
-      catch (error) {
+      const { waits } = this.options;
+      const { waitId, operation } = effect.wait;
+      try {
+        if (waits.admitDecision) admission = await waits.admitDecision(scope, waitId, operation);
+        else {
+          const permit = await waits.claimDecision(scope, waitId, operation);
+          if (permit) admission = { decision: permit };
+        }
+      } catch (error) {
         await this.commit(scope, db => effects.settle(scope, effect.operationId, claimId,
           { state: 'failed', retryable: true, error: message(error, 'effect_wait_unavailable'), retryDelayMs: this.retryDelayMs }, db));
         return;
       }
-      if (permit !== effect.wait.decision) {
+      if (admission?.alreadySpent && !executor.idempotent) {
+        await this.commit(scope, db => effects.unknown(scope, effect.operationId, claimId, 'effect_wait_already_spent', db));
+        return;
+      }
+      if (admission?.decision !== effect.wait.decision) {
         await this.commit(scope, db => effects.settle(scope, effect.operationId, claimId, { state: 'denied', error: 'effect_wait_withdrawn' }, db));
         return;
       }
@@ -371,9 +388,16 @@ export class EffectDispatcher {
       return;
     }
     try {
+      if (result.status === 'deferred') {
+        await this.commit(scope, async db => {
+          // Match answer's Wait-before-Effect lock order. A lost claim rolls back the release.
+          if (priorUncertain === false) await admission?.release?.(db);
+          return effects.settle(scope, effect.operationId, claimId, { state: 'deferred', retryDelayMs: this.retryDelayMs }, db);
+        });
+        return;
+      }
       await this.commit(scope, db => effects.settle(scope, effect.operationId, claimId, result.status === 'confirmed'
         ? { state: 'confirmed', ...(result.receipt !== undefined ? { receipt: result.receipt } : {}) }
-        : result.status === 'deferred' ? { state: 'deferred', retryDelayMs: this.retryDelayMs }
         : { state: 'failed', retryable: result.retryable, retryDelayMs: this.retryDelayMs, ...(result.error ? { error: result.error } : {}) }, db));
     } catch (error) {
       this.log('superagent_effect_receipt_failed', error);

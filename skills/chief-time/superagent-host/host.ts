@@ -34,11 +34,11 @@ export function scopesFor(poll: Poll): Scope[] {
   return [scopeOf(poll.profile, null), ...(poll.mode === 'auto' ? poll.todos.map(todo => scopeOf(poll.profile, todo)) : [])];
 }
 
-/** Under manual, only Todos with a person's queued message dispatch effects; their other effects defer at authorize. */
+/** A manual Profile still delivers queued person messages and reconciles their in-flight actions. */
 export function effectScopesFor(poll: Poll): Scope[] {
-  if (poll.mode === 'auto') return scopesFor(poll);
-  const todos = [...new Set((poll.human ?? []).map(human => human.todo))];
-  return [scopeOf(poll.profile, null), ...todos.map(todo => scopeOf(poll.profile, todo))];
+  const todos = new Set([...poll.todos, ...(poll.human ?? []).map(human => human.todo)]);
+  for (const row of poll.events) if (row.kind === 'native.decision' && row.todo) todos.add(row.todo);
+  return [scopeOf(poll.profile, null), ...Array.from(todos, todo => scopeOf(poll.profile, todo))];
 }
 
 export function humanIntent(human: HumanSend): EffectIntent {
@@ -72,6 +72,35 @@ export async function settleFromInbox(agent: SuperAgent, bridge: Bridge, scope: 
   const { code, reply } = await bridge({ op: 'human_settle', actionId: (effect.input as { actionId?: string }).actionId, outcome, evidence });
   if (code !== 0) throw new Error('human_settle: ' + reply.message);
   return { state: effect.state, humanAction: reply.state as string };
+}
+
+export async function ingestInbox(agent: SuperAgent, bridge: Bridge, poll: Poll, log: (entry: object) => void) {
+  const ingested: InboxRow[] = [];
+  for (const row of poll.events) {
+    const scope = scopeOf(poll.profile, row.todo);
+    const eventId = 'hoopoe:inbox:' + row.id;
+    if (row.kind === 'native.decision' || row.kind === 'effect.resolve') {
+      const control = row.kind === 'native.decision' ? { person: row.id } : { resolve: row.id };
+      try {
+        const result = row.kind === 'native.decision'
+          ? await decideNative(agent, scope, eventId, row.payload as PersonDecision)
+          : await settleFromInbox(agent, bridge, scope, row.payload);
+        log({ todo: row.todo, ...control, ...result });
+        if ('retry' in result && result.retry) continue;
+      } catch (error) {
+        if (!isSuperAgentError(error)) throw error;
+        log({ todo: row.todo, ...control, refused: error.code });
+      }
+    } else {
+      await agent.submit(scope, { eventId, source: 'hoopoe', kind: row.kind, occurredAt: Math.round(row.created * 1000), payload: row });
+    }
+    ingested.push(row);
+  }
+  if (ingested.length) {
+    const ack = await bridge({ op: 'ack', ids: ingested.map(row => row.id) });
+    if (ack.code !== 0) throw new Error('ack: ' + ack.reply.message);
+    log({ ingested: ingested.map(row => row.kind + ':' + row.id) });
+  }
 }
 
 async function main() {
@@ -108,37 +137,11 @@ async function main() {
       scopes = scopesFor(poll);
       effectScopes = effectScopesFor(poll);
       if (!started) { agent.start(); started = true; }
+      await ingestInbox(agent, bridge, poll, log);
       if (poll.human?.length) {
         await recordHumanSends(agent, poll.profile, poll.human);
         await agent.dispatchEffects();
         log({ human: poll.human.map(human => human.id) });
-      }
-      for (const row of poll.events) {
-        const scope = scopeOf(poll.profile, row.todo);
-        const eventId = 'hoopoe:inbox:' + row.id;
-        if (row.kind === 'effect.resolve') {
-          try {
-            log({ todo: row.todo, resolve: row.id, ...await settleFromInbox(agent, bridge, scope, row.payload) });
-          } catch (error) {
-            if (!isSuperAgentError(error)) throw error;
-            log({ todo: row.todo, resolve: row.id, refused: error.code });
-          }
-          continue;
-        }
-        if (row.kind === 'native.decision') {
-          // Only a final refusal is acked here; any other error stops the host so the supervisor retries this row.
-          try { log({ todo: row.todo, person: row.id, ...await decideNative(agent, scope, eventId, row.payload as PersonDecision) }); }
-          catch (error) {
-            if (!isSuperAgentError(error)) throw error;
-            log({ todo: row.todo, person: row.id, refused: error.code });
-          }
-          continue;
-        }
-        await agent.submit(scope, { eventId, source: 'hoopoe', kind: row.kind, occurredAt: Math.round(row.created * 1000), payload: row });
-      }
-      if (poll.events.length) {
-        await bridge({ op: 'ack', ids: poll.events.map(row => row.id) });
-        log({ ingested: poll.events.map(row => row.kind + ':' + row.id) });
       }
     }
     await new Promise(wake => setTimeout(wake, intervalMs));

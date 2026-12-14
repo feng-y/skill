@@ -205,7 +205,17 @@ export async function decideNative(agent: SuperAgent, scope: Scope, eventId: str
   try { wait = nativeWait(scope, nativeRequestOf(nativeOperation(request)), NATIVE); }
   catch { throw new SuperAgentError(400, 'invalid_native_decision'); }
   const { waitId } = wait;
-  if (decision === 'revoke') return { waitId, state: await agent.deferred.revoke(scope, waitId, 'revoked by the person') };
+  if (decision === 'revoke') {
+    const revoke = () => agent.deferred.revoke(scope, waitId, 'revoked by the person');
+    const state = await revoke();
+    if (state === 'consumed') {
+      const delivery = await agent.effects.get(scope, 'deferred:' + waitId);
+      if (delivery?.state === 'claimed') return { waitId, state, retry: true };
+      // A proven pre-key defer may have committed since the first revoke read the Wait.
+      if (delivery?.state === 'pending') return { waitId, state: await revoke() };
+    }
+    return { waitId, state };
+  }
   // A conflict means the Chief or an earlier decision opened this wait first.
   await agent.deferred.open(scope, { ...wait, runId: eventId, eventId }).catch((error: unknown) => {
     if (!isSuperAgentError(error) || error.code !== 'deferred_request_conflict') throw error;
@@ -250,18 +260,16 @@ function probe(bridge: Bridge, op: string) {
 }
 
 export function hoopoeExecutors(bridge: Bridge, agent: () => SuperAgent): Record<string, EffectExecutor> {
-  const authorize = async (effect: EffectRecord) => {
+  const authorize = async (effect: EffectRecord): Promise<EffectAuthorization> => {
     // A person's queued message is authorized by its own action row in human_send.
-    if (effect.kind === 'hoopoe.human') return 'allow' as const;
-    if (effect.kind === 'hoopoe.update' && (effect.input as { status?: string }).status === 'completed') {
-      const open = (await agent().effects.list(effect.scope))
-        .filter(other => other.operationId !== effect.operationId && OPEN.has(other.state));
-      if (open.length) return 'deny' as const;
-    }
+    if (effect.kind === 'hoopoe.human') return 'allow';
+    const completionBlocked = effect.kind === 'hoopoe.update' && (effect.input as { status?: string }).status === 'completed'
+      && (await agent().effects.list(effect.scope)).some(other => other.operationId !== effect.operationId && OPEN.has(other.state));
     const { code, reply } = await bridge({ op: 'authorize', kind: effect.kind, todo: effect.scope.workRef, target: effect.target,
       ...(effect.wait ? { request: nativeRequestOf(effect.wait.operation) } : {}) });
     if (code === 3) throw new Error('authorize unknown: ' + reply.message);
-    return code === 0 ? reply.decision as EffectAuthorization : 'deny';
+    if (code === 0 && reply.decision === 'defer') return 'defer';
+    return code === 0 && reply.decision === 'allow' && !completionBlocked ? 'allow' : 'deny';
   };
   return {
     'hoopoe.send': { idempotent: false, authorize, execute: viaBridge(bridge, 'send'), status: probe(bridge, 'status') },

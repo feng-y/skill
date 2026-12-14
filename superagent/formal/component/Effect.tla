@@ -94,6 +94,7 @@ Recheck(w, s) ==
 
 Deny(w, s) ==
   /\ Live(w, s)
+  /\ ~paused
   /\ ~eff[s].checked
   /\ ~eff[s].executed
   /\ ~grant[s]
@@ -200,11 +201,8 @@ Defer(w, s) ==
   /\ Live(w, s)
   /\ ~eff[s].executed
   /\ paused
-  /\ IF Bug = "pause_spends"
-       THEN /\ eff' = [eff EXCEPT ![s] = Settle(s, Retry(s), eff[s].uncertain)]
-            /\ pauseSpent' = TRUE
-       ELSE /\ eff' = [eff EXCEPT ![s] = [Settle(s, "pending", eff[s].uncertain) EXCEPT !.attempts = eff[s].attempts - 1]]
-            /\ UNCHANGED pauseSpent
+  /\ eff' = [eff EXCEPT ![s] = IF Bug = "pause_spends" THEN Settle(s, Retry(s), eff[s].uncertain)
+                                ELSE [Settle(s, "pending", eff[s].uncertain) EXCEPT !.attempts = eff[s].attempts - 1]]
   /\ UNCHANGED <<run, grant, delivered, inflight, clock, unauth, paused>>
 
 Core ==
@@ -213,14 +211,17 @@ Core ==
        \/ ReconcileConfirmed(s) \/ ReconcileAbsent(s) \/ RequeueIdempotent(s) \/ PersonResolve(s)
        \/ Revoke(s)
   \/ \E w \in Workers, s \in Scopes:
-       \/ Claim(w, s) \/ Recheck(w, s) \/ Deny(w, s) \/ Execute(w, s) \/ Confirm(w, s)
+       \/ Claim(w, s) \/ Recheck(w, s) \/ Execute(w, s) \/ Confirm(w, s)
        \/ UnknownOwnClaim(w, s) \/ Fail(w, s, TRUE) \/ Fail(w, s, FALSE)
   \/ Tick
 
 Next ==
   \/ Core /\ UNCHANGED <<paused, pauseSpent>>
   \/ Pause \/ Resume
-  \/ \E w \in Workers, s \in Scopes: Defer(w, s)
+  \/ \E w \in Workers, s \in Scopes:
+       /\ Deny(w, s) \/ Defer(w, s)
+       /\ UNCHANGED paused
+       /\ pauseSpent' = (pauseSpent \/ (paused /\ (eff'[s].state /= "pending" \/ eff'[s].attempts + 1 /= eff[s].attempts)))
 
 Spec == Init /\ [][Next]_vars
 

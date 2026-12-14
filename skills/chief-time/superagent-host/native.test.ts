@@ -7,7 +7,7 @@ import { SuperAgent, type DeferredAnswer, type DeferredQuestion, type RuntimeOut
 import { SqliteDocumentStore } from '@superagent/core/adapters/sqlite';
 import { NATIVE_QUESTION, nativeWaitId, type NativeRequest } from '@superagent/core/adapters/native-interaction';
 import { decideNative, hoopoeDefinition, hoopoeExecutors, type Action, type Bridge, type NativeChief } from './chief.ts';
-import { scopeOf } from './host.ts';
+import { ingestInbox, scopeOf, type Poll } from './host.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'hoopoe-native-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -87,6 +87,47 @@ test('the Chief asks, the person decides, SuperAgent delivers each decision once
   await assert.rejects(decideNative(agent, todoA, 'hoopoe:inbox:12', { decision: 'allow_once', request: { ...live.w3, binding: '' } }),
     { code: 'invalid_native_decision' }, 'a malformed decision is a final refusal, not a crash loop');
   store.close();
+});
+
+test('a revoke stays in the inbox until an in-flight native admission returns', async () => {
+  const request = native('w1', 'r-paused');
+  let entered!: () => void, finish!: () => void;
+  const admitting = new Promise<void>(resolve => { entered = resolve; });
+  const response = new Promise<void>(resolve => { finish = resolve; });
+  let attempts = 0, now = 1000;
+  const acks: unknown[] = [];
+  const bridge: Bridge = async req => {
+    if (req.op === 'ack') { acks.push(req.ids); return { code: 0, reply: {} }; }
+    if (req.op === 'authorize') return { code: 0, reply: { decision: 'allow' } };
+    if (req.op !== 'native_decide') throw Error('unexpected ' + req.op);
+    attempts++;
+    entered();
+    await response;
+    return { code: 0, reply: { state: 'deferred' } };
+  };
+  const store = new SqliteDocumentStore(join(dir, 'revoke-in-flight.db'));
+  const agent: SuperAgent = new SuperAgent({ store, instanceId: 'fixture', scopes: [todoA], clock: () => now, effectRetryDelayMs: 10,
+    definition: { instructions: () => '', runtime: () => ({ run: async () => ({ state: 'completed' }) }) },
+    effects: hoopoeExecutors(bridge, () => agent) });
+  await decideNative(agent, todoA, 'approve', { decision: 'allow_once', request });
+  const delivery = agent.dispatchEffects();
+  try {
+    await admitting;
+    const poll: Poll = { profile: todoA.owner, mode: 'manual', todos: [], events: [
+      { id: 'revoke', todo: 'todo-a', topic: null, kind: 'native.decision', payload: { decision: 'revoke', request }, created: 1 },
+    ] };
+    await ingestInbox(agent, bridge, poll, () => {});
+    assert.deepEqual(acks, [], 'a spent decision with a live claim is not a final refusal');
+    finish();
+    await delivery;
+    await ingestInbox(agent, bridge, poll, () => {});
+    assert.deepEqual(acks, [['revoke']]);
+    assert.equal((await agent.deferred.get(todoA, nativeWaitId(todoA, request)))?.state, 'invalidated');
+    now += 10;
+    await agent.dispatchEffects();
+    assert.equal((await agent.effects.get(todoA, 'deferred:' + nativeWaitId(todoA, request)))?.state, 'denied');
+    assert.equal(attempts, 1);
+  } finally { finish(); await delivery; store.close(); }
 });
 
 test('the Chief opens a native question, the person answers, SuperAgent delivers the exact answer once', async () => {

@@ -15,7 +15,7 @@ export type NativeDecision = 'allow_once' | 'deny';
 export type NativeOutcome = 'ran' | 'rejected' | 'aborted' | 'unknown';
 /**
  * The port's receipt. `refused` means the port proved no key reached the runtime. `deferred` means the host
- * paused admission before any key; the spent wait is claimed again on the next attempt. `returned` means the
+ * paused admission before any key, so a live claim can return its spent decision for revocation or retry. `returned` means the
  * port submitted the decision; `outcome` is what the runtime then recorded for the bound call, if known.
  * `answerMatch` is true only when the runtime recorded exactly the answers that were sent.
  * A port throws when it cannot tell whether the decision reached the runtime.

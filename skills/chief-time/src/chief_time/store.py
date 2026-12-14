@@ -1423,12 +1423,12 @@ class Store:
                 created.append(key)
         return created
 
-    def pending_events(self):
+    def pending_events(self, control_kinds=("effect.resolve",)):
         # Paused/manual/terminal tasks remain visible but do not trigger
         # autonomous work; pending events can be handled after resume.
         return [e for e in self.rows("SELECT i.* FROM inbox i LEFT JOIN todos t ON t.id=i.todo_id"
                          " WHERE i.settled=0 AND i.wake_id IS NULL ORDER BY COALESCE(t.priority,0) DESC,i.created,i.id")
-                if e["todo_id"] is None or e["kind"]=="effect.resolve" or self.ready(self.todo(e["todo_id"])) or
+                if e["todo_id"] is None or e["kind"] in control_kinds or self.ready(self.todo(e["todo_id"])) or
                    (e["kind"]=="worker.post" and self.todo(e["todo_id"])["mode"]=="auto"
                     and self.todo(e["todo_id"])["status"] not in ("completed","cancelled")
                     and not self.transferred_out(e["todo_id"]))]

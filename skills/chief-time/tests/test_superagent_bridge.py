@@ -143,6 +143,19 @@ class SuperAgentBridgeTests(unittest.TestCase):
         self.assertEqual(call(request)[1]["receipt"]["revision"],first["receipt"]["revision"])
         self.assertEqual(self.store.row("SELECT COUNT(*) n FROM decisions")["n"],1)
 
+    def test_check_defers_when_the_profile_pauses_during_worker_lookup(self):
+        request={"op":"check","root":self.root,"todo":"todo-a","target":"t1","argv":["git","status"]}
+        def lookup(address):
+            self.store.set_mode("manual")
+            return self.tmp.name
+        with mock.patch.object(superagent_bridge,"cwd_of",side_effect=lookup), mock.patch.object(superagent_bridge,"run",return_value={}) as run:
+            self.assertEqual(call(request),(0,{"status":"deferred"}))
+            run.assert_not_called()
+        self.store.set_mode("auto")
+        with mock.patch.object(superagent_bridge,"cwd_of",return_value=self.tmp.name), mock.patch.object(superagent_bridge,"run",return_value={"exit":0}) as run:
+            self.assertEqual(call(request)[1]["receipt"]["exit"],0)
+            run.assert_called_once_with(request["argv"],self.tmp.name)
+
     def test_check_runs_only_allowlisted_argv(self):
         request={"op":"check","root":self.root,"todo":"todo-a","target":"t1","argv":["rm","-rf","x"]}
         self.assertEqual(call(request)[1],{"status":"failed","retryable":False,"error":"check command is not on the allowlist"})
@@ -266,6 +279,19 @@ class HumanSendTests(unittest.TestCase):
             reply=call({"op":"human_send","root":self.root,"actionId":aid,"attempts":10,"maxAttempts":10})[1]
         self.assertEqual((reply["status"],reply["retryable"]),("failed",False))
         self.assertEqual(self.store.row("SELECT state FROM actions WHERE id=?",(aid,))["state"],"absent")
+
+    def test_manual_keeps_an_inflight_person_send_in_scope_for_claim_expiry(self):
+        aid=self.queued()
+        self.assertTrue(self.store.admit_human_send(aid))
+        self.store.set_mode("manual")
+        poll=self.poll()
+        self.assertEqual((poll["human"],poll["todos"]),([],["todo-a"]))
+
+    def test_manual_poll_ingests_native_controls_on_a_manual_todo_in_order(self):
+        self.queued()
+        self.store.set_mode("manual")
+        ids=[self.store.queue_native_decision("todo-a","t1",card(),choice)["queued"] for choice in ("allow_once","revoke")]
+        self.assertEqual([e["id"] for e in self.poll()["events"]],ids)
 
     def test_manual_mode_pauses_todos_and_still_admits_effect_resolution(self):
         self.store.set_mode("manual")
@@ -503,6 +529,26 @@ class PermissionTests(unittest.TestCase):
             self.assertEqual(self.authorize(asked)[1]["decision"],"deny","a changed question never receives the old answer")
         self.store.change_todo("todo-a",self.store.todo("todo-a")["revision"],authority=["send"])
         self.assertEqual(self.authorize(decided)[0],2)
+
+    def test_native_admission_waits_for_its_todos_unacknowledged_person_controls(self):
+        decided=self.native()[1]
+        row=self.store.queue_native_decision("todo-a","t1",self.card,"revoke")
+        self.assertEqual(self.authorize(decided)[1]["decision"],"defer")
+        other=self.native("todo-b","t2")[1]
+        self.assertEqual(self.authorize(other,"todo-b","t2")[1]["decision"],"allow")
+        self.store.hand_to_superagent([row["queued"]])
+        self.assertEqual(self.authorize(decided)[1]["decision"],"allow")
+
+    def test_native_pause_before_receiver_admission_never_calls_respond(self):
+        decide={"op":"native_decide","root":self.root,"worker":"t1","binding":"B1","request":"r1","decision":"allow_once"}
+        receiver=mock.Mock()
+        receiver.herdr_respond.return_value=receipt()
+        def lookup():
+            self.store.set_mode("manual")
+            return receiver
+        with mock.patch.object(superagent_bridge,"HC",side_effect=lookup):
+            self.assertEqual(call(decide),(0,{"state":"deferred"}))
+        receiver.herdr_respond.assert_not_called()
 
     def test_the_native_port_maps_herdr_receipts_and_proves_nothing_it_did_not_read(self):
         decide={"op":"native_decide","root":self.root,"worker":"t1","binding":"B1","request":"r1","decision":"allow_once"}

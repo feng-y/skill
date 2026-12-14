@@ -22,6 +22,9 @@ export type DeferredState = 'open' | 'answered' | 'approved' | 'denied' | 'consu
  */
 export type DeferredDelivery = { kind: string; target: string };
 export type DeferredDecision = 'approve' | 'deny' | 'answer';
+export type DeferredAdmission = { decision: DeferredDecision; alreadySpent?: true;
+  /** Restores the exact revision this admission spent, inside its live Effect settlement. */
+  release?: (db: TransactionContext) => Promise<void> };
 export type DeferredChoice = { optionId?: string; answers?: DeferredAnswer[] };
 export type DeferredRequest = {
   waitId: string; workRef: string; sourceRunId: string; kind: DeferredKind; recipientRole: string;
@@ -244,18 +247,25 @@ export class DeferredRequests {
    * structured answer is spent here, so a revoke afterwards is too late; a denial stays denied.
    * Undefined means nothing may be delivered.
    */
-  async claimDecision(ref: DeferredRef, waitId: string, operation: DeferredOperation, db?: TransactionContext):
-  Promise<DeferredDecision | undefined> {
+  async claimDecision(ref: DeferredRef, waitId: string, operation: DeferredOperation, db?: TransactionContext): Promise<DeferredDecision | undefined> {
+    return (await this.admitDecision(ref, waitId, operation, db))?.decision;
+  }
+
+  async admitDecision(ref: DeferredRef, waitId: string, operation: DeferredOperation, db?: TransactionContext): Promise<DeferredAdmission | undefined> {
     return this.documents.transaction(async db => {
       const current = await this.documents.readForUpdate<DeferredRequest | null>(scope, waitId, ref.owner, () => null, db);
       const request = current.value;
       if (!request || !inScope(ref, request) || !request.delivery || request.operationDigest !== operationDigest(operation)) return undefined;
-      if (request.state === 'denied') return 'deny';
-      const spent: DeferredDecision = request.kind === 'input' ? 'answer' : 'approve';
-      if (request.state === 'consumed') return spent;
-      if (request.state !== (request.kind === 'input' ? 'answered' : 'approved')) return undefined;
-      await this.documents.write(scope, waitId, ref.owner, current.revision, { ...request, state: 'consumed' as const }, db);
-      return spent;
+      if (request.state === 'denied') return { decision: 'deny' };
+      const decision = request.kind === 'input' ? 'answer' : 'approve';
+      const decided = request.kind === 'input' ? 'answered' : 'approved';
+      if (request.state !== decided && request.state !== 'consumed') return undefined;
+      // A second admission advances the revision so the first cannot release its in-flight permit.
+      const consumed = await this.documents.write(scope, waitId, ref.owner, current.revision, { ...request, state: 'consumed' as const }, db);
+      if (request.state === 'consumed') return { decision, alreadySpent: true };
+      return { decision, release: async settlement => {
+        await this.documents.write(scope, waitId, ref.owner, consumed.revision, request, settlement);
+      } };
     }, db);
   }
 

@@ -60,9 +60,14 @@ def poll(req):
             retirement.advance(store, hc)
     p = store.profile()
     active = p["mode"] == "auto"
-    events = [e for e in store.pending_events() if active or e["kind"] == "effect.resolve"]
-    return {"profile": p["id"], "mode": p["mode"],
-            "todos": [r["id"] for r in store.rows("SELECT id FROM todos WHERE status NOT IN ('completed','cancelled') ORDER BY id")] if active else [],
+    controls = ("effect.resolve", "native.decision")
+    events = [e for e in store.pending_events(controls) if active or e["kind"] in controls]
+    todos = []
+    if active:
+        todos = store.rows("SELECT id FROM todos WHERE status NOT IN ('completed','cancelled') ORDER BY id")
+    elif p["mode"] == "manual":
+        todos = store.rows("SELECT DISTINCT todo_id AS id FROM actions WHERE sender='human' AND kind='send' AND state='unknown' ORDER BY id")
+    return {"profile": p["id"], "mode": p["mode"], "todos": [r["id"] for r in todos],
             "human": human_sends(store) if p["mode"] != "stopped" else [],
             "events": [{"id": e["id"], "todo": e["todo_id"], "topic": e["topic_id"], "kind": e["kind"],
                         "payload": decode(e["payload"]), "created": e["created"]} for e in events]}
@@ -204,6 +209,8 @@ def authorize(req):
         if not store.row("SELECT id FROM environment_grants WHERE id=? AND todo_id=? AND revoked IS NULL", (req["target"], t["id"])):
             return {"decision": "deny", "reason": "no active user grant " + req["target"]}
     if req["kind"] == "hoopoe.native":
+        if store.row("SELECT 1 FROM inbox WHERE todo_id=? AND kind='native.decision' AND settled=0 LIMIT 1", (t["id"],)):
+            return {"decision": "defer", "reason": "native decision awaits host intake"}
         if native_request(req) != req["request"]:
             return {"decision": "deny", "reason": "the pending native request is not the one the person decided"}
     return {"decision": "allow", "revision": t["revision"]}
@@ -218,12 +225,14 @@ def native_request(req):
 
 
 def native_decide(req):
-    if paused(managed_store(req["root"])):
-        return {"state": "deferred"}
+    store = managed_store(req["root"])
     answers = req.get("answers")
     herdr_answers = None if answers is None else json.dumps(
         [{"question_id": a["questionId"], "picks": a["picks"], **({"other": a["other"]} if "other" in a else {})} for a in answers])
-    receipt, refused = HC().herdr_respond(req["worker"], req["binding"], req["request"], req.get("decision"), herdr_answers)
+    hc = HC()
+    if paused(store):
+        return {"state": "deferred"}
+    receipt, refused = hc.herdr_respond(req["worker"], req["binding"], req["request"], req.get("decision"), herdr_answers)
     if refused:
         return {"state": "refused", "reason": refused}
     returned = receipt.get("submission") == "hc_returned"
@@ -491,7 +500,10 @@ def check(req):
     if not any(tuple(argv[:len(prefix)]) == prefix for prefix in CHECKS):
         return {"status": "failed", "retryable": False, "error": "check command is not on the allowlist"}
     w = bound(store, req["todo"], req["target"])
-    return {"status": "confirmed", "receipt": {"argv": argv, **run(argv, cwd_of(w["address"]))}}
+    cwd = cwd_of(w["address"])
+    if paused(store):
+        return DEFERRED
+    return {"status": "confirmed", "receipt": {"argv": argv, **run(argv, cwd)}}
 
 
 OPS = {"poll": poll, "ack": ack, "brief": brief, "authorize": authorize, "send": send, "status": status,

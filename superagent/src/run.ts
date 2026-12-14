@@ -268,8 +268,12 @@ export class DeferredCoordinator {
 
   async claimDecision(scope: Scope, waitId: string, operation: DeferredOperation, connection?: TransactionContext):
   Promise<DeferredDecision | undefined> {
+    return (await this.admitDecision(scope, waitId, operation, connection))?.decision;
+  }
+
+  async admitDecision(scope: Scope, waitId: string, operation: DeferredOperation, connection?: TransactionContext) {
     checkedScope(scope);
-    return this.waits.claimDecision(deferredRef(scope), waitId, operation, connection);
+    return this.waits.admitDecision(deferredRef(scope), waitId, operation, connection);
   }
 
   async answer(scope: Scope, waitId: string, text: string, choice: DeferredChoice = {}, connection?: TransactionContext): Promise<void> {

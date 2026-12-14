@@ -54,8 +54,45 @@ test('manual pauses Chief Runs but still dispatches the effects of a Todo with a
   const manual: Poll = { profile, mode: 'manual', todos: [], events: [], human: [human, { ...human, id: 'message-2' }] };
   assert.deepEqual(scopesFor(manual), [scopeOf(profile, null)]);
   assert.deepEqual(effectScopesFor(manual), [scopeOf(profile, null), todoA]);
+  const recovering = { ...manual, todos: ['todo-b'], human: [] };
+  assert.deepEqual(scopesFor(recovering), [scopeOf(profile, null)]);
+  assert.deepEqual(effectScopesFor(recovering), [scopeOf(profile, null), scopeOf(profile, 'todo-b')]);
   const auto: Poll = { profile, mode: 'auto', todos: ['todo-a', 'todo-b'], events: [], human: [] };
   assert.deepEqual(effectScopesFor(auto), scopesFor(auto));
+});
+
+test('a manual Profile delivers the person message and preserves the last completion attempt', async () => {
+  const poll: Poll = { profile, mode: 'manual', todos: ['todo-a'], events: [], human: [human] };
+  let now = 1000;
+  const calls: string[] = [];
+  const bridge: Bridge = async request => {
+    if (request.op === 'authorize') return { code: 0, reply: { decision: poll.mode === 'manual' ? 'defer' : 'allow' } };
+    calls.push(String(request.op));
+    return { code: 0, reply: { status: 'confirmed' } };
+  };
+  const store = new SqliteDocumentStore(join(dir, 'manual-completion.db'));
+  const agent: SuperAgent = new SuperAgent({ store, instanceId: 'manual-completion', definition, clock: () => now,
+    scopes: () => Promise.resolve(scopesFor(poll)), effectScopes: () => Promise.resolve(effectScopesFor(poll)),
+    effectRetryDelayMs: 10, effects: hoopoeExecutors(bridge, () => agent) });
+  const completion = { kind: 'hoopoe.update', target: 'todo-a', input: { status: 'completed' }, authorization: {}, maxAttempts: 1 };
+  try {
+    await agent.effects.record(todoA, { ...completion, operationId: 'complete' });
+    await recordHumanSends(agent, profile, [human]);
+    await agent.dispatchEffects();
+    const held = await agent.effects.get(todoA, 'complete');
+    assert.deepEqual([held?.state, held?.attempts, calls], ['pending', 0, ['human_send']]);
+    poll.mode = 'auto';
+    now += 10;
+    await agent.dispatchEffects();
+    assert.deepEqual(calls, ['human_send', 'update']);
+    assert.equal((await agent.effects.get(todoA, 'complete'))?.state, 'confirmed');
+
+    await agent.effects.record(todoA, { ...completion, operationId: 'blocked-complete' });
+    await recordHumanSends(agent, profile, [{ ...human, id: 'next' }]);
+    await agent.dispatchEffects();
+    assert.equal((await agent.effects.get(todoA, 'blocked-complete'))?.state, 'denied');
+    assert.deepEqual(calls, ['human_send', 'update', 'human_send']);
+  } finally { store.close(); }
 });
 
 test('a person settlement closes the action only when it settled the effect, or replays that same settlement', async () => {

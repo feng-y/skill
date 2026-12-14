@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import {
-  SuperAgent, type AgentDefinition, type DeferredAnswer, type DeferredQuestion, type EffectExecutor, type RuntimeInput, type RuntimeOutcome, type Scope,
+  EffectDispatcher, SuperAgent, type AgentDefinition, type DeferredAnswer, type DeferredQuestion, type DeferredRequest, type EffectExecutor, type RuntimeInput, type RuntimeOutcome, type Scope,
 } from '../src/index.js';
 import { SqliteDocumentStore } from '../src/adapters/sqlite.js';
 import {
@@ -36,10 +36,11 @@ class Port implements NativeInteractionPort {
   async outcome() { return this.recorded ?? null; }
 }
 
-function host(port: Port, run: (input: RuntimeInput) => Promise<RuntimeOutcome>, extra: Record<string, EffectExecutor> = {}) {
-  const store = new SqliteDocumentStore(join(dir, `state-${++files}.db`));
+function host(port: Port, run: (input: RuntimeInput) => Promise<RuntimeOutcome>, extra: Record<string, EffectExecutor> = {}, clock = Date.now,
+  path = join(dir, `state-${++files}.db`)) {
+  const store = new SqliteDocumentStore(path);
   const definition: AgentDefinition = { instructions: () => 'supervise', runtime: () => ({ run }) };
-  const agent = new SuperAgent({ store, instanceId: 'ci', scopes: [repoA, repoB], definition, effectRetryDelayMs: 10,
+  const agent = new SuperAgent({ store, instanceId: 'ci', scopes: [repoA, repoB], definition, clock, effectRetryDelayMs: 10,
     effects: { 'native.permission': nativeDecisionExecutor(port), ...extra } });
   return { agent, store };
 }
@@ -239,31 +240,131 @@ test('N7: only a structured question can carry a delivery on an input wait, and 
   store.close();
 });
 
-test('N8: a host pause after the wait is spent returns the attempt; the next attempt claims the same wait and keys once', async () => {
+for (const [decision, decided] of [['approve', 'approved'], ['answer', 'answered'], ['deny', 'denied']] as const) {
+  test(`N8: a pre-key deferral preserves the ${decided} decision through revoke or resume`, async () => {
+    let now = 1000;
+    const port = new Port();
+    const { agent, store } = host(port, async () => ({ state: 'completed' }), {}, () => now);
+    const answers = [{ questionId: 'q0', picks: [0] }, { questionId: 'q1', picks: [1] }];
+    const choice = decision === 'answer' ? { answers } : {};
+    const decideWait = async (name: string) => {
+      const wait = nativeWait(repoA, decision === 'answer' ? ask(name) : request(name), 'native.permission');
+      const id = await agent.deferred.open(repoA, { ...wait, runId: 'run', eventId: 'event' });
+      await agent.answer(repoA, id, decision, choice);
+      return id;
+    };
+    const first = await decideWait('revoked');
+    const second = await decideWait('resumed');
+    const before = await agent.deferred.get(repoA, first);
+    const decide = port.decide.bind(port), answer = port.answer.bind(port);
+    port.decide = port.answer = async () => ({ state: 'deferred' });
+    await agent.dispatchEffects();
+    assert.deepEqual(await agent.deferred.get(repoA, first), before, 'the stored decision and its receipt survive deferral');
+    const held = await agent.effects.get(repoA, 'deferred:' + first);
+    assert.deepEqual([held?.state, held?.attempts], ['pending', 0]);
+    assert.equal((await agent.deferred.get(repoA, second))?.state, decided);
+    const changedChoice = decision === 'answer' ? { answers: [{ ...answers[0]!, picks: [1] }, answers[1]!] } : {};
+    await assert.rejects(agent.answer(repoA, second, decision === 'answer' ? 'answer' : decision === 'deny' ? 'approve' : 'deny', changedChoice),
+      { code: 'deferred_already_answered' });
+    assert.equal(await agent.deferred.revoke(repoA, first), decision === 'deny' ? 'denied' : 'invalidated');
+    port.decide = decide;
+    port.answer = answer;
+    now += 10;
+    await agent.dispatchEffects();
+    await agent.dispatchEffects();
+    assert.deepEqual(port.calls, decision === 'deny' ? [['revoked', 'deny'], ['resumed', 'deny']] : decision === 'approve' ? [['resumed', 'allow_once']] : []);
+    assert.deepEqual(port.answered, decision === 'answer' ? [['resumed', answers]] : []);
+    assert.equal((await agent.effects.get(repoA, 'deferred:' + first))?.state, decision === 'deny' ? 'confirmed' : 'denied');
+    assert.equal((await agent.effects.get(repoA, 'deferred:' + second))?.state, 'confirmed');
+    store.close();
+  });
+}
+
+for (const mode of ['expired', 'unknown', 'overlapping admission'] as const) {
+  test(`N9: an ${mode} attempt keeps its spent approval`, async () => {
+    let now = 1000;
+    const port = new Port();
+    const wait = nativeWait(repoA, request('r1'), 'native.permission');
+    const { agent, store } = host(port, async () => ({ state: 'completed' }), {}, () => now);
+    const id = await agent.deferred.open(repoA, { ...wait, runId: 'run', eventId: 'event' });
+    const op = 'deferred:' + id;
+    await agent.answer(repoA, id, 'approve');
+    let inFlight, overlappingPermit;
+    port.decide = async () => {
+      inFlight = await agent.deferred.revoke(repoA, id);
+      if (mode === 'overlapping admission') overlappingPermit = await agent.deferred.claimDecision(repoA, id, wait.operation!);
+      if (mode === 'unknown') throw new Error('receipt lost');
+      if (mode === 'expired') now += 120_000;
+      return { state: 'deferred' };
+    };
+    await agent.dispatchEffects();
+    assert.equal(inFlight, 'consumed');
+    if (mode === 'overlapping admission') assert.equal(overlappingPermit, 'approve');
+    assert.equal(await agent.deferred.revoke(repoA, id), 'consumed');
+    const effect = await agent.effects.get(repoA, op);
+    assert.deepEqual([effect?.state, effect?.uncertain, effect?.attempts], ['unknown', true, 1]);
+    store.close();
+  });
+}
+
+for (const fixture of ['consumed approval', 'consumed answer', 'earlier uncertainty'] as const) {
+  test(`N10: recovery of a pending delivery with ${fixture} requires evidence before settlement`, async () => {
+    const path = join(dir, `state-${++files}.db`);
+    const port = new Port();
+    const openHost = () => host(port, async () => ({ state: 'completed' }), {}, () => 1000, path);
+    const old = openHost();
+    const question = fixture === 'consumed answer';
+    const wait = nativeWait(repoA, question ? ask('legacy') : request('legacy'), 'native.permission');
+    const id = await old.agent.deferred.open(repoA, { ...wait, runId: 'run', eventId: 'event' });
+    const op = 'deferred:' + id;
+    const choice = question ? { answers: [{ questionId: 'q0', picks: [1] }, { questionId: 'q1', picks: [0] }] } : {};
+    await old.agent.answer(repoA, id, question ? 'answer' : 'approve', choice);
+    const uncertain = fixture === 'earlier uncertainty';
+    if (uncertain) {
+      const [effect] = await old.agent.effects.claim(repoA, { instance: 'previous' });
+      await old.agent.effects.unknown(repoA, op, effect!.claim.id);
+      await old.agent.effects.resolve(repoA, op, { status: 'requeue' }, 'status');
+    } else {
+      // c5af112 returned a pre-key attempt to pending but persisted the consumed Wait.
+      await old.store.transaction(async db => {
+        const row = await old.store.readForUpdate<DeferredRequest | null>('deferred-request', id, repoA.owner, () => null, db);
+        await old.store.write('deferred-request', id, repoA.owner, row.revision, { ...row.value!, state: 'consumed' }, db);
+      });
+    }
+    old.store.close();
+
+    const { agent, store } = openHost();
+    const pending = await agent.effects.get(repoA, op);
+    const before = await agent.deferred.get(repoA, id);
+    assert.deepEqual([pending?.state, pending?.attempts, pending?.uncertain, before?.state],
+      ['pending', uncertain ? 1 : 0, uncertain, uncertain ? 'approved' : 'consumed']);
+    if (!uncertain) assert.equal(await agent.deferred.revoke(repoA, id), 'consumed');
+    await agent.dispatchEffects();
+    await agent.dispatchEffects();
+    assert.deepEqual([port.calls, port.answered], [[], []]);
+    assert.deepEqual(await agent.deferred.get(repoA, id), before);
+    const held = await agent.effects.get(repoA, op);
+    assert.deepEqual([held?.state, held?.uncertain, held?.attempts], ['unknown', true, uncertain ? 2 : 1]);
+    if (question) await agent.resolveEffect(repoA, op, 'confirmed', 'runtime recorded the chosen answers');
+    else port.recorded = 'ran';
+    await agent.dispatchEffects();
+    const settled = await agent.effects.get(repoA, op);
+    assert.deepEqual([settled?.state, settled?.settledBy, port.calls, port.answered], ['confirmed', question ? 'person' : 'status', [], []]);
+    store.close();
+  });
+}
+
+test('N11: a custom Wait provider can admit a non-idempotent delivery through claimDecision alone', async () => {
   const port = new Port();
-  const w = randomUUID();
-  const run = async (input: RuntimeInput): Promise<RuntimeOutcome> => input.event.kind === 'agent.blocked'
-    ? { state: 'completed', waits: waitsFor({ [w]: request('r1') }) } : { state: 'completed' };
-  const { agent, store } = host(port, run);
-  await agent.submit(repoA, { eventId: 'blocked-1', source: 'agent', kind: 'agent.blocked', occurredAt: 1, payload: {} });
-  await agent.drain();
-  await agent.answer(repoA, w, 'approve');
-  const keyed = port.reply;
-  const keys: string[] = [];
-  let paused = true;
-  port.reply = (native, decision) => {
-    if (paused) return { state: 'deferred' };
-    keys.push(native.request);
-    return keyed(native, decision);
-  };
-  await agent.dispatchEffects();
-  const held = await agent.effects.get(repoA, 'deferred:' + w);
-  assert.deepEqual([held?.state, held?.attempts, keys], ['pending', 0, []]);
-  assert.equal((await agent.deferred.get(repoA, w))?.state, 'consumed');
-  paused = false;
-  await new Promise(resolve => setTimeout(resolve, 20));
-  await agent.dispatchEffects();
-  assert.equal((await agent.effects.get(repoA, 'deferred:' + w))?.state, 'confirmed');
-  assert.deepEqual(keys, ['r1']);
+  const { agent, store } = host(port, async () => ({ state: 'completed' }));
+  const wait = nativeWait(repoA, request('custom'), 'native.permission');
+  const id = await agent.deferred.open(repoA, { ...wait, runId: 'run', eventId: 'event' });
+  await agent.answer(repoA, id, 'approve');
+  const dispatcher = new EffectDispatcher({ effects: agent.effects, executors: { 'native.permission': nativeDecisionExecutor(port) },
+    instance: 'custom', waits: { claimDecision: async () => 'approve' } });
+  await dispatcher.dispatch(repoA);
+  await dispatcher.dispatch(repoA);
+  assert.deepEqual(port.calls, [['custom', 'allow_once']]);
+  assert.equal((await agent.effects.get(repoA, 'deferred:' + id))?.state, 'confirmed');
   store.close();
 });

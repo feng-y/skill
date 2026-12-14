@@ -1,19 +1,17 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
-(Use the -nowarning option to disable this warning.)
-Running breadth-first search Model-Checking with fp 58 and seed 1486964455530526031 with 4 workers on 48 cores with 30688MB heap and 64MB offheap memory [pid: 9289] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file /tmp/superagent-formal-y97v8J/NativeDecision/src/NativeDecision.tla
-Parsing file /tmp/Naturals.tla
+Running breadth-first search Model-Checking with fp 125 and seed 3031333404662599401 with 1 worker on 48 cores with 27305MB heap and 64MB offheap memory
+Parsing file NativeDecision.tla
+Parsing file Naturals.tla
 Semantic processing of module Naturals
 Semantic processing of module NativeDecision
-Starting... (2026-12-14 00:13:40)
+Starting... (2026-12-14 07:33:17)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-14 00:13:40.
+Finished computing initial states: 1 distinct state generated at 2026-12-14 07:33:17.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
-  calculated (optimistic):  val = 1.1E-12
-10231 states generated, 2784 distinct states found, 0 states left on queue.
-The depth of the complete state graph search is 13.
-The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 8 and the 95th percentile is 3).
-Finished in 00s at (2026-12-14 00:13:40)
+  calculated (optimistic):  val = 4.0E-11
+62291 states generated, 15756 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 15.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 11 and the 95th percentile is 3).
+Finished in 01s at (2026-12-14 07:33:18)

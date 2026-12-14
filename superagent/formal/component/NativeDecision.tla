@@ -9,20 +9,21 @@
   question becomes consumed, a denial stays denied) immediately before the key; a revoked or changed
   wait settles the Effect denied. The native port either proves a refusal before any key or submits
   the key; the Effect confirms only when the runtime recorded the outcome the decision implies, or
-  exactly the answer sent. A lost claim after the key, or any unproven outcome, leaves the Effect
-  unknown; only a later recorded outcome settles it, and it is never sent again.
+  exactly the answer sent. A live pre-key deferral returns a freshly spent wait to its original
+  decision with the pending Effect. A non-idempotent delivery recovered with a consumed wait or
+  earlier uncertainty must reconcile evidence without another key.
 *)
 EXTENDS Naturals
 
 CONSTANTS Approvals, Questions, Answers, Bug
-ASSUME Bug \in {"none", "noClaim", "resendUnknown", "confirmUnproven", "reanswer", "absentOnUnproven"}
+ASSUME Bug \in {"none", "noClaim", "resendUnknown", "confirmUnproven", "reanswer", "absentOnUnproven", "keepSpent"}
 ASSUME Approvals \cap Questions = {}
 
 Reqs == Approvals \cup Questions
 
-VARIABLES wait, eff, dec, ans, stage, keys, badKey, replaced, recorded
+VARIABLES wait, eff, dec, ans, stage, keys, badKey, replaced, recorded, recovery
 
-vars == <<wait, eff, dec, ans, stage, keys, badKey, replaced, recorded>>
+vars == <<wait, eff, dec, ans, stage, keys, badKey, replaced, recorded, recovery>>
 
 Init ==
   /\ wait = [r \in Reqs |-> "open"]
@@ -34,15 +35,17 @@ Init ==
   /\ badKey = FALSE
   /\ replaced = [r \in Reqs |-> FALSE]
   /\ recorded = [r \in Reqs |-> "none"]
+  /\ recovery = [r \in Reqs |-> "none"]
 
 TypeOK ==
   /\ wait \in [Reqs -> {"open", "approved", "denied", "answered", "consumed", "invalidated"}]
   /\ eff \in [Reqs -> {"none", "pending", "claimed", "confirmed", "failed", "denied", "unknown"}]
   /\ dec \in [Reqs -> {"none", "approve", "deny"} \cup Answers]
   /\ ans \in [Reqs -> {"none"} \cup Answers]
-  /\ stage \in [Reqs -> {"idle", "permitted", "keyed"}]
+  /\ stage \in [Reqs -> {"idle", "spent", "superseded", "permitted", "keyed"}]
   /\ keys \in [Reqs -> 0..3]
   /\ recorded \in [Reqs -> {"none", "matched", "other"}]
+  /\ recovery \in [Reqs -> {"none", "consumed", "uncertain"}]
 
 Decide(r, d) ==
   /\ r \in Approvals
@@ -92,11 +95,23 @@ Spends(r) ==
   \/ dec[r] = "approve" /\ wait[r] = "approved"
   \/ dec[r] \in Answers /\ wait[r] = "answered"
 
+\* Load a persisted pending Effect. keys counts submissions by the recovering dispatcher.
+RecoverPending(r) ==
+  /\ eff[r] = "pending" /\ recovery[r] = "none" /\ Spends(r)
+  /\ \E s \in {"consumed", "uncertain"}:
+       /\ recovery' = [recovery EXCEPT ![r] = s]
+       /\ wait' = [wait EXCEPT ![r] = IF s = "consumed" THEN "consumed" ELSE @]
+  /\ \E o \in {"none", "matched"}: recorded' = [recorded EXCEPT ![r] = o]
+  /\ UNCHANGED <<eff, dec, ans, stage, keys, badKey, replaced>>
+
 ClaimDecision(r) ==
   /\ eff[r] = "claimed" /\ stage[r] = "idle"
-  /\ IF Permits(r) \/ Bug = "noClaim"
+  /\ IF (wait[r] = "consumed" \/ recovery[r] = "uncertain") /\ Bug # "noClaim"
+     THEN /\ eff' = [eff EXCEPT ![r] = "unknown"]
+          /\ UNCHANGED <<wait, stage>>
+     ELSE IF Permits(r) \/ Bug = "noClaim"
      THEN /\ wait' = [wait EXCEPT ![r] = IF Spends(r) THEN "consumed" ELSE @]
-          /\ stage' = [stage EXCEPT ![r] = "permitted"]
+          /\ stage' = [stage EXCEPT ![r] = IF Spends(r) THEN "spent" ELSE "permitted"]
           /\ UNCHANGED eff
      ELSE /\ eff' = [eff EXCEPT ![r] = "denied"]
           /\ UNCHANGED <<wait, stage>>
@@ -107,8 +122,14 @@ Faithful(r) ==
   \/ dec[r] = "deny" /\ wait[r] = "denied"
   \/ dec[r] \in Answers /\ wait[r] = "consumed" /\ dec[r] = ans[r]
 
+\* Another admission of the consumed wait advances its revision before this executor settles.
+SupersedeSpend(r) ==
+  /\ eff[r] = "claimed" /\ stage[r] = "spent"
+  /\ stage' = [stage EXCEPT ![r] = "superseded"]
+  /\ UNCHANGED <<wait, eff, dec, ans, keys, badKey, replaced, recorded>>
+
 Key(r) ==
-  /\ eff[r] = "claimed" /\ stage[r] = "permitted"
+  /\ eff[r] = "claimed" /\ stage[r] \in {"spent", "superseded", "permitted"}
   /\ IF replaced[r]
      THEN /\ eff' = [eff EXCEPT ![r] = "failed"]
           /\ UNCHANGED <<stage, keys, badKey, recorded>>
@@ -126,16 +147,20 @@ Receipt(r) ==
        ELSE IF Bug = "absentOnUnproven" THEN "failed" ELSE "unknown"]
   /\ UNCHANGED <<wait, dec, ans, stage, keys, badKey, replaced, recorded>>
 
-\* The host paused admission before any key. The Effect goes back to pending; a spent wait stays
-\* consumed and the next ClaimDecision permits the same decision again.
-Defer(r) ==
-  /\ eff[r] = "claimed" /\ stage[r] \in {"idle", "permitted"}
-  /\ eff' = [eff EXCEPT ![r] = "pending"]
-  /\ stage' = [stage EXCEPT ![r] = "idle"]
-  /\ UNCHANGED <<wait, dec, ans, keys, badKey, replaced, recorded>>
+DecidedState(r) == CASE dec[r] = "approve" -> "approved"
+                     [] dec[r] = "deny" -> "denied"
+                     [] OTHER -> "answered"
 
-LoseClaimAfterKey(r) ==
-  /\ eff[r] = "claimed" /\ stage[r] = "keyed"
+Defer(r) ==
+  /\ eff[r] = "claimed" /\ stage[r] \in {"idle", "spent", "superseded", "permitted"}
+  /\ recovery[r] # "uncertain"
+  /\ eff' = [eff EXCEPT ![r] = IF stage[r] = "superseded" THEN "unknown" ELSE "pending"]
+  /\ wait' = [wait EXCEPT ![r] = IF stage[r] = "spent" /\ Bug # "keepSpent" THEN DecidedState(r) ELSE @]
+  /\ stage' = [stage EXCEPT ![r] = IF @ = "superseded" THEN @ ELSE "idle"]
+  /\ UNCHANGED <<dec, ans, keys, badKey, replaced, recorded>>
+
+LoseClaim(r) ==
+  /\ eff[r] = "claimed"
   /\ eff' = [eff EXCEPT ![r] = "unknown"]
   /\ UNCHANGED <<wait, dec, ans, stage, keys, badKey, replaced, recorded>>
 
@@ -149,11 +174,22 @@ Settle(r) ==
 
 Next ==
   \E r \in Reqs:
-    \/ \E d \in {"approve", "deny"}: Decide(r, d)
-    \/ \E a \in Answers: Answer(r, a) \/ Reanswer(r, a)
-    \/ Revoke(r) \/ Replace(r) \/ Claim(r) \/ ClaimDecision(r) \/ Defer(r) \/ Key(r) \/ Receipt(r) \/ LoseClaimAfterKey(r) \/ Settle(r)
+    \/ RecoverPending(r)
+    \/ /\ UNCHANGED recovery
+       /\ \/ \E d \in {"approve", "deny"}: Decide(r, d)
+          \/ \E a \in Answers: Answer(r, a) \/ Reanswer(r, a)
+          \/ Revoke(r) \/ Replace(r) \/ Claim(r) \/ ClaimDecision(r) \/ SupersedeSpend(r)
+          \/ Defer(r) \/ Key(r) \/ Receipt(r) \/ LoseClaim(r) \/ Settle(r)
 
 Spec == Init /\ [][Next]_vars
+
+PendingDecision == \A r \in Reqs: eff[r] = "pending" /\ recovery[r] # "consumed" => wait[r] \in {DecidedState(r), "invalidated"}
+
+RecoveryNeedsEvidence == \A r \in Reqs: recovery[r] # "none" =>
+  /\ keys[r] = 0 /\ eff[r] \notin {"denied", "failed"}
+  /\ recovery[r] = "consumed" => wait[r] = "consumed"
+
+SpentUntilDeferred == \A r \in Reqs: stage[r] \in {"spent", "superseded", "keyed"} /\ dec[r] # "deny" => wait[r] = "consumed"
 
 KeyMatchesDecision == ~badKey
 
