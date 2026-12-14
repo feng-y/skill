@@ -21,6 +21,8 @@ try {
     assert.equal(typeof core.SuperAgent, 'function');
     const sqlite = await import('@superagent/core/adapters/sqlite');
     assert.equal(typeof sqlite.SqliteDocumentStore, 'function');
+    const native = await import('@superagent/core/adapters/native-interaction');
+    assert.equal(typeof native.nativeDecisionExecutor, 'function');
     const testing = await import('@superagent/core/testing');
     assert.equal(typeof testing.MemoryDocumentStore, 'function');
     await assert.rejects(import('@superagent/core/dist/memory.js'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });

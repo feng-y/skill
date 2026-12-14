@@ -59,6 +59,26 @@ Design, gaps, invariants and fault table: `docs/p1-hoopoe-slice.md`.
 - `npm run acceptance:ledger` passed 5/5 checks. It is a test-only consumer, not a Rook module:
   `acceptance/evidence/p1-ledger-20261213.log`.
 
+### Native decision delivery
+
+Migration step 1 in `skills/chief-time/docs/superagent-ownership-migration.md`. Component level
+only; the Hoopoe wiring and a real-machine run are still open.
+
+- `DeferredRequests` gains an approval `delivery`, `claimDecision` and single-request `revoke`.
+  `SuperAgent.answer` records the delivery Effect with the answer, and `EffectDispatcher` spends
+  the wait before the executor runs. A completed Run opens `waits` without blocking its lane or
+  other scopes.
+- `test/native-decision.test.ts` drives the contract from a non-Hoopoe consumer (`ci-bot`) with a
+  fake port: N1 two waits in one Run plus another scope, N2 foreign scope and revoke timing,
+  N3 refused, aborted, mismatched and thrown receipts with reconcile and no resend, N4 a forged
+  operation. Five mutations of the guards each fail at least one test.
+- `formal/component/NativeDecision.tla` has 1,936 distinct states with no error. The negatives
+  `NativeNoClaim`, `NativeResendUnknown` and `NativeConfirmUnproven` violate
+  `KeyMatchesDecision`, `OneKey` and `NoFalseConfirm`. Summary:
+  `formal/evidence/native-summary.tsv`. The other models were unchanged and were not rerun.
+- `npm run check` passes 68 tests (67 pass, 1 skipped). `npm run package:check` loads the new
+  `./adapters/native-interaction` entry.
+
 ### Transaction contract
 
 The shared store contract now proves these behaviours on SQLite and MySQL:

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { SuperAgentError } from './errors.js';
 import type { Clock, DocumentStore, Logger, TransactionContext } from './ports.js';
 import { checkedScope, scopeId, type Scope } from './scope.js';
+import type { DeferredDecision, DeferredOperation } from './deferred.js';
 
 /**
  * One authorized external operation. Everything except `operationId` and `kind` is opaque to core
@@ -17,6 +18,13 @@ export type EffectIntent = {
   /** The basis the host rechecks before every attempt (grant ref, wait id, actor). */
   authorization: unknown;
   maxAttempts?: number;
+  /** Delivers a person's answer to this approval wait; the dispatcher claims it right before the call. */
+  wait?: EffectWait;
+};
+export type EffectWait = { waitId: string; decision: DeferredDecision; operation: DeferredOperation };
+/** The dispatcher's view of Deferred: spend the answer of one wait, or learn that nothing may be delivered. */
+export type EffectWaits = {
+  claimDecision(scope: Scope, waitId: string, operation: DeferredOperation): Promise<DeferredDecision | undefined>;
 };
 export type EffectState = 'pending' | 'claimed' | 'confirmed' | 'failed' | 'unknown' | 'denied';
 export type EffectSource = { runId?: string; eventId?: string; sessionId?: string };
@@ -78,7 +86,8 @@ function checkedIntent(intent: EffectIntent): number {
 }
 
 const digestOf = (intent: EffectIntent, maxAttempts: number) => createHash('sha256')
-  .update(JSON.stringify([intent.kind, intent.target, intent.input ?? null, intent.authorization, maxAttempts])).digest('hex');
+  .update(JSON.stringify([intent.kind, intent.target, intent.input ?? null, intent.authorization, maxAttempts,
+    ...(intent.wait ? [intent.wait] : [])])).digest('hex');
 const documentId = (scope: Scope, operationId: string) =>
   scopeId(scope) + ':' + createHash('sha256').update(operationId).digest('hex').slice(0, 40);
 
@@ -106,6 +115,7 @@ export class EffectStore {
       const record: EffectRecord = {
         operationId: intent.operationId, kind: intent.kind, target: intent.target,
         ...(intent.input !== undefined ? { input: intent.input } : {}), authorization: intent.authorization,
+        ...(intent.wait ? { wait: intent.wait } : {}),
         scope, state: 'pending', digest, attempts: 0, maxAttempts, dueAt: now, uncertain: false,
         ...(source ? { source } : {}), createdAt: now, updatedAt: now,
       };
@@ -262,6 +272,8 @@ export type EffectDispatcherOptions = {
   logger?: Logger;
   /** Runs in the same transaction as every settlement, including entering unknown. */
   onSettled?: (scope: Scope, record: EffectRecord, db: TransactionContext) => Promise<void> | void;
+  /** Required for effects that deliver a wait's answer. */
+  waits?: EffectWaits;
 };
 
 export class EffectDispatcher {
@@ -314,6 +326,19 @@ export class EffectDispatcher {
     if (decision !== 'allow') {
       await this.commit(scope, db => effects.settle(scope, effect.operationId, claimId, { state: 'denied', error: 'effect_denied' }, db));
       return;
+    }
+    if (effect.wait) {
+      let permit: DeferredDecision | undefined;
+      try { permit = await this.options.waits?.claimDecision(scope, effect.wait.waitId, effect.wait.operation); }
+      catch (error) {
+        await this.commit(scope, db => effects.settle(scope, effect.operationId, claimId,
+          { state: 'failed', retryable: true, error: message(error, 'effect_wait_unavailable'), retryDelayMs: this.retryDelayMs }, db));
+        return;
+      }
+      if (permit !== effect.wait.decision) {
+        await this.commit(scope, db => effects.settle(scope, effect.operationId, claimId, { state: 'denied', error: 'effect_wait_withdrawn' }, db));
+        return;
+      }
     }
     // The receiver cannot check our fencing token: the lease must outlast this check-to-call gap.
     if (!(await effects.holds(scope, effect.operationId, claimId))) return;

@@ -46,6 +46,12 @@ retiring the duplicate path; do not create a parallel subsystem for each consume
   intents. They commit with the event ack and execute after commit through a host executor that
   rechecks authorization. An unknown outcome is resolved by status, idempotent requeue or a person,
   never by a blind resend. Every settlement wakes the source session with a receipt event.
+- Native decisions: a completed Run returns `waits`, which open in the same transaction as its
+  ack. An approval wait with a `delivery` turns the person's approve or deny into one delivery
+  Effect. The dispatcher spends the wait with `claimDecision` right before the executor runs, so a
+  `revoke` before that point settles the Effect denied without a call. `./adapters/native-interaction`
+  provides `nativeDecisionExecutor` over a host `NativeInteractionPort`. It confirms only a receipt
+  that names the same request with the expected recorded outcome, and leaves anything else unknown.
 - `SuperAgent`: the facade that wires those pieces to one `DocumentStore` and one scope.
 
 Every record is keyed by `{ module, owner, workRef }`. Cross-module collaboration requires an
@@ -123,7 +129,7 @@ A host that wants continuous operation calls `agent.start()` and `agent.stop()`,
 
 ```
 src/                 core lifecycle and the SuperAgent facade
-src/adapters/        SQLite (default) and MySQL (optional) DocumentStore
+src/adapters/        SQLite (default) and MySQL (optional) DocumentStore, native decision executor
 test/                core tests plus the shared store contract
 acceptance/host.ts   standalone host: real Codex runtime, file Outbox, crash switches
 acceptance/hoopoe/   P1 Hoopoe slice on disposable HC workers, with process-kill fault points

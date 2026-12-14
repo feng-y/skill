@@ -110,6 +110,7 @@ export class SuperAgent {
         ...(options.effectLeaseMs ? { leaseMs: options.effectLeaseMs } : {}),
         ...(options.effectRetryDelayMs ? { retryDelayMs: options.effectRetryDelayMs } : {}),
         onSettled: (scope, record, db) => this.submitReceipt(scope, record, db),
+        waits: this.deferred,
       });
     }
   }
@@ -166,11 +167,27 @@ export class SuperAgent {
     return this.timers.cancel(scope, scheduleId);
   }
 
-  /** Records the answer and enqueues its event. The resume Run rechecks permission before continuing. */
-  async answer(scope: Scope, waitId: string, text: string, optionId?: string): Promise<{ eventId: string }> {
+  /**
+   * Records the answer and enqueues its event. The resume Run rechecks permission before continuing.
+   * A wait with a delivery instead records one delivery Effect with the answer; that Effect's
+   * settlement event is the continuation, so no resume Run spends the approval before the dispatcher.
+   */
+  async answer(scope: Scope, waitId: string, text: string, optionId?: string): Promise<{ eventId?: string; operationId?: string }> {
     checkedScope(scope);
-    const eventId = 'deferred-answer:' + waitId;
     const request = await this.deferred.get(scope, waitId);
+    if (request?.delivery && request.operation) {
+      const { delivery, operation } = request;
+      if (!this.options.effects?.[delivery.kind]) throw new SuperAgentError(400, 'effects_not_configured');
+      const operationId = 'deferred:' + waitId;
+      await this.options.store.transaction(async db => {
+        await this.deferred.answer(scope, waitId, text, optionId, db);
+        await this.effects.record(scope, { operationId, kind: delivery.kind, target: delivery.target, authorization: { waitId },
+          wait: { waitId, decision: text === 'approve' ? 'approve' : 'deny', operation } },
+        { runId: request.sourceRunId, ...(request.sourceSessionId ? { sessionId: request.sourceSessionId } : {}) }, db);
+      });
+      return { operationId };
+    }
+    const eventId = 'deferred-answer:' + waitId;
     // The answer and its wake event commit together; a crash cannot leave an approval without work.
     await this.options.store.transaction(async db => {
       await this.deferred.answer(scope, waitId, text, optionId, db);

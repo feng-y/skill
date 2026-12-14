@@ -23,6 +23,10 @@
     "./adapters/mysql": {
       "types": "./dist/adapters/mysql.d.ts",
       "import": "./dist/adapters/mysql.js"
+    },
+    "./adapters/native-interaction": {
+      "types": "./dist/adapters/native-interaction.d.ts",
+      "import": "./dist/adapters/native-interaction.js"
     }
   },
   "types": "./dist/index.d.ts",

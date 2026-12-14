@@ -12,6 +12,13 @@ export type DeferredAskSource = { runId?: string; taskId?: number; botId?: strin
 /** The structured form of an input wait. It adds presentation, never an execution grant. */
 export type DeferredAsk = { title?: string; options?: DeferredAskOption[]; source?: DeferredAskSource };
 export type DeferredState = 'open' | 'answered' | 'approved' | 'denied' | 'consumed' | 'invalidated';
+/**
+ * The Effect that delivers the person's answer to an approval wait: approve or deny both become
+ * one Effect of this kind and target, recorded with the answer. Used when the decision itself is
+ * the external action, such as answering a native runtime's permission prompt.
+ */
+export type DeferredDelivery = { kind: string; target: string };
+export type DeferredDecision = 'approve' | 'deny';
 export type DeferredRequest = {
   waitId: string; workRef: string; sourceRunId: string; kind: DeferredKind; recipientRole: string;
   question: string; targetRevision: number; grantRef?: string; createdAt: number; state: DeferredState;
@@ -21,6 +28,7 @@ export type DeferredRequest = {
   sourceSessionId?: string;
   /** Structured Ask fields for an input wait; absent on text waits saved before this field existed. */
   ask?: DeferredAsk;
+  delivery?: DeferredDelivery;
   answerText?: string; answerDigest?: string; answerOptionId?: string; answerEventId?: number; answerMessageId?: string; invalidated?: string;
 };
 /** A caller's full binding: the owner plus the workRef prefix of the exact scope it may touch. */
@@ -30,7 +38,7 @@ const inScope = (ref: DeferredRef, request: DeferredRequest) =>
 export type DeferredOpen = {
   waitId: string; workRef: string; sourceRunId: string; kind: DeferredKind; recipientRole: string;
   question: string; targetRevision: number; grantRef?: string; operation?: DeferredOperation; operationDigest?: string;
-  sourceRequestId?: string; sourceSessionId?: string; ask?: DeferredAsk;
+  sourceRequestId?: string; sourceSessionId?: string; ask?: DeferredAsk; delivery?: DeferredDelivery;
 };
 
 const scope = 'deferred-request';
@@ -38,7 +46,7 @@ const indexScope = 'deferred-index';
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const immutable = (request: DeferredRequest) => JSON.stringify([request.workRef, request.sourceRunId, request.kind,
   request.recipientRole, request.question, request.targetRevision, request.grantRef ?? null, request.operationDigest ?? null, request.sourceRequestId ?? null, request.sourceSessionId ?? null,
-  request.ask ?? null]);
+  request.ask ?? null, request.delivery ?? null]);
 
 const askOptionId = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 /** Validates and normalizes the model's optional choices; missing ids become opt1..optN for this wait. */
@@ -112,6 +120,10 @@ export class DeferredRequests {
       throw new SuperAgentError(400, 'invalid_deferred_request');
     }
     if (input.ask !== undefined) checkAsk(input.ask, input.kind);
+    if (input.delivery !== undefined && (input.kind !== 'approval' || !/^[a-z0-9][\w.-]{0,99}$/.test(input.delivery.kind) ||
+      typeof input.delivery.target !== 'string' || !input.delivery.target || input.delivery.target.length > 500)) {
+      throw new SuperAgentError(400, 'invalid_deferred_request');
+    }
     if (input.workRef !== ref.workRefPrefix && !input.workRef.startsWith(ref.workRefPrefix + ':')) {
       throw new SuperAgentError(400, 'invalid_deferred_request');
     }
@@ -183,6 +195,36 @@ export class DeferredRequests {
       if (request.state !== 'approved') return false;
       await this.documents.write(scope, waitId, ref.owner, current.revision, { ...request, state: 'consumed' as const }, db);
       return true;
+    }, db);
+  }
+
+  /**
+   * The delivery Effect's permit, read immediately before the external call. An approval is spent
+   * here, so a revoke afterwards is too late; a denial stays denied. Undefined means nothing may be delivered.
+   */
+  async claimDecision(ref: DeferredRef, waitId: string, operation: DeferredOperation, db?: TransactionContext):
+  Promise<DeferredDecision | undefined> {
+    return this.documents.transaction(async db => {
+      const current = await this.documents.readForUpdate<DeferredRequest | null>(scope, waitId, ref.owner, () => null, db);
+      const request = current.value;
+      if (!request || !inScope(ref, request) || !request.delivery || request.operationDigest !== operationDigest(operation)) return undefined;
+      if (request.state === 'denied') return 'deny';
+      if (request.state === 'consumed') return 'approve';
+      if (request.state !== 'approved') return undefined;
+      await this.documents.write(scope, waitId, ref.owner, current.revision, { ...request, state: 'consumed' as const }, db);
+      return 'approve';
+    }, db);
+  }
+
+  /** The person withdraws one wait before its answer is spent. Returns the state the wait ends in. */
+  async revoke(ref: DeferredRef, waitId: string, reason: string, db?: TransactionContext): Promise<DeferredState> {
+    return this.documents.transaction(async db => {
+      const current = await this.documents.readForUpdate<DeferredRequest | null>(scope, waitId, ref.owner, () => null, db);
+      const request = current.value;
+      if (!request || !inScope(ref, request)) throw new SuperAgentError(404, 'deferred_request_not_found');
+      if (!['open', 'approved', 'answered'].includes(request.state)) return request.state;
+      await this.documents.write(scope, waitId, ref.owner, current.revision, { ...request, state: 'invalidated', invalidated: reason }, db);
+      return 'invalidated';
     }, db);
   }
 
