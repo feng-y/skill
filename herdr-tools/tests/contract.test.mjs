@@ -115,6 +115,13 @@ test('Codex long approvals link only a unique wait result to the running cell', 
     {type: 'event_msg', payload: {type: 'task_complete', turn_id: 'next'}}, ...wait()]), 'unknown');
   assert.equal(await outcome([...running(), ...wait(), ...wait('1', 'call_C')]), 'unknown');
   assert.equal(await outcome([...running(), ...wait(), waitCall('1', 'call_C')]), 'unknown');
+  assert.equal(await outcome([...running(), waitCall('1', 'call_B'),
+    waitCall('2', 'call_B'), waitResult()]), 'unknown');
+  assert.equal(await outcome([...running(), waitResult(), ...wait()]), 'unknown');
+  assert.equal(await outcome([...running(), waitCall(), waitResult(),
+    waitResult('call_B', 'x'.repeat(100000))]), 'unknown');
+  const reversed = running();
+  assert.equal(await outcome([reversed[1], reversed[0], ...wait()]), 'unknown');
   assert.equal(await outcome([...running(), ...wait('1', 'call_B', [
     {type: 'input_text', text: 'Script completed\nWall time 0.0 seconds\nOutput:\n'},
     {type: 'input_text', text: '{"chunk_id":"x","output":"no exit code"}'}])]), 'unknown');
