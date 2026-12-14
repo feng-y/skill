@@ -293,6 +293,14 @@ class HumanSendTests(unittest.TestCase):
         ids=[self.store.queue_native_decision("todo-a","t1",card(),choice)["queued"] for choice in ("allow_once","revoke")]
         self.assertEqual([e["id"] for e in self.poll()["events"]],ids)
 
+    def test_a_person_native_decision_on_a_todo_that_is_not_ready_waits_instead_of_being_denied(self):
+        self.queued()
+        self.assertEqual(self.store.todo("todo-a")["mode"],"manual")
+        request={"op":"authorize","root":self.root,"kind":"hoopoe.native","todo":"todo-a","target":"t1","request":"r1"}
+        self.assertEqual(call(request)[1]["decision"],"defer")
+        self.store.change_todo("todo-a",self.store.todo("todo-a")["revision"],status="cancelled")
+        self.assertEqual(call(request)[1]["decision"],"deny")
+
     def test_manual_mode_pauses_todos_and_still_admits_effect_resolution(self):
         self.store.set_mode("manual")
         self.assertEqual(self.poll()["todos"],[])
@@ -318,6 +326,11 @@ class HumanSendTests(unittest.TestCase):
                                    "revision":self.store.todo("todo-a")["revision"],"text":"go"})[1],{"status":"deferred"})
             self.assertEqual(call(check)[1],{"status":"deferred"})
             self.assertEqual(call(native)[1],{"state":"deferred"})
+            rev=self.store.todo("todo-a")["revision"]
+            self.assertEqual(call({"op":"update","root":self.root,"todo":"todo-a","revision":rev,"next_action":"paused write"})[1],{"status":"deferred"})
+            self.assertEqual(call({"op":"ask","root":self.root,"todo":"todo-a","revision":rev,"operationId":"ask-paused",
+                                   "question":"which?","basis":"two paths"})[1],{"status":"deferred"})
+            self.assertEqual(self.store.todo("todo-a")["revision"],rev)
             sent.assert_not_called();responded.assert_not_called();ran.assert_not_called()
         self.assertIsNone(self.store.row("SELECT id FROM actions WHERE id=?",(superagent_bridge.action_id("op-paused"),)))
 

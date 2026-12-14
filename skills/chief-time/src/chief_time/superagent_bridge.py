@@ -198,6 +198,9 @@ def authorize(req):
         return {"decision": "defer", "reason": "Profile is " + p["mode"]}
     t = store.todo(req["todo"])
     if not store.ready(t):
+        # A person's native decision waits for its live Todo to be ready, as before control intake.
+        if req["kind"] == "hoopoe.native" and t["status"] not in ("completed", "cancelled") and not store.transferred_out(t["id"]):
+            return {"decision": "defer", "reason": "Todo is not ready; the person's decision waits"}
         return {"decision": "deny", "reason": "Todo is not automatically managed or awaits a decision"}
     if req["kind"] == "hoopoe.send":
         if "send" not in t["authority"]:

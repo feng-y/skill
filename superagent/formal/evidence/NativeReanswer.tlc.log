@@ -1,14 +1,16 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 86 and seed -1500062037828459800 with 1 worker on 48 cores with 27305MB heap and 64MB offheap memory
-Parsing file NativeReanswer.tla
-Parsing file NativeDecision.tla
-Parsing file Naturals.tla
+Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
+(Use the -nowarning option to disable this warning.)
+Running breadth-first search Model-Checking with fp 33 and seed 5301620436026337314 with 4 workers on 48 cores with 30688MB heap and 64MB offheap memory [pid: 26610] (Linux 5.10.0-103-bili-colo amd64, Ubuntu 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/superagent-formal-VuVC8v/NativeReanswer/src/NativeReanswer.tla
+Parsing file /tmp/superagent-formal-VuVC8v/NativeReanswer/src/NativeDecision.tla
+Parsing file /tmp/Naturals.tla
 Semantic processing of module Naturals
 Semantic processing of module NativeDecision
 Semantic processing of module NativeReanswer
-Starting... (2026-12-14 07:33:19)
+Starting... (2026-12-14 07:57:08)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-14 07:33:19.
+Finished computing initial states: 1 distinct state generated at 2026-12-14 07:57:08.
 Error: Invariant KeyMatchesDecision is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -83,7 +85,7 @@ State 6: <Next line 178, col 8 to line 182, col 74 of module NativeDecision>
 /\ badKey = TRUE
 /\ stage = (q1 :> "keyed")
 
-323 states generated, 167 distinct states found, 74 states left on queue.
-The depth of the complete state graph search is 6.
-The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 8 and the 95th percentile is 4).
-Finished in 00s at (2026-12-14 07:33:19)
+560 states generated, 255 distinct states found, 64 states left on queue.
+The depth of the complete state graph search is 7.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 8 and the 95th percentile is 4).
+Finished in 00s at (2026-12-14 07:57:09)
