@@ -19,7 +19,7 @@ On an authorized Agent host, with Node 22 and Python 3.10+ already available:
     node scripts/agent-release.mjs verify /absolute/path/to/release
     bash scripts/install-agent-release-node.sh /absolute/path/to/release /absolute/path/to/new-node-prefix
 
-Both the TS application and the CLI use the same installed `@feng-y/herdr-tools` package. Set RDR's target service environment `RDR_HERDR_TOOLS=/absolute/path/to/new-node-prefix/node_modules/.bin/herdr-tools` (or put that bin directory on PATH). For the legacy Hoopoe host, `CHIEF_HERDR_TOOLS` selects the same CLI. Remote HC hosts must have this CLI on their own PATH. For the Python components, install the corresponding verified wheel with the existing release/venv procedure:
+Both the TS application and the CLI use the same installed `@feng-y/herdr-tools` package. Set RDR's target service environment `RDR_HERDR_TOOLS=/absolute/path/to/new-node-prefix/node_modules/.bin/herdr-tools` (or put that bin directory on PATH). For the legacy Hoopoe host, `CHIEF_HERDR_TOOLS` selects the same CLI. Remote HC hosts must have this CLI on the actual HC Core execution PATH (not just an interactive login shell). Verify from the controlling machine with `hc exec --on MACHINE -- herdr-tools doctor`; use a stable launcher in an existing Core PATH directory if needed. Keep the same versioned package behind the launcher, rather than restarting the Core or installing a second implementation. For the Python components, install the corresponding verified wheel with the existing release/venv procedure:
 
     node scripts/agent-release.mjs path /absolute/path/to/release rdr
     node scripts/agent-release.mjs path /absolute/path/to/release hoopoe_legacy
