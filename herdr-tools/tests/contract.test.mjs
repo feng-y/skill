@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { HerdrClient, isResolved } from '../dist/index.js';
 import { parseRecord, readEvents } from '../dist/transcript.js';
+import { readHistory } from '../dist/history.js';
 import { observations } from '../dist/observation.js';
 import { HcClient } from '../dist/hc.js';
 const exec = promisify(execFile);
@@ -80,6 +81,100 @@ test('tool outcomes distinguish a run, a rejection and an ambiguous abort', () =
     {type: 'input_text', text: 'Script completed\nWall time 0.3 seconds\nOutput:\n'},
     {type: 'input_text', text: '{"chunk_id":"x","exit_code":0,"output":""}'}]})), 'ran');
   assert.equal(outcome('codex', codexOutput('{"answers":{"color":{"answers":["Green"]}}}')), 'ran');
+});
+test('Codex long approvals link only a unique wait result to the running cell', async t => {
+  const {path, ref} = await fixture(t, 'codex');
+  const running = (callId = 'call_A', tool = 'exec') => [
+    codex('custom_tool_call', {name: tool, call_id: callId,
+      input: 'text(await tools.exec_command({cmd:"touch /tmp/marker"}))'}),
+    codex('custom_tool_call_output', {call_id: callId,
+      output: 'Script running with cell ID 1\nWall time 31.0 seconds\nOutput:\n'}),
+  ];
+  const waitCall = (cellId = '1', callId = 'call_B') => codex('function_call',
+    {name: 'wait', call_id: callId,
+      arguments: JSON.stringify({cell_id: cellId, yield_time_ms: 10000})});
+  const waitResult = (callId = 'call_B', output = [
+    {type: 'input_text', text: 'Script completed\nWall time 0.0 seconds\nOutput:\n'},
+    {type: 'input_text', text: '{"chunk_id":"x","exit_code":0,"output":""}'}]) =>
+    codex('function_call_output', {call_id: callId, output});
+  const wait = (cellId = '1', callId = 'call_B', output) => [
+    waitCall(cellId, callId), waitResult(callId, output)];
+  const outcome = async rows => {
+    await writeFile(path, rows.map(row => typeof row === 'string' ? row : JSON.stringify(row) + '\n').join(''));
+    return (await readEvents(ref, 'same')).events
+      .find(e => e.kind === 'tool_result' && e.call_id === 'call_A')?.outcome;
+  };
+
+  assert.equal(await outcome([...running(), ...wait()]), 'ran');
+  assert.equal(await outcome(running()), 'unknown');
+  assert.equal(await outcome([...running(), ...wait('2')]), 'unknown');
+  assert.equal(await outcome([...running('call_A', 'shell'), ...wait()]), 'unknown');
+  assert.equal(await outcome([...running(), ...running('call_C'), ...wait()]), 'unknown');
+  assert.equal(await outcome([...wait(), ...running()]), 'unknown');
+  assert.equal(await outcome([...running(),
+    {type: 'event_msg', payload: {type: 'task_complete', turn_id: 'next'}}, ...wait()]), 'unknown');
+  assert.equal(await outcome([...running(), ...wait(), ...wait('1', 'call_C')]), 'unknown');
+  assert.equal(await outcome([...running(), ...wait(), waitCall('1', 'call_C')]), 'unknown');
+  assert.equal(await outcome([...running(), waitCall('1', 'call_B'),
+    waitCall('2', 'call_B'), waitResult()]), 'unknown');
+  assert.equal(await outcome([...running(), waitResult(), ...wait()]), 'unknown');
+  assert.equal(await outcome([...running(), waitCall(), waitResult(),
+    waitResult('call_B', 'x'.repeat(100000))]), 'unknown');
+  const reversed = running();
+  assert.equal(await outcome([reversed[1], reversed[0], ...wait()]), 'unknown');
+  assert.equal(await outcome([...running(), ...wait('1', 'call_B', [
+    {type: 'input_text', text: 'Script completed\nWall time 0.0 seconds\nOutput:\n'},
+    {type: 'input_text', text: '{"chunk_id":"x","output":"no exit code"}'}])]), 'unknown');
+  assert.equal(await outcome([...running(), ...wait('1', 'call_B', 'Process exited with code 0\nok')]), 'unknown');
+  assert.equal(await outcome([...running(), ...wait('1', 'call_B',
+    '{"answers":{"color":{"answers":["Green"]}}}')]), 'unknown');
+  assert.equal(await outcome([...running(), ...wait('1', 'call_B', 'aborted by user after 2.0s')]), 'unknown');
+  assert.equal(await outcome([...running(),
+    codex('custom_tool_call_output', {call_id: 'call_A', output: 'Process exited with code 0'}), ...wait()]), 'unknown');
+  assert.equal(await outcome([...running(),
+    codex('custom_tool_call', {name: 'exec', call_id: 'call_A', input: 'duplicate'}), ...wait()]), 'unknown');
+  assert.equal(await outcome([...running(), waitCall(), waitResult(), waitResult()]), 'unknown');
+  assert.equal(await outcome([
+    codex('custom_tool_call', {name: 'exec', call_id: 'call_A', input: 'x'.repeat(5000)}),
+    codex('custom_tool_call_output', {call_id: 'call_A',
+      output: 'Script running with cell ID 1\nWall time 31.0 seconds\nOutput:\n'}),
+    ...wait()]), 'unknown');
+  assert.equal(await outcome([
+    codex('custom_tool_call', {name: 'exec', call_id: 'call_A',
+      input: 'text(await tools.exec_command({cmd:"touch /tmp/marker"}))'}),
+    codex('custom_tool_call_output', {call_id: 'call_A',
+      output: 'Script running with cell ID 1\n' + 'x'.repeat(5000)}),
+    ...wait()]), 'unknown');
+  assert.equal(await outcome([...running(), waitCall(), '{\n', waitResult()]), 'unknown');
+  assert.equal(await outcome([...running(), waitCall(),
+    {type: 'event_msg', payload: {type: 'task_complete', turn_id: 'next'}}, waitResult()]), 'unknown');
+
+  // An earlier origin outside the returned page still makes the cell id
+  // ambiguous when the whole session is read as evidence.
+  const filler = Array.from({length: 3}, (_, i) => codex('message',
+    {role: 'assistant', content: [{type: 'output_text', text: 'f' + i}]}));
+  await writeFile(path, lines([...running(), ...filler, ...running(), ...wait()]));
+  const page = await readEvents(ref, 'same', undefined, 4);
+  assert.equal(page.events.find(e => e.kind === 'tool_result' && e.call_id === 'call_A')?.outcome,
+    'unknown');
+});
+test('history and live reads expose the same cell-link outcome', async t => {
+  const {path, ref} = await fixture(t, 'codex');
+  const records = [
+    codex('custom_tool_call', {name: 'exec', call_id: 'call_A',
+      input: 'text(await tools.exec_command({cmd:"touch /tmp/marker"}))'}),
+    codex('custom_tool_call_output', {call_id: 'call_A',
+      output: 'Script running with cell ID 1\nWall time 31.0 seconds\nOutput:\n'}),
+    codex('function_call', {name: 'wait', call_id: 'call_B',
+      arguments: '{"cell_id":"1","yield_time_ms":10000}'}),
+    codex('function_call_output', {call_id: 'call_B', output: [
+      {type: 'input_text', text: 'Script completed\nWall time 0.0 seconds\nOutput:\n'},
+      {type: 'input_text', text: '{"chunk_id":"x","exit_code":0,"output":""}'}]}),
+  ];
+  await writeFile(path, lines(records));
+  const page = await readHistory(ref, 'same');
+  assert.equal(page.events.find(e => e.kind === 'tool_result' && e.call_id === 'call_A')?.outcome,
+    'ran');
 });
 test('test execution is not an acceptance verdict, pipelines remain unknown', () => {
   const rows = [

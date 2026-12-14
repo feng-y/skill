@@ -299,7 +299,7 @@ async function fixture(t, screen = bash, app = 'claude-code', codexApproval = fa
       arguments: codexQuestion.text}} : entry;
   await writeFile(path, JSON.stringify(record) + '\n');
   let shown = screen, state = 'blocked', statusMs = 2, sends = 0, lose = false, loseAfter = false, changeOnRead = 0, reads = 0;
-  let reply = null, replyError = undefined;
+  let reply = null, replyRows = null, replyError = undefined;
   let kind = codexApproval ? 'permission' : isCodex ? 'question' : 'permission', msg = '';
   const hc = async args => {
     if (args[0] === 'server') return {core: {id: 'core'}};
@@ -314,7 +314,8 @@ async function fixture(t, screen = bash, app = 'claude-code', codexApproval = fa
     if (args[0] === 'keys') {
       sends++; assert.deepEqual(args.slice(0, 3), ['keys', '--json', 't1']);
       if (lose) throw Error('lost reply');
-      if (reply !== null) await appendFile(path, JSON.stringify(isCodex
+      if (replyRows !== null) for (const row of replyRows) await appendFile(path, JSON.stringify(row) + '\n');
+      else if (reply !== null) await appendFile(path, JSON.stringify(isCodex
         ? {type: 'response_item', payload: {type: 'function_call_output', call_id: callId, output: reply}}
         : {type: 'user', uuid: 'r' + sends, timestamp: new Date().toISOString(),
           message: {role: 'user', content: [{type: 'tool_result', tool_use_id: callId, content: reply, is_error: replyError}]}}) + '\n');
@@ -329,6 +330,7 @@ async function fixture(t, screen = bash, app = 'claude-code', codexApproval = fa
     setKind: (k, m = '') => { kind = k; msg = m; }, lose: () => { lose = true; },
     loseAfter: () => { loseAfter = true; },
     reply: (x, isError) => { reply = x; replyError = isError; },
+    replyRows: rows => { replyRows = rows; },
     changeAt: n => { changeOnRead = reads + n; }, sends: () => sends};
 }
 
@@ -411,6 +413,21 @@ test('Codex approval outcomes use the bound call, not aborted text alone', async
   assert.equal(aborted.native_outcome, 'aborted');
 });
 
+test('Codex approval longer than the exec yield confirms through the cell wait', async t => {
+  const f = await fixture(t, codexApproval, 'codex', true), c = f.create(), card = await c.card('t1');
+  f.replyRows([
+    {type: 'response_item', payload: {type: 'custom_tool_call_output', call_id: 'call_p',
+      output: 'Script running with cell ID 1\nWall time 31.0 seconds\nOutput:\n'}},
+    {type: 'response_item', payload: {type: 'function_call', name: 'wait', call_id: 'call_w',
+      arguments: '{"cell_id":"1","yield_time_ms":10000}'}},
+    {type: 'response_item', payload: {type: 'function_call_output', call_id: 'call_w', output: [
+      {type: 'input_text', text: 'Script completed\nWall time 0.0 seconds\nOutput:\n'},
+      {type: 'input_text', text: '{"chunk_id":"x","exit_code":0,"output":""}'}]}},
+  ]);
+  const receipt = await c.approve('t1', card.binding, card.request_id, 'allow_once');
+  assert.equal(receipt.native_result, 'confirmed');
+  assert.equal(receipt.native_outcome, 'ran');
+});
 test('unsupported and unblocked prompts are explicit, not guessed or sent', async t => {
   const f = await fixture(t, 'Do you want to proceed?\n1. Yes'), c = f.create();
   assert.equal((await c.card('t1')).state, 'unsupported');
