@@ -450,6 +450,27 @@ class SuperAgentEngineTests(unittest.TestCase):
             self.switch()
         self.assertEqual(deployment.engine(self.root),"superagent")
 
+    def test_stopped_superagent_profile_resumes_with_a_queued_person_message(self):
+        from chief_time import deployment
+        self.store.bind("todo-a",{"address":"t1","core":"c","created_ms":1,"pid":1,"foreground_pid":1,"app":"w","session":None})
+        self.switch()
+        (self.root/"superagent").mkdir();(self.root/"superagent"/"superagent.db").write_bytes(b"")
+        self.store.set_mode("stopped")
+        w=self.store.workers()[0]
+        aid=self.store.queue_human_send("todo-a",w["binding"],self.store.todo("todo-a")["revision"],"queued while stopped")
+        self.assertEqual(self.store.row("SELECT state FROM actions WHERE id=?",(aid,))["state"],"prepared")
+        with mock.patch.object(deployment,"start_driver",return_value={"state":"launched"}):
+            result=deployment.start_superagent(self.store,None)
+        self.assertEqual((result["engine"],self.store.profile()["mode"]),("superagent","auto"))
+        self.assertEqual(self.store.row("SELECT state FROM actions WHERE id=?",(aid,))["state"],"prepared")
+        self.store.set_mode("stopped")
+        with self.store.tx():
+            self.store.db.execute("UPDATE actions SET state='unknown' WHERE id=?",(aid,))
+        with mock.patch.object(deployment,"start_driver",return_value={"state":"launched"}):
+            result=deployment.start_superagent(self.store,None)
+        self.assertEqual((result["engine"],self.store.profile()["mode"]),("superagent","auto"))
+        self.assertEqual(self.store.row("SELECT state FROM actions WHERE id=?",(aid,))["state"],"unknown")
+
     def test_invalid_engine_config_fences_instead_of_falling_back_to_native(self):
         from chief_time import deployment
         from chief_time.store import Conflict

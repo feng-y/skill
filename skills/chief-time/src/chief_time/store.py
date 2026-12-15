@@ -1438,14 +1438,16 @@ class Store:
             self.db.executemany("UPDATE inbox SET settled=1,disposition='superagent' WHERE id=? AND settled=0 AND wake_id IS NULL",
                                 [(i,) for i in event_ids])
 
-    def engage_superagent(self):
+    def engage_superagent(self, resume=False):
         with self.tx():
             p=self.profile()
             if p["transfer_id"]:raise Conflict("profile exported; source is fenced")
             if p["binding"] and p["mode"]=="auto":raise Conflict("stop the native Chief before switching this Profile to SuperAgent")
             if self.open_wake():raise Conflict("settle the open native wake before switching this Profile to SuperAgent")
-            if self.row("SELECT 1 FROM actions WHERE state IN ('prepared','unknown')"):
+            if not resume and self.row("SELECT 1 FROM actions WHERE state IN ('prepared','unknown')"):
                 raise Conflict("resolve prepared or unknown native actions before switching this Profile to SuperAgent")
+            if resume and self.row("SELECT 1 FROM actions WHERE state IN ('prepared','unknown') AND sender!='human'"):
+                raise Conflict("resolve prepared or unknown Chief actions before starting this SuperAgent Profile")
             if p["binding"]:
                 self._archive_binding(p["id"],None,p["binding"],p["native_session"],p["activated_at"],"superagent engine")
                 self.db.execute("UPDATE chief SET generation=generation+1,binding=NULL,native_session=NULL WHERE slot=1")

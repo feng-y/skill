@@ -247,7 +247,7 @@ def start_superagent(s,h):
         owner=previous if (s.root/"superagent"/"superagent.db").exists() else "native"
         # The file goes first so native Chief commands are fenced while the Store checks for in-flight native work.
         atomic_json(s.root/ENGINE,{"engine":"superagent"})
-        try:p=s.engage_superagent()
+        try:p=s.engage_superagent(resume=owner=="superagent")
         except Conflict:
             atomic_json(s.root/ENGINE,{"engine":owner})
             raise
