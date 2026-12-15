@@ -40,6 +40,62 @@ dependency is gone:
 
 Acceptance transcript: `acceptance/evidence/sqlite-20261213.log`.
 
+### P1: Durable Effects and per-scope lanes
+
+Design, gaps, invariants and fault table: `docs/p1-hoopoe-slice.md`.
+
+- Gap probes on the P0 baseline `8241bb5` show both defects:
+  `acceptance/evidence/p1-counterexamples-p0-20261213.log`. After P1, CE2 is fixed. CE1 stays
+  observable for a runtime that calls upstream directly inside a Run. The fix is to return the
+  call as an effect intent. `test/effects.test.ts` F2 proves that path calls once.
+- `npm run verify:formal` passes 11 positive models and 12 negative counterexamples. The new
+  `Effect` model has 14,230,048 distinct states. Logs are in `formal/evidence/`.
+- `npm run check` passes 63 tests (62 pass, 1 skipped MySQL marker). `test/effects.test.ts` covers
+  F1 to F9 on real SQLite.
+- The P1 slice passed 25/25 checks on real HC with two disposable workers at `a5d74b1`.
+  Evidence: `acceptance/evidence/p1-hoopoe-slice-20261213.md`. Its scripted runtime and bridge ops
+  were retired once Hoopoe's real management entry ran on SuperAgent; see
+  `skills/chief-time/docs/superagent-management-integration.md`.
+- `npm run acceptance:ledger` passed 5/5 checks. It is a test-only consumer, not a Rook module:
+  `acceptance/evidence/p1-ledger-20261213.log`.
+
+### Native decision delivery
+
+Migration step 1 in `skills/chief-time/docs/superagent-ownership-migration.md`. Hoopoe is wired
+to this contract; a real-machine run is still open.
+
+- `DeferredRequests` gains an approval `delivery`, `claimDecision` and single-request `revoke`.
+  `SuperAgent.answer` records the delivery Effect with the answer, and `EffectDispatcher` spends
+  the wait before the executor runs. A completed Run opens `waits` without blocking its lane or
+  other scopes.
+- `test/native-decision.test.ts` drives the contract from a non-Hoopoe consumer (`ci-bot`) with a
+  fake port: N1 two waits in one Run plus another scope, N2 foreign scope and revoke timing,
+  N3 refused, aborted, mismatched and thrown receipts with reconcile and no resend, N4 a forged
+  operation, N5 `nativeWaitId` naming one wait per prompt and scope. Five mutations of the guards
+  each fail at least one test.
+- `formal/component/NativeDecision.tla` has 1,936 distinct states with no error. The negatives
+  `NativeNoClaim`, `NativeResendUnknown` and `NativeConfirmUnproven` violate
+  `KeyMatchesDecision`, `OneKey` and `NoFalseConfirm`. Summary:
+  `formal/evidence/native-summary.tsv`. The other models were unchanged and were not rerun.
+- `npm run check` passes 69 tests (68 pass, 1 skipped). `npm run package:check` loads the new
+  `./adapters/native-interaction` entry.
+
+Migration step 2 adds structured answers on the same contract.
+
+- `DeferredAsk.questions` and `answer(..., { answers })`. Core validates the answers against the
+  questions and puts them in the answer digest. An input wait carries a delivery only with
+  questions, and `claimDecision` spends it with the decision `answer`. `nativeWait` maps a native
+  approval or question to its wait. The port's `answer` confirms only on `answerMatch: true`, and
+  answer status stays unknown until a person settles it.
+- `test/native-decision.test.ts` N6 and N7 cover invalid answers, one exact delivery, repeat and
+  conflict, revoke after answer, a forged Effect on an unanswered question and an unmatched
+  receipt with no resend. Seven mutations of the answer rules each fail at least one test.
+- `formal/component/NativeDecision.tla` now has approvals, questions and answers: 2,200 distinct
+  states, depth 13, no error. New negatives `NativeReanswer` and `NativeAbsentOnUnproven` violate
+  `KeyMatchesDecision` and `RefusedOrDeniedNoKey`; `NativeConfirmUnproven` now confirms an
+  unmatched answer. The other models were unchanged and were not rerun.
+- `npm run check` passes 71 tests (70 pass, 1 skipped).
+
 ### Transaction contract
 
 The shared store contract now proves these behaviours on SQLite and MySQL:
@@ -97,9 +153,10 @@ upstream, `P2c` deferred non-blocking/duplicate answer, `P2d` crash between cons
 ## Open work
 
 - Tool permission is a host callback (`policy`), not a first-class Gate/Assessment record.
-  External tool effects are not registered in a durable effect journal; the Outbox itself is
-  durable.
-- No Rook or Hoopoe integration has been attempted from this package.
+- Hoopoe is integrated only as the isolated P1 slice below. Its production Driver still uses its
+  own inbox and actions ledger. No Rook integration has been attempted.
+- P1 todo, not built: Gate/Assessment, Watchdog, proactive topic selection, Outbox as an effect
+  kind, Outbox per-scope lanes, and event-document retention. See `docs/p1-hoopoe-slice.md`.
 - The MySQL adapter takes a caller-created mysql2 pool. A distribution decision for the
   optional driver is still open.
 - SQLite transactions are serialized per canonical database file inside one process (path aliases

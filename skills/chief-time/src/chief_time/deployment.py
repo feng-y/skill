@@ -8,13 +8,14 @@ from pathlib import Path
 import plistlib
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
 import uuid
 import zipfile
 
-from .store import Store, Conflict, decode, encode, now, SCHEMA_VERSION
+from .store import Store, Conflict, decode, encode, now, SCHEMA_VERSION, ENGINE, engine
 from .bridge import HCError
 from . import identity
 
@@ -187,11 +188,30 @@ def driver_health(s):
             "reason":None if ok else ("not running" if not running else
                                       "no completed reconcile" if age is None else "last reconcile is stale")}
 
+def runtime_environment_health():
+    """Consume the shared native-host doctor; never grant runtime permission."""
+    executable=shutil.which("superagent-environment")
+    if not executable:
+        return {"ok":False,"runtime":"claude-code","reason":"shared environment component not installed"}
+    try:
+        r=subprocess.run([executable,"doctor","--runtime","claude-code"],
+                         capture_output=True,text=True,timeout=5,check=False)
+        value=json.loads(r.stdout)
+        if (not isinstance(value,dict) or value.get("schema")!=1
+                or value.get("runtime")!="claude-code"
+                or type(value.get("ok")) is not bool
+                or (r.returncode==0)!=value["ok"]):
+            raise ValueError("invalid environment doctor result")
+        return value
+    except (OSError,ValueError,subprocess.TimeoutExpired):
+        return {"ok":False,"runtime":"claude-code","reason":"shared environment doctor unavailable or invalid"}
+
 def doctor(s,h,runtime_profile=None):
     p=s.profile();items={}
     items["python"]={"ok":sys.version_info>=(3,10),"version":sys.version.split()[0]}
     items["profile"]={"ok":not p["transfer_id"],"root":str(s.root),"id":p["id"],"mode":p["mode"],"schema":s.db.execute("PRAGMA user_version").fetchone()[0],"driver_running":driver_locked(s)}
     items["driver"]=driver_health(s)
+    items["runtime_environment"]=runtime_environment_health()
     try:
         core=h.call("server","status")
         items["hc"]={"ok":bool(core.get("core")),"version":core.get("version"),"core":core.get("core",{}).get("id"),"path":h.executable}
@@ -210,10 +230,49 @@ def doctor(s,h,runtime_profile=None):
     items["unknown_effects"]=s.row("SELECT COUNT(*) n FROM actions WHERE state='unknown'")["n"]
     return {"version":__version__,"skill_path":str(skill_path()),"python_executable":sys.executable,"checks":items}
 
+def native_only(s):
+    if engine(s.root)=="superagent":
+        raise Conflict("this Profile is managed by its SuperAgent host; native Chief commands are fenced")
+
+def start_superagent(s,h):
+    """Explicit user switch of this Profile's management to its SuperAgent host."""
+    with (s.root/"lifecycle.lock").open("a") as f:
+        try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:raise Conflict("Chief start already running")
+        previous=engine(s.root)
+        if driver_locked(s):
+            if previous=="superagent":return {"state":"already_running","engine":"superagent"}
+            raise Conflict("stop this Profile's running Driver before switching it to SuperAgent")
+        # A superagent file without any SuperAgent store is a switch that crashed before the Store committed.
+        owner=previous if (s.root/"superagent"/"superagent.db").exists() else "native"
+        # The file goes first so native Chief commands are fenced while the Store checks for in-flight native work.
+        atomic_json(s.root/ENGINE,{"engine":"superagent"})
+        try:p=s.engage_superagent(resume=owner=="superagent")
+        except Conflict:
+            atomic_json(s.root/ENGINE,{"engine":owner})
+            raise
+        return {"state":"started","engine":"superagent","chief":p,"driver":start_driver(s,h)}
+
+def supervise_superagent(s,lock):
+    """Run this Profile's SuperAgent host until stop; the inherited lock keeps it the single owner."""
+    host=Path(os.environ.get("CHIEF_SUPERAGENT_HOST") or skill_path()/"superagent-host"/"host.ts")
+    env=dict(os.environ,CHIEF_PYTHON=sys.executable,PYTHONPATH=os.pathsep.join(filter(None,[str(Path(__file__).resolve().parents[1]),os.environ.get("PYTHONPATH")])))
+    delay=1
+    while s.profile()["mode"]!="stopped" and engine(s.root)=="superagent":
+        began=time.monotonic()
+        code=subprocess.run(["node",str(host),"--root",str(s.root)],env=env,pass_fds=(lock.fileno(),)).returncode
+        if code==0:continue
+        delay=1 if time.monotonic()-began>60 else min(delay*2,30)
+        print(json.dumps({"error":"superagent host exited","code":code,"restartIn":delay}),flush=True)
+        time.sleep(delay)
+    return {"state":"stopped","engine":"superagent"}
+
 def start_driver(s,h):
     if driver_locked(s):return {"state":"already_running"}
     p=s.profile()
-    if (p["mode"]=="stopped" or not p["binding"]) and not start_intent(s.root):
+    if engine(s.root)=="superagent":
+        if p["mode"]=="stopped":raise Conflict("start the SuperAgent engine before starting its driver")
+    elif (p["mode"]=="stopped" or not p["binding"]) and not start_intent(s.root):
         raise Conflict("activate a Chief before starting driver")
     return h.call("run","--json","--bg","--no-parent","--outlive-parent","--no-notify",
                   "--name","chief-loop-"+p["id"][:16],"--cwd",str(s.root),
@@ -221,6 +280,7 @@ def start_driver(s,h):
 
 def start(s,h,terminal,profile,cwd,automatic,replace,pi_ref=None):
     """Explicit user start; discover a previously launched controller before launching another."""
+    native_only(s)
     if pi_ref and not terminal:
         raise Conflict("--pi-ref requires an explicit Chief --terminal")
     with (s.root/"lifecycle.lock").open("a") as f:

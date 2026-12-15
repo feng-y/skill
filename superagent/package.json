@@ -23,6 +23,10 @@
     "./adapters/mysql": {
       "types": "./dist/adapters/mysql.d.ts",
       "import": "./dist/adapters/mysql.js"
+    },
+    "./adapters/native-interaction": {
+      "types": "./dist/adapters/native-interaction.d.ts",
+      "import": "./dist/adapters/native-interaction.js"
     }
   },
   "types": "./dist/index.d.ts",
@@ -41,7 +45,8 @@
     "package:check": "node --import tsx scripts/superagent-package-check.ts",
     "check": "npm run typecheck && npm run test && npm run boundary",
     "acceptance:migration": "node --import tsx scripts/superagent-migration-acceptance.ts",
-    "verify:formal": "bash formal/verify-formal.sh"
+    "verify:formal": "bash formal/verify-formal.sh",
+    "acceptance:ledger": "node --no-warnings --import tsx acceptance/ledger/ledger.ts"
   },
   "devDependencies": {
     "@types/node": "22.20.5",

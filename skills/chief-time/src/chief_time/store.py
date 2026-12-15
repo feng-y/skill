@@ -15,7 +15,11 @@ class Conflict(RuntimeError):
 
 
 # rook: create/link/update the Rook Task and its collaboration writes; accept: Rook accept/return.
-AUTHORITY={"send","launch","worktree","merge","rook","accept","retire"}
+AUTHORITY={"send","launch","worktree","merge","rook","accept","retire","environment","permission"}
+# herdr-tools binds these approvals to one native tool call by exact command.
+PERMISSION_TOOLS=("Bash","exec")
+GRANT_TARGET=("host","runtime","home","claude_dir","operation")
+
 # v10 has no decision-kind column. Every new Ask carries an invisible Markdown
 # marker in its basis. The wording fallback is only for legacy rows without a
 # marker; a marked product Ask survives even when its question says "merge".
@@ -34,6 +38,20 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
 
+def native_prompt(card):
+    prompt=card.get("prompt") or {}
+    bound={"binding":card.get("binding"),"request":card.get("request_id"),"call":prompt.get("native_call_id")}
+    if card.get("state")!="ready" or not bound["call"]:
+        raise Conflict("only a ready prompt bound to one native call can be decided")
+    if prompt.get("kind")=="approval" and prompt.get("tool") in PERMISSION_TOOLS:
+        return {**bound,"tool":prompt["tool"],"command":prompt["command"]}
+    if prompt.get("kind")=="question":
+        questions=[{"id":q["id"],"header":q["header"],"text":q["text"],"options":[o["label"] for o in q["options"]],
+                    "multiSelect":q["multi_select"],"allowOther":prompt["supports_other"]} for q in prompt["questions"]]
+        return {**bound,"tool":"question","command":json.dumps(questions,ensure_ascii=False,separators=(",",":"))}
+    raise Conflict("only a Bash or exec approval, or a question, can be decided")
+
+
 def decode(value):
     return json.loads(value) if value else None
 
@@ -42,6 +60,18 @@ def native_key(value):
     import re
     m=re.fullmatch(r"(claude|codex):(id|thread):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})",value or "",re.I)
     return m.group(1).lower()+":id:"+m.group(3).lower() if m else None
+
+
+ENGINE="engine.json"
+
+
+def engine(root):
+    path=Path(root)/ENGINE
+    if not path.exists():return "native"
+    try:value=json.loads(path.read_text())["engine"]
+    except (OSError,ValueError,TypeError,KeyError) as e:raise Conflict("unreadable "+ENGINE+"; repair it before managing this Profile") from e
+    if value not in ("native","superagent"):raise Conflict("unknown engine in "+ENGINE+": "+str(value))
+    return value
 
 
 SCHEMA = """
@@ -101,6 +131,11 @@ CREATE TABLE IF NOT EXISTS actions (
   sender TEXT NOT NULL DEFAULT 'chief', created REAL,
   worker_id TEXT, native_session TEXT
 );
+CREATE TABLE IF NOT EXISTS environment_grants (
+  id TEXT PRIMARY KEY, todo_id TEXT NOT NULL REFERENCES todos(id), host TEXT NOT NULL, runtime TEXT NOT NULL,
+  home TEXT NOT NULL, claude_dir TEXT NOT NULL, operation TEXT NOT NULL, version TEXT NOT NULL,
+  fingerprint TEXT NOT NULL, created REAL NOT NULL, revoked REAL
+);
 CREATE TABLE IF NOT EXISTS outbox (
   id TEXT PRIMARY KEY, todo_id TEXT REFERENCES todos(id),
   kind TEXT NOT NULL, body TEXT NOT NULL, created REAL NOT NULL,
@@ -153,6 +188,10 @@ QUIET_PATROL_WAKES = """SELECT w.id FROM wakes w
  AND EXISTS (SELECT 1 FROM inbox i WHERE i.wake_id=w.id)
  AND NOT EXISTS (SELECT 1 FROM inbox i WHERE i.wake_id=w.id
                  AND i.kind NOT IN ('timer.due','worker.inspect'))"""
+
+
+def environment_evidence_matches(grant, evidence):
+    return all(evidence.get(k)==grant[k] for k in ("host","home","claude_dir","version","fingerprint"))
 
 
 class Store:
@@ -925,7 +964,7 @@ class Store:
     def check_generation(self, generation, auto=True):
         p = self.profile()
         if p["transfer_id"]:raise Conflict("profile exported; source is fenced")
-        if p["generation"] != generation or not p["binding"]:
+        if p["generation"] != generation or not (p["binding"] or engine(self.root)=="superagent"):
             raise Conflict("stale or unbound chief generation")
         if auto and p["mode"] != "auto":
             raise Conflict("chief is not in automatic mode")
@@ -969,7 +1008,7 @@ class Store:
             raise Conflict("invalid chief mode")
         with self.tx():
             if self.profile()["transfer_id"]:raise Conflict("profile exported; source is fenced")
-            if mode == "auto" and not self.profile()["binding"]:
+            if mode == "auto" and not self.profile()["binding"] and engine(self.root) != "superagent":
                 raise Conflict("activate a chief first")
             self.db.execute("UPDATE chief SET mode=? WHERE slot=1", (mode,))
             if mode != "auto":
@@ -985,11 +1024,11 @@ class Store:
                         " AND todo_id IN (SELECT id FROM todos WHERE status IN ('completed','cancelled'))",(wake_id,))
         self.db.execute("UPDATE inbox SET wake_id=NULL WHERE wake_id=? AND settled=0",(wake_id,))
 
-    def _event(self, event_id, todo_id, kind, payload):
+    def _event(self, event_id, todo_id, kind, payload, force_pending=False):
         terminal = topic = None
         if todo_id:
             t = self.todo(todo_id)
-            terminal = t["status"] in ("completed","cancelled")
+            terminal = t["status"] in ("completed","cancelled") and not force_pending
             topic = t["topic_id"]
         self.db.execute("INSERT OR IGNORE INTO inbox(id,todo_id,topic_id,kind,payload,created,settled,disposition) VALUES(?,?,?,?,?,?,?,?)",
                         (event_id, todo_id, topic, kind, encode(payload), now(),int(bool(terminal)),
@@ -1384,19 +1423,42 @@ class Store:
                 created.append(key)
         return created
 
+    def pending_events(self, control_kinds=("effect.resolve",)):
+        # Paused/manual/terminal tasks remain visible but do not trigger
+        # autonomous work; pending events can be handled after resume.
+        return [e for e in self.rows("SELECT i.* FROM inbox i LEFT JOIN todos t ON t.id=i.todo_id"
+                         " WHERE i.settled=0 AND i.wake_id IS NULL ORDER BY COALESCE(t.priority,0) DESC,i.created,i.id")
+                if e["todo_id"] is None or e["kind"] in control_kinds or self.ready(self.todo(e["todo_id"])) or
+                   (e["kind"]=="worker.post" and self.todo(e["todo_id"])["mode"]=="auto"
+                    and self.todo(e["todo_id"])["status"] not in ("completed","cancelled")
+                    and not self.transferred_out(e["todo_id"]))]
+
+    def hand_to_superagent(self, event_ids):
+        with self.tx():
+            self.db.executemany("UPDATE inbox SET settled=1,disposition='superagent' WHERE id=? AND settled=0 AND wake_id IS NULL",
+                                [(i,) for i in event_ids])
+
+    def engage_superagent(self, resume=False):
+        with self.tx():
+            p=self.profile()
+            if p["transfer_id"]:raise Conflict("profile exported; source is fenced")
+            if p["binding"] and p["mode"]=="auto":raise Conflict("stop the native Chief before switching this Profile to SuperAgent")
+            if self.open_wake():raise Conflict("settle the open native wake before switching this Profile to SuperAgent")
+            # On resume every in-flight action belongs to a SuperAgent Effect, which the running host reconciles by status.
+            if not resume and self.row("SELECT 1 FROM actions WHERE state IN ('prepared','unknown')"):
+                raise Conflict("resolve prepared or unknown native actions before switching this Profile to SuperAgent")
+            if p["binding"]:
+                self._archive_binding(p["id"],None,p["binding"],p["native_session"],p["activated_at"],"superagent engine")
+                self.db.execute("UPDATE chief SET generation=generation+1,binding=NULL,native_session=NULL WHERE slot=1")
+            self.db.execute("UPDATE chief SET mode='auto',health='superagent' WHERE slot=1")
+        return self.profile()
+
     def prepare_wake(self, generation):
         with self.tx():
             self.check_generation(generation)
             if self.open_wake():
                 return None
-            # Paused/manual/terminal tasks remain visible but do not trigger
-            # autonomous work; pending events can be handled after resume.
-            events=[e for e in self.rows("SELECT i.id,i.todo_id,i.kind FROM inbox i LEFT JOIN todos t ON t.id=i.todo_id"
-                             " WHERE i.settled=0 AND i.wake_id IS NULL ORDER BY COALESCE(t.priority,0) DESC,i.created,i.id")
-                    if e["todo_id"] is None or self.ready(self.todo(e["todo_id"])) or
-                       (e["kind"]=="worker.post" and self.todo(e["todo_id"])["mode"]=="auto"
-                        and self.todo(e["todo_id"])["status"] not in ("completed","cancelled")
-                        and not self.transferred_out(e["todo_id"]))]
+            events=self.pending_events()
             if not events:
                 return None
             wake_id=uuid.uuid4().hex
@@ -1534,7 +1596,89 @@ class Store:
                                 " VALUES(?,?,?,?,?,?,?,?,'prepared',?,?,?,?,?,?)",
                                 (action_id,wake_id,todo_id,generation,revision,kind,encode(target),encode(intent),now(),now(),wid,sid,association,spec))
 
-    def begin_action(self, action_id, generation):
+    def grant_environment(self, todo_id, host, runtime, home, claude_dir, operation, version, fingerprint):
+        if runtime!="claude-code" or operation!="install":
+            raise Conflict("only the claude-code install repair is supported")
+        if not all(os.path.isabs(p) and os.path.realpath(p)==p for p in (home,claude_dir)):
+            raise Conflict("a grant names canonical absolute target directories")
+        if not (host and version and fingerprint):
+            raise Conflict("a grant binds the host, the component version and its artifact fingerprint")
+        self.todo(todo_id)
+        gid=uuid.uuid4().hex
+        with self.tx():
+            self.db.execute("INSERT INTO environment_grants(id,todo_id,host,runtime,home,claude_dir,operation,version,fingerprint,created)"
+                            " VALUES(?,?,?,?,?,?,?,?,?,?)",(gid,todo_id,host,runtime,home,claude_dir,operation,version,fingerprint,now()))
+        return self.row("SELECT * FROM environment_grants WHERE id=?",(gid,))
+
+    def revoke_environment(self, grant_id):
+        with self.tx():
+            if not self.db.execute("UPDATE environment_grants SET revoked=? WHERE id=? AND revoked IS NULL",(now(),grant_id)).rowcount:
+                raise Conflict("no active environment grant "+grant_id)
+
+    def environment_scope(self, a, evidence):
+        target=decode(a["target"])
+        g=self.row("SELECT * FROM environment_grants WHERE id=? AND revoked IS NULL",(target.get("grant"),))
+        if not g or g["todo_id"]!=a["todo_id"] or any(target.get(k)!=g[k] for k in GRANT_TARGET):
+            raise Conflict("environment repair is outside an active user grant")
+        if not environment_evidence_matches(g,evidence) or evidence.get("operation")!=decode(a["intent"]).get("operation"):
+            raise Conflict("current environment evidence differs from the grant")
+        return g
+
+    def bound_worker(self, todo_id, address):
+        self.todo(todo_id)
+        if not self.row("SELECT 1 FROM workers WHERE todo_id=? AND address=? AND route_state='bound'",(todo_id,address)):
+            raise Conflict("worker is not bound to this todo")
+
+    def queue_native_decision(self, todo_id, address, card, decision, answers=None):
+        if decision not in ("allow_once","deny","answer","revoke"):
+            raise Conflict("a native prompt is decided allow_once, deny or answer, or revoked")
+        if (decision=="answer")!=(answers is not None):
+            raise Conflict("answers go with the decision answer, and only there")
+        if engine(self.root)!="superagent":
+            raise Conflict("native prompts are decided through SuperAgent; this Profile is not on the SuperAgent engine")
+        request={"worker":address,**native_prompt(card)}
+        if decision!="revoke" and (decision=="answer")!=(request["tool"]=="question"):
+            raise Conflict("a question takes answers; an approval takes allow_once or deny")
+        payload={"decision":decision,"request":request}
+        if answers is not None:
+            # SuperAgent validates the answers against the question; this only renames herdr-tools' fields.
+            if not isinstance(answers,list) or not all(isinstance(a,dict) and set(a)<={"question_id","picks","other"} for a in answers):
+                raise Conflict('answers are a JSON list of {"question_id","picks","other"}')
+            payload["answers"]=[{"questionId":a.get("question_id"),"picks":a.get("picks"),**({"other":a["other"]} if a.get("other") is not None else {})}
+                                for a in answers]
+        event_id="native-decision:"+uuid.uuid4().hex
+        with self.tx():
+            self.bound_worker(todo_id,address)
+            self._event(event_id,todo_id,"native.decision",payload)
+        return {"queued":event_id,**payload}
+
+    def queue_effect_resolution(self, todo_id, operation_id, outcome, evidence):
+        """A person's evidence settles one unknown SuperAgent effect through the host."""
+        if outcome not in ("confirmed","absent"):
+            raise Conflict("an effect resolution is confirmed or absent")
+        if not isinstance(operation_id,str) or not operation_id.strip() or len(operation_id)>200:
+            raise Conflict("an effect operation id is required")
+        if not isinstance(evidence,str) or not evidence.strip() or len(evidence)>8000:
+            raise Conflict("effect resolution requires concrete evidence")
+        if engine(self.root)!="superagent":
+            raise Conflict("effect resolution applies to the SuperAgent engine")
+        event_id="effect-resolve:"+uuid.uuid4().hex
+        payload={"operationId":operation_id.strip(),"outcome":outcome,"evidence":evidence.strip()}
+        with self.tx():
+            self.todo(todo_id)
+            self._event(event_id,todo_id,"effect.resolve",payload,force_pending=True)
+        return {"queued":event_id,"todo":todo_id,**payload}
+
+    def recheck_environment(self, action_id, generation, evidence):
+        with self.tx():
+            self.check_generation(generation)
+            a=self.row("SELECT * FROM actions WHERE id=? AND kind='environment' AND state='unknown'",(action_id,))
+            t=self.todo(a["todo_id"]) if a else None
+            if not a or a["generation"]!=generation or t["revision"]!=a["revision"] or not self.ready(t) or "environment" not in t["authority"]:
+                raise Conflict("environment repair lost authority")
+            return self.environment_scope(a,evidence)
+
+    def begin_action(self, action_id, generation, evidence=None):
         with self.tx():
             self.check_generation(generation)
             a=self.row("SELECT * FROM actions WHERE id=?",(action_id,))
@@ -1549,6 +1693,8 @@ class Store:
                 w=self.row("SELECT * FROM wakes WHERE id=?",(a["wake_id"],))
                 if not w or w["state"]!="running" or w["generation"]!=generation:
                     raise Conflict("action lost its wake")
+            if a["kind"]=="environment":
+                self.environment_scope(a,evidence or {})
             if a["kind"]=="send":
                 target=decode(a["target"])
                 bound=self.row("SELECT binding FROM workers WHERE todo_id=? AND address=? AND route_state='bound'",(a["todo_id"],target["address"]))
@@ -1647,6 +1793,13 @@ class Store:
             if earlier:return False
             self.db.execute("UPDATE actions SET state='unknown',updated=? WHERE id=?",(now(),aid))
             return {**a,"target":b,"intent":decode(a["intent"])}
+
+    def cancel_human_send(self,aid,reason):
+        with self.tx():
+            a=self.row("SELECT todo_id FROM actions WHERE id=? AND sender='human' AND state='prepared'",(aid,))
+            if not a:return
+            self.db.execute("UPDATE actions SET state='cancelled',receipt=?,updated=? WHERE id=?",(encode({"reason":reason}),now(),aid))
+            self._event("human-send-stale:"+aid,a["todo_id"],"human.send_cancelled",{"action":aid,"reason":reason})
 
     def defer_human_send(self,aid,reason):
         # Only called when the adapter proves that no send was attempted.

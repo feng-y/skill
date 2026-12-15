@@ -1,12 +1,15 @@
 import { createHash } from 'node:crypto';
-import { DeferredRequests } from './deferred.js';
+import { DeferredRequests, type DeferredChoice } from './deferred.js';
+import { EffectDispatcher, EffectStore, type EffectExecutor, type EffectRecord } from './effects.js';
 import { EventLog, type AgentEvent } from './event-log.js';
+import { ScopeLanes } from './lanes.js';
 import { MemoryStore } from './memory.js';
 import { OutboxDispatcher, OutboxStore, type OutboxTransport } from './outbox.js';
-import type { Clock, DocumentStore, Logger } from './ports.js';
+import type { Clock, DocumentStore, Logger, TransactionContext } from './ports.js';
 import {
   DeferredCoordinator, RunHost, RunPipeline, RunScheduler, type AgentDefinition, type RunLease,
 } from './run.js';
+import { SuperAgentError } from './errors.js';
 import { checkedScope, type Scope } from './scope.js';
 import { TimerScheduler, TimerStore, type TimerSpec } from './timer-delivery.js';
 
@@ -14,8 +17,15 @@ export type SuperAgentOptions = {
   store: DocumentStore;
   instanceId: string;
   scopes: Scope[] | (() => Promise<Scope[]>);
+  /** Scopes whose effects dispatch; defaults to `scopes`. Lets a host pause Runs while chosen effects still drain. */
+  effectScopes?: () => Promise<Scope[]>;
   definition: AgentDefinition;
   outbox?: OutboxTransport;
+  /** One executor per effect kind. Without it, Runs cannot record effects. */
+  effects?: Record<string, EffectExecutor>;
+  effectLeaseMs?: number;
+  effectRetryDelayMs?: number;
+  effectIntervalMs?: number;
   clock?: Clock;
   logger?: Logger;
   timerIntervalMs?: number;
@@ -32,6 +42,8 @@ export type Health = {
   runs: number;
   outbox: number;
   unconfirmed: number;
+  effects: number;
+  unknownEffects: number;
   scheduler: { ticks: number; deliveries: number; cycles: number };
 };
 
@@ -44,12 +56,16 @@ export class SuperAgent {
   readonly timers: TimerStore;
   readonly memory: MemoryStore;
   readonly outbox: OutboxStore;
+  readonly effects: EffectStore;
   readonly runs: RunHost;
   readonly deferred: DeferredCoordinator;
   private readonly pipeline: RunPipeline;
   private readonly timerScheduler: TimerScheduler;
   private readonly runScheduler: RunScheduler;
   private readonly dispatcher?: OutboxDispatcher;
+  private readonly effectDispatcher?: EffectDispatcher;
+  private readonly effectLanes = new ScopeLanes();
+  private effectTimer: NodeJS.Timeout | undefined;
   private outboxTimer: NodeJS.Timeout | undefined;
   private outboxRunning: Promise<void> | undefined;
   private started = false;
@@ -65,12 +81,13 @@ export class SuperAgent {
     this.timers = new TimerStore(options.store, this.clock);
     this.memory = new MemoryStore(options.store, this.clock);
     this.outbox = new OutboxStore(options.store, this.clock);
+    this.effects = new EffectStore(options.store, this.clock);
     this.runs = new RunHost(options.store, this.clock, options.runLeaseMs ?? 120_000);
     this.deferred = new DeferredCoordinator(new DeferredRequests(options.store), this.clock);
     this.pipeline = new RunPipeline({
       store: options.store,
       events: this.events, timers: this.timers, runs: this.runs, memory: this.memory, deferred: this.deferred,
-      outbox: this.outbox, definition: options.definition, instance: options.instanceId,
+      outbox: this.outbox, ...(options.effects ? { effects: this.effects } : {}), definition: options.definition, instance: options.instanceId,
       clock: this.clock, logger: options.logger ?? { error: console.error }, claimLeaseMs: options.claimLeaseMs ?? 60_000,
     });
     this.timerScheduler = new TimerScheduler({
@@ -88,6 +105,56 @@ export class SuperAgent {
         onSent: async (scope, message, db) => this.memory.recordReported(scope, { messageId: message.messageId, body: message.body }, db),
       });
     }
+    if (options.effects) {
+      this.effectDispatcher = new EffectDispatcher({
+        effects: this.effects, executors: options.effects, instance: options.instanceId, clock: this.clock,
+        logger: options.logger ?? { error: console.error },
+        ...(options.effectLeaseMs ? { leaseMs: options.effectLeaseMs } : {}),
+        ...(options.effectRetryDelayMs ? { retryDelayMs: options.effectRetryDelayMs } : {}),
+        onSettled: (scope, record, db) => this.submitReceipt(scope, record, db),
+        waits: this.deferred,
+      });
+    }
+  }
+
+  private async submitReceipt(scope: Scope, record: EffectRecord, db: TransactionContext): Promise<void> {
+    await this.events.submitWithin(db, scope, {
+      eventId: 'effect:' + record.operationId + ':' + record.attempts + ':' + record.state,
+      source: 'effect', kind: 'effect.' + record.state, occurredAt: record.updatedAt,
+      payload: { operationId: record.operationId, kind: record.kind, target: record.target, state: record.state,
+        attempts: record.attempts, ...(record.receipt !== undefined ? { receipt: record.receipt } : {}),
+        ...(record.error ? { error: record.error } : {}), ...(record.settledBy ? { settledBy: record.settledBy } : {}),
+        ...(record.personEvidence ? { personEvidence: record.personEvidence } : {}) },
+      ...(record.source?.sessionId ? { sessionId: record.source.sessionId } : {}),
+    });
+  }
+
+  /** Executes due effects and reconciles unknown ones. */
+  async dispatchEffects(): Promise<void> {
+    const dispatcher = this.effectDispatcher;
+    if (!dispatcher) return;
+    const scopes = await (this.options.effectScopes ?? this.scopes)();
+    await Promise.all(scopes.map(scope => this.effectLanes.joinOrStart(scope, async () => {
+      await dispatcher.dispatch(scope).catch(error => (this.options.logger ?? console).error('superagent_effects_failed', error));
+      await dispatcher.reconcile(scope).catch(error => (this.options.logger ?? console).error('superagent_effects_reconcile_failed', error));
+    })));
+    this.runScheduler.wake();
+  }
+
+  /** A person checked the receiver. The receipt event and the evidence commit with the resolution. */
+  async resolveEffect(scope: Scope, operationId: string, outcome: 'confirmed' | 'absent', evidence: string): Promise<EffectRecord | undefined> {
+    checkedScope(scope);
+    const checked = evidence.trim();
+    if (!checked) throw new SuperAgentError(400, 'effect_evidence_required');
+    const record = await this.effects.transaction(async db => {
+      const resolved = await this.effects.resolve(scope, operationId,
+        outcome === 'confirmed' ? { status: 'confirmed', receipt: { evidence: checked }, evidence: checked } : { status: 'absent', evidence: checked },
+        'person', db);
+      if (resolved) await this.submitReceipt(scope, resolved, db);
+      return resolved;
+    });
+    this.runScheduler.wake();
+    return record;
   }
 
   async submit(scope: Scope, event: AgentEvent) {
@@ -105,17 +172,34 @@ export class SuperAgent {
     return this.timers.cancel(scope, scheduleId);
   }
 
-  /** Records the answer and enqueues its event. The resume Run rechecks permission before continuing. */
-  async answer(scope: Scope, waitId: string, text: string, optionId?: string): Promise<{ eventId: string }> {
+  /**
+   * Records the answer and enqueues its event. The resume Run rechecks permission before continuing.
+   * A wait with a delivery instead records one delivery Effect with the answer; that Effect's
+   * settlement event is the continuation, so no resume Run spends the approval before the dispatcher.
+   */
+  async answer(scope: Scope, waitId: string, text: string, choice: DeferredChoice = {}): Promise<{ eventId: string } | { operationId: string }> {
     checkedScope(scope);
-    const eventId = 'deferred-answer:' + waitId;
     const request = await this.deferred.get(scope, waitId);
+    if (request?.delivery && request.operation) {
+      const { delivery, operation } = request;
+      if (!this.options.effects?.[delivery.kind]) throw new SuperAgentError(400, 'effects_not_configured');
+      const operationId = 'deferred:' + waitId;
+      const decision = request.kind === 'input' ? 'answer' : text === 'approve' ? 'approve' : 'deny';
+      await this.options.store.transaction(async db => {
+        await this.deferred.answer(scope, waitId, text, choice, db);
+        await this.effects.record(scope, { operationId, kind: delivery.kind, target: delivery.target, authorization: { waitId },
+          wait: { waitId, decision, operation, ...(choice.answers ? { answers: choice.answers } : {}) } },
+        { runId: request.sourceRunId, ...(request.sourceSessionId ? { sessionId: request.sourceSessionId } : {}) }, db);
+      });
+      return { operationId };
+    }
+    const eventId = 'deferred-answer:' + waitId;
     // The answer and its wake event commit together; a crash cannot leave an approval without work.
     await this.options.store.transaction(async db => {
-      await this.deferred.answer(scope, waitId, text, optionId, db);
+      await this.deferred.answer(scope, waitId, text, choice, db);
       await this.events.submitWithin(db, scope, {
         eventId, source: 'deferred', kind: 'deferred.answer', occurredAt: this.clock(),
-        payload: { waitId, text, ...(optionId ? { optionId } : {}) },
+        payload: { waitId, text, ...choice },
         ...(request?.sourceSessionId ? { sessionId: request.sourceSessionId } : {}),
       });
     });
@@ -128,6 +212,7 @@ export class SuperAgent {
     await this.timerScheduler.tick(now);
     await this.runScheduler.tick();
     await this.runOutbox(now, false);
+    await this.dispatchEffects();
   }
 
   async dispatchOutbox(now = this.clock()): Promise<void> {
@@ -173,18 +258,24 @@ export class SuperAgent {
       this.outboxTimer = setInterval(() => { void this.dispatchOutbox(); }, interval);
       this.outboxTimer.unref();
     }
+    if (this.effectDispatcher) {
+      this.effectTimer = setInterval(() => { void this.dispatchEffects(); }, this.options.effectIntervalMs ?? 5_000);
+      this.effectTimer.unref();
+    }
   }
 
   async stop(): Promise<void> {
     this.started = false;
     if (this.outboxTimer) clearInterval(this.outboxTimer);
     this.outboxTimer = undefined;
-    await Promise.all([this.timerScheduler.stop(), this.runScheduler.stop(), this.outboxRunning]);
+    if (this.effectTimer) clearInterval(this.effectTimer);
+    this.effectTimer = undefined;
+    await Promise.all([this.timerScheduler.stop(), this.runScheduler.stop(), this.outboxRunning, this.effectLanes.idle()]);
   }
 
   async health(scope?: Scope): Promise<Health> {
     const scopes = scope ? [scope] : await this.scopes();
-    let events = 0, timers = 0, runs = 0, outbox = 0, unconfirmed = 0;
+    let events = 0, timers = 0, runs = 0, outbox = 0, unconfirmed = 0, effects = 0, unknownEffects = 0;
     for (const item of scopes) {
       events += await this.events.pending(item);
       timers += Object.keys(await this.timers.list(item)).length;
@@ -192,9 +283,12 @@ export class SuperAgent {
       const messages = await this.outbox.list(item);
       outbox += messages.filter(message => message.state === 'pending' || message.state === 'claimed').length;
       unconfirmed += messages.filter(message => message.state === 'unconfirmed').length;
+      const records = await this.effects.list(item);
+      effects += records.filter(record => record.state === 'pending' || record.state === 'claimed').length;
+      unknownEffects += records.filter(record => record.state === 'unknown').length;
     }
     return {
-      events, timers, runs, outbox, unconfirmed,
+      events, timers, runs, outbox, unconfirmed, effects, unknownEffects,
       scheduler: { ticks: this.timerScheduler.ticks, deliveries: this.timerScheduler.deliveries, cycles: this.runScheduler.cycles },
     };
   }

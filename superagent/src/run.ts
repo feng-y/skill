@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { DeferredRequests, operationDigest, type DeferredOperation } from './deferred.js';
+import { DeferredRequests, operationDigest, type DeferredChoice, type DeferredDecision, type DeferredDelivery, type DeferredOperation,
+  type DeferredQuestion } from './deferred.js';
 import { SuperAgentError } from './errors.js';
 import type { AckOutcome, AgentEvent, EventLog, EventRecord } from './event-log.js';
 import type { Clock, DocumentStore, Logger, TransactionContext } from './ports.js';
 import { checkedScope, scopeId, type Scope } from './scope.js';
+import type { EffectIntent, EffectStore } from './effects.js';
+import { ScopeLanes } from './lanes.js';
 import type { MemoryContext, MemoryFact, MemoryStore } from './memory.js';
 import type { OutboxStore } from './outbox.js';
 import type { TimerStore } from './timer-delivery.js';
@@ -33,9 +36,14 @@ export type RuntimeInput = {
   signal: AbortSignal;
 };
 
+export type RuntimeWait = Omit<DeferredOpenRequest, 'runId' | 'eventId' | 'sessionId'> & { waitId: string };
 export type RuntimeReply = { recipient: string; body: string; workRef?: string; messageId?: string };
 export type RuntimeOutcome =
-  | { state: 'completed'; reply?: RuntimeReply; memory?: MemoryFact[]; summary?: string }
+  | { state: 'completed'; reply?: RuntimeReply; memory?: MemoryFact[]; summary?: string;
+      /** External operations, recorded with the event ack and executed after commit. */
+      effects?: EffectIntent[];
+      /** Waits opened with the event ack; unlike a deferred outcome they do not end this Run's other work. */
+      waits?: RuntimeWait[] }
   | { state: 'deferred'; question: string; kind?: 'input' | 'approval'; operation?: DeferredOperation;
       options?: Array<{ id?: string; label: string; description?: string; recommended?: boolean }> }
   | { state: 'failed'; error?: string; retryable?: boolean };
@@ -214,6 +222,10 @@ export type DeferredOpenRequest = {
   kind?: 'input' | 'approval';
   operation?: DeferredOperation;
   options?: Array<{ id?: string; label: string; description?: string; recommended?: boolean }>;
+  questions?: DeferredQuestion[];
+  /** Caller-chosen UUID, so a Run that opens a wait can name it in the same outcome. */
+  waitId?: string;
+  delivery?: DeferredDelivery;
 };
 
 const deferredScopePrefix = 'superagent';
@@ -225,7 +237,7 @@ export class DeferredCoordinator {
 
   async open(scope: Scope, request: DeferredOpenRequest, connection?: TransactionContext): Promise<string> {
     checkedScope(scope);
-    const waitId = randomUUID();
+    const waitId = request.waitId ?? randomUUID();
     const operation = request.operation;
     await this.waits.open(deferredRef(scope), {
       waitId,
@@ -241,16 +253,33 @@ export class DeferredCoordinator {
         ...(option.description ? { description: option.description } : {}),
         ...(option.recommended === true ? { recommended: true as const } : {}),
       })) } } : {}),
+      ...(request.questions ? { ask: { questions: request.questions } } : {}),
       sourceRequestId: request.eventId,
       ...(request.sessionId ? { sourceSessionId: request.sessionId } : {}),
+      ...(request.delivery ? { delivery: request.delivery } : {}),
     }, connection);
     return waitId;
   }
 
-  async answer(scope: Scope, waitId: string, text: string, optionId?: string, connection?: TransactionContext): Promise<void> {
+  async revoke(scope: Scope, waitId: string, reason = 'revoked', connection?: TransactionContext) {
+    checkedScope(scope);
+    return this.waits.revoke(deferredRef(scope), waitId, reason, connection);
+  }
+
+  async claimDecision(scope: Scope, waitId: string, operation: DeferredOperation, connection?: TransactionContext):
+  Promise<DeferredDecision | undefined> {
+    return (await this.admitDecision(scope, waitId, operation, connection))?.decision;
+  }
+
+  async admitDecision(scope: Scope, waitId: string, operation: DeferredOperation, connection?: TransactionContext) {
+    checkedScope(scope);
+    return this.waits.admitDecision(deferredRef(scope), waitId, operation, connection);
+  }
+
+  async answer(scope: Scope, waitId: string, text: string, choice: DeferredChoice = {}, connection?: TransactionContext): Promise<void> {
     checkedScope(scope);
     await this.waits.answer(deferredRef(scope), { waitId, role: 'owner', text,
-      answerMessageId: 'deferred-answer:' + waitId, ...(optionId ? { optionId } : {}) }, connection);
+      answerMessageId: 'deferred-answer:' + waitId, ...choice }, connection);
   }
 
   async recheck(scope: Scope, waitId: string, policy?: (operation: DeferredOperation) => Promise<'allow' | 'deny'>):
@@ -300,6 +329,7 @@ export type RunPipelineOptions = {
   memory: MemoryStore;
   deferred: DeferredCoordinator;
   outbox?: OutboxStore;
+  effects?: EffectStore;
   definition: AgentDefinition;
   instance: string;
   clock?: Clock;
@@ -464,6 +494,13 @@ export class RunPipeline {
             ...(outcome.reply.workRef ?? first.workRef ? { workRef: outcome.reply.workRef ?? first.workRef! } : {}),
           }, db);
         }
+        if (outcome.effects?.length && !this.options.effects) throw new SuperAgentError(400, 'effects_not_configured');
+        for (const intent of outcome.effects ?? []) {
+          await this.options.effects!.record(scope, intent, { runId: lease.runId, eventId: first.eventId, sessionId: lease.sessionId }, db);
+        }
+        for (const wait of outcome.waits ?? []) {
+          await this.options.deferred.open(scope, { ...wait, runId: lease.runId, eventId: first.eventId, sessionId: lease.sessionId }, db);
+        }
         await this.options.runs.release(scope, lease, 'completed', undefined, db);
         for (const record of records) {
           await this.options.events.ack(scope, record.eventId, record.claim!.id, 'done', {}, db);
@@ -508,7 +545,7 @@ export type RunSchedulerOptions = {
 /** Drains ready events on a fixed cadence; no event means no model call. */
 export class RunScheduler {
   private timer: NodeJS.Timeout | undefined;
-  private running: Promise<void> | undefined;
+  private readonly lanes = new ScopeLanes();
   private stopping = false;
   private started = false;
   cycles = 0;
@@ -531,16 +568,11 @@ export class RunScheduler {
 
   async tick(): Promise<void> {
     if (this.stopping) return;
-    if (this.running) return this.running;
-    this.running = (async () => {
-      this.cycles++;
-      for (const scope of await this.options.scopes()) {
-        await this.options.pipeline.drain(scope).catch(error => {
-          (this.options.logger ?? console).error('superagent_drain_failed', error);
-        });
-      }
-    })().finally(() => { this.running = undefined; });
-    return this.running;
+    this.cycles++;
+    const scopes = await this.options.scopes();
+    await Promise.all(scopes.map(scope => this.lanes.joinOrStart(scope, () => this.options.pipeline.drain(scope).then(() => {}, error => {
+      (this.options.logger ?? console).error('superagent_drain_failed', error);
+    }))));
   }
 
   async stop(): Promise<void> {
@@ -548,6 +580,6 @@ export class RunScheduler {
     this.started = false;
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
-    await this.running;
+    await this.lanes.idle();
   }
 }

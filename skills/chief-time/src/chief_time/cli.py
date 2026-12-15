@@ -35,6 +35,8 @@ def out(value):
 
 
 def actor(s,h,generation):
+    from .deployment import native_only
+    native_only(s)
     p=s.check_generation(generation,auto=False)
     terminal=os.environ.get("HC_TERMINAL_ID")
     if not terminal or terminal!=p["binding"]["address"]:
@@ -267,6 +269,8 @@ def driver(s,h,interval):
         except BlockingIOError:
             raise Conflict("driver already running")
         from . import deployment
+        if deployment.engine(s.root)=="superagent":
+            return deployment.supervise_superagent(s,lock)
         s.recover_transport()
         changed=threading.Event()
         stop=threading.Event()
@@ -372,7 +376,7 @@ def parser():
     p=cmd("topic-update","id");p.add_argument("--brief");p.add_argument("--goal");p.add_argument("--generation",type=int)
     p=cmd("topic-show","id");p.add_argument("--advance",action="store_true")
     cmd("topics")
-    p=cmd("add","id","goal");p.add_argument("--acceptance",required=True);p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept","retire"],default=[])
+    p=cmd("add","id","goal");p.add_argument("--acceptance",required=True);p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept","retire","environment","permission"],default=[])
     p.add_argument("--priority",type=int,default=0);p.add_argument("--auto",action="store_true")
     p.add_argument("--project",default="");p.add_argument("--spec-ref",default="")
     p.add_argument("--depends-on",action="append",default=[]);p.add_argument("--topic",default="")
@@ -385,7 +389,7 @@ def parser():
     for a in ("next-action","goal","acceptance","project","spec-ref"):p.add_argument("--"+a)
     p.add_argument("--priority",type=int);p.add_argument("--topic")
     p.add_argument("--depends-on",action="append");p.add_argument("--clear-dependencies",action="store_true")
-    p.add_argument("--evidence",action="append");p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept","retire"])
+    p.add_argument("--evidence",action="append");p.add_argument("--allow",action="append",choices=["send","launch","worktree","merge","rook","accept","retire","environment","permission"])
     p.add_argument("--delivery",help="accepted native Worker reply ID")
     p.add_argument("--delivery-evidence",help="fact:<id>@<read-back version>; the milestone fact must cite the repository/PR artifact pinned at that version")
     p.add_argument("--confirmed-by",help="the user's unsettled message id; the milestone fact must cite it")
@@ -441,6 +445,13 @@ def parser():
     p=cmd("launch","id");p.add_argument("--generation",type=int,required=True);p.add_argument("--revision",type=int,required=True);p.add_argument("--wake");p.add_argument("--cwd",required=True);p.add_argument("--on");p.add_argument("--intent-ref")
     group=p.add_mutually_exclusive_group(required=True);group.add_argument("--argv-json");group.add_argument("--profile")
     p=cmd("reconcile-action","action","state","evidence")
+    p=cmd("resolve-effect");p.add_argument("--todo",required=True);p.add_argument("--operation",required=True)
+    p.add_argument("--outcome",choices=["confirmed","absent"],required=True);p.add_argument("--evidence",required=True)
+    p=cmd("grant-environment");p.add_argument("--todo",required=True);p.add_argument("--runtime",choices=["claude-code"],required=True);p.add_argument("--home",required=True);p.add_argument("--claude-dir",required=True);p.add_argument("--operation",choices=["install"],required=True)
+    cmd("revoke-environment","grant")
+    p=cmd("grant-permission");p.add_argument("--todo",required=True);p.add_argument("--worker",required=True,help="bound worker address with a pending native approval or question");p.add_argument("--decision",choices=["allow_once","deny","answer"],required=True)
+    p.add_argument("--answers",type=json.loads,help='with --decision answer: JSON [{"question_id":"q0","picks":[0],"other":"..."}]')
+    p=cmd("revoke-permission");p.add_argument("--todo",required=True);p.add_argument("--worker",required=True,help="bound worker address whose pending native prompt you decided")
     p=cmd("note","id","kind","scope","body","source");p.add_argument("--generation",type=int)
     p=cmd("notes");p.add_argument("--scope")
     cmd("note-show","id");cmd("forget-note","id")
@@ -450,7 +461,7 @@ def parser():
     cmd("profile-export","archive")
     cmd("profile-import","archive")
     cmd("attach","member","address")
-    p=cmd("start");p.add_argument("--terminal");p.add_argument("--pi-ref");p.add_argument("--profile");p.add_argument("--cwd");p.add_argument("--manual",action="store_true");p.add_argument("--replace",action="store_true")
+    p=cmd("start");p.add_argument("--engine",choices=("native","superagent"),default="native");p.add_argument("--terminal");p.add_argument("--pi-ref");p.add_argument("--profile");p.add_argument("--cwd");p.add_argument("--manual",action="store_true");p.add_argument("--replace",action="store_true")
     cmd("stop")
     p=cmd("service-spec");p.add_argument("--platform",choices=["linux","macos"],required=True);p.add_argument("--out",required=True)
     cmd("skill-path")
@@ -540,7 +551,10 @@ def main():
         if c=="attach":
             group_chat.human_only(s);out(identity.attach(s,h,a.member,a.address));page(s);return 0
         if c=="start":
-            group_chat.human_only(s);out(deployment.start(s,h,a.terminal,a.profile,a.cwd,not a.manual,a.replace,a.pi_ref));page(s);return 0
+            group_chat.human_only(s)
+            if a.engine=="superagent":out(deployment.start_superagent(s,h))
+            else:out(deployment.start(s,h,a.terminal,a.profile,a.cwd,not a.manual,a.replace,a.pi_ref))
+            page(s);return 0
         if c=="stop":
             from . import handoff
             group_chat.human_only(s);out(s.set_mode("stopped"));handoff.clear_start(s.root);page(s);return 0
@@ -911,6 +925,22 @@ def main():
             if c=="launch" and confirmed:
                 reconcile_launches(s,h)
                 identity.reconcile(s,h)
+        elif c=="grant-environment":
+            import platform
+            from .superagent_bridge import environment,environment_snapshot
+            group_chat.human_only(s)
+            home,claude_dir=os.path.realpath(a.home),os.path.realpath(a.claude_dir)
+            with environment_snapshot() as (script,fingerprint):code,health=environment(script,"doctor","--home",home,"--claude-dir",claude_dir)
+            if not health.get("version"):raise Conflict("superagent-environment did not report its version")
+            out({**s.grant_environment(a.todo,platform.node(),a.runtime,home,claude_dir,a.operation,health["version"],fingerprint),"doctor":health})
+        elif c=="revoke-environment":
+            group_chat.human_only(s);s.revoke_environment(a.grant);out({"revoked":a.grant})
+        elif c=="grant-permission":
+            group_chat.human_only(s)
+            out(s.queue_native_decision(a.todo,a.worker,h.herdr_read("card",a.worker),a.decision,a.answers))
+        elif c=="revoke-permission":
+            group_chat.human_only(s)
+            out(s.queue_native_decision(a.todo,a.worker,h.herdr_read("card",a.worker),"revoke"))
         elif c=="reconcile-action":
             if s.row("SELECT id FROM actions WHERE id=? AND kind='merge'",(a.action,)):
                 raise Conflict("use delivery-reconcile for actual remote merge evidence")
@@ -921,6 +951,9 @@ def main():
             if a.state not in ("confirmed","absent") or not a.evidence.strip():
                 raise Conflict("reconcile requires confirmed/absent and concrete evidence")
             s.action_result(a.action,a.state,{"evidence":a.evidence});out({"action":a.action,"state":a.state})
+        elif c=="resolve-effect":
+            group_chat.human_only(s)
+            out(s.queue_effect_resolution(a.todo,a.operation,a.outcome,a.evidence))
         elif c=="note":
             if a.generation is not None:actor(s,h,a.generation)
             s.note(a.id,a.kind,a.scope,a.body,a.source);out({"note":a.id})
@@ -932,6 +965,7 @@ def main():
             out(r)
         elif c=="forget-note":s.retire_note(a.id);out({"retired":a.id})
         elif c=="tick":
+            deployment.native_only(s)
             with (s.root/"driver.lock").open("a") as lock:
                 try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
                 except BlockingIOError:raise Conflict("driver already running")

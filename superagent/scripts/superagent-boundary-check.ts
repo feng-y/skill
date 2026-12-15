@@ -27,8 +27,8 @@ for (const file of await files(join(core, 'src'))) {
 
 const metadata = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as { exports?: Record<string, unknown> };
 const exported = Object.keys(metadata.exports ?? {}).sort();
-if (JSON.stringify(exported) !== JSON.stringify(['.', './adapters/mysql', './adapters/sqlite', './testing'])) {
-  errors.push('package.json must export ".", "./adapters/mysql", "./adapters/sqlite" and "./testing"');
+if (JSON.stringify(exported) !== JSON.stringify(['.', './adapters/mysql', './adapters/native-interaction', './adapters/sqlite', './testing'])) {
+  errors.push('package.json must export ".", "./adapters/mysql", "./adapters/native-interaction", "./adapters/sqlite" and "./testing"');
 }
 
 if (errors.length) {

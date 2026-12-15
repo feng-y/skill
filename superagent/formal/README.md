@@ -23,6 +23,7 @@ Positive models are finite and exhaustive. TLC is told the exact constants in ea
 | Deferred | 2 | n/a | 1 wait/scope | n/a | answer/approve/deny/consume/invalidate, scope binding |
 | Memory | 2 | n/a | 2 source keys × 2 digests, 1 message | n/a | dedupe, reported only after sent |
 | Outbox | 2 | 2 | 1 message/scope | clock 3, attempts 2 | claim fencing, effect vs receipt, expiry→unconfirmed, status reconciliation |
+| Effect | 3 (status, idempotent, person) | 2 | 1 Run + 1 effect/scope | clock 3, lease 1, attempts 2 | Run intent+ack atomic, claim fencing, recheck/deny/revoke, unknown → status/idempotent requeue/person, uncertain retry |
 | Lifecycle | n/a | n/a | 2 events, 1 timer, 1 message | n/a | start/stop/restart/wake, independent schedulers |
 | CompositionAtomic | 2 | 2 | work + timer event/scope | clock 1, 2 generations | X01/X03/X04/X05/X06 cross-boundary; effect vs receipt |
 | CompositionDeferred | 2 | 2 | work + answer event/scope | clock 1, 2 generations | X02 approval/consume/crash |
@@ -34,7 +35,9 @@ claim that the omitted feature is unverified in the other model.
 The negative controls under `formal/negative/` deliberately remove one guard each:
 scope-free event writes, resend from `unconfirmed`, re-claim of an expired outbox lease,
 foreign-scope answer, admit without the one-active-run guard, release of an expired Run
-lease, and delivery without advancing a timer. Their TLC logs contain the counterexample
+lease, delivery without advancing a timer, and for `Effect`: re-execution of an expired
+claim, `absent` accepted while a send is in flight, blind requeue of a non-idempotent
+`unknown`, execute without the allow recheck, an external call inside the Run, and a host pause that spends the attempt. Their TLC logs contain the counterexample
 traces that the script requires.
 
 ## Actions → implementation → tests
@@ -49,6 +52,8 @@ traces that the script requires.
 | `Deferred.Open/Answer/Consume/Recheck/Invalidate` | `DeferredRequests.*`, `DeferredCoordinator.*` | wait doc; immutable operation digest; answer and wake event share the caller transaction | Deferred tests 5–6 |
 | `Memory.Remember/Duplicate/Report` | `MemoryStore.remember/recordReported` | processed digest map; reported only after dispatcher success | Memory test 7 |
 | `Outbox.Enqueue/Claim/SendExternal/RecordSent/RecordUnknown/RecordFailed/Expire/Crash/Reconcile/Report` | `OutboxStore.*`, `OutboxDispatcher.*` | message doc + index; fenced claim; external send is a separate step from the receipt; expired claim becomes `unconfirmed` and never resends blindly | Outbox test 8 |
+| `Effect.Commit/Claim/Recheck/Deny/Execute/Confirm/Fail/Unknown/Expire/Reconcile*/RequeueIdempotent/PersonResolve/Revoke` | `RunPipeline.apply` (intents), `EffectStore.*`, `EffectDispatcher.*`, `SuperAgent.resolveEffect` | effect doc + index; intent in the Run completion transaction; fenced claim; execute is a separate step from its receipt; every settlement submits one receipt event in the same transaction | `test/effects.test.ts` F1–F9 |
+| `Effect.Pause/Resume/Defer` | `EffectAuthorization` `defer`, `EffectResult` `deferred`, `SuperAgentOptions.effectScopes` | a deferred settlement returns the claimed attempt and submits no receipt | `test/effects.test.ts` F11–F12, `test/native-decision.test.ts` N8 |
 | `Lifecycle.Start/Begin/Finish/DeliverTimer/SendOutbox/Stop/Restart` | `SuperAgent.start/stop/tick/restart`, `RunScheduler`/`TimerScheduler` | durable work outlives stop; in-flight Run is awaited | SuperAgent test 9 |
 | `CompositionAtomic.*` | `RunPipeline.apply`, `SuperAgent.submit/schedule/answer`, `OutboxDispatcher` | event+memory+outbox+run release in one transaction; timer event+advance in one transaction | X01, X03, X04, X05, X06 |
 | `CompositionDeferred.*` | `RunPipeline.execute` deferred branch, `DeferredCoordinator.recheck/consume` | answer+wake atomic; consume before runtime; receipt dedupe | X02 |
@@ -74,6 +79,10 @@ substitute for the G1/G2 tests against the real `DocumentStore` and facade.
 - `Outbox`: one external send per message, reported only after a durable `sent` receipt,
   settled lease free, claim shape, retry/attempt bound, sent implies an effect, an expired
   or crashed inflight claim becomes `unconfirmed` and is resolved only by `status`.
+- `Effect`: one external effect per operation, confirmed implies the effect, denied and
+  failed imply no effect and none in flight, execute only after an allow recheck in the same
+  claim, intent recorded exactly when the event is acknowledged, no effect without an intent,
+  settled lease free, claim shape, attempt bound.
 - `Lifecycle`: stopped has no in-flight Run, one Run at a time, event/timer/outbox custody,
   no double send/delivery.
 - `CompositionAtomic`: per-scope one Run, completed event implies memory/outbox, timer once

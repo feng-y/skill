@@ -17,8 +17,8 @@ if [ -z "$JAR" ]; then
 fi
 if [ ! -f "$JAR" ]; then echo "TLA2TOOLS jar not found; set TLA2TOOLS" >&2; exit 2; fi
 
-POSITIVE="component/DocumentStore component/EventLog component/TimerStore component/RunHost component/Deferred component/Memory component/Outbox component/Lifecycle composition/CompositionAtomic composition/CompositionDeferred"
-NEGATIVE="negative/EventLogScopeBug negative/OutboxResend negative/OutboxExpiredReclaim negative/DeferredForeign negative/RunDouble negative/RunReleaseExpired negative/TimerDouble"
+POSITIVE="${FORMAL_POSITIVE-component/DocumentStore component/EventLog component/TimerStore component/RunHost component/Deferred component/Memory component/Outbox component/Effect component/Lifecycle component/NativeDecision composition/CompositionAtomic composition/CompositionDeferred}"
+NEGATIVE="${FORMAL_NEGATIVE-negative/EventLogScopeBug negative/OutboxResend negative/OutboxExpiredReclaim negative/DeferredForeign negative/RunDouble negative/RunReleaseExpired negative/TimerDouble negative/EffectExpiredReclaim negative/EffectAbsentInflight negative/EffectBlindRequeue negative/EffectNoRecheck negative/EffectInRun negative/EffectPauseSpends negative/NativeNoClaim negative/NativeResendUnknown negative/NativeConfirmUnproven negative/NativeReanswer negative/NativeAbsentOnUnproven negative/NativeDeferredSpent negative/NativeRecoveryNoClaim}"
 
 "$JAVA" -version > "$EVIDENCE/toolchain.txt" 2>&1
 echo "tla2tools=$JAR" >> "$EVIDENCE/toolchain.txt"
@@ -27,7 +27,7 @@ echo "node=$(node --version 2>/dev/null || echo unavailable)" >> "$EVIDENCE/tool
 "$JAVA" -cp "$JAR" tlc2.TLC -help 2>&1 | head -4 | sed 's/\x1b\[[0-9;]*m//g' >> "$EVIDENCE/toolchain.txt"
 
 work="$(mktemp -d /tmp/superagent-formal-XXXXXX)"
-summary="$EVIDENCE/summary.tsv"
+summary="$EVIDENCE/${FORMAL_SUMMARY:-summary.tsv}"
 : > "$summary"
 printf "kind\tspec\tsany\ttlc\tdistinct\tgenerated\tdepth\texpected\tactual\n" >> "$summary"
 failed=0
@@ -42,10 +42,14 @@ run_case() {
   if [ ! -f "$file" ] || [ ! -f "$cfg" ]; then
     echo "missing $rel" >&2; failed=1; return
   fi
-  "$JAVA" -cp "$JAR" tla2sany.SANY "$file" > "$sany_log" 2>&1
+  # Stage the case beside the component modules so a negative control can EXTENDS the real spec.
+  local stage="$work/$name/src"
+  mkdir -p "$stage"
+  cp "$ROOT"/formal/component/*.tla "$stage/"
+  cp "$file" "$cfg" "$stage/"
+  (cd "$stage" && "$JAVA" -cp "$JAR" tla2sany.SANY "$name.tla") > "$sany_log" 2>&1
   sany_status=$?
-  mkdir -p "$work/$name"
-  timeout 600 "$JAVA" -cp "$JAR" tlc2.TLC -config "$cfg" -workers 4 -metadir "$work/$name" "$file" > "$tlc_log" 2>&1
+  timeout 900 "$JAVA" -cp "$JAR" tlc2.TLC -config "$stage/$name.cfg" -workers "${TLC_WORKERS:-4}" -metadir "$work/$name" "$stage/$name.tla" > "$tlc_log" 2>&1
   tlc_status=$?
   distinct="$(grep -oE '[0-9,]+ distinct states found' "$tlc_log" | tail -1 | tr -dc '0-9')"
   generated="$(grep -oE '[0-9,]+ states generated' "$tlc_log" | tail -1 | tr -dc '0-9')"

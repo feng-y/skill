@@ -18,6 +18,11 @@ introducing a second semantic owner.
 | ChiefWake | Two event identities, one open wake, transport failure, late claim, bounded recovery, manual mode, one controller replacement, atomic disposition | 454 reachable states, 1,408 steps, 9 rules hold (including NoDeadlock) |
 | ChiefAction | Two independent Todos, one stable effect intent each, generations 0/1 and revisions 0/1, unknown external outcome, authority revocation, acceptance proof | 59,576 reachable states; 9 rules hold (including NoDeadlock) |
 | ChiefAction single | Same model, one Todo for readable projection | 476 reachable states, 1,628 steps; 9 rules hold |
+| ChiefEnvironment | Environment repair executor: two Todos with one grant each, two concurrent executors, target lock, crash, revoke, version change, generation and revision change, lock-free status | 17,004,208 distinct states, depth 25; 5 invariants and 1 action property hold; 6 negative controls violate their rule |
+| ChiefRecovery | Repair flow per Todo: drift, grant match, repair, Worker resume by send, receipt, completion or person decision | 20,088,324 distinct states, depth 35; 7 invariants hold; 5 negative controls violate their rule |
+| ChiefArtifact | Repair bytes and writers: two Profiles on one target, PATH artifact replaced at any step, parent crash with a live installer child, timeout, lock-guarded status | 26,470 distinct states, depth 39; 5 invariants and 1 action property hold; 6 negative controls violate their rule |
+
+`model/verify-environment.sh <logdir>` reproduces the last three rows. It checks the TLC exit code and the named outcome, and `MODELS=<names>` selects models.
 
 The checked Mermaid projections are `model/ChiefWake.mmd` and
 `model/ChiefAction.single.mmd`. The full two-Todo model exceeds the upstream
