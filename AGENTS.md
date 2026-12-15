@@ -53,10 +53,6 @@
 
 `Goal` 不属于稳定跨 Skill semantic model。若一个抽象 outcome 真的增加 decision information，把它落到 Problem、Draft、Constraint、Decision 或 Acceptance；不要维护独立 Goal artifact / field / lifecycle。
 
-## SuperAgent shared capability boundary
-
-SuperAgent 是 [Always-on Agent Custom Build](superagent/README.md) 的通用实现。判断归属只看能力是否可以由其他 SuperAgent 使用场景复用，而不是是否首先由 Hoopoe 提出或验证。通用机制归 SuperAgent（Core 或其共享组件/适配器），Hoopoe、Rook 等应用通过公开契约消费，不互相依赖来复用通用能力。应用只拥有自己的业务事实、具体授权来源、策略、交互与宿主适配。共享能力缺失时优先补 SuperAgent 已有组件；应用中的临时兼容实现须明确迁移与退出路径，不固化第二套状态机或事实源。Review 时用不依赖具体应用的调用场景检查边界，具体划分以 SuperAgent README 的现有组件及验收契约为准。
-
 ## Verifier / eval / control-plane boundary
 
 **Verify 是 capability，不是 lifecycle stage。** 可以在实现前收敛 proof obligation、实现中修正 proof premise、实现后判断 realized result；不得强制每个 Issue / PR 都经过 Verify。
