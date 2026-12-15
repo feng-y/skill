@@ -287,6 +287,16 @@ class HumanSendTests(unittest.TestCase):
         poll=self.poll()
         self.assertEqual((poll["human"],poll["todos"]),([],["todo-a"]))
 
+    def test_manual_keeps_a_reply_confirmed_person_send_in_scope_so_its_effect_settles(self):
+        aid=self.queued()
+        self.assertTrue(self.store.admit_human_send(aid))
+        self.store.set_mode("manual")
+        self.store.db.execute("UPDATE actions SET state='confirmed',receipt=? WHERE id=?",
+                              (json.dumps({"native_reply":"r1","source":"codex","transport_uncertain":True}),aid))
+        self.assertEqual(self.poll()["todos"],["todo-a"])
+        self.store.db.execute("UPDATE actions SET receipt=? WHERE id=?",(json.dumps({"sent":True}),aid))
+        self.assertEqual(self.poll()["todos"],[])
+
     def test_manual_poll_ingests_native_controls_on_a_manual_todo_in_order(self):
         self.queued()
         self.store.set_mode("manual")

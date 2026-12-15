@@ -19,9 +19,9 @@ EOF
 }
 hcstate() { hc get "$1" | python3 -c 'import json,sys;print((json.load(sys.stdin).get("status") or {}).get("state"))'; }
 wait_for() { for _ in $(seq "$1"); do sleep 5; eval "$2" && return 0; done; return 1; }
-marks() { python3 - "$1" "$2" <<'EOF'
+marks() { python3 - "$@" <<'EOF'
 import json,sys,pathlib,os
-cwd,aid=sys.argv[1],sys.argv[2]
+cwd,aid,tag=sys.argv[1],sys.argv[2],(sys.argv[3:] or ["chief-msg"])[0]
 home=pathlib.Path(os.environ.get("CODEX_HOME",pathlib.Path.home()/".codex"))/"sessions"
 n=0
 for f in home.rglob("*.jsonl"):
@@ -32,7 +32,7 @@ for f in home.rglob("*.jsonl"):
             if not l.strip(): continue
             r=json.loads(l); p=r.get("payload") or {}
             if r.get("type")=="response_item" and p.get("type")=="message" and p.get("role")=="user":
-                n+=json.dumps(p.get("content")).count("[chief-msg:"+aid+"]")
+                n+=json.dumps(p.get("content")).count("["+tag+":"+aid+"]")
 print(n)
 EOF
 }
@@ -47,6 +47,12 @@ cat > "$T/bin/hc" <<EOF
 last="\${@: -1}"
 if [ "\$1" = send ] && printf '%s\n' "\$last" | grep -q "s5-lost-receipt-probe"; then
   "$real" "\$@" > "$T/lost.receipt" 2>&1
+  echo "connection lost"
+  exit 0
+fi
+if [ "\$1" = send ] && printf '%s\n' "\$last" | grep -q "s5-unseen-receipt-probe"; then
+  set -- "\${@:1:\$((\$#-1))}" "\${last//\\[chief-msg:/[probe-msg:}"
+  "$real" "\$@" > "$T/unseen.receipt" 2>&1
   echo "connection lost"
   exit 0
 fi
@@ -74,7 +80,7 @@ ct bind s5-msg "$W" >/dev/null
 started=$(ct start --engine superagent)
 hc rm "$(echo "$started" | python3 -c 'import json,sys;print(json.load(sys.stdin)["driver"]["address"])')" >/dev/null 2>&1
 ct mode manual >/dev/null
-check "the SuperAgent Profile starts in manual" "$(q "SELECT mode FROM chief WHERE slot=1") $(q "SELECT status FROM todos WHERE id='s5-msg'")" "manual active"
+check "the SuperAgent Profile starts in manual with the Todo live" "$(q "SELECT mode FROM chief WHERE slot=1") $(q "SELECT status FROM todos WHERE id='s5-msg'")" "manual pending"
 D=$(hc run --json --bg --no-parent --no-notify --name sa-p2-s5-driver --label sa-p2=s5-accept --cwd "$T" -- bash -c "'$T/ct' driver --interval 5 2>&1 | tee '$T/driver.log'" | addr)
 wait_for 24 'pgrep -f "host.ts --root $R" >/dev/null'
 
@@ -109,16 +115,21 @@ check "after resume the held message is delivered once through its Effect" "$(ac
 ct mode manual >/dev/null
 check "the Profile returns to manual for unknown settlement" "$(q "SELECT mode FROM chief WHERE slot=1")" "manual"
 aid3=$(say "s5-lost-receipt-probe")
-wait_for 24 '[ "$(action_state "$aid3")" = unknown ] && [ "$(effstate "hoopoe:human:$aid3")" = unknown ]'
 wait_for 12 '[ "$(marks "$T/w" "$aid3")" = 1 ]'
-check "a lost receipt leaves the action and Effect unknown while the real send reached the Worker" "$(action_state "$aid3") $(effstate "hoopoe:human:$aid3") $(marks "$T/w" "$aid3") $(grep -c '"started"' "$T/lost.receipt")" "unknown unknown 1 1"
+wait_for 36 '[ "$(action_state "$aid3")" = confirmed ] && [ "$(effstate "hoopoe:human:$aid3")" = confirmed ]'
+check "in manual, a lost receipt the Worker answered settles its Effect by status, sent once" "$(action_state "$aid3") $(eff "hoopoe:human:$aid3") $(marks "$T/w" "$aid3") $(grep -c '"started"' "$T/lost.receipt")" "confirmed confirmed|1|status| 1 1"
+
+aid5=$(say "s5-unseen-receipt-probe")
+wait_for 24 '[ "$(action_state "$aid5")" = unknown ] && [ "$(effstate "hoopoe:human:$aid5")" = unknown ]'
+wait_for 12 '[ "$(marks "$T/w" "$aid5" probe-msg)" = 1 ]'
+check "a send Hoopoe cannot see reached the Worker and leaves the action and Effect unknown" "$(action_state "$aid5") $(effstate "hoopoe:human:$aid5") $(marks "$T/w" "$aid5" probe-msg) $(marks "$T/w" "$aid5")" "unknown unknown 1 0"
 sleep 22
-check "the unknown person send is never resent" "$(action_state "$aid3") $(effstate "hoopoe:human:$aid3") $(marks "$T/w" "$aid3")" "unknown unknown 1"
-evidence3="Worker transcript holds exactly one [chief-msg:$aid3]"
-ct resolve-effect --todo s5-msg --operation "hoopoe:human:$aid3" --outcome confirmed --evidence "$evidence3" >/dev/null
-wait_for 24 '[ "$(action_state "$aid3")" = confirmed ] && [ "$(effstate "hoopoe:human:$aid3")" = confirmed ]'
-check "a person's confirmed evidence settles the unknown Effect and its action" "$(eff "hoopoe:human:$aid3") $(action_state "$aid3")" "confirmed|1|person|$evidence3 confirmed"
-check "the confirmed settlement receipt carries the person's evidence and the control row was acknowledged" "$(q "SELECT count(*) FROM superagent_document_v1 WHERE document_scope='superagent-event' AND json_extract(content,'\$.payload.operationId')='hoopoe:human:$aid3' AND json_extract(content,'\$.payload.settledBy')='person' AND json_extract(content,'\$.payload.personEvidence')='$evidence3'") $(q "SELECT settled FROM inbox WHERE kind='effect.resolve' AND json_extract(payload,'\$.operationId')='hoopoe:human:$aid3'")" "1 1"
+check "the unknown person send is never resent" "$(action_state "$aid5") $(effstate "hoopoe:human:$aid5") $(marks "$T/w" "$aid5" probe-msg) $(marks "$T/w" "$aid5")" "unknown unknown 1 0"
+evidence5="Worker transcript holds exactly one [probe-msg:$aid5]"
+ct resolve-effect --todo s5-msg --operation "hoopoe:human:$aid5" --outcome confirmed --evidence "$evidence5" >/dev/null
+wait_for 24 '[ "$(action_state "$aid5")" = confirmed ] && [ "$(effstate "hoopoe:human:$aid5")" = confirmed ]'
+check "a person's confirmed evidence settles the unknown Effect and its action" "$(eff "hoopoe:human:$aid5") $(action_state "$aid5")" "confirmed|1|person|$evidence5 confirmed"
+check "the confirmed settlement receipt carries the person's evidence and the control row was acknowledged" "$(q "SELECT count(*) FROM superagent_document_v1 WHERE document_scope='superagent-event' AND json_extract(content,'\$.payload.operationId')='hoopoe:human:$aid5' AND json_extract(content,'\$.payload.settledBy')='person' AND json_extract(content,'\$.payload.personEvidence')='$evidence5'") $(q "SELECT settled FROM inbox WHERE kind='effect.resolve' AND json_extract(payload,'\$.operationId')='hoopoe:human:$aid5'")" "1 1"
 
 aid4=$(say "s5-absent-receipt-probe")
 wait_for 24 '[ "$(action_state "$aid4")" = unknown ] && [ "$(effstate "hoopoe:human:$aid4")" = unknown ]'
