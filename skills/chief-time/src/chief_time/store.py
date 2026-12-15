@@ -1444,7 +1444,7 @@ class Store:
             if p["transfer_id"]:raise Conflict("profile exported; source is fenced")
             if p["binding"] and p["mode"]=="auto":raise Conflict("stop the native Chief before switching this Profile to SuperAgent")
             if self.open_wake():raise Conflict("settle the open native wake before switching this Profile to SuperAgent")
-            # On resume every in-flight action belongs to a SuperAgent Effect, which only the running host can settle.
+            # On resume every in-flight action belongs to a SuperAgent Effect, which the running host reconciles by status.
             if not resume and self.row("SELECT 1 FROM actions WHERE state IN ('prepared','unknown')"):
                 raise Conflict("resolve prepared or unknown native actions before switching this Profile to SuperAgent")
             if p["binding"]:

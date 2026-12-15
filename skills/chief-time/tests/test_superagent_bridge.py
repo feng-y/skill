@@ -293,6 +293,9 @@ class HumanSendTests(unittest.TestCase):
         self.store.set_mode("manual")
         self.store.db.execute("UPDATE todos SET status='cancelled' WHERE id='todo-a'")
         self.assertEqual(self.poll()["todos"],["todo-a"])
+        self.store.set_mode("auto")
+        poll=self.poll()
+        self.assertEqual((poll["todos"],poll["settling"]),([],["todo-a"]))
 
     def test_manual_keeps_a_reply_confirmed_person_send_in_scope_so_its_effect_settles(self):
         aid=self.queued()
@@ -301,6 +304,9 @@ class HumanSendTests(unittest.TestCase):
         self.store.db.execute("UPDATE actions SET state='confirmed',receipt=? WHERE id=?",
                               (json.dumps({"native_reply":"r1","source":"codex","transport_uncertain":True}),aid))
         self.assertEqual(self.poll()["todos"],["todo-a"])
+        self.store.db.execute("UPDATE todos SET status='cancelled' WHERE id='todo-a'")
+        self.assertEqual(self.poll()["todos"],[])
+        self.store.db.execute("UPDATE todos SET status='pending' WHERE id='todo-a'")
         self.store.db.execute("UPDATE actions SET receipt=? WHERE id=?",(json.dumps({"sent":True}),aid))
         self.assertEqual(self.poll()["todos"],[])
 

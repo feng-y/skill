@@ -74,7 +74,9 @@ def poll(req):
                            " ORDER BY id")
     # shortcut: every ended Todo that ever got a person's native decision stays listed; prune if this list grows large.
     settling = store.rows("SELECT DISTINCT i.todo_id AS id FROM inbox i JOIN todos t ON t.id=i.todo_id"
-                          " WHERE i.kind='native.decision' AND t.status IN ('completed','cancelled') ORDER BY id")
+                          " WHERE i.kind='native.decision' AND t.status IN ('completed','cancelled')"
+                          " UNION SELECT a.todo_id FROM actions a JOIN todos t ON t.id=a.todo_id WHERE a.sender='human'"
+                          " AND a.kind='send' AND a.state='unknown' AND t.status IN ('completed','cancelled') ORDER BY id")
     return {"profile": p["id"], "mode": p["mode"], "todos": [r["id"] for r in todos],
             "settling": [r["id"] for r in settling],
             "human": human_sends(store) if p["mode"] != "stopped" else [],
