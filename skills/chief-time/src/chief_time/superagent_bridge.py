@@ -73,6 +73,7 @@ def poll(req):
                            " AND json_extract(a.receipt,'$.transport_uncertain') AND t.status NOT IN ('completed','cancelled')))"
                            " ORDER BY id")
     # shortcut: every ended Todo that ever got a person's native decision stays listed; prune if this list grows large.
+    # An ended Todo with an unknown person send is listed until its send settles.
     settling = store.rows("SELECT DISTINCT i.todo_id AS id FROM inbox i JOIN todos t ON t.id=i.todo_id"
                           " WHERE i.kind='native.decision' AND t.status IN ('completed','cancelled')"
                           " UNION SELECT a.todo_id FROM actions a JOIN todos t ON t.id=a.todo_id WHERE a.sender='human'"

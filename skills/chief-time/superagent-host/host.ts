@@ -34,7 +34,7 @@ export function scopesFor(poll: Poll): Scope[] {
   return [scopeOf(poll.profile, null), ...(poll.mode === 'auto' ? poll.todos.map(todo => scopeOf(poll.profile, todo)) : [])];
 }
 
-/** A manual Profile still delivers queued person messages and reconciles their in-flight actions; an ended Todo settles a held native decision. */
+/** A manual Profile still delivers queued person messages and reconciles their in-flight actions; an ended Todo settles a held native decision or an unknown person send. */
 export function effectScopesFor(poll: Poll): Scope[] {
   const todos = new Set([...poll.todos, ...(poll.human ?? []).map(human => human.todo), ...(poll.settling ?? [])]);
   for (const row of poll.events) if (row.kind === 'native.decision' && row.todo) todos.add(row.todo);
