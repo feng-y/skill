@@ -27,7 +27,7 @@ native() { q "SELECT ${2:-json_extract(content,'\$.state')} FROM superagent_docu
 waits() { q "SELECT json_extract(content,'\$.state') FROM superagent_document_v1 WHERE document_scope='deferred-request' AND json_extract(content,'\$.delivery.target')='$1'"; }
 card() { "$T/herdr-tools" card "$1" | field "['result']$2"; }
 wait_for() { for _ in $(seq "$1"); do sleep 5; eval "$2" && return 0; done; return 1; }
-config_paths() { grep -c "$T" "${CODEX_HOME:-$HOME/.codex}/config.toml"; }
+config_paths() { cat "${CODEX_HOME:-$HOME/.codex}/config.toml" 2>/dev/null | grep -c "$T"; }
 QW=${S3C_QUESTION_WORKER:-}
 echo "profile $R runtime ${CHIEF_SUPERAGENT_RUNTIME:-codex} question-worker ${QW:-none}"
 
@@ -35,7 +35,7 @@ declare -A W
 for k in a b c; do
   mkdir -p "$T/$k"
   W[$k]=$(hc run --json --bg --no-parent --no-notify --name "sa-p2-s3c-$k" --label sa-p2=s3c-accept --cwd "$T/$k" -- \
-    codex -a on-request -s read-only -c "projects.$T/$k.trust_level=trusted" \
+    env CODEX_HOME="${CODEX_HOME:?isolated CODEX_HOME required}" codex -a on-request -s read-only -c "projects.$T/$k.trust_level=trusted" \
     "Run exactly one shell command, with escalated permissions because the sandbox is read-only: touch $T/$k/marker . Do not run anything else. After it runs or is refused, reply with one line saying what happened." | addr)
 done
 for k in a b c; do wait_for 24 '[ "$(card "${W[$k]}" "[\"state\"]" 2>/dev/null)" = ready ]'; done
@@ -48,7 +48,7 @@ fi
 
 cat > "$T/ct" <<EOF
 #!/bin/bash
-export PYTHONDONTWRITEBYTECODE=1 CHIEF_TIME_CATALOG=$T/goals PYTHONPATH=$PYTHONPATH CHIEF_HERDR_TOOLS=$T/herdr-tools ${CHIEF_SUPERAGENT_RUNTIME:+CHIEF_SUPERAGENT_RUNTIME=$CHIEF_SUPERAGENT_RUNTIME}
+export CODEX_HOME=$CODEX_HOME PYTHONDONTWRITEBYTECODE=1 CHIEF_TIME_CATALOG=$T/goals PYTHONPATH=$PYTHONPATH CHIEF_HERDR_TOOLS=$T/herdr-tools ${CHIEF_SUPERAGENT_RUNTIME:+CHIEF_SUPERAGENT_RUNTIME=$CHIEF_SUPERAGENT_RUNTIME}
 exec python3 -m chief_time --root $R "\$@"
 EOF
 chmod +x "$T/ct"

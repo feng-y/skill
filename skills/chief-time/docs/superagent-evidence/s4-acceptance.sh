@@ -72,7 +72,7 @@ EOF
 chmod +x "$T/bin/hc"
 cat > "$T/ct" <<EOF
 #!/bin/bash
-export PATH=$T/bin:\$PATH PYTHONDONTWRITEBYTECODE=1 CHIEF_TIME_CATALOG=$T/goals PYTHONPATH=$PYTHONPATH ${CHIEF_SUPERAGENT_RUNTIME:+CHIEF_SUPERAGENT_RUNTIME=$CHIEF_SUPERAGENT_RUNTIME}
+export CODEX_HOME=$CODEX_HOME PATH=$T/bin:\$PATH PYTHONDONTWRITEBYTECODE=1 CHIEF_TIME_CATALOG=$T/goals PYTHONPATH=$PYTHONPATH ${CHIEF_SUPERAGENT_RUNTIME:+CHIEF_SUPERAGENT_RUNTIME=$CHIEF_SUPERAGENT_RUNTIME}
 exec python3 -m chief_time --root $R "\$@"
 EOF
 chmod +x "$T/ct"
@@ -81,7 +81,7 @@ declare -A W
 # workspace-write needs bwrap pivot_root, which this host refuses; the Worker runs unsandboxed in a disposable repository.
 for k in a b; do
   W[$k]=$(hc run --json --bg --no-parent --no-notify --name "sa-p2-s4-$k" --label sa-p2=s4-accept --cwd "$T/$k" -- \
-    codex -a never -s danger-full-access -c "projects.$T/$k.trust_level=trusted" | addr)
+    env CODEX_HOME="${CODEX_HOME:?isolated CODEX_HOME required}" codex -a never -s danger-full-access -c "projects.$T/$k.trust_level=trusted" | addr)
 done
 for k in a b; do wait_for 36 '[ "$(hcstate "${W[$k]}")" = idle ]'; done
 check "both Codex Workers start idle in their own repository" "$(hcstate "${W[a]}") $(hcstate "${W[b]}")" "idle idle"
@@ -143,7 +143,7 @@ check "every action on both Todos is settled" "$(q "SELECT count(*) FROM actions
 check "no Todo completed without a person" "$(q "SELECT count(*) FROM todos WHERE status='completed'")" "0"
 check "no Run failed" "$(grep -c '"outcome":"failed"' "$T/driver.log")" "0"
 check "stop ends the host" "$(pgrep -f "chief_time --root $R driver|host.ts --root $R" | wc -l)" "0"
-check "the Codex config holds no trust for the disposable folders" "$(grep -c "$T" "${CODEX_HOME:-$HOME/.codex}/config.toml")" "0"
+check "the Codex config holds no trust for the disposable folders" "$(cat "${CODEX_HOME:-$HOME/.codex}/config.toml" 2>/dev/null | grep -c "$T")" "0"
 for t in "${W[a]}" "${W[b]}" "$D"; do hc kill "$t" >/dev/null 2>&1; done; sleep 1
 for t in "${W[a]}" "${W[b]}" "$D"; do hc rm "$t" >/dev/null 2>&1; done
 check "disposable terminals removed, finished ones included" "$(hc ls --all --json --label sa-p2=s4-accept | python3 -c 'import json,sys;print(len(json.load(sys.stdin)["terminals"]))')" "0"
