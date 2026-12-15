@@ -70,7 +70,7 @@ def poll(req):
         # shortcut: such a Todo stays listed while live after its Effect settles; prune if manual polls grow slow.
         todos = store.rows("SELECT DISTINCT a.todo_id AS id FROM actions a JOIN todos t ON t.id=a.todo_id"
                            " WHERE a.sender='human' AND a.kind='send' AND (a.state='unknown' OR (a.state='confirmed'"
-                           " AND json_extract(a.receipt,'$.transport_uncertain'))) AND t.status NOT IN ('completed','cancelled')"
+                           " AND json_extract(a.receipt,'$.transport_uncertain') AND t.status NOT IN ('completed','cancelled')))"
                            " ORDER BY id")
     # shortcut: every ended Todo that ever got a person's native decision stays listed; prune if this list grows large.
     settling = store.rows("SELECT DISTINCT i.todo_id AS id FROM inbox i JOIN todos t ON t.id=i.todo_id"

@@ -287,6 +287,13 @@ class HumanSendTests(unittest.TestCase):
         poll=self.poll()
         self.assertEqual((poll["human"],poll["todos"]),([],["todo-a"]))
 
+    def test_manual_keeps_an_unknown_person_send_on_an_ended_todo_in_scope(self):
+        aid=self.queued()
+        self.assertTrue(self.store.admit_human_send(aid))
+        self.store.set_mode("manual")
+        self.store.db.execute("UPDATE todos SET status='cancelled' WHERE id='todo-a'")
+        self.assertEqual(self.poll()["todos"],["todo-a"])
+
     def test_manual_keeps_a_reply_confirmed_person_send_in_scope_so_its_effect_settles(self):
         aid=self.queued()
         self.assertTrue(self.store.admit_human_send(aid))
@@ -445,7 +452,7 @@ class SuperAgentEngineTests(unittest.TestCase):
         from chief_time.store import Conflict
         self.switch()
         (self.root/"superagent").mkdir();(self.root/"superagent"/"superagent.db").write_bytes(b"")
-        self.unknown_native_action()
+        self.store.db.execute("UPDATE chief SET transfer_id='export-1' WHERE slot=1")
         with self.assertRaises(Conflict):
             self.switch()
         self.assertEqual(deployment.engine(self.root),"superagent")
@@ -470,6 +477,12 @@ class SuperAgentEngineTests(unittest.TestCase):
             result=deployment.start_superagent(self.store,None)
         self.assertEqual((result["engine"],self.store.profile()["mode"]),("superagent","auto"))
         self.assertEqual(self.store.row("SELECT state FROM actions WHERE id=?",(aid,))["state"],"unknown")
+        self.store.set_mode("stopped")
+        with self.store.tx():
+            self.store.db.execute("UPDATE actions SET sender='chief' WHERE id=?",(aid,))
+        with mock.patch.object(deployment,"start_driver",return_value={"state":"launched"}):
+            result=deployment.start_superagent(self.store,None)
+        self.assertEqual((result["engine"],self.store.profile()["mode"]),("superagent","auto"))
 
     def test_invalid_engine_config_fences_instead_of_falling_back_to_native(self):
         from chief_time import deployment
