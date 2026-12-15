@@ -1,3 +1,0 @@
----- MODULE EffectBlindRequeue ----
-EXTENDS Effect
-====

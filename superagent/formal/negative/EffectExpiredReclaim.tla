@@ -1,3 +1,0 @@
----- MODULE EffectExpiredReclaim ----
-EXTENDS Effect
-====

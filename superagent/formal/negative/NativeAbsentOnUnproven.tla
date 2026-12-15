@@ -1,3 +1,0 @@
----- MODULE NativeAbsentOnUnproven ----
-EXTENDS NativeDecision
-====

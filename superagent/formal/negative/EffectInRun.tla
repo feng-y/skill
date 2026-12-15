@@ -1,3 +1,0 @@
----- MODULE EffectInRun ----
-EXTENDS Effect
-====

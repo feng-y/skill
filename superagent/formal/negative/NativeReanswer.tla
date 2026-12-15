@@ -1,3 +1,0 @@
----- MODULE NativeReanswer ----
-EXTENDS NativeDecision
-====
