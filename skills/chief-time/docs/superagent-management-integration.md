@@ -643,3 +643,18 @@ The reviewer passed `2c792ac`. It ran the fixture through the real bridge, `inge
 The real B3 run showed one gap in `manual`. A lost-receipt send reached the Worker, and the Worker answered its marker. The reply intake then confirmed the action row with `transport_uncertain`, and the action was no longer `unknown`. The manual Effect scopes listed only Todos with an `unknown` person send, so the Todo left the scopes. Its `hoopoe.human` Effect stayed `unknown` and was never reconciled until the Profile returned to `auto` or a person settled it. Nothing was resent. In `auto` the same case settles by status, as S4 shows.
 
 `poll` now also lists, in `manual`, live Todos whose person send was confirmed by a Worker reply after an uncertain transport, so status reconciliation settles the Effect. Such a Todo stays listed while live (`shortcut:` in `poll`). The live filter applies only to this new case. A Todo with an `unknown` person send stays listed even after it ends, so claim expiry and a person's settlement still reach its Effect. In `auto` too, `settling` now carries an ended Todo with an `unknown` person send into the Effect scopes, not the Run scopes. `s5-acceptance.sh` now checks this case for real. It also keeps a deterministic person-settled leg: the hc wrapper rewrites the marker of one probe, so Hoopoe cannot see the Worker's reply and only the person's evidence can settle the Effect.
+
+### Real-machine acceptance on the final candidate
+
+Each run used one real Codex Worker or more under an isolated `CODEX_HOME` with its own device login. The person authorized trust per run, only for the disposable Worker folders, with no config write. The logs are sanitized. The verdict lines equal those of the raw logs.
+
+| Log | Candidate | Result |
+| --- | --- | --- |
+| `s3c-run5-20261215.log` | 8607ddb, clean | 12/12, question leg skipped |
+| `s4-run4-20261215.log` | 8607ddb, clean | 18/18 |
+| `s5-run1-20261215.log` | 183d02a, clean | 26/26 |
+
+- Two earlier S3c attempts on 4363645 are not product failures. The `hc` daemon does not pass the caller's `CODEX_HOME` through, so attempt 1 ran its Workers and Chief against the real `~/.codex`, and no Worker reached a ready prompt. Attempt 2 ran a script copy outside the repository, so it tested no candidate code. 8607ddb sets `CODEX_HOME` on every Worker launch and in the `ct` wrapper.
+- S5 on 26a5465 gave 23/25. One failure was a script expectation (a new Todo is `pending`). The other is the manual gap that 183d02a fixes (see above).
+- The later commits change code that these runs do not reach. In `aff8ae6` and `bc6a16d`, resume applies only to a Profile that SuperAgent already owns, and every run starts with a first switch. In `bc6a16d` and `ad7e4e5`, the scope changes apply only to ended Todos, and no run ends a Todo. S3c and S4 run in `auto`, and `183d02a` changes only the `manual` branch. These runs therefore stand as the evidence for the head.
+- The question leg has no real-machine run after `fad9c5a` (`s3c-run4-question-20261214.log`).
