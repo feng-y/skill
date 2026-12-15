@@ -390,3 +390,21 @@ for (const revoked of [false, true]) {
     store.close();
   });
 }
+
+test('N13: an attempt that freshly admits the Wait returns it on deferral even after an earlier expired claim', async () => {
+  let now = 1000, calls = 0;
+  const idempotent: EffectExecutor = { idempotent: true, authorize: () => 'allow', async execute() { calls++; return { status: 'deferred' }; } };
+  const { agent, store } = host(new Port(), async () => ({ state: 'completed' }), { 'native.permission': idempotent }, () => now);
+  const id = await agent.deferred.open(repoA, { ...nativeWait(repoA, request('r1'), 'native.permission'), runId: 'run', eventId: 'event' });
+  await agent.answer(repoA, id, 'approve');
+  await agent.effects.claim(repoA, { instance: 'crashed', leaseMs: 1000 });
+  now += 5000;
+  await agent.dispatchEffects();
+  const requeued = await agent.effects.get(repoA, 'deferred:' + id);
+  assert.deepEqual([requeued?.state, requeued?.uncertain, (await agent.deferred.get(repoA, id))?.state], ['pending', true, 'approved']);
+  now += 5000;
+  await agent.dispatchEffects();
+  assert.equal(calls, 1);
+  assert.equal(await agent.deferred.revoke(repoA, id), 'invalidated', 'a deferral that made no call leaves the decision revocable');
+  store.close();
+});

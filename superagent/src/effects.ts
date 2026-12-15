@@ -390,8 +390,9 @@ export class EffectDispatcher {
     try {
       const notSent = result.status === 'deferred' || (result.status === 'failed' && result.retryable);
       await this.commit(scope, async db => {
+        // A release exists only when this attempt spent the Wait, so no earlier attempt delivered it.
         // Match answer's Wait-before-Effect lock order. A lost claim rolls back the release.
-        if (notSent && priorUncertain === false) await admission?.release?.(db);
+        if (notSent) await admission?.release?.(db);
         return effects.settle(scope, effect.operationId, claimId, result.status === 'confirmed'
           ? { state: 'confirmed', ...(result.receipt !== undefined ? { receipt: result.receipt } : {}) }
           : result.status === 'deferred' ? { state: 'deferred', retryDelayMs: this.retryDelayMs }
