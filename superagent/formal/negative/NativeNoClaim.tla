@@ -1,3 +1,0 @@
----- MODULE NativeNoClaim ----
-EXTENDS NativeDecision
-====

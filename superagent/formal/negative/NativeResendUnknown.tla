@@ -1,3 +1,0 @@
----- MODULE NativeResendUnknown ----
-EXTENDS NativeDecision
-====

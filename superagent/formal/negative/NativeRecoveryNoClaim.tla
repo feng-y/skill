@@ -1,3 +1,0 @@
----- MODULE NativeRecoveryNoClaim ----
-EXTENDS NativeDecision
-====

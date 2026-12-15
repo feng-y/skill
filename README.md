@@ -29,9 +29,11 @@ npx skills@latest add feng-y/skill --skill unknowns-first
 npx skills@latest add feng-y/skill --skill wake
 npx skills@latest add feng-y/skill --skill to-pages
 npx skills@latest add feng-y/skill --skill weekly-report
-npx skills@latest add feng-y/skill --skill chief-time
-# Chief Time 推荐先安装 Python Package，再执行 chief-time install-skill（见 skills/chief-time/README.md）
 ```
+
+## Agent 工程
+
+Hoopoe（原 Chief Time）、SuperAgent、RDR 和 Herdr Tools 的代码归 [Agent Stack](https://github.com/feng-y/agent-stack)。使用 `chief-time install-skill` 安装 Hoopoe 的操作说明；此仓只分发独立 Skills。已安装的 CLI、配置及 Profile 无需迁移。需要旧源码路径时，请使用[拆分前提交](https://github.com/feng-y/skill/tree/041d8a23ce7f0a753b0c2328fdd8a05e43db51d7)，而非跟随本仓 main。
 
 ## Skills
 
@@ -44,7 +46,6 @@ npx skills@latest add feng-y/skill --skill chief-time
 - `unknowns-first` — factual map-versus-territory specialist. 只关闭会改变下一步判断的 repo/runtime/data/source fact，不接管 Intent、Beacon、Architecture、engineering proof 或 agent behavioral eval judgment。
 - `wake` — Human-invoked review of the trail left by past work. Wake 指工作留下的航迹： 读真实 session transcript（Claude Code / Codex）与项目 feedback log，找出被纠正或吃亏的具体时刻，先对照当时生效的 contract 归因，再把改进候选分流到目标 repo（最强可成立修复）或本 Skill system 的 ledger；Human 逐条选中前不改任何东西。
 
-- [`chief-time`](skills/chief-time/) — Human 显式委托的本地研发 Goal 管理 Agent。每个 Goal 使用独立原生 Session，复用 hc、持久状态与事件；Rook 链接可选。仅推进明确托管的 Worker，验收后可正常退出已授权的本地 Pi Worker。
 
 - [`to-pages`](skills/to-pages/) — 默认生成高质量本地 HTML / 静态报告，显式要求发布时才推送到配置的 GitHub / Cloudflare 站点并核对远端内容；使用方法见独立的 [README](skills/to-pages/README.md)。
 - [`weekly-report`](skills/weekly-report/) — 根据一个或多个 Git 仓库整理工作周报，支持 Markdown、腾讯文档粘贴文本和 to-pages 交付。
