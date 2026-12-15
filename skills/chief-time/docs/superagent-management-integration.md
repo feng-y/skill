@@ -628,3 +628,12 @@ The reviewer passed `2c792ac`. It ran the fixture through the real bridge, `inge
 - A held native decision on a Todo that then ends stays `pending` with its Wait `approved`, because `poll` drops ended Todos from the Effect scopes. No key is sent. Before control intake, the same row also stayed unread.
 - A prompt the person answered in the Worker terminal while the Todo was `manual` keeps deferring until the Todo is ready, then the live-request check denies it.
 - A held native Effect counts as open for completion, so a completion that dispatches before the held decision settles is denied. This is read from the code, not run.
+
+### Closing the open review points
+
+- An ended Todo with a held decision. `poll` now returns `settling`, the ended Todos that have a person's `native.decision` row. `effectScopesFor` adds them to the Effect scopes, not the Run scopes, so the held Effect is claimed once more and `authorize` denies it. The list keeps every such Todo (`shortcut:` in `poll`).
+- A stale held prompt. On a live Todo that is not ready, `authorize` now reads the Worker's live prompt before it defers. A different prompt is denied at once. A failed read keeps the defer, so an HC outage spends no attempt.
+- The test gaps. New tests cover both `repair` pause reads (no install, no action row) and the second revoke in `chief.ts`. In the second-revoke fixture, the deferral commits between the first revoke's read and the delivery check. Removing the second revoke makes the host return `consumed`, and the person's revoke would be acked and lost. That mutation fails the test.
+- The `priorUncertain === false` release guard has no test, because the public API cannot reach it. An Effect becomes uncertain only after a call, so its Wait is already spent, and a spent admission carries no release.
+- A held native Effect that blocks completion stays as it is. The completion is denied with a receipt, and the Chief can complete again in its next Run once the decision settles.
+- A native Effect that defers while its own `native.decision` row is unacknowledged stays as it is. It costs at most one `effectRetryDelayMs`.

@@ -67,7 +67,11 @@ def poll(req):
         todos = store.rows("SELECT id FROM todos WHERE status NOT IN ('completed','cancelled') ORDER BY id")
     elif p["mode"] == "manual":
         todos = store.rows("SELECT DISTINCT todo_id AS id FROM actions WHERE sender='human' AND kind='send' AND state='unknown' ORDER BY id")
+    # shortcut: every ended Todo that ever got a person's native decision stays listed; prune if this list grows large.
+    settling = store.rows("SELECT DISTINCT i.todo_id AS id FROM inbox i JOIN todos t ON t.id=i.todo_id"
+                          " WHERE i.kind='native.decision' AND t.status IN ('completed','cancelled') ORDER BY id")
     return {"profile": p["id"], "mode": p["mode"], "todos": [r["id"] for r in todos],
+            "settling": [r["id"] for r in settling],
             "human": human_sends(store) if p["mode"] != "stopped" else [],
             "events": [{"id": e["id"], "todo": e["todo_id"], "topic": e["topic_id"], "kind": e["kind"],
                         "payload": decode(e["payload"]), "created": e["created"]} for e in events]}
@@ -200,6 +204,12 @@ def authorize(req):
     if not store.ready(t):
         # A person's native decision waits for its live Todo to be ready, as before control intake.
         if req["kind"] == "hoopoe.native" and t["status"] not in ("completed", "cancelled") and not store.transferred_out(t["id"]):
+            try:
+                stale = native_request(req) != req["request"]
+            except HCError:
+                stale = False
+            if stale:
+                return {"decision": "deny", "reason": "the pending native request is not the one the person decided"}
             return {"decision": "defer", "reason": "Todo is not ready; the person's decision waits"}
         return {"decision": "deny", "reason": "Todo is not automatically managed or awaits a decision"}
     if req["kind"] == "hoopoe.send":

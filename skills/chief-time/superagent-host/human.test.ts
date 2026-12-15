@@ -59,6 +59,9 @@ test('manual pauses Chief Runs but still dispatches the effects of a Todo with a
   assert.deepEqual(effectScopesFor(recovering), [scopeOf(profile, null), scopeOf(profile, 'todo-b')]);
   const auto: Poll = { profile, mode: 'auto', todos: ['todo-a', 'todo-b'], events: [], human: [] };
   assert.deepEqual(effectScopesFor(auto), scopesFor(auto));
+  const ended: Poll = { ...auto, todos: ['todo-b'], settling: ['todo-a'] };
+  assert.deepEqual(scopesFor(ended), [scopeOf(profile, null), scopeOf(profile, 'todo-b')]);
+  assert.deepEqual(effectScopesFor(ended), [scopeOf(profile, null), scopeOf(profile, 'todo-b'), todoA]);
 });
 
 test('a manual Profile delivers the person message and preserves the last completion attempt', async () => {

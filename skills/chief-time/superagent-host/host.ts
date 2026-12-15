@@ -25,7 +25,7 @@ export function bridgeFor(root: string) {
 
 type InboxRow = { id: string; todo: string | null; topic: string | null; kind: string; payload: unknown; created: number };
 export type HumanSend = { id: string; todo: string; address: string; message: string; revision: number };
-export type Poll = { profile: string; mode: string; todos: string[]; events: InboxRow[]; human?: HumanSend[] };
+export type Poll = { profile: string; mode: string; todos: string[]; events: InboxRow[]; human?: HumanSend[]; settling?: string[] };
 
 export const scopeOf = (profile: string, todo: string | null): Scope => ({ module: 'hoopoe', owner: profile, workRef: todo ?? 'profile' });
 
@@ -34,9 +34,9 @@ export function scopesFor(poll: Poll): Scope[] {
   return [scopeOf(poll.profile, null), ...(poll.mode === 'auto' ? poll.todos.map(todo => scopeOf(poll.profile, todo)) : [])];
 }
 
-/** A manual Profile still delivers queued person messages and reconciles their in-flight actions. */
+/** A manual Profile still delivers queued person messages and reconciles their in-flight actions; an ended Todo settles a held native decision. */
 export function effectScopesFor(poll: Poll): Scope[] {
-  const todos = new Set([...poll.todos, ...(poll.human ?? []).map(human => human.todo)]);
+  const todos = new Set([...poll.todos, ...(poll.human ?? []).map(human => human.todo), ...(poll.settling ?? [])]);
   for (const row of poll.events) if (row.kind === 'native.decision' && row.todo) todos.add(row.todo);
   return [scopeOf(poll.profile, null), ...Array.from(todos, todo => scopeOf(poll.profile, todo))];
 }

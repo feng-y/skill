@@ -293,14 +293,6 @@ class HumanSendTests(unittest.TestCase):
         ids=[self.store.queue_native_decision("todo-a","t1",card(),choice)["queued"] for choice in ("allow_once","revoke")]
         self.assertEqual([e["id"] for e in self.poll()["events"]],ids)
 
-    def test_a_person_native_decision_on_a_todo_that_is_not_ready_waits_instead_of_being_denied(self):
-        self.queued()
-        self.assertEqual(self.store.todo("todo-a")["mode"],"manual")
-        request={"op":"authorize","root":self.root,"kind":"hoopoe.native","todo":"todo-a","target":"t1","request":"r1"}
-        self.assertEqual(call(request)[1]["decision"],"defer")
-        self.store.change_todo("todo-a",self.store.todo("todo-a")["revision"],status="cancelled")
-        self.assertEqual(call(request)[1]["decision"],"deny")
-
     def test_manual_mode_pauses_todos_and_still_admits_effect_resolution(self):
         self.store.set_mode("manual")
         self.assertEqual(self.poll()["todos"],[])
@@ -505,6 +497,28 @@ class PermissionTests(unittest.TestCase):
 
     def authorize(self,request,todo="todo-a",target="t1"):
         return call({"op":"authorize","root":self.root,"kind":"hoopoe.native","todo":todo,"target":target,"request":request})
+
+    def test_a_held_decision_waits_only_while_its_prompt_is_still_live(self):
+        decided=self.native()[1]
+        w=self.store.workers()[0]
+        self.store.queue_human_send("todo-a",w["binding"],self.store.todo("todo-a")["revision"],"please inspect")
+        self.assertEqual(self.store.todo("todo-a")["mode"],"manual")
+        self.assertEqual(self.authorize(decided)[1]["decision"],"defer")
+        with mock.patch.object(superagent_bridge.HC,"herdr_read",side_effect=HCError("down","hc_unavailable")):
+            self.assertEqual(self.authorize(decided)[1]["decision"],"defer")
+        self.card=card(request="r2")
+        self.assertEqual(self.authorize(decided)[1]["decision"],"deny")
+        self.card=card()
+        self.store.change_todo("todo-a",self.store.todo("todo-a")["revision"],status="cancelled")
+        self.assertEqual(self.authorize(decided)[1]["decision"],"deny")
+
+    def test_an_ended_todo_with_a_person_native_decision_stays_in_the_effect_scopes(self):
+        self.store.queue_native_decision("todo-a","t1",card(),"allow_once")
+        self.store.change_todo("todo-a",self.store.todo("todo-a")["revision"],status="cancelled")
+        with mock.patch("chief_time.identity.reconcile",return_value=[]),mock.patch("chief_time.group.sync",return_value=0),\
+             mock.patch("chief_time.cli.observe_workers"),mock.patch("chief_time.retirement.advance"):
+            reply=call({"op":"poll","root":self.root})[1]
+        self.assertEqual((reply["todos"],reply["settling"]),(["todo-b"],["todo-a"]))
 
     def test_the_native_request_is_the_live_prompt_of_a_worker_bound_to_this_todo(self):
         self.assertEqual(self.native(),(0,{"worker":"t1","binding":"B1","request":"r1","call":"toolu_1","tool":"Bash",
@@ -771,6 +785,22 @@ class EnvironmentRepairTests(unittest.TestCase):
         self.assertEqual(self.status(),"confirmed")
         with mock.patch.object(superagent_bridge,"environment",side_effect=AssertionError("no second install")):
             self.assertEqual(self.repair()[1]["status"],"confirmed")
+
+    def test_a_pause_defers_a_repair_before_any_install(self):
+        self.store.set_mode("manual")
+        with mock.patch.object(superagent_bridge,"environment",side_effect=AssertionError("no component call")):
+            self.assertEqual(self.repair()[1],{"status":"deferred"})
+        real=superagent_bridge.environment
+        installs=[]
+        def no_install(script,op,*args,**kw):
+            installs.append(op)
+            return real(script,op,*args,**kw)
+        with mock.patch.object(superagent_bridge,"paused",side_effect=[False,True]),\
+             mock.patch.object(superagent_bridge,"environment",side_effect=no_install):
+            self.assertEqual(self.repair()[1],{"status":"deferred"})
+        self.assertEqual(installs,["doctor"])
+        self.assertIsNone(self.store.row("SELECT state FROM actions WHERE id=?",(superagent_bridge.action_id("op-r1"),)))
+        self.assertFalse(self.healthy())
 
     def test_no_repair_runs_outside_the_grant(self):
         request={"op":"authorize","root":self.root,"kind":"hoopoe.environment","todo":"todo-a","target":self.grant}

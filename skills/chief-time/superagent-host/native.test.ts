@@ -130,6 +130,44 @@ test('a revoke stays in the inbox until an in-flight native admission returns', 
   } finally { finish(); await delivery; store.close(); }
 });
 
+test('a revoke that races a pre-key deferral is applied, not acked as spent', async () => {
+  const request = native('w1', 'r-race');
+  let entered!: () => void, finish!: () => void;
+  const admitting = new Promise<void>(resolve => { entered = resolve; });
+  const response = new Promise<void>(resolve => { finish = resolve; });
+  let attempts = 0, now = 1000;
+  const bridge: Bridge = async req => {
+    if (req.op === 'authorize') return { code: 0, reply: { decision: 'allow' } };
+    if (req.op !== 'native_decide') throw Error('unexpected ' + req.op);
+    attempts++;
+    entered();
+    await response;
+    return { code: 0, reply: { state: 'deferred' } };
+  };
+  const store = new SqliteDocumentStore(join(dir, 'revoke-race.db'));
+  const agent: SuperAgent = new SuperAgent({ store, instanceId: 'fixture', scopes: [todoA], clock: () => now, effectRetryDelayMs: 10,
+    definition: { instructions: () => '', runtime: () => ({ run: async () => ({ state: 'completed' }) }) },
+    effects: hoopoeExecutors(bridge, () => agent) });
+  await decideNative(agent, todoA, 'approve', { decision: 'allow_once', request });
+  const delivery = agent.dispatchEffects();
+  const revoke = agent.deferred.revoke.bind(agent.deferred);
+  let raced = false;
+  agent.deferred.revoke = async (...args: Parameters<typeof revoke>) => {
+    const state = await revoke(...args);
+    if (!raced) { raced = true; finish(); await delivery; }
+    return state;
+  };
+  try {
+    await admitting;
+    assert.deepEqual(await decideNative(agent, todoA, 'revoke', { decision: 'revoke', request }),
+      { waitId: nativeWaitId(todoA, request), state: 'invalidated' });
+    now += 10;
+    await agent.dispatchEffects();
+    assert.equal((await agent.effects.get(todoA, 'deferred:' + nativeWaitId(todoA, request)))?.state, 'denied');
+    assert.equal(attempts, 1);
+  } finally { finish(); await delivery; store.close(); }
+});
+
 test('the Chief opens a native question, the person answers, SuperAgent delivers the exact answer once', async () => {
   const questions: DeferredQuestion[] = [{ id: 'q0', header: 'Color', text: 'Pick a color', options: ['Red', 'Blue'], multiSelect: false, allowOther: true }];
   const asked: NativeRequest = { worker: 'w1', binding: 'B-w1', request: 'q1', call: 'call-q1', tool: NATIVE_QUESTION, command: JSON.stringify(questions) };
