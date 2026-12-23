@@ -24,6 +24,7 @@ from to_pages import MAX_FILE_BYTES, METADATA_OPTIONS, source_files
 
 
 OID = re.compile(r"[0-9a-f]{40}")
+FOLIO_AUDIT_PATH = ".to-pages/folio-audit.json"
 SEGMENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 REGULAR = {"100644", "100755"}
 
@@ -88,8 +89,14 @@ def site_url(value):
 
 
 def prepare(commit, tree, catalog_bytes, files, *, base_url, destination,
-            metadata, replace=False, reviewed_assets=None):
+            metadata, replace=False, reviewed_assets=None, folio_audit_bytes=None):
     head, base_tree, entries = pinned_entries(commit, tree)
+    folio_target = "folio/build.py" in entries and FOLIO_AUDIT_PATH in entries
+    if folio_target:
+        audit_entry = entries[FOLIO_AUDIT_PATH]
+        if (folio_audit_bytes is None or not regular_entry(entries, FOLIO_AUDIT_PATH)
+                or audit_entry["sha"] != blob_oid(folio_audit_bytes)):
+            raise PagesError("Folio publication requires the pinned .to-pages/folio-audit.json bytes")
     catalog_path = CATALOG_PATH.as_posix()
     if (not regular_entry(entries, catalog_path)
             or entries[catalog_path]["sha"] != blob_oid(catalog_bytes)):
@@ -167,6 +174,26 @@ def prepare(commit, tree, catalog_bytes, files, *, base_url, destination,
         scan_development_report(prepared, [destination, title, description, *metadata.values()])
     publication = update_catalog(catalog, destination, prepared, changed=bool(changes),
                                  title=title, description=description, metadata=metadata)
+    if folio_target:
+        try:
+            audit = json.loads(folio_audit_bytes.decode("utf-8"))
+            audit_entries = audit["versions"]
+            if audit.get("schema") != 1 or not isinstance(audit_entries, list):
+                raise ValueError("invalid Folio audit")
+            audit_path = destination + "/index.html"
+            matches = [entry for entry in audit_entries if entry.get("path") == audit_path]
+            if len(matches) > 1:
+                raise ValueError("duplicate Folio audit path")
+            digest = hashlib.sha256(prepared["index.html"]).hexdigest()
+            if matches:
+                matches[0]["sha256"] = digest
+            else:
+                audit_entries.append({"action": "new-publication", "path": audit_path, "sha256": digest})
+            audit_data = (json.dumps(audit, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+            if audit_data != folio_audit_bytes:
+                changes[FOLIO_AUDIT_PATH] = audit_data
+        except (UnicodeDecodeError, KeyError, TypeError, ValueError) as exc:
+            raise PagesError("Cannot update Folio audit") from exc
     if development:
         topic = next(t for t in catalog["topics"] if t["id"] == publication["topic"])
         values = [topic[field] for field in ("id", "title", "description", "project", "collection")]
@@ -203,6 +230,7 @@ def main():
     ap.add_argument("source", type=Path)
     for arg in ("commit-json", "tree-json", "catalog-json"):
         ap.add_argument("--" + arg, type=Path, required=True)
+    ap.add_argument("--folio-audit-json", type=Path)
     ap.add_argument("--base-url", required=True)
     ap.add_argument("--path", required=True)
     ap.add_argument("--replace", action="store_true")
@@ -225,7 +253,8 @@ def main():
                    args.catalog_json.read_bytes(), source_files(source),
                    base_url=args.base_url, destination=args.path,
                    metadata={key: getattr(args, key) for key in METADATA_OPTIONS},
-                   replace=args.replace, reviewed_assets=args.reviewed_assets)
+                   replace=args.replace, reviewed_assets=args.reviewed_assets,
+                   folio_audit_bytes=(args.folio_audit_json.read_bytes() if args.folio_audit_json else None))
     output = json.dumps(plan, ensure_ascii=False) + "\n"
     if args.out:
         with args.out.open("x", encoding="utf-8") as handle:

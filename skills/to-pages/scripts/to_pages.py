@@ -30,6 +30,7 @@ from publication_review import (DEVELOPMENT_CATEGORY, require_review, review_inp
 
 MAX_FILE_BYTES = 25 * 1024 * 1024
 HOMEPAGE_REFRESH_PATH = Path(".to-pages/homepage-refresh.json")
+FOLIO_AUDIT_PATH = Path(".to-pages/folio-audit.json")
 DEFAULT_HOMEPAGE_REFRESH_HOURS = 6
 METADATA_OPTIONS = {
     "topic": "Stable topic id",
@@ -398,6 +399,50 @@ def refresh_homepage(config, repo, env, catalog, *, force=False):
     return homepage, changes, stats, {"status":"refreshed", "last_refresh":now,
                                       "interval_hours":interval//3600}
 
+
+
+def update_folio_audit(repo, destination, files, config, env):
+    """Keep Folio's immutable report audit in the same commit as a report."""
+    build = repo / "folio" / "build.py"
+    audit_path = repo / FOLIO_AUDIT_PATH
+    if not build.is_file() or not audit_path.is_file() or "index.html" not in files:
+        return False
+    try:
+        audit = json.loads(audit_path.read_text(encoding="utf-8"))
+        entries = audit["versions"]
+        if audit.get("schema") != 1 or not isinstance(entries, list):
+            raise ValueError("invalid Folio audit")
+        path = destination + "/index.html"
+        matches = [entry for entry in entries if entry.get("path") == path]
+        if len(matches) > 1:
+            raise ValueError("duplicate Folio audit path")
+        digest = hashlib.sha256(files["index.html"]).hexdigest()
+        if matches:
+            if matches[0].get("sha256") != digest:
+                matches[0]["sha256"] = digest
+        else:
+            entries.append({"action": "new-publication", "path": path, "sha256": digest})
+        data = json.dumps(audit, ensure_ascii=False, indent=2) + "\n"
+        changed = audit_path.read_text(encoding="utf-8") != data
+        if changed:
+            audit_path.write_text(data, encoding="utf-8")
+            git(config, repo, env, "add", "--", FOLIO_AUDIT_PATH.as_posix())
+        return changed
+    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise PagesError("Cannot update Folio audit") from exc
+
+
+def validate_folio_build(repo, config, env):
+    """Reject a candidate before push when the connected Folio build rejects it."""
+    build = repo / "folio" / "build.py"
+    if not build.is_file() or not (repo / "folio" / "base").is_dir():
+        return
+    result = subprocess.run([sys.executable, str(build)], cwd=repo,
+                            capture_output=True, text=True)
+    if result.returncode:
+        detail = (result.stdout + result.stderr).strip().splitlines()
+        raise PagesError("Folio build compatibility check failed"
+                         + (": " + detail[-1] if detail else ""))
 
 def public_url(config, path):
     if not config["base_url"]:
@@ -921,11 +966,14 @@ def main():
         if write_catalog(repo, catalog):
             git(config, repo, env, "add", "--", CATALOG_PATH.as_posix())
             changes.append(CATALOG_PATH.as_posix())
+        if not index_only and update_folio_audit(repo, destination, files, config, env):
+            changes.append(FOLIO_AUDIT_PATH.as_posix())
         homepage_started = time.monotonic()
         homepage, home_changes, index_stats, home_status = refresh_homepage(
             config, repo, env, catalog, force=index_only)
         changes.extend(home_changes)
         timings["homepage_ms"] = round((time.monotonic() - homepage_started) * 1000)
+        validate_folio_build(repo, config, env)
         if action == "plan":
             emit({"status": "planned", "repo": config["repo"], "branch": config["branch"],
                   "changed_files": changes, "url": public_url(config, url_path),
