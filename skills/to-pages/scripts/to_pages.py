@@ -301,6 +301,11 @@ def stage(config, repo, env, destination, files, replace, *, catalog=None, devel
         if version["path"].startswith(prefix)
     ]
     if (replace or development_report) and target.is_dir():
+        # Resolve spelling conflicts before comparing exact names for omissions.
+        for name in files:
+            resource = Path(name)
+            parent = directory_path(target, resource.parent.as_posix())
+            exact_entry(parent / resource.name)
         for path in target.rglob("*"):
             name = path.relative_to(target).as_posix()
             if any(name.startswith(report) for report in nested_reports) or name in files:
