@@ -20,11 +20,11 @@ from catalog import (CATALOG_PATH, PagesError, normalize_catalog,
 from navigation import MissingBaseURL, prepare_html, report_details
 from publication_review import (DEVELOPMENT_CATEGORY, require_review, review_inputs,
                                 scan_development_report, scan_text)
-from to_pages import MAX_FILE_BYTES, METADATA_OPTIONS, source_files
+from to_pages import (FOLIO_AUDIT_PATH, FOLIO_CATALOG_PATH, MAX_FILE_BYTES, METADATA_OPTIONS,
+                      require_standard_target, source_files)
 
 
 OID = re.compile(r"[0-9a-f]{40}")
-FOLIO_AUDIT_PATH = ".to-pages/folio-audit.json"
 SEGMENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 REGULAR = {"100644", "100755"}
 
@@ -90,11 +90,15 @@ def site_url(value):
 
 def prepare(commit, tree, catalog_bytes, files, *, base_url, destination,
             metadata, replace=False, reviewed_assets=None, folio_audit_bytes=None):
+    base_url = site_url(base_url)
+    require_standard_target(base_url)
     head, base_tree, entries = pinned_entries(commit, tree)
-    folio_target = "folio/build.py" in entries and FOLIO_AUDIT_PATH in entries
-    if folio_target:
-        audit_entry = entries[FOLIO_AUDIT_PATH]
-        if (folio_audit_bytes is None or not regular_entry(entries, FOLIO_AUDIT_PATH)
+    audit_path = FOLIO_AUDIT_PATH.as_posix()
+    shared_folio_catalog = (FOLIO_CATALOG_PATH.as_posix() not in entries
+                            and "folio/build.py" in entries and audit_path in entries)
+    if shared_folio_catalog:
+        audit_entry = entries[audit_path]
+        if (folio_audit_bytes is None or not regular_entry(entries, audit_path)
                 or audit_entry["sha"] != blob_oid(folio_audit_bytes)):
             raise PagesError("Folio publication requires the pinned .to-pages/folio-audit.json bytes")
     catalog_path = CATALOG_PATH.as_posix()
@@ -116,7 +120,6 @@ def prepare(commit, tree, catalog_bytes, files, *, base_url, destination,
     if not destination.startswith("reports/") or not all(
             SEGMENT.fullmatch(part) for part in destination.split("/")):
         raise PagesError("Repository publication requires a safe reports/ path")
-    base_url = site_url(base_url)
     metadata = {key: metadata.get(key) for key in METADATA_OPTIONS}
     versions = [(topic, version) for topic in catalog["topics"] for version in topic["versions"]]
     if any(v["path"] != destination and (v["path"].startswith(destination + "/")
@@ -174,24 +177,24 @@ def prepare(commit, tree, catalog_bytes, files, *, base_url, destination,
         scan_development_report(prepared, [destination, title, description, *metadata.values()])
     publication = update_catalog(catalog, destination, prepared, changed=bool(changes),
                                  title=title, description=description, metadata=metadata)
-    if folio_target:
+    if shared_folio_catalog:
         try:
             audit = json.loads(folio_audit_bytes.decode("utf-8"))
             audit_entries = audit["versions"]
             if audit.get("schema") != 1 or not isinstance(audit_entries, list):
                 raise ValueError("invalid Folio audit")
-            audit_path = destination + "/index.html"
-            matches = [entry for entry in audit_entries if entry.get("path") == audit_path]
+            report_path = destination + "/index.html"
+            matches = [entry for entry in audit_entries if entry.get("path") == report_path]
             if len(matches) > 1:
                 raise ValueError("duplicate Folio audit path")
             digest = hashlib.sha256(prepared["index.html"]).hexdigest()
             if matches:
                 matches[0]["sha256"] = digest
             else:
-                audit_entries.append({"action": "new-publication", "path": audit_path, "sha256": digest})
+                audit_entries.append({"action": "new-publication", "path": report_path, "sha256": digest})
             audit_data = (json.dumps(audit, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
             if audit_data != folio_audit_bytes:
-                changes[FOLIO_AUDIT_PATH] = audit_data
+                changes[audit_path] = audit_data
         except (UnicodeDecodeError, KeyError, TypeError, ValueError) as exc:
             raise PagesError("Cannot update Folio audit") from exc
     if development:

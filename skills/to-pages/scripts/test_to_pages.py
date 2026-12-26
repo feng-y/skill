@@ -128,6 +128,30 @@ class RepoPrepareTests(unittest.TestCase):
         self.assertEqual(updated["topics"][0]["versions"][0]["published_at"], version["published_at"])
         self.assertEqual(len(updated["topics"][0]["versions"]), 1)
 
+    def test_repo_plan_does_not_change_a_separate_folio_catalog_or_audit(self):
+        audit = b'{"schema": 1, "versions": []}'
+        files = {
+            "folio/build.py": b"# build",
+            ".to-pages/folio-audit.json": audit,
+            ".to-pages/folio-catalog.json": b"{}",
+        }
+        data, tree = self.snapshot(extra=files)
+        plan = self.plan(data, tree)
+        self.assertCountEqual([entry["path"] for entry in plan["tree_elements"]], [
+            "public/reports/sample/index.html", ".to-pages/catalog.json",
+        ])
+        with self.assertRaisesRegex(pages.PagesError, "folio-catalog.json"):
+            self.direct.prepare(self.commit, tree, data, {"index.html": self.html},
+                                base_url="https://folio-4q7k.pages.dev", destination="reports/sample",
+                                metadata=self.metadata)
+
+        del files[".to-pages/folio-catalog.json"]
+        data, tree = self.snapshot(extra=files)
+        legacy = self.plan(data, tree, folio_audit_bytes=audit)
+        changed_audit = next(entry for entry in legacy["tree_elements"]
+                             if entry["path"] == ".to-pages/folio-audit.json")
+        self.assertEqual(json.loads(changed_audit["content"])["versions"][0]["path"], "reports/sample/index.html")
+
     def test_repo_plan_rejects_wrong_snapshot_and_unregistered_path(self):
         data, tree = self.snapshot()
         with self.assertRaisesRegex(pages.PagesError, "pinned Git tree"):
@@ -244,6 +268,40 @@ class PublishTests(unittest.TestCase):
     def require_case_insensitive_checkout(self):
         if not self.source.with_name(self.source.name.upper()).exists():
             self.skipTest("Temporary checkout filesystem is case-sensitive")
+
+    def test_publish_uses_only_the_standard_catalog_after_folio_split(self):
+        self.command("push")
+        site = self.root / "split-site"
+        run_git("clone", "--branch", "main", self.remote, site)
+        folio_catalog = site / pages.FOLIO_CATALOG_PATH
+        folio_catalog.write_text('{"topics": []}')
+        folio_audit = site / pages.FOLIO_AUDIT_PATH
+        audit = b'{"schema": 1, "versions": []}'
+        folio_audit.write_bytes(audit)
+        build = site / "folio" / "build.py"
+        (build.parent / "base").mkdir(parents=True)
+        (build.parent / "base" / "index.html").write_text("<title>Folio</title>")
+        build.write_text("import json\n"
+                         "from pathlib import Path\n"
+                         "audit = json.loads(Path('.to-pages/folio-audit.json').read_text())\n"
+                         "assert audit['versions'] == []\n")
+        self.commit_checkout(site)
+
+        result = self.command("publish", "--timeout", "3", destination="reports/lemon-new")
+        self.assertEqual(result[-1]["status"], "verified")
+        self.assertEqual(self.published(str(pages.FOLIO_CATALOG_PATH)), b'{"topics": []}')
+        self.assertEqual(self.published(str(pages.FOLIO_AUDIT_PATH)), audit)
+        paths = {version["path"] for topic in json.loads(self.published(str(CATALOG_PATH)))["topics"]
+                 for version in topic["versions"]}
+        self.assertIn("reports/lemon-new", paths)
+
+    def test_generic_cli_rejects_folio_origin_before_checkout(self):
+        config = json.loads(self.config.read_text())
+        config["cloudflare"]["base_url"] = "https://folio-4q7k.pages.dev/"
+        self.config.write_text(json.dumps(config))
+        with patch.object(pages, "checkout", side_effect=AssertionError("no checkout")):
+            with self.assertRaisesRegex(pages.PagesError, "folio-catalog.json"):
+                self.command("publish")
 
     def test_plan_is_read_only_and_publish_verifies_prepared_files_and_homepage(self):
         static = self.root / "static"

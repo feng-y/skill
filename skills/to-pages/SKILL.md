@@ -55,7 +55,7 @@ HTML fragment 使用 `render_report.py fragment.html --title "标题" --out repo
 
 ## 阶段二：Pages 发布与原文核验（默认继续）
 
-本机默认正式目标是私有 Folio（https://folio-4q7k.pages.dev/），已连接 GitHub 私有仓库 `feng-y/lemon-pages/main`。以该仓库 `folio/README.md` 为发布契约；使用 `preflight` 准备脱密副本，并用授权 GitHub connector 或 Git 工具将审核版 HTML（`.to-pages/folio-reviewed/<slug>/index.html`）、`.to-pages/catalog.json` 与 `.to-pages/folio-audit.json` 原子提交至 main。Cloudflare Pages 自动执行 `python3 folio/build.py`，输出 `folio-dist`。Folio 报告路径可以包含多个安全路径段，但每个 catalog path 必须同时满足 `folio/build.py` 的路径校验、存在对应 `index.html`、并在 `.to-pages/folio-audit.json` 登记正文 SHA-256。发布器在提交前运行同一个 Folio build，失败时禁止 push。核验对应 commit 成为生产部署并用 `to-pages read` 回读核对正文 SHA-256。不得再对 Folio 执行 Direct Upload，不回退旧站。其他明确指定的目标仍按其独立配置执行。
+默认正式目标为私有 Folio（https://folio-4q7k.pages.dev/）。按 [目标与部署契约](references/repo-publish.md#目标与部署契约) 选择提交路径。Folio 与 Lemon Pages 共用仓库，各自维护发布目录。Folio 用审核副本、`.to-pages/folio-catalog.json` 和 `.to-pages/folio-audit.json` 原子提交，并以仓库的 `folio/README.md` 为准。其他明确指定的目标遵循自己的配置。
 
 若目标是已经验证的私有 Cloudflare Direct Upload 项目且未接 Git，使用 [Direct Upload 打包](references/pages-direct-upload.md)，不回退到旧发布仓库。其他站点按 [Pages 发布流程](references/pages-publish.md) 执行。默认 publish 发布独立脱密副本、登记目录并核验正式报告及其资源，不创建分享；--no-share 兼容旧调用。先执行 doctor --publish-ready；无 config 且满足仓库直传条件时使用仓库直传。保留本地原件。受管理首页仍按既有刷新策略处理。仅明确要求分享时使用 publish --share 或 share，核验真实匿名响应并阅读回读内容。
 

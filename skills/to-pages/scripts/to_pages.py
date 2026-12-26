@@ -30,6 +30,7 @@ from publication_review import (DEVELOPMENT_CATEGORY, require_review, review_inp
 
 MAX_FILE_BYTES = 25 * 1024 * 1024
 HOMEPAGE_REFRESH_PATH = Path(".to-pages/homepage-refresh.json")
+FOLIO_CATALOG_PATH = Path(".to-pages/folio-catalog.json")
 FOLIO_AUDIT_PATH = Path(".to-pages/folio-audit.json")
 DEFAULT_HOMEPAGE_REFRESH_HOURS = 6
 METADATA_OPTIONS = {
@@ -402,7 +403,9 @@ def refresh_homepage(config, repo, env, catalog, *, force=False):
 
 
 def update_folio_audit(repo, destination, files, config, env):
-    """Keep Folio's immutable report audit in the same commit as a report."""
+    """Keep the audit in sync for legacy repositories with a shared catalog."""
+    if (repo / FOLIO_CATALOG_PATH).exists():
+        return False
     build = repo / "folio" / "build.py"
     audit_path = repo / FOLIO_AUDIT_PATH
     if not build.is_file() or not audit_path.is_file() or "index.html" not in files:
@@ -779,6 +782,11 @@ def emit(value):
     print(json.dumps(value, ensure_ascii=False), flush=True)
 
 
+def require_standard_target(base_url):
+    if urlsplit(base_url).hostname == "folio-4q7k.pages.dev":
+        raise PagesError("Use the target repository's folio/README.md workflow and .to-pages/folio-catalog.json for Folio")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, help="Override the command's default configuration file")
@@ -847,6 +855,10 @@ def main():
         return
     path = args.config or Path(os.environ.get("TO_PAGES_CONFIG", "~/.config/to-pages/config.json"))
     config = load_config(path.expanduser())
+    if args.command in ("catalog", "index", "plan", "push", "publish") or (
+        args.command == "doctor" and args.publish_ready
+    ):
+        require_standard_target(config["base_url"])
     if args.command == "doctor":
         if args.publish_ready:
             require_publish_ready(config)
