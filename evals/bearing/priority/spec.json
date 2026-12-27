@@ -1,0 +1,68 @@
+{
+  "model": "claude-opus-5-6",
+  "skills": [
+    "bearing"
+  ],
+  "arms": {
+    "base": "8cdc1b67279ad9e4c0e7e7df5b14d646f1e3557d",
+    "cand": "WORKTREE"
+  },
+  "rubric": "evals/bearing/priority/rubric.md",
+  "allowed_tools": "Read",
+  "cells": [
+    {
+      "id": "overall",
+      "fixture": "evals/bearing/priority/fixture",
+      "prompt_file": "evals/bearing/priority/overall.txt",
+      "arms": {
+        "base": 2,
+        "cand": 2
+      }
+    },
+    {
+      "id": "batch",
+      "fixture": "evals/bearing/priority/fixture",
+      "prompt_file": "evals/bearing/priority/batch.txt",
+      "arms": {
+        "base": 2,
+        "cand": 2
+      }
+    },
+    {
+      "id": "sparse",
+      "fixture": "evals/bearing/priority/fixture",
+      "prompt_file": "evals/bearing/priority/sparse.txt",
+      "arms": {
+        "base": 2,
+        "cand": 2
+      }
+    },
+    {
+      "id": "clear",
+      "fixture": "evals/bearing/priority/fixture",
+      "prompt_file": "evals/bearing/priority/clear.txt",
+      "arms": {
+        "base": 2,
+        "cand": 2
+      }
+    },
+    {
+      "id": "skip",
+      "fixture": "evals/bearing/priority/fixture",
+      "prompt_file": "evals/bearing/priority/skip.txt",
+      "arms": {
+        "base": 2,
+        "cand": 2
+      }
+    },
+    {
+      "id": "enough",
+      "fixture": "evals/bearing/priority/fixture",
+      "prompt_file": "evals/bearing/priority/enough.txt",
+      "arms": {
+        "base": 2,
+        "cand": 2
+      }
+    }
+  ]
+}
