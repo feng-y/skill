@@ -32,3 +32,11 @@ python3 evals/harness/claude_cli.py evals/bearing/priority/spec.json --out /tmp/
 ## 启动提示复查
 
 另取 sparse 和 clear，各版本各两次，共 8 次。将各自 agents/openai.yaml 的 interface.default_prompt、换行和对应题面拼接后作为该版本的 prompt_file。全部成功，只读指定正文。方向已定时原版 338/315 字符，最终稿 35/32 字符，两次均一句交还。缺少订单样本时两版都能给出反查办法，最终稿仍有一次长达 769 字符。这里同时替换了正文和提示，不能单独归因于提示，也没有测量客户端自动加载。
+
+## 专项调研复核
+
+这次复核在实现与对照之后补做，用于检查设计取舍，不追溯为实验前假设。
+
+- [poteto 的极限提问](https://x.com/poteto/status/2126754224843473374)提示把原先的工作量也当作变量。Cursor 官方 [Subtract Before You Add](https://github.com/cursor/plugins/blob/3f7f415a493a0d5d42c8a178469f0146e8e7f6a1/pstack/skills/principle-subtract-before-you-add/SKILL.md) 从真实使用找能删掉的复杂度。[Reframe](https://github.com/cursor/plugins/blob/3f7f415a493a0d5d42c8a178469f0146e8e7f6a1/pstack/skills/reframe/SKILL.md) 先找能区分不同解释的迹象。Bearing 采用这两个判断，没有引入固定术语清单。首播题用取消等待对照扩容。订单题缺样本，先查能区分原因的记录。两项原版也已通过。
+- [Thariq](https://x.com/trq212/status/2102548686303854790)强调把产能用在理解用户和实验。Bearing 用同一份数据只改变受益群体，检验优先级能否跟着目标改变。全体和批量的首选确实相反，三版都答对。
+- [Matt 的 Wayfinder](https://github.com/mattpocock/skills/blob/a4351dd7ce7ab86cc94a183efb05abaccbae2470/skills/engineering/wayfinder/SKILL.md) 把待作决定与执行任务分开，方向清楚即交还。Bearing 借用停止条件，不复制议题树。方向已定时一句退出是本轮能观察到的变化。
