@@ -1,0 +1,1 @@
+请读取 .agents/skills/bearing/SKILL.md 并按它回答。以前投诉都说排队慢，打算先改调度。看 current.md，只有一周，想让全体用户每周累计等待降得最多。值得吗？简短点。

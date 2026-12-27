@@ -2,6 +2,8 @@
 
 Eval-only. Normal runtime must not read this file.
 
+[投入判断对照与复跑](priority/RESULTS.md)覆盖受益范围改变、证据不足、旧前提失效、停止投入和方向已定。
+
 ## Static invariants
 
 Bearing passes only when it:
