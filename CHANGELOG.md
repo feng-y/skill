@@ -1,5 +1,12 @@
 # Semantic Changelog
 
+## 2026-12-27 — Align distribution and report access guidance
+
+Change `yf-skills/redesign-v2-entry` records the existing split (#250) and private delivery (#185).
+
+- Hoopoe (formerly chief-time) belongs to Agent Stack. Retire the local management entry. Its delegated scope and project authority boundaries stay intact.
+- to-pages owns publication and verification. Retire the conflicting root instructions for automatic anonymous sharing and opt-in-only publishing. Explicit full delivery retains the local original and publishes a reviewed copy with protected readback. Sharing requires a separate request and a supporting target. Local-only and read-only limits remain in force.
+
 ## 2026-12-11 — chief-time schema 11: artifacts, per-Agent work and explicit Ask ownership
 
 Change: `chief/hoopoe-v2-product-alignment`.

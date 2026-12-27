@@ -44,7 +44,7 @@ Northstar 持续比较 **original / Human-authorized Intent** 与 **current cano
 
 1. 恢复原始请求、Human correction / authorization、current Draft 与决定性 Evidence；当前判断依赖未核实的 material fact 时，先从真实 source 取得足够 Evidence，已有事实足够时不扩大调查；
 2. 判断 Draft 相对 Intent 还缺什么，优先关闭会改变下一步选择的 gap；真正未决的是“什么 improvement 值得推进、为什么”时，交 `$bearing`，不自行发明 improvement target；
-3. 选择能区分后续做法的最小行动，按真实 owner 处理 bounded question，或直接吸收已有答案；
+3. 选择能区分后续做法的最小行动，已有答案直接采用。只有困扰时，用一次具体经历或标明假设的场景说明不同解释会怎样改变做法，先给出无需回忆也能试的一步。按需委托局部问题；
 4. 消费局部 Decision / correction / Evidence，**由 Northstar 自己把采用部分组合回同一个 canonical Draft**；
 5. 重新检查完整 coverage 与行动授权。没有 material gap 且没有执行授权时，落盘并交付方案，停止动作；已有执行授权时推进其范围内的 task，material result 可得后继续对照同一方案判断。
 
