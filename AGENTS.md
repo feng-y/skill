@@ -28,6 +28,8 @@
 
 各 Skill 都可以独立工作，独立调用时拥有并直接完成所请求的本职任务；被委托时只拥有 bounded question，并返回实际 caller。semantic owner 不等于所有任务的全局 owner；Northstar 不是总入口，调用它也不自动转移完整 work / canonical artifact ownership。下述 Northstar plan / Taskbook 约定适用于由它承接的 Intent work，不强制其他独立 Skill 创建 Taskbook。
 
+Hoopoe（原 chief-time）已迁至 [Agent Stack](https://github.com/feng-y/agent-stack)，不在本仓分发。
+
 当前 canonical capability map：
 
 - **`northstar`**：conversation / request / incident → canonical engineering Intent；把 Intent 收敛到 `execution-ready` 不会制造 Human execution authorization，已有明确授权也不重复确认。Northstar 一旦形成可供后续 review / implementation / handoff 使用的方案，必须把 current Draft 落盘为 repo/workspace 中一个真实、可寻址的 Markdown **方案文档**；chat/UI/canvas/container 只能是视图，不能成为唯一方案载体。对 material、跨 session / agent / execution-environment 的 work，这同一个方案文件继续承担 canonical **Taskbook** 角色，维护 material task / status / next owner，并在执行结果返回后判断它是否满足 Intent / Acceptance。Northstar 不执行 implementation，也不判断 proof sufficiency；后者仍属于 Verify。Drafted Issue 可以作为 tracker / 外部 carrier，但不能与方案文档形成平行 Intent SOT。
@@ -39,9 +41,7 @@
 - **`unknowns-first`**：只拥有 map-versus-territory 的**事实未知关闭**；它可以做 probe / source alignment，但不替其他 owner 关闭 Intent、concrete shape、Architecture、engineering verification 或 agent behavioral eval judgment。
 - **`wake`**：只由 Human 调用；把一段真实工作的 transcript 与项目 feedback log 变成可追溯到具体时刻、先对照当时生效 contract 归因（`pending`）、再分流到 `target-repo` / `skill` / `none` 的改进候选。它只提议，Human 逐条选中后才落地；不修本次产物，不声称 behavior uplift，不给 ledger disposition。
 
-- **`chief-time`**：Human 显式激活的持续研发管理角色；每个独立研发目标使用自己的原生 Chief Session 与 Profile，负责明确委托的 Todo 和 hc Worker 的推进、纠偏、验收和授权内正常退役。全局只汇总，项目事实留在原有权威源。它不替项目权威方案、Verify 或 Eval 创建第二个事实源，也不改变执行授权；不要求 Northstar，不取得未委托任务的控制权。
-
-- **`to-pages`**：拥有从 HTML / 静态报告生成到配置的 Pages 交付的完整链路。用户明确调用 `to-pages` 交付报告，即授权按该 Skill 的默认流程保留本地原件、将独立脱密副本发布到配置的 GitHub / Cloudflare 并核对匿名阅读入口；最终交付本地文件和免密码远端链接。明确仅本地、只读或指定其他平台时尊重该范围；Agent 自行选择渲染工具、安装或修改 Skill 不制造上传授权。其他平台的上传由对应 Skill 负责。
+- **`to-pages`**：拥有从 HTML / 静态报告生成到配置的 Pages 交付的完整链路。用户明确调用 `to-pages` 交付报告，即授权按该 Skill 的默认流程保留本地原件、将独立脱密副本发布到配置的 GitHub / Cloudflare 并核验受保护的正式原文，保留本地路径。仅明确要求分享时在支持的站点签发并核验分享链接。明确仅本地、只读或指定其他平台时尊重该范围；Agent 自行选择渲染工具、安装或修改 Skill 不制造上传授权。其他平台的上传由对应 Skill 负责。
 
 - **`weekly-report`**：根据指定 Git 仓库的事实整理工作周报，负责成果选择、归属与表达；HTML 渲染和 Pages 发布复用 to-pages，不接管发布授权或工程验收。
 
