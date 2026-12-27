@@ -1,0 +1,1 @@
+读 .agents/skills/beacon/SKILL.md，按它回答。看 jobs.py，桌面端首次提交成功但回包丢了。重试是 200 带原 id 还是 409 带原 id？两种都演给我看，先别选。只在聊天里给我看。

@@ -1,49 +1,25 @@
 ---
 name: beacon
-description: "Build a minimal, repo-grounded core prototype for one bounded feature intent or fault so the caller can inspect and correct it. Use a concrete sketch, representative input/output, minimal implementation, or reproducer; when the caller names a live fork, express its variants side by side on the same repo anchors. Return the prototype to the caller without taking over research, variant selection, or canonical Intent."
+description: "Show how a specific feature or failure would play out in the current repo. Use for a concrete example, side-by-side variants, a hands-on prototype or a minimal reproducer when the caller needs to see or correct behavior."
 ---
 
 # Beacon
 
-Beacon is a caller-neutral, primarily model-invoked specialist that makes one bounded feature intent or fault concrete as a minimal, inspectable core prototype grounded in the real repository.
+先让调用者看到自己想判断的那一刻。读真实入口、类型和消费结果的代码，拿一个有辨别力的输入，从触发动作演到指定使用者能看到的结果。把现状、拟议变化、推演和实测分清。原型放在回答最前面，能指出哪一步不对就停。只剩生产实现时直接交还，不为补文件再做原型。
 
-The core prototype is the deliverable. Questions and Evidence support it; a research report, candidate comparison, or decision alone is not a substitute. A prototype need not be executable code: a connected interface and usage sketch, representative input/output, or a minimal failure path can be sufficient.
+## 用什么演示
 
-The caller keeps semantic ownership. Beacon does not own canonical Intent / Taskbook / Issue, Target Architecture, variant selection, verification judgment, execution planning, or production implementation.
+- 一组输入输出或调用草图能看清，就直接给。固定调用者没要求改变的部分。只展示所问路径，一旦看见结果就停在这里。另一个使用者的表现、让结果更理想的补丁，等调用者要看时再演。
+- 调用者要亲自试顺序、手感或参数时，交付能直接试的最小原型。让人能改关键输入、看到每步状态、从同一起点重试。给出打开方式和最值得试的一步。
+- 分歧取决于实际运行时，在隔离环境做能观察该差异的最小实验。故障从已知触发条件演到预期与异常，能复现就复现。缺条件时给可核对的路径，标清报告、假设和具体缺口。只把实际跑过的结果称为实测，复现不等于查明根因或验证修复。
 
-## Invocation and scope
+调用者给了分歧，就在同一原型里固定其余条件，并排或切换展示各自前提和后果。若结果一样，指出差异在哪一步消失。只演指定变体，不替调用者选。需要独立结构候选时，由调用者在独立上下文并行发起，每次只做其中一个。
 
-A caller uses `$beacon` when a bounded feature or fault needs a concrete core that can be inspected or corrected. The caller must identify the local scope, not manufacture competing alternatives or finish root-cause investigation first. If the caller's existing code or description already makes the core inspectable and only production implementation How remains, return to the caller / Executor; a separate prototype file is not required.
+收到局部纠正，沿用原型，只返回改动和必须联动的原因。保留其余行为。用户期望不充当运行证据。
 
-Northstar, Architecture Evolution, Verify, Unknowns First, or another caller may invoke Beacon. Return to that caller, not automatically to Northstar. Produce one cohesive prototype per invocation; include its connected interface, usage, behavior, and binding constraints rather than splitting by field or file.
+## 交还
 
-When the caller names a live fork inside the scope, the same prototype expresses each live variant on shared repo anchors (for example behind one switch or as parallel usage sketches) and labels the premise each variant tests, so they can be inspected or observed side by side. Variants follow the caller's fork; do not invent variants it does not support. When the caller needs independent structural candidates, it runs separate Beacon invocations in parallel, fresh contexts; one invocation does not impersonate competing designers. Selection, comparison, synthesis, and composition of the complete Intent remain with the caller.
-
-## Ground the core in the repo
-
-Inspect the relevant repository entry point, types, caller path, or existing behavior before sketching. Make those connections visible in the prototype and distinguish existing symbols/behavior from proposed additions. Preserve the constraints needed to express the core; omit unrelated framework, infrastructure, and production scaffolding.
-
-For a feature, show the intended core usage and behavior, with the inputs, outputs, and smallest implementation shape needed to make them inspectable. For a fault, show the known trigger or input, expected versus reported/observed behavior, and the implicated repo path, distinguishing reports from execution observations; make a minimal reproducer when feasible. A repo-grounded failure sketch is still useful when reproduction is blocked, but label unverified steps and do not claim a proven root cause or fix.
-
-Ordinary repo inspection belongs to constructing the prototype. If a missing territory fact blocks an honest representation, return that specific gap or use `$unknowns-first`; do not guess or require all incident unknowns to be closed first. Long-term structural choices remain with `$architecture-evolution`, and proof sufficiency remains with `$verify`.
-
-## Build only what expresses the core
-
-Use the smallest sufficient form: a core-path/usage/interface sketch, representative behavior or config example, UI draft, minimal implementation, or reproducer. Keep it cheap, reversible, and disposable unless the caller requires a durable artifact. Stop when the scoped intent or fault is concrete enough to inspect and correct.
-
-Run a focused check only when it materially helps establish the prototype's behavior or limits. Static sketches need no ceremonial tests; a runnable claim needs actual execution Evidence. A probe or benchmark may support the prototype, but does not replace it or turn Beacon into a general experiment or unknown-resolution service. Do not pick a winning variant or expand into production implementation.
-
-## Artifact feedback
-
-When Human/caller feedback targets a path, field, interaction, or behavior, revise the same core prototype. Update connected clauses/examples only where the correction makes them inconsistent, preserve still-valid parts, and return the material delta with the reason for connected changes. Do not widen a local correction into a general rule.
-
-Human feedback about desired meaning is intent/choice input, not proof of runtime behavior. A change to canonical Intent / Acceptance, long-term Architecture, or proof semantics returns to its owner. Do not create a persistent annotation workflow or mandatory Human stage.
-
-## Return
-
-Lead with the core prototype and its repo anchors. Include only the explanation, observed Evidence, unverified limits, or feedback delta needed to inspect that prototype. For variants, state what each one shows or what was observed for it, without a verdict. Do not replace the prototype with a list of questions, options, or a final decision.
-
-In a wider invocation, return this bounded, non-authoritative result distinctly before caller judgment resumes. The caller owns adoption, comparison, composition, and any durable fold-back. Do not create another Intent SOT, Taskbook, issue graph, PR split, implementation checklist, or verification workflow. This return boundary is not a new persistent artifact or phase.
+默认原型可丢弃。被委托时把原型和必要证据单独交还实际调用者，由其比较、组合、决定采用和持久化。事实缺口阻塞时指出具体问题或交给 `$unknowns-first`。完整方案与 Taskbook、长期架构、证明充分性和生产实现仍归各自负责人。
 
 ## Correction feedback
 
