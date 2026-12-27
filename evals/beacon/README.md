@@ -1,6 +1,6 @@
 # Beacon contract eval
 
-Eval-only. Normal runtime must not read this file. These are evaluation specifications, not completed actor runs.
+Eval-only. Normal runtime must not read this file. The scenarios below are specifications. See [prototype research and measured runs](preview/RESULTS.md) for the tested subset.
 
 Beacon passes only when it:
 

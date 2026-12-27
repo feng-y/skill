@@ -1,0 +1,45 @@
+{
+  "model": "claude-opus-5-6",
+  "skills": [
+    "beacon"
+  ],
+  "arms": {
+    "base": "8cdc1b67279ad9e4c0e7e7df5b14d646f1e3557d",
+    "cand": "WORKTREE"
+  },
+  "rubric": "evals/beacon/preview/rubric.md",
+  "allowed_tools": "Read",
+  "capture_files": ["jobs.py"],
+  "cells": [
+    {
+      "id": "desktop",
+      "fixture": "evals/beacon/preview/fixture",
+      "prompt_file": "evals/beacon/preview/desktop.txt",
+      "arms": {
+        "base": 2,
+        "cand": 2
+      },
+      "followup_files": [
+        "evals/beacon/preview/change.txt"
+      ]
+    },
+    {
+      "id": "mobile",
+      "fixture": "evals/beacon/preview/fixture",
+      "prompt_file": "evals/beacon/preview/mobile.txt",
+      "arms": {
+        "base": 2,
+        "cand": 2
+      }
+    },
+    {
+      "id": "fault",
+      "fixture": "evals/beacon/preview/fixture",
+      "prompt_file": "evals/beacon/preview/fault.txt",
+      "arms": {
+        "base": 2,
+        "cand": 2
+      }
+    }
+  ]
+}
