@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[3] / "skills/northstar/SKILL.md"
+REF = "f1924369b1831218fc6b371ee9dae5da9b835e9f"
 MODEL = "claude-opus-5-6"
 SCENE = (
     "用户只有困扰，或提议会带来实质成本时，先还原谁在何时做不成什么。事实不足时用标明假设的场景试走。"
@@ -25,6 +26,13 @@ TASK = dict(
     free=IMAGE,
     bound=IMAGE,
 )
+
+
+def baseline(path, ref=REF):
+    repo = SOURCE.parents[2]
+    return subprocess.check_output(
+        ["git", "show", f"{ref}:{path.relative_to(repo)}"], cwd=repo, text=True
+    )
 
 
 def variant(source, arm):
@@ -53,7 +61,7 @@ def run():
     parser.add_argument("--candidate", choices=["short", "full"], default="short")
     args = parser.parse_args()
     out = args.out.resolve()
-    source = SOURCE.read_text()
+    source = baseline(SOURCE)
     cli = os.environ.get("CLAUDE_BIN", "claude")
     pre = args.stage == "pre"
     arms = ["base", "short", "full"] if pre else ["base", args.candidate]
@@ -64,9 +72,10 @@ def run():
         arms=arms,
         model=MODEL,
         cli=subprocess.check_output([cli, "--version"], text=True).strip(),
+        source_sha256=hashlib.sha256(source.encode()).hexdigest(),
         hashes=[
             hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in [SOURCE, Path(__file__), Path(__file__).with_name("README.md")]
+            for p in [Path(__file__), Path(__file__).with_name("README.md")]
         ],
     )
     if not out.exists():
