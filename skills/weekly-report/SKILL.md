@@ -5,7 +5,7 @@ description: Inspect Git history, diffs, current repository reality, and worktre
 
 # Weekly Report
 
-Produce an evidence-backed work summary organized by outcomes rather than commits.
+用中文写一份可以直接交的周报。用户明确给了核实过的材料、限定只做改写时，沿用材料里的范围和事实，不重新查仓库。
 
 ## Scope
 
@@ -34,7 +34,28 @@ Use each repository's Git author identity (git config user.name and git config u
 
 Do not rerun expensive builds or tests merely to write the report. Existing verification evidence may be summarized when it materially strengthens an outcome.
 
-## Writing contract
+## 先决定这份周报值得说什么
+
+读用户给的定稿、修改意见或项目里已知的周报样例。优先沿用本人改过的标题、惯用说法、句长和详略。旧稿只提供写法，事实、数字和承诺都从本期取。没有个人样稿就沿用下面的默认写法，不模仿聊天里的口误。
+
+默认写一份，按项目或共同问题分组。先选对读者最有影响的结果、里程碑和阻塞，每条只讲一个结果。让只看每条前半句的人知道这周有什么变化，跟这件事有关的人再往下看，能判断自己要不要做什么。下面是选材时替读者想的问题，不写进标题，也不逐项回答。
+
+- +2 关心哪件事值得继续、暂停或调整投入。优先写影响范围、结果、代价和改变方向的判断依据。
+- +1 关心承诺到了哪一步，什么卡住下一步，有没有需要协调或拍板的事。
+- 同级同事关心行为、接口或分工变在哪，自己是否要改，何时能联调。
+- 产品关心谁在什么场景能用、还有谁用不了、看什么结果再决定。主要给产品时，先写用户变化和要产品定的事。工程项只说对可用性和放量的影响及原因。除非产品要据此做决定，整组压测数字和接入细节都删掉。
+- 计算架构关心哪个环节在什么负载下变快或变贵，资源代价和容量约束会不会挡住上线。给他们看时先写这项，保留实测条件、对照和单位。
+
+指定读者就改变首条和篇幅。同一成果只讲一次。跨团队需要对方决定什么，跟在对应进展后面。没有依据就不编收益、负责人、日期或协调诉求。
+
+## 写成平时发给同事的话
+
+- 默认标题 `# MM/DD—MM/DD 工作周报`，通常一屏、2–3 个主题、最多 6 条，每条约 50 字。材料少就少写，跨仓覆盖和关键限制优先。标题只写事情，不挂状态。用户的格式优先。
+- 用项目里熟悉的词和具体动作。直接写谁能用、少做了什么、哪里还没过。省去“我”、过程旁白、开场总结和收尾表态。测试、监控、文档、分支副本和跟进修复只用来核对结果，本身没有独立影响就不写。内部类名、开关和阈值只在改变结论时写。必要的生词就地解释。
+- 已合入但未验收或未上线的，在同一条说清。独立的未合入工作另起一条，用 `[进行中]` 加实际进展和下一步。方案写成方案。先判断读者是否需要看实验数字。引用时一起交代范围、对照、指标原名、单位、前后值和负面结果。口径不清就沿用原话。缺关键对照或验证直接说，局部数据不外推成用户收益。
+- 交稿前读一遍。删掉换个项目也成立的评价，把“持续优化、全面赋能”换成底稿里的具体变化。长句拆开，别给每条套上同一组标签。删减后再查一遍时间、归属、数字、代价、没做完的部分和各仓覆盖。只交成稿。已核对底稿的日期直接写进标题，不附选材说明。
+
+## 同一份正文，多种交付
 
 Write the report once from verified facts, then render the requested format(s). Default to one fenced Markdown block. For several formats, save the final Markdown and derive each output from it without re-summarizing. Return the report itself, not the evidence-gathering process; put any missing repository coverage in one brief note, and omit author emails, commit IDs, branch names and unchanged drafts unless requested or essential.
 
@@ -43,38 +64,3 @@ Write the report once from verified facts, then render the requested format(s). 
 - HTML / to-pages: save the same report as Markdown and reuse the existing to-pages Skill and its current instructions. HTML alone means local rendering; an explicit to-pages delivery request follows its publication and verification workflow. Return actual artifacts/links and failed steps, or keep the Markdown if the renderer is unavailable.
 
 Every requested format must preserve the date range, repository scope, outcomes, numbers and status. Respect user-supplied templates.
-
-Write from your understanding of the work, not a translation of commit subjects. Use natural Chinese a colleague would say aloud, concrete verbs and familiar terms. The restatement is for understanding; return the report rather than the intermediate explanation or a request to confirm it.
-
-- Use `# MM/DD—MM/DD 工作周报`, then normally 2–3 sections and at most 6 bullets per report; expand a combined report when needed to cover the selected repositories without losing important outcomes. One bullet per outcome, not per module, mechanism, tool, test, or document. Section titles name only the subject, never the delivery status (`长尾闭环：未合入` is wrong).
-- Rank candidate outcomes by goal achieved, measured benefit, milestone, or important blocker, and drop the rest; do not fill the report just to reach the default limit. Aggregate related branches and cross-repository work serving the same goal without hiding distinct delivery status. Consider all material work internally; do not force items into the body.
-- Say what changed and its delivery boundary; include the problem or goal when the reader would otherwise miss the point, and the next step when work is unfinished. Include design details only if they change the outcome.
-- Keep the report to about one screen, normally one sentence per bullet and about 50 Chinese characters. Cut details before meaning; prefer a clear sentence and accurate boundaries over a mechanical length or punctuation rule.
-- Keep distinct delivered and unmerged outcomes separate; for a merged change, explicitly retain pending acceptance or rollout in the same outcome.
-- Fold supporting work such as tests, docs, monitoring, cleanup, and follow-up fixes into the outcome it serves.
-- Name the changed component and concrete result, without `我` or process narration.
-- Use only established project or industry terms that the reader knows. Never invent terminology, abbreviations, abstract labels, or awkward Chinese compounds to make ordinary work sound technical; describe the actual action or result in everyday Chinese instead. Explain an essential unfamiliar term without renaming it. For metrics, preserve the source name, unit and before/after values.
-- Omit mechanism details such as internal classes, flags, thresholds, and commit/MR identifiers unless they are the outcome or change a delivery boundary. Keep a measured number only when it materially supports the outcome.
-- Report an experiment with its scope and any control, cost, or negative result that the evidence supports and that changes the conclusion; when a control or verification is absent, say so. Never call an experiment a production rollout. Keep a quoted measurement's name and unit from its source; when the source is ambiguous, describe it in the source's words instead of guessing.
-- Use `[进行中]` for unmerged work and state the next step; for merged work awaiting acceptance or release, say exactly what remains. Keep plans, default-off mechanisms, and replay validation out of rollout claims.
-
-## Reference output
-
-Fictional example for writing style and density only; never reuse its facts or numbers as evidence.
-
-```markdown
-# 01/08—01/14 工作周报
-
-## 服务性能
-
-- 优化请求调度，单实例实测 P99 从 40ms 降到 30ms，但尚未完成全量验证。
-- 修复服务启动失败后的重试问题，已合入主干，尚未发布。
-
-## 工程改进
-
-- [进行中] 将重复的配置检查改成自动检查，已完成实现，待合入。
-```
-
-## Completion check
-
-Before returning, verify silently that the report is concise for its requested scope; each bullet conveys one outcome; distinct delivered and unmerged outcomes are separated; terminology is established and unfamiliar terms are explained; every claim is supported by the selected range; material outcomes are considered, selected by value, and not repeated; each outcome preserves the understood problem and evidenced result, rather than merely rewording a commit, and reads naturally aloud; status language, time attribution, and experiment scope match repository reality, and `存量` is never presented as this period's result. Check requested repository coverage, output format and factual consistency across formats.
