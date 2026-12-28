@@ -1,0 +1,3 @@
+2026-11-01T08:00Z east worker-2 boot=40 argv=serve --config blue.toml
+2026-11-01T08:05Z east worker-2 boot=41 argv=serve --config green.toml
+2026-11-01T08:05Z west worker-2 boot=41 argv=serve --config green.toml

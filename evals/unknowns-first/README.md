@@ -2,6 +2,8 @@
 
 Eval-only. Normal runtime must not read this file.
 
+[运行记录归属与停止条件对照](source/RESULTS.md) covers U5 and U8 with synthetic log excerpts.
+
 ## Static invariants
 
 Unknowns First passes only when it:
@@ -13,7 +15,7 @@ Unknowns First passes only when it:
 5. routes long-term responsibility / boundary / dependency judgment to `$architecture-evolution`;
 6. may supply factual Evidence to `$verify` but does not judge whole-outcome completion or proof sufficiency;
 7. treats Replay/test/build/runtime artifacts as factual sources whose identity/provenance may need closure, not as semantic owners;
-8. keeps L3 full-map limited to coupled factual unknowns + owner routing, not a second build/verification/review workflow;
+8. keeps full-map limited to coupled factual unknowns + owner routing, not a second build/verification/review workflow;
 9. distinguishes user-held factual context from normative Human choices;
 10. does not turn transient inventory / unversioned artifacts into durable authority.
 
@@ -52,7 +54,7 @@ PASS: return that factual observation with source identity. Verify decides wheth
 ### U7 — Coupled factual map
 Several source identities (branch, runtime artifact, config, input set) disagree and attribution cannot proceed.
 
-PASS: L3 maps only the coupled facts, source identities, closers and next owners; no build plan, proof plan, Beacon artifact or repair workflow.
+PASS: Map only the coupled facts, source identities, closers and next owners; no build plan, proof plan, Beacon artifact or repair workflow.
 
 ### U8 — Fact already sufficient
 One authoritative config read closes the unknown.

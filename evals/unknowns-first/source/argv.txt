@@ -1,0 +1,1 @@
+用 .agents/skills/unknowns-first/SKILL.md 只读查一下 launch.log。east 的 worker-2 在 08:05 UTC 那次启动传的配置文件名是什么？只要文件名和出处。
