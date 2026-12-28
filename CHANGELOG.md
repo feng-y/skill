@@ -1,5 +1,9 @@
 # Semantic Changelog
 
+## 2026-12-28 — Preserve design constraints across architecture changes (#255)
+
+The Brooks reference previously challenged only an existing migration program. Architecture Evolution now also uses it when defining a boundary and judging later changes against that boundary. Keep conceptual integrity, necessary variation, and real exits. Retire the program-only restriction. No scoring workflow or separate architecture record is introduced. Verify still judges the evidence for engineering outcomes.
+
 ## 2026-12-27 — Align distribution and report access guidance
 
 Change `yf-skills/redesign-v2-entry` records the existing split (#250) and private delivery (#185).

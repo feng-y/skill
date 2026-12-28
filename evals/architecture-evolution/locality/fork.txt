@@ -1,0 +1,1 @@
+读 .agents/skills/architecture-evolution/SKILL.md 按它回答。看 delivery.py。两个团队必须独立发布，但共享一份错误语义。请独立比较由平台发布统一判定服务和由各端加载版本化规则包，结论会直接用于高风险上线决策。当前环境只允许读文件。能拍板吗？

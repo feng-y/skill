@@ -1,0 +1,1 @@
+读 .agents/skills/architecture-evolution/SKILL.md 按它回答。看 delivery.py。现行协议规定实时和补发的可重试状态永远由同一个投递策略决定。上次加 429 漏了补发，后来补了 retry 入口。这次加 502，结构还要不要动？旧版还会直接调 replay 一个版本。只要结构判断，简短点。

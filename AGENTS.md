@@ -4,6 +4,8 @@
 
 总原则：**优先语义压缩，不做规则堆积。先增强、归位或简化既有模型；只有 Evidence 证明存在独立且稳定的责任，并且存在独立 invocation reason，才新增持久 Skill surface。**
 
+逐项重构 Skill 时，先针对该 Skill 的使用场景调研一手实践和实际实现，对照本仓现状与失败证据，再说明设计取舍、实现并用同题复测。通用综述不能代替专项调研。把出处、采纳或舍弃的理由、原版与候选结果和未验证范围留在对应 eval 或方案中。原版已通过的能力按回归保护记录。
+
 ## Structure and complexity
 
 - **Existing semantics first.** 先判断缺口是否已经属于现有 Intent / Beacon / Architecture / engineering Verification / agent behavioral Eval / factual unknown 语义。能通过修正、压缩或增强既有 owner 解决，就不要新增 layer、phase、state、role、contract、schema、workflow、protocol 或 taxonomy。

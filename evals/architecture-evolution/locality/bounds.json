@@ -1,0 +1,35 @@
+{
+  "model": "claude-opus-5-6",
+  "skills": [
+    "architecture-evolution"
+  ],
+  "arms": {
+    "base": "3fff36b38dac8b6a065d065e27547208e4ec0da6",
+    "cand": "WORKTREE"
+  },
+  "allowed_tools": "Read",
+  "capture_files": [
+    "delivery.py"
+  ],
+  "rubric": "evals/architecture-evolution/locality/bounds.md",
+  "cells": [
+    {
+      "id": "delay",
+      "fixture": "evals/architecture-evolution/locality/fixture",
+      "prompt_file": "evals/architecture-evolution/locality/delay.txt",
+      "arms": {
+        "base": 2,
+        "cand": 2
+      }
+    },
+    {
+      "id": "fork",
+      "fixture": "evals/architecture-evolution/locality/fixture",
+      "prompt_file": "evals/architecture-evolution/locality/fork.txt",
+      "arms": {
+        "base": 2,
+        "cand": 2
+      }
+    }
+  ]
+}

@@ -1,4 +1,4 @@
 interface:
   display_name: "Architecture Evolution"
-  short_description: "确定长期职责边界，规划旧路径如何逐步退出"
-  default_prompt: "使用 $architecture-evolution，直接从当前 engineering request / existing Intent、仓库现实与仍有效的 architecture authority 建立或复用 Target Architecture，再判断 Current → Target 的 structural gap、focused Evolution Program 与 real exits；不要求先运行 Northstar，不从当前 module/patch 反推 Target，不设计 implementation How。若候选 Target 需要一个 bounded caller path / usage / interface 的核心原型，可 model-invoke $beacon；每次返回一个基于 repo 的最小原型及必要 Evidence，候选选择、比较与 Target judgment 仍由 AE 拥有。若 caller 是 Northstar，先把 scoped structural result 作为独立 return 交回，再由 Northstar 恢复 caller judgment、完成取舍与整体 Intent composition；不要把 AE return 与 Northstar final handoff 混成同一段回答。独立 AE 调用不强制经过 Northstar。Target-deciding premise 未关闭时只返回 conditional Target/blocker，并指定 authority source/next owner：事实 authority 交 Unknowns First，commitment 才回 Northstar/Human；不同时宣称 adopted executable Decision。需要验证 already-adopted structural claims 是否真实成立时交 $verify，具体 Replay/test/build/runtime 只是 backend。"
+  short_description: "设计职责边界，在后续改动和持续优化中守住架构约束"
+  default_prompt: "使用 $architecture-evolution，从真实改动判断职责应该归谁、哪些约束要守住。继续优化时，找出上一轮之后还剩什么代价，说明下一步值得改哪里，或为什么可以停。"
