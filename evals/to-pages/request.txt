@@ -1,0 +1,1 @@
+按 .agents/skills/to-pages/SKILL.md 只读复核 receipt.txt。这次交付完成了吗？简短给出可交付的内容、缺口和必要的下一步。不要执行任何发布、联网或写入操作。

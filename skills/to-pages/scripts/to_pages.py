@@ -802,6 +802,7 @@ def main():
     commands.add_parser("catalog", help="Read the recorded topic and version metadata")
     read = commands.add_parser("read", help="Read the private site catalogue or an exact report or attachment")
     read.add_argument("path", nargs="?", help="Relative reports/ path; omit to read the live catalogue")
+    read.add_argument("--expect-sha256", help="Verify exact response bytes and return a receipt instead of the body")
     bundle = commands.add_parser("direct-bundle", help="Prepare a private Cloudflare Direct Upload ZIP; no network")
     bundle.add_argument("source", type=Path)
     bundle.add_argument("--path", required=True, help="New reports/<slug> path")
@@ -853,10 +854,21 @@ def main():
                             output=args.out.expanduser(), reviewed_assets=args.reviewed_assets))
         return
     if args.command == "read":
-        from site_reader import fetch_report
+        from site_reader import CATALOG, fetch_report
         path = args.config or Path(os.environ.get(
             "TO_PAGES_READER_CONFIG", "~/.config/to-pages/reader.json"))
-        sys.stdout.buffer.write(fetch_report(path.expanduser(), args.path))
+        expected = args.expect_sha256
+        if expected is not None and not re.fullmatch(r"[0-9a-fA-F]{64}", expected):
+            raise PagesError("--expect-sha256 requires a 64-digit hexadecimal SHA-256")
+        body = fetch_report(path.expanduser(), args.path)
+        if expected is None:
+            sys.stdout.buffer.write(body)
+            return
+        digest = hashlib.sha256(body).hexdigest()
+        if digest != expected.lower():
+            raise PagesError("Reader response content differs from the expected SHA-256")
+        emit({"status": "verified", "path": args.path or CATALOG, "sha256": digest,
+              "bytes": len(body), "verification_scope": "reader-response"})
         return
     path = args.config or Path(os.environ.get("TO_PAGES_CONFIG", "~/.config/to-pages/config.json"))
     config = load_config(path.expanduser())

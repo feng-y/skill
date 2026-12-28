@@ -5,9 +5,16 @@ description: 将材料生成高质量的本地 HTML 报告或静态图表，支�
 
 # to-pages
 
-用户明确调用 to-pages 进行完整报告交付，即授权生成、发布和核验正式报告。默认仅返回密码保护的原文 URL，不自动生成分享链接；本地原件保留。用户可在报告页面自行分享。仅明确要求分享时使用 publish --share 或 share。仅本地、只读、仅推送及其他平台按指定范围执行。Agent 自行选用渲染或修改 Skill 不产生发布或分享授权。已有可用 HTML 直接复用。
+先按用户要求确定交付范围。已有可用 HTML 直接复用。Agent 自行选用渲染、安装或修改 Skill 不产生上传或分享授权，不推送测试页面。
 
-内部或其他平台的上传由对应 Skill 独立负责；用户指定该目标时，交付本地 HTML 给对应 Skill，不改走 Pages、不替其他 Skill 选择上传策略。仅安装或修改本 Skill 时不推送测试页面。
+| 用户要什么 | 做到哪里 |
+| --- | --- |
+| 仅本地或预览 | 生成并核验本地原件，给出路径。不读取站点配置或联系远端。 |
+| 阅读、检索已有报告 | 直接进入[只读流程](references/pages-read.md)，不生成、不发布、不分享。 |
+| 明确调用 to-pages 完整交付 | 已授权保留本地原件、发布独立脱密副本并核验正式原文。默认交付受保护的正式 URL 和核验状态，不签发分享链接。 |
+| 仅推送，或只做预检、plan、verify | 只执行指定操作。仅推送不代表已经部署，其他三项不上传。 |
+| 明确要求分享 | 支持的站点使用 `publish --share` 或对已部署版本用 `share`，核验匿名响应。用户也可自行在页面分享。 |
+| 指定其他平台 | 将本地 HTML 交给对应 Skill，不改走 Pages，不代选上传策略。 |
 
 ## 已有 HTML 的无配置直传
 
@@ -55,9 +62,9 @@ HTML fragment 使用 `render_report.py fragment.html --title "标题" --out repo
 
 ## 阶段二：Pages 发布与原文核验（默认继续）
 
-默认正式目标为私有 Folio（https://folio-4q7k.pages.dev/）。按 [目标与部署契约](references/repo-publish.md#目标与部署契约) 选择提交路径。Folio 与 Lemon Pages 共用仓库，各自维护发布目录。Folio 用审核副本、`.to-pages/folio-catalog.json` 和 `.to-pages/folio-audit.json` 原子提交，并以仓库的 `folio/README.md` 为准。其他明确指定的目标遵循自己的配置。
+默认正式目标为私有 Folio（https://folio-4q7k.pages.dev/）。Folio 走仓库构建流程，不运行标准站点的 `doctor --publish-ready` 或 `publish`。按 [目标与部署契约](references/repo-publish.md#目标与部署契约) 选择提交路径。Folio 与 Lemon Pages 共用仓库，各自维护发布目录。Folio 用审核副本、`.to-pages/folio-catalog.json` 和 `.to-pages/folio-audit.json` 原子提交，并以仓库的 `folio/README.md` 为准。确认同一提交已部署后，用 [read --expect-sha256](references/pages-read.md) 逐项核对审核后的正文与资源。核验不一致时保留部署状态，报告未完成，不重复推送。其他明确指定的目标遵循自己的配置。
 
-若目标是已经验证的私有 Cloudflare Direct Upload 项目且未接 Git，使用 [Direct Upload 打包](references/pages-direct-upload.md)，不回退到旧发布仓库。其他站点按 [Pages 发布流程](references/pages-publish.md) 执行。默认 publish 发布独立脱密副本、登记目录并核验正式报告及其资源，不创建分享；--no-share 兼容旧调用。先执行 doctor --publish-ready；无 config 且满足仓库直传条件时使用仓库直传。保留本地原件。受管理首页仍按既有刷新策略处理。仅明确要求分享时使用 publish --share 或 share，核验真实匿名响应并阅读回读内容。
+若目标是已经验证的私有 Cloudflare Direct Upload 项目且未接 Git，使用 [Direct Upload 打包](references/pages-direct-upload.md)，不回退到旧发布仓库。其他站点按 [Pages 发布流程](references/pages-publish.md) 执行。默认 publish 发布独立脱密副本、登记目录并核验正式报告及其资源，不创建分享；--no-share 兼容旧调用。标准发布先执行 doctor --publish-ready；无 config 且满足仓库直传条件时使用仓库直传。保留本地原件。受管理首页仍按既有刷新策略处理。仅明确要求分享时使用 publish --share 或 share，核验真实匿名响应并阅读回读内容。
 
 默认分享优先静态（含 commit 快照）；部署绑定静态分享无法准备时，由站点在签发前依次尝试隔离 JavaScript、降级静态。根据回执的 `share_kind` 和 `share_auto_fallback` 说明实际模式及资源限制；交互模式分别核验分享外层和匿名 iframe 原文，降级静态不声称资源完整。明确要求保留 JavaScript 的已审查离线单 HTML 原型仍使用 `--interactive-share`，此显式模式不自动降级。具体使用与边界见 [Pages 发布流程](references/pages-publish.md)。
 

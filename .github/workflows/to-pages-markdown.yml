@@ -16,20 +16,15 @@ jobs:
         with:
           python-version: '3.12'
       - run: python3 -m pip install -r skills/to-pages/scripts/requirements-render.txt playwright==1.65.2
-      - name: Verify fixed runtime identity with pinned Worker source
+      - name: Verify fixed runtime identity against pinned Worker digest
         run: |
-          curl -fsSL --retry 2 "https://raw.githubusercontent.com/feng-y/lemon-pages/9589e2f10b1711eef4ec65eab9b01ed1a2c1daab/worker/components-v1.mjs" -o "$RUNNER_TEMP/components-worker-v1.mjs"
-          python3 - "$RUNNER_TEMP/components-worker-v1.mjs" <<'PY'
-          import hashlib,json,re,sys
-          from pathlib import Path
-          local=Path("skills/to-pages/assets/report/components-v1.js").read_bytes()
-          match=re.search(r"export const COMPONENTS_V1=(.*);",Path(sys.argv[1]).read_text(),re.S)
-          assert match
-          remote=json.loads(match.group(1)).encode()
-          assert hashlib.sha256(local).digest()==hashlib.sha256(remote).digest()
-          assert local==remote
-          print("COMPONENTS_RUNTIME_CONTRACT",json.dumps({"version":"components-v1","sha256":hashlib.sha256(local).hexdigest(),"worker_commit":"9589e2f10b1711eef4ec65eab9b01ed1a2c1daab"}))
-          PY
+          # The source repo is private. When updating the pin, extract the JSON
+          # string COMPONENTS_V1 from worker/components-v1.mjs at this commit
+          # and hash its decoded UTF-8 bytes, not the surrounding JS module.
+          worker_commit=9589e2f10b1711eef4ec65eab9b01ed1a2c1daab
+          digest=c6a6badfa3892dce99c6e1aefe7b714979ff7b7c936eeda6f31c4e19d8909f74
+          echo "$digest  skills/to-pages/assets/report/components-v1.js" | sha256sum -c -
+          echo "COMPONENTS_RUNTIME_CONTRACT {\"version\":\"components-v1\",\"sha256\":\"$digest\",\"worker_commit\":\"$worker_commit\"}"
       - run: python3 skills/to-pages/scripts/test_markdown.py -v
       - run: python3 skills/to-pages/scripts/test_adaptive_validation.py -v
       - run: python3 -m playwright install --with-deps chromium webkit
