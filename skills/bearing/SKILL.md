@@ -27,7 +27,7 @@ description: "Decide which engineering improvement is worth pursuing now, whethe
 
 独立调用直接交付建议。受托时交还实际调用方，由它决定采纳、组合和持久化。Northstar 维护它承接的 Intent 和同一份方案 / Taskbook。Bearing 不另建方案、不替人承诺、不启动实施。
 
-需要专项判断时只交出相关问题。影响选择的事实缺口交 `$unknowns-first`，需要看局部原型时可用 `$beacon`，长期职责和依赖边界交 `$architecture-evolution`，工程证明交 `$verify`，智能体行为度量交 `$eval`。拿回结果后只判断它如何影响投入选择。
+需要专项判断时只交出相关问题。影响选择的事实缺口交 `$unknowns-first`，需要看局部原型时可用 `$beacon`，投入取舍取决于哪些历史故障可预防时，可请 `$inoculate` 只读分析现有覆盖和潜在收益，长期职责和依赖边界交 `$architecture-evolution`，工程证明交 `$verify`，智能体行为度量交 `$eval`。拿回结果后只判断它如何影响投入选择。
 
 ## Correction feedback
 

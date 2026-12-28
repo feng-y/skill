@@ -19,6 +19,8 @@ description: "Use when deciding which module should own a rule, whether similar 
 
 决定性事实缺失时先查最小证据，必要时交给 `$unknowns-first`。仍无法确定时给条件结论、能区分它们的事实和来源，不宣布采用或交付执行。只有投入、兼容、风险或产品承诺未定时才请人决定。
 
+当结构取舍取决于同类故障为何反复发生，可请 `$inoculate` 只读提取被违反的不变量和现有防线缺口，由 AE 判断是否需要改变边界。
+
 需要看清局部调用时可用 `$beacon` 做一个原型，同一局部的指定变体可并列。已有具体表达就直接使用。独立结构候选遵守下面的比较规则。
 
 ### Design competition / reaction Evidence

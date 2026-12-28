@@ -24,6 +24,7 @@ npx skills@latest add feng-y/skill --skill bearing
 npx skills@latest add feng-y/skill --skill beacon
 npx skills@latest add feng-y/skill --skill architecture-evolution
 npx skills@latest add feng-y/skill --skill verify
+npx skills@latest add feng-y/skill --skill inoculate
 npx skills@latest add feng-y/skill --skill eval
 npx skills@latest add feng-y/skill --skill unknowns-first
 npx skills@latest add feng-y/skill --skill wake
@@ -49,6 +50,7 @@ Hoopoe（原 Chief Time）、SuperAgent、RDR 和 Herdr Tools 的代码归 [Agen
 | 两处都在做决定 | `$architecture-evolution 权限判断应该归谁？旧路径怎么退出？` | 长期边界与迁移顺序 |
 | 文档和线上不一致 | `$unknowns-first 这个请求实际读了哪份配置？` | 事实来源和仍未查明的部分 |
 | 需要验收 | `$verify 重启后昨天的任务还能接着跑吗？` | 实际证据、复跑方式和判定 |
+| 要防止旧故障复发 | `$inoculate 复盘历史故障，把检查接进 CI，迭代到能拦住 90%。` | 自动化防线、逐起回放证据和前后预防率 |
 | 交付报告 | `$to-pages 把方案做成报告，仅本地。` | 本地 HTML。去掉“仅本地”按[发布约定](skills/to-pages/README.md)交付 |
 | 汇总工作 | `$weekly-report 从这两个仓库整理我本周交付的成果。` | 可追溯到 Git 的周报 |
 

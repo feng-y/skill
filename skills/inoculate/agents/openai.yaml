@@ -1,0 +1,4 @@
+interface:
+  display_name: "Inoculate"
+  short_description: "把历史故障转成 CI 防线，逐起回放量出实际预防率"
+  default_prompt: "使用 $inoculate，从历史故障提取不变量，实施简单可靠的 CI 检查，复测并报告前后预防率。"
