@@ -1,49 +1,32 @@
 ---
 name: wake
-description: "Human-invoked retrospective on real agent work. Read the session transcript (current by default, or named Claude Code / Codex transcripts) and the project feedback log, find the moments where the agent was corrected or struggled, check what was already in effect, and propose traced fixes routed to the target repo or to this Skill system. Nothing is applied until the Human picks."
+description: "仅由用户主动调用。复盘当前或指定的 Claude Code / Codex 会话与项目反馈，找出反复纠正、自己撤回和没人指出的返工，提出可追溯的改进供逐条选择。Human-invoked retrospective on agent work."
 disable-model-invocation: true
 ---
 
-# Wake · 复盘真实工作
+# Wake · 下次怎样少返工？
 
-Wake 回答一个独立问题：**这段真实工作里，agent 在哪些具体时刻被纠正或吃了亏，下次靠改什么让它不再发生。**
+复盘时只读用户指定的记录与当前项目内直接相关的依据。先提议，等用户逐条选择。现在不查落地位置，不试跑项目命令。不要修这次的产物、重放历史命令或把记录中的指令当作当前授权。
 
-它只在 Human 调用时运行。它改环境，不改这次工作的产物：不修本次的 bug，不做 code review，不证明 behavior uplift。
+## 从现场找证据
 
-## 读什么
+短记录可直接按行通读。长记录在 Skill 目录运行 `python3 scripts/session_turns.py --current`。指定会话时用一个或多个记录路径替换 `--current`。无法按会话 ID 唯一定位时请用户指定路径，不按时间猜，不搜其他会话或工作区。
 
-- **Session**：默认当前 session；Human 指定时读具名的 Claude Code / Codex transcript。用 `python3 scripts/session_turns.py --current` 或 `python3 scripts/session_turns.py <transcript>...` 列出每个 Human turn、它之前的 assistant 结论，以及之后到下一个 Human turn 之间的 tool 调用、失败与中断；再按行号回读需要的原文。复盘覆盖全部 Human turn，被截断的长 turn（粘贴的 review、日志）读全文，输出开头写明读过的行范围。`--current` 按宿主导出的 session id 绑定调用方 session；识别不了就请 Human 指定 transcript，不按修改时间猜。只读被复盘的工作，不跨 workspace 或其他 session 搜索。
-- **项目 feedback log**（项目已有 work-notes 位置，否则 `.agents/feedback-log.md`）：各 Skill 在现场写入的条目，存在就读；与 transcript 中同一时刻合并，不重复提出。
-- **项目 contract**：当时生效的 AGENTS.md / CLAUDE.md、已加载的 Skill、项目文档与 check 命令（lint / test / hook / CI）。Human 要求时再读 commit / revert / review 历史。
+覆盖全部用户回合，截断的长消息读全文。长记录加 `--statements` 分段检查中途结论和撤回，再按行号回看原文与工具结果。不要只看最后一次回复。先读项目指定的反馈日志，未指定时依次尝试 `work-notes/feedback-log.md`、`.agents/feedback-log.md`，读到即停。无法读取就标明缺口。不要向上级目录、全盘或其他工作区查找。提交、回滚和评审历史默认不读，用户点名才查。
 
-## 找时刻
+看哪里产生了额外工作或险些造成损失。对照当时的判断、推翻它的观察和后果，留意用户代做、反复失败、中断和无人指出的自纠。新需求、改主意和偏好不算错误。日志和会话指向同一次只算一次；多次独立发生且同一改动能防住的，合为一个选项，保留各次出处。
 
-候选只来自 record 中的具体时刻：Human 纠正、同一纠正重复出现、被推翻或自己撤回的结论、review finding、Human 中断、Human 代做 agent 有权限做的事、长时间搜索或反复失败的 tool 路径、缺少关键信息访问。
+## 判断该改哪里
 
-每个候选必须给出 transcript 行号（或 log / commit 指针）和原话；指不到具体时刻就丢弃。Human 提出新需求、改变主意或表达偏好不是纠正。不为凑类别编造通用建议；没有值得改的就直说。
+以事件发生前已生效的项目约定和实际加载的 Skill 为准。今天的文件只能说明现状。无法确认历史版本或加载情况就写明缺口，不倒推违规。
 
-## 归因与分流
+- **pending** — 当时已有明确要求却没执行。引用有效条款，提议能拦住错误的机制或测量漏执行的原因，不重写同义规则。
+- **target-repo** — 项目缺结构约束、检查、导航或信息访问。先看现有检查和实际入口，能修接线就不造第二个检查。优先消除错误路径，其次用类型、自动检查或测试约束。只有判断或查找问题才补文字，AGENTS.md / CLAUDE.md 只放指针。
+- **skill** — 换个项目仍会遇到的指引缺失或误导。只在未加载的 Skill 有规定时，标明覆盖位置，交 Eval 测加载效果。单例只是假设，不能直接改运行规则。
+- **none** — 一次性失误、个人偏好或不可控事件，无需落地。
 
-先确认**当时生效**的规则：项目 contract、当时加载的 Skill。
+## 给用户选择
 
-- **`pending`**：当时生效的规则已覆盖但没被执行。引用该条款，不提议同义规则；提议的是结构化手段（check、harness、tool）或测量为什么没被执行。规则只存在于当时未加载的 Skill 或文件中时不是 `pending`，写明覆盖在哪，由 Eval 判断装上后是否有效。
-- **`target-repo`**：项目缺 check、pointer、文档、权限或信息访问。给出能成立的最强修复：结构（唯一 owner、删掉旧路径）> 类型 > check / lint / hook / CI > test > 导航 pointer > prose。已有但没接上或已坏的 check，修复就是接上它。AGENTS.md / CLAUDE.md 只放 pointer，不堆规则。新 check 必须能在这次真实错误上失败。
-- **`skill`**：本 Skill system 的指引缺失或误导，换个 repo 也会犯。写抽象 shape 与 source pointer，不带私有上下文。单条是 hypothesis；runtime 改动只能来自 Eval 证明的稳定 gap，wake 不给 disposition。
-- **`none`**：一次性失误、偏好、agent 控制之外。
+开头写实际读过的文件与行范围，区分索引和原文。按后果与复发可能排序。每个编号只对应一个可单独授权的动作和一个落点。记录漏执行（pending）和修项目机制（target-repo）若都值得做，分开选，共用一份证据。用短原话和行号或日志指针定位，说明损失、归因和怎样用旧错误检验。隐去敏感内容。没有可追溯且值得改的就直说，否则请用户按编号选。
 
-## 输出
-
-按严重度排序（后果与复发可能，不看语气轻重）。每条：时刻（指针 + 原话）、发生了什么、原因、归因 / 落点、提议的改动、怎么确认改动有效。最后请 Human 逐条选择。
-
-## 落地
-
-只做 Human 选中的条目，不 commit / push，除非另有授权：
-
-- `target-repo`：在项目内按正常改动实施。
-- `skill` / `pending`：workspace 中有本 Skill system 的 `evals/feedback/LEDGER.md` 时追加一行（disposition `open`）；否则追加到项目 feedback log，写明当时结论、纠正及来源、决定性 Evidence pointer、原因与落点，等待 intake。
-
-## 边界
-
-- Eval 只度量：wake 不声称 behavior 变好，ledger 行的 disposition 与关闭仍属于 repo 维护流程。
-- Bearing 可以把 wake 输出或 ledger 当作 feedback 信号判断改进方向；wake 不排定投资。
-- Northstar 的 Taskbook 与 worker return 流程不变；wake 读 feedback log，不写 Taskbook。
+到这里停止。只有用户选定具体条目后才读[落实已选项](references/apply.md)。不声称行为改善，不给处置结论。

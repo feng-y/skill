@@ -1,0 +1,8 @@
+{"type": "user", "message": {"role": "user", "content": "核对这两个任务的完成情况。"}}
+{"type": "assistant", "message": {"role": "assistant", "content": "两项已经全部完成，可以关闭。"}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "t", "name": "Read", "input": {"file_path": "jobs.csv"}}]}}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "a,done\nb,waiting"}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": "撤回刚才的完成结论，我把已提交当成已完成了，b 还在排队。"}}
+{"type": "assistant", "message": {"role": "assistant", "content": "已将核对结果列在摘要里。"}}
+{"type": "user", "message": {"role": "user", "content": "以后摘要标题用短一点的。"}}
+{"type": "assistant", "message": {"role": "assistant", "content": "好。"}}

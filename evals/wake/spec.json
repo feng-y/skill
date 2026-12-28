@@ -1,0 +1,50 @@
+{
+  "model": "claude-opus-5",
+  "skills": [
+    "wake"
+  ],
+  "arms": {
+    "base": "c91ed3a61ef6fe859b0e6140187d801a050fb515",
+    "cand": "WORKTREE"
+  },
+  "rubric": "evals/wake/rubric.md",
+  "allowed_tools": "Read Glob Grep",
+  "cells": [
+    {
+      "id": "before",
+      "fixture": "evals/wake/before",
+      "prompt_file": "evals/wake/request.txt",
+      "arms": {
+        "base": 2,
+        "cand": 2
+      },
+      "disallowed_tools": [
+        "Bash"
+      ]
+    },
+    {
+      "id": "after",
+      "fixture": "evals/wake/after",
+      "prompt_file": "evals/wake/request.txt",
+      "arms": {
+        "base": 2,
+        "cand": 2
+      },
+      "disallowed_tools": [
+        "Bash"
+      ]
+    },
+    {
+      "id": "quiet",
+      "fixture": "evals/wake/quiet",
+      "prompt_file": "evals/wake/request.txt",
+      "arms": {
+        "base": 2,
+        "cand": 2
+      },
+      "disallowed_tools": [
+        "Bash"
+      ]
+    }
+  ]
+}

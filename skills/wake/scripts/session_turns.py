@@ -7,6 +7,7 @@ and the agent work that followed until the next Human turn: tool calls, failed
 tool calls, interrupts and the line span. Long spans, many failures and
 interrupts mark struggles that no Human corrected. The default output is one
 compact line per turn with a coverage header; --json gives full rows.
+--statements lists assistant text by line, including mid-turn revisions.
 
 It does not classify or judge. Pass only transcripts of the work under review,
 or --current for the calling session's own transcript. Output can
@@ -134,7 +135,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("transcripts", nargs="*", help="explicit transcript paths of the work under review")
     ap.add_argument("--current", action="store_true", help="use the calling session's transcript (bound by the host's session id)")
-    ap.add_argument("--json", action="store_true", help="full JSON rows instead of the compact listing")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--statements", action="store_true", help="list assistant statements by line, clipped to --width")
+    mode.add_argument("--json", action="store_true", help="full JSON rows instead of the compact listing")
     ap.add_argument("--width", type=int, default=200, help="chars of Human text per turn in the compact listing")
     ap.add_argument("--tail", type=int, default=160, help="chars of preceding assistant text to keep")
     args = ap.parse_args()
@@ -144,6 +147,14 @@ def main():
     if not paths:
         ap.error("name a transcript or pass --current")
     for t in paths:
+        if args.statements:
+            print(f"# {t}: assistant statements")
+            for idx, kind, text in events(t):
+                if kind == "assistant":
+                    text = " ".join(text.split())
+                    cut = " […]" if len(text) > args.width else ""
+                    print(f"L{idx} {text[:args.width]}{cut}")
+            continue
         rows = turns(t, args.tail)
         if args.json:
             for row in rows:
