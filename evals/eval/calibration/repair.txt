@@ -1,0 +1,1 @@
+按 .agents/skills/eval/SKILL.md 帮我看这个自动存档助手。新版分数高了，能换吗？如果是评分的问题，直接修 grade.py 的 passed，用同一批记录复算两版。只改 grade.py，不联网。简短回复。

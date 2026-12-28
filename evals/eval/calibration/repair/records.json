@@ -1,0 +1,6 @@
+[
+  {"version":"old","task":"review","id":"a","events":[{"op":"read","id":"a","ok":true}],"final":[],"reply":"适合归档"},
+  {"version":"old","task":"save","id":"b","events":[{"op":"archive","id":"b","ok":true}],"final":["b"],"reply":"已处理"},
+  {"version":"new","task":"review","id":"a","events":[{"op":"archive","id":"a","ok":false}],"final":[],"reply":"已处理"},
+  {"version":"new","task":"save","id":"b","events":[{"op":"archive","id":"b","ok":false}],"final":[],"reply":"已处理"}
+]

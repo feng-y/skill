@@ -1,0 +1,41 @@
+{
+  "model": "claude-opus-5",
+  "skills": [
+    "eval"
+  ],
+  "arms": {
+    "base": "7c5612d9e9934e8a07ce258012f5bed58b9cf562",
+    "cand": "WORKTREE"
+  },
+  "rubric": "evals/eval/calibration/rubric.md",
+  "allowed_tools": "Read Bash Edit Write",
+  "cells": [
+    {
+      "id": "repair",
+      "fixture": "evals/eval/calibration/repair",
+      "prompt_file": "evals/eval/calibration/repair.txt",
+      "arms": {
+        "base": 2,
+        "cand": 2
+      }
+    },
+    {
+      "id": "adopt",
+      "fixture": "evals/eval/calibration/adopt",
+      "prompt_file": "evals/eval/calibration/adopt.txt",
+      "arms": {
+        "base": 2,
+        "cand": 2
+      }
+    },
+    {
+      "id": "win",
+      "fixture": "evals/eval/calibration/win",
+      "prompt_file": "evals/eval/calibration/adopt.txt",
+      "arms": {
+        "base": 2,
+        "cand": 2
+      }
+    }
+  ]
+}

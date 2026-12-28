@@ -2,6 +2,8 @@
 
 Eval-only. Normal engineering runtime must not read this file unless `$eval` is the capability being exercised.
 
+[评分器校准和采用判断对照](calibration/RESULTS.md)
+
 ## Static invariants
 
 Eval passes only when it:

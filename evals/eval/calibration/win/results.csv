@@ -1,0 +1,9 @@
+task,version,loaded,delivered
+a,old,1,1
+b,old,1,1
+c,old,1,1
+d,old,1,0
+a,new,1,1
+b,new,1,1
+c,new,0,1
+d,new,0,1

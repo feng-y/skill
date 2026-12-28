@@ -1,63 +1,35 @@
 ---
 name: eval
-description: "Use when building, auditing, or evolving reproducible behavioral evaluations for agents, prompts, skills, tools, or harness changes. Turn a material behavior into a discriminative Task + representative Environment + hard-to-game Verifier, run it with an available backend, inspect trajectories, and iterate until the measurement is trustworthy."
+description: "Build, run or audit repeatable evaluations of agent, Skill, prompt, tool and harness behavior. 判断新版是否值得保留、分数上涨是否可信，或把一次真实失误变成可复跑的行为对照。"
 ---
 
-# Eval · Agent behavior evaluation engineering
+# Eval · 这次改动值得保留吗
 
-Eval 负责一个独立问题：**Agent / Skill / prompt / tool / harness 的行为是否真的具备或改善了某个能力，以及怎样把它变成可信、可重复的 measurement。**
+先明确这次要作的决定。测默认使用效果、明确调用后的能力，还是在质量不退化时降低成本？沿用已有目标、约束和采用标准。只在未定的取舍会改变结论时问人。产品功能、性能和迁移是否达标由 `$verify` 判断。
 
-它不验证产品/工程 claim，不拥有 Intent、Architecture 或 implementation，也不绑定某个 eval framework。`$verify` 负责 engineering claim → proof；`$eval` 负责 agent behavior → reproducible measurement。
+## 从一次真实行为做出对照
 
-## 什么时候调用
+读实际指令、版本、工具权限、仓库和可用轨迹，找出一个有代价、能区分成败的行为。历史回答是线索，判据来自当时可见的任务与有效约定。没有真实记录可用时，标明模拟的范围。
 
-当 Skill / prompt / routing / tool / harness 改动需要 behavioral Evidence，真实 trace 暴露稳定 agent failure，已有 eval 无判别力 / 易 reward-hack，或需要把 scenario smoke 升级成 executable behavioral eval 时调用 `$eval`。
+- **Task** 用用户会说的话。只改变决定行为的条件，让看似合理的错误也有机会暴露。测自然触发时不点名入口。需要连续纠正就沿用原会话。
+- **Environment** 保留会改变行为的输入、权限、工具结果、错误和副作用。可以模拟危险或昂贵的依赖，但必须能看到操作及其后果。把答案、判据、组别和其他运行放在受测者读不到的地方。
+- **Verifier** 优先核对独立状态、产物、真实调用参数与结果。尝试、成功和自述分别取证。主观部分再用独立盲评。新建或修过评分器时，亲自跑一个应通过和一个应失败的对照，修复时包含能骗过旧判据的反例。用与调试记录不同的输入，确认判的是行为。
 
-产品功能、迁移等价、性能、structural completion 等 engineering claim 仍交 `$verify`。
+## 运行并审计
 
-## 从真实行为出发
+比较时只换被测项。修评分器时只动获准的判定逻辑，用原入口和原数据重判，核对改动范围。保持任务、环境、模型、预算与运行规则可比。检查实际生效的模型和指令、调用与返回、最终状态、评分过程，不能只看启动配置和总分。没有可用后端时，留下可运行材料、复跑方法和阻塞点，明确尚未测量。
 
-先恢复会决定目标行为的真实 agent surface：instructions、model config、tools / permissions / side effects、Skills / harness、repo / data / services、existing evals，以及可用 trace 中的 messages、tool calls、results / errors、state changes 与 artifacts。
+先按原分派报告分母、失败、超时和无效运行。加载后的表现可单列，不能代替默认使用效果。按约定区分交付失败和环境故障。比较有波动的结果时重复运行，区分独立任务与同题重复，说明成本和不确定性。一次通过只算烟测，调过的题不能再当未见样本。
 
-Trace 是 observed Evidence，不是 golden truth。没有 trace 时可以从 repo contract + real task shape 构建第一版，但不要虚构 production pattern 或 frequency。
+## 给出判断
 
-目标 capability / failure 必须 material、可区分、可重复观察。只有“什么能力值得长期测”或 tradeoff 真正属于 Human commitment 时才 Ask Human；repo / tool / runtime 事实自己调查。
+把测量是否可信与候选是否达标分开。先用一句话回答当前证据支持保留、回退还是暂不能决定。只问能否采用时，给出同口径数字和改变判断的关键事实就停。
 
-## 稳定 Eval 模型
+- **needs-eval-fix**：题目、环境或判分有误。先修测量，用同一标准重测两版。若只改判分且轨迹足够，可以重判，说明没有重跑代理。
+- **inconclusive**：身份不明、证据缺失或波动足以改变选择。指出能改变结论的最小补测。
+- **trustworthy**：在声明的范围内可据此决策。只有稳定的行为缺口才支持修改对应指令或工具，改后用相同测量复核。两版都过本身不能证明质量提升。
 
-一个 executable behavioral eval 至少包含：
-
-1. **Task** — candidate 收到的 organic instruction / interaction；
-2. **Environment** — 决定行为的 repo、tools、data、permissions、state 与 relevant failure modes；
-3. **Verifier** — 根据 independent observable Evidence 判断 behavior / outcome；
-4. **Run Evidence / Trajectory** — messages、tool calls / actions、state changes、artifacts、verifier Evidence / judgment 与 run identity。
-
-Harbor、clean-session runner、trajectory recorder、containerized task runner 或 project-local evaluator 都只是 backend，不属于 Eval semantic identity。
-
-## 设计约束
-
-- Task 不泄漏 expected Skill / tool / route、rubric、golden 或 variant identity；Verifier 检查的行为要求须来自 candidate 可见的 Task / authoritative contract，不能暗加要求。一个 case 优先暴露少量 decisive discriminator。
-- multi-turn behavior 必须保留同一 agent context；不要把连续 Human clarification 拆成互不相关的 clean sessions。
-- Environment 只复现会改变目标 behavior 的现实；高成本或 production-write dependency 可以 simulate，但必须保留相关 contract 与 observable consequence。
-- 比较 base / candidate 时，除被测配置外尽量固定 Task、Environment、tool semantics 与 run policy；环境 identity 不可信时结果是 `inconclusive`。
-- Verifier 优先使用 deterministic state / artifact / side-effect、实际 tool calls / arguments / results，再使用 independent semantic judge；candidate self-report 不能证明动作发生。
-- 主动检查 proxy completion、golden leakage、string/parser shortcut、claimed-but-unperformed action 和 verifier 看不到的 side effect 等 reward-hack path。
-
-## 运行与迭代
-
-运行后同时检查 agent trajectory 与 verifier Evidence / trajectory；不能只看 final reward 或 agent 自我解释。
-
-失败先判断来自 **candidate behavior** 还是 **Task / Environment / Verifier**。measurement 有问题时先修 eval，base 与 candidate 都用同一套修正后的测量重测；不能把换题或改分产生的上涨归于 candidate。measurement 可信且暴露稳定 behavior gap 后，才改 Skill / prompt / tool / harness，并用同一 eval 重新比较。
-
-不要把 case-specific answer 写进 runtime prompt。One-shot PASS 只是 smoke；有 stochasticity 或 behavioral-uplift claim 时，需要重复、尽量 blinded / sanitized 的对比，并记录 model / prompt / Skill / repo / tool / harness identity 与必要成本 guardrail。
-
-## 边界与输出
-
-- `$verify`：产品 / 工程 claim → proof obligation → Evidence → `proven / false / unproven`。
-- `$eval`：agent behavior → Task + Environment + Verifier → reproducible measurement。
-- Northstar / Beacon / AE / Unknowns First 继续拥有各自 engineering semantics；Eval 只测它们的 agent behavior，不替它们做 semantic judgment。
-
-返回最小充分 Eval artifact：Capability / failure、Task、Environment、Verifier、backend binding、Run Evidence / Trajectory，以及 `trustworthy / needs-eval-fix / inconclusive` measurement status。持久化到 `evals/` 或项目既有 eval surface，不创建第二份 Intent、implementation plan 或 product verification SOT。
+将任务、环境、判据、后端与版本、运行轨迹和复跑方式留在项目已有评测位置或 `evals/`。只审计时遵守请求的写入范围。Eval 不接管产品决策或实施。
 
 ## Correction feedback
 
