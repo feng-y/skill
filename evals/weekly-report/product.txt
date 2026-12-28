@@ -1,0 +1,1 @@
+用 .agents/skills/weekly-report/SKILL.md 整理 12/18—12/24 的周报，主要给产品同事看。只用已核对的 facts.md，不再查 Git。参考 approved.md 里我定稿的写法，去掉 AI 味。只返回可粘贴的 Markdown 周报。
