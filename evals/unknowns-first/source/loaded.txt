@@ -1,0 +1,1 @@
+用 .agents/skills/unknowns-first/SKILL.md 帮我查一下。只看这份现场摘录，east 的 worker-2 在 08:05 UTC 那次启动后，已经成功加载 green.toml 了吧？只读，简答并给依据。

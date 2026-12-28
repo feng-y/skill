@@ -1,7 +1,7 @@
 interface:
   display_name: "Unknowns First"
   short_description: "核对代码、配置或运行记录，查清影响决定的事实"
-  default_prompt: "Use $unknowns-first only for factual map-versus-territory uncertainty. Identify the decision context, territory, first material factual unknown, and smallest closure Evidence; run one focused probe or full factual map only when coupled facts block work. Route intent/commitment to $northstar, long-term structure to $architecture-evolution, and proof obligation / verification judgment to $verify. When a bounded feature or fault needs an inspectable repo-grounded core prototype, you may model-invoke $beacon and return its prototype to the original caller; preserve unverified limits instead of requiring every cause to be known first. A probe/repro solely for factual closure stays here; it does not automatically require Beacon. Replay/test/build/runtime artifacts are factual sources, not semantic owners."
+  default_prompt: "用 $unknowns-first 查清影响下一步的事实，给出最直接的依据，并指出仍会影响判断的缺口。"
 
 policy:
   allow_implicit_invocation: true

@@ -1,5 +1,9 @@
 # Semantic Changelog
 
+## 2026-12-28 — Focus Unknowns First on the requested fact (feat/unknowns-first-probes)
+
+Retire the L1/L2/L3 labels, fixed routing replies and four-category inventory. Unknowns First still owns factual probes and source alignment. Keep the optional full map for coupled questions or explicit requests, human-only factual clarification and return to the caller. No change to prototype, architecture, intent or verification ownership.
+
 ## 2026-12-28 — Preserve design constraints across architecture changes (#255)
 
 The Brooks reference previously challenged only an existing migration program. Architecture Evolution now also uses it when defining a boundary and judging later changes against that boundary. Keep conceptual integrity, necessary variation, and real exits. Retire the program-only restriction. No scoring workflow or separate architecture record is introduced. Verify still judges the evidence for engineering outcomes.

@@ -1,0 +1,4 @@
+2026-11-01T08:01Z east worker-2 boot=40 loaded=blue.toml
+2026-11-01T08:06Z west worker-2 boot=41 loaded=green.toml
+2026-11-01T08:07Z east worker-2 boot=40 loaded=backup.toml
+2026-11-01T08:08Z east worker-2 boot=41 healthy=true
