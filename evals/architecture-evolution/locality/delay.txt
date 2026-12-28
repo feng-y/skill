@@ -1,0 +1,1 @@
+读 .agents/skills/architecture-evolution/SKILL.md 按它回答。看 delivery.py。架构决议已经定了，平台投递策略是两条路径唯一的重试判定方。刚收到通知，旧客户直调 replay 的时间从一个版本延到三个版本。只给我需要改的安排，别重写整份方案。

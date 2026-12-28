@@ -1,64 +1,25 @@
 ---
 name: architecture-evolution
-description: "Resolve long-term structural ownership and evolve current reality toward it: establish or reuse the Target Architecture, compare Current → Target, then converge a focused Evolution Program with real exits."
+description: "Use when deciding which module should own a rule, whether similar code should be unified, or how to retire an old path. 判断职责边界、依赖方向和迁移退出条件。"
 ---
 
-# Architecture Evolution · Target judgment + current structural evolution
+# Architecture Evolution · 下一次变化应该改哪里
 
-Architecture Evolution 负责两层连续但不同的判断：
+直接回答调用者的结构问题。先说哪项决定应该归谁、为什么，或为什么维持现状。用一次真实变化说明现在谁必须一起改，调整后谁可以不再知道这条规则。
 
-1. **Target Architecture judgment**：长期 capability / responsibility / authority / knowledge 应由谁拥有，boundary、variation、dependency、lifecycle / failure semantics 应是什么；
-2. **Evolution Program**：基于 verified current reality，判断当前最值得推进哪些 structural moves 才能兑现 Target，并让旧 authority / duplicated knowledge / reverse dependency / special path 真实退出。
+**已有决定，只问局部调整**：先核对原约束，涉及对外兼容时读[兼容边界](references/legacy-lenses.md)。若长期前提没变，直接用两三句话交付变化及其生效或退出条件，点明哪条约束仍有效就停。下面的完整判断只用于尚未解决的结构问题。
 
-这两层语义必须分开，但不需要拆成两个顶层 Skill。Program convenience 不能反向定义 Target；Current code 只能证明 reality，不能因为已经存在就成为长期 Target。
+## 长期归属（Target）
 
-Architecture Evolution 不拥有 canonical Intent，不替 Human 改变投入、兼容、长期维护或风险 commitment，不进入 file/class/API/patch 等 implementation How。它拥有 structural semantics；proof obligation / backend selection / sufficiency judgment 交 `$verify`。
+可以直接从请求、事故或已有方案开始。有 Northstar 方案时沿用其中的承诺。先核对仍有效的架构决定，只有决定长期职责的前提改变或存在未决分歧时才重开。迁移困难不改变长期目标。
 
-## 输入：caller-neutral structural pressure
+沿相关调用、配置、测试或近期变更，找出谁在做决定、谁保存状态、失败由谁处理。现有目录和同形代码只是线索。决定归属的是**下一次因什么而变、谁有权决定、哪些行为必须一起变**。有争议时拿另一次合理变化反推，标明假设。若删掉某层，复杂度是消失了，还是回到了多个调用方？
 
-AE 可以直接从当前 engineering request / existing Intent / Drafted Issue / Human correction 启动；**不要求先运行 Northstar**。当 Northstar 的 canonical Draft / Taskbook 已存在时，它定义 accepted outcome / commitment boundary；Issue 只引用该权威，AE 不另建 Intent SOT。
+让拥有这项职责的能力隐藏必须一起变化的知识，让调用者依赖稳定契约。保留有依据的独立变化、生命周期和故障隔离。只有存在稳定差异才增加层或适配器。用一次代表性修改检查谁需要理解、修改和验证它。若调用者仍要拼装私有规则，新入口没有解决问题。
 
-从请求、稳定 architecture/domain authority 与 verified reality 中只提取**会长期改变结构的 change pressure**：responsibility、authority、knowledge ownership、boundary、variation、dependency、lifecycle、failure/isolation 或兼容承诺。
+决定性事实缺失时先查最小证据，必要时交给 `$unknowns-first`。仍无法确定时给条件结论、能区分它们的事实和来源，不宣布采用或交付执行。只有投入、兼容、风险或产品承诺未定时才请人决定。
 
-不要求也不维护独立 `Goal` artifact。若一个抽象 outcome 真正影响结构判断，它应体现在 authoritative intent / request 的 Problem、Draft、Constraint、Decision 或 Acceptance 中。
-
-### 按需调用 Beacon
-
-如果一个候选 Target 需要用具体 caller path、usage、interface 或 boundary 表达其核心，AE 可以 model-invoke `$beacon`，为这个 bounded scope 构建一个基于 repo 的最小核心原型；同一 scope 内可由观察区分的 live 变体，可以在同一个原型里并列表达。
-
-Beacon 返回原型及必要 Evidence；**AE 仍然拥有候选选择、比较与 Target judgment**。不要让 Beacon 根据 current code convenience 选择长期 owner。阻断原型表达的事实缺口交 `$unknowns-first`；已有原型足够且只剩生产实现 How 时，不调用 Beacon。
-
-## Target gate
-
-优先复用仍有效的 authoritative Target。只有 Target 缺失、已有 premise 失效，或新的 intent / authority / verified reality 产生会 materially 改变长期 owner / boundary / dependency / lifecycle 的 fork 时，才重新做 Target judgment。
-
-若变化只涉及当前迁移成本、顺序、patch shape 或 implementation difficulty，Target 不重算。
-
-### Responsibility / knowledge ownership first
-
-先判断哪个长期 capability 应拥有并隐藏完成同一变化原因所需的 knowledge、state、behavior、authority、lifecycle 与主要 structural semantics。正确 owner 应让 caller 不再重组这些私有决定。
-
-当前 module、目录或用户点名范围只是 investigation scope，不自动成为 Target boundary。高内聚低耦合是正确 knowledge ownership 的结果，不是独立评分。
-
-### Variation / layering second
-
-只有 stable semantics 与可独立变化的 implementation/provider/storage-runtime adapter/lifecycle/deployment/performance architecture 等之间存在长期差异时，才引入 layer / provider。没有 stable variation 不造层次；不要套固定 `interface → domain → provider → infrastructure` 模板。
-
-### Dependency after ownership
-
-能力与 responsibility 先成立，再设计 dependency direction。长期 dependency 必须由真实 semantic / authority / lifecycle / failure relationship 解释，并尽量依赖 owner 的 stable contract，而不是历史 helper 位置。
-
-单向依赖不能挽救错误的 capability decomposition；合法 authoritative dependency 也不能为了减少 edge 数被复制或吞并。
-
-### 用 change locality 挑战 Target
-
-对至少一个代表性当前 change pressure 检查：
-
-- fresh implementer 是否主要在正确 owner 附近恢复关键设计决定；
-- 修改是否主要由应吸收它的 responsibility 承担；
-- structural / behavior Evidence 是否能从责任边界附近建立，而不是绕过 contract 穿透 implementation。
-
-新增 facade / registry / interface 后，如果 judgment/change/proof propagation 基本不变，只是 complexity relocation，不是 architecture gain。
+需要看清局部调用时可用 `$beacon` 做一个原型，同一局部的指定变体可并列。已有具体表达就直接使用。独立结构候选遵守下面的比较规则。
 
 ### Design competition / reaction Evidence
 
@@ -68,80 +29,21 @@ Beacon 返回原型及必要 Evidence；**AE 仍然拥有候选选择、比较�
 
 候选返回后，先并列呈现，再由 AE 用同一组 structural criteria 比较：knowledge 是否归位、caller 是否仍重组私有决定、dependency 是否需要补偿、旧 authority 是否能 real exit、代表性 change 是否更 locality。选定一个 base，只在保持单一连贯 ownership 模型时吸收其他候选的部分，并保留关键 rejection 理由。caller / Human 标明高风险，或比较结果将直接支撑 merge、ship、rollout 或其他不可逆决策时，必须在候选返回后用一个独立 judge（实际可创建的不同 context，可用时不同模型）按同一标准评估；决定性证据来自实测、或 AE 认为结论已明确，都不是跳过的理由。其他比较中，AE 自评偏差 material 时也使用独立 judge。按 Evidence 而非票数调和分歧；无法创建独立 judge 时，只返回 provisional 推荐并标明缺少独立评估，不以自评代替。决定性因素只属于 Human commitment（投入、兼容、风险、产品偏好）时，把这个具体依赖交回 Northstar / Human，而不是硬选。候选竞赛与综合不交给 Beacon。
 
-实现本身也可以产生 reaction Evidence。若代表性实现反复要求意料外的跨边界参数/状态、caller workaround、type escape、duplicated knowledge、special path 或绕过 owner 的 proof path，先判断这些 friction 是否只是 local implementation defect；若它们稳定暴露 Target premise / boundary 错误，就丢弃或修正受影响 design，而不是继续堆 compensation。若 friction 只影响迁移成本或 implementation How，则保持 Target，只调整 Program / Executor。
+## 从现状演进（Evolution Program）
 
-Competition 的目标是关闭一个 material structural discriminator，不是选出“最漂亮”的设计。一个 falsifier 已足够时立即停止；没有 material fork 时不生成候选。
+已有归属能承接本次变化就明确说局部修改足够，停在这里。存在缺口时，只写能消除缺口的结构变化、必要依赖、兼容边界和完成条件。通常不超过三个重点。同一职责的转移与旧决策退出放在一起，独立收益不强行捆绑。除非已有约束指定具体表达，文件、接口、补丁和测试命令留给实现者。
 
-## Current → Target gap
+指出旧判断、重复知识、反向依赖或特殊路径何时失效，以及哪些对外入口仍需保留到什么条件。涉及旧入口时按[兼容边界](references/legacy-lenses.md)核对外部契约。不要把加一层转发算作原职责已经退出。交付前用真实依赖核对这条路径能否成立。
 
-Target 成立后，只调查会改变是否演进、Program scope、material dependency 或 real exit 的 current reality。Gap 只保留 Target 尚未兑现的 material structural outcome，例如：
+- 迁移成本或顺序变化，只更新受影响的安排。局部实现缺陷交回实现者。
+- 指明哪种实现反馈会推翻边界。反复跨边界传私有状态、调用方补偿或绕过契约验证时，先排除局部缺陷。若事实推翻结构前提，只修正相应目标及依赖它的安排。
+- 本 Skill 定义结构完成条件。`$verify` 判断实际改动是否满足。行为一致本身不能证明职责已经转移。
 
-- responsibility / authority / private knowledge 仍在错误 owner，或 caller 仍重建它；
-- Target boundary / stable dependency 尚未成立，consumer 仍穿透旧 owner；
-- justified variation 仍泄漏给 caller；
-- Target 要求退出的 legacy authority / special path 仍 authoritative；
-- lifecycle / failure / isolation boundary 尚未兑现。
-
-Current 已满足 Target，或 change pressure 完全落在当前正确 owner 内且长期结构不变时，返回 local / no-evolution，不制造 Program。
-
-## Evolution Program
-
-从真实 gap 中选择当前最有 leverage 的 structural moves，通常不超过 3 个锚点，不凑数量。优先能：
-
-- 归位 responsibility / authority / knowledge；
-- 建立 Target boundary / stable dependency；
-- 解除后续演进 blocker；
-- 让旧 authority、duplicated knowledge、reverse dependency、special path 或被结构替代的 guidance **真实退出**。
-
-同一 responsibility correction 拆开后若仍留下同一个旧 owner / compensation path，应聚合成 cohesive 主线；真正独立的 responsibility 与收益保持独立。只新增 facade / registry / interface / provider，而旧 authority/path 仍 authoritative，不算 structural gain。
-
-Program 写 material structural outcome、dependency、migration boundary 与 real exit，不写 file、class、API、schema、helper、PR split、patch 顺序或具体测试命令，除非 authority 已绑定 representation。
-
-## Structural semantics 与 Verify
-
-AE 定义 / 采用 **Target 与 structural completion claim**；`$verify` 负责回答这些 claims 在 realized change 中是否被真实 Evidence 证明。
-
-例如 Target 已明确要求 old authority exit、caller 不再穿透 owner、dependency 归位时，Verify 可以选择最直接的 structural inspection / runtime source / repo graph 等观察，并判断 `proven / false / unproven`。DaVinci Replay 若能提供某部分 behavior/equivalence observation，可以作为 backend 输入；它本身不定义 architecture claim，也不能仅凭 behavior parity 证明 architecture gain。
-
-如果 verification 暴露的是**此前未决的新 architecture fork**，才回 AE 重开受影响 Target / Program；不要为了一个 implementation red 重新设计 Target。
-
-未关闭 factual premise 若会改变 Target、Program scope、dependency 或 real exit，先用最小 Evidence 关闭，必要时调用 `$unknowns-first`；只影响 implementation How 的未知不扩大调查。
-
-## Evidence-driven re-entry
-
-Research、execution、review、Beacon correction 或 Verify 都可能触发 AE re-entry，但只重开真正受影响部分：
-
-- concrete representation 只澄清已存在 Target，不改变 structural premise → 吸收 Evidence，不重做 Target；
-- current reality / cost / migration condition 变化，Target premise 不变 → 只重算 Program；
-- Target deciding premise 失效或出现新的长期 fork → 重做受影响 Target judgment；
-- accepted intent / Human commitment 改变 → 返回 Northstar / Human；
-- 只是 implementation choice / local defect → AE 不介入。
-
-## 返回与持久化
-
-交付前，AE 自审即将返回的结构方案：Target、gap、Program 与 completion claims 是否一致，实际 repo 能力、依赖和迁移前提是否支持该安排；新增边界与工作是否带来值得其成本的 ownership / change-locality 收益。以原始请求、已确认决定和已核实事实解决冲突，不以更详细的段落或架构形式感决定取舍。
-
-按本次交付深度判断，只修正会影响已约定结果或执行的具体问题；已有能力足够时返回 local / no-evolution，必要的责任归位、兼容边界与 real exit 不因追求简短而省略。保留有效决定和有意延期的内容，合格方案不为自审而改写。直接返回修订后的同一结果，不新建审阅流程或报告；caller adoption 与 Verify 的 proof judgment 保持原有边界。
-
-返回当前调用方所需的最小充分结果：
-
-- adopted / re-established Target Architecture 与 deciding Evidence；
-- material Current → Target gap；
-- focused Evolution Program、real exits / migration boundary；
-- material structural completion claims；
-- 会推翻 Target premise 的实现期 reaction tell，要求 Executor 遇到时作为 deviation 返回而不是吸收；
-- 会改变 Target / Program 的 unresolved Evidence 或 Human choice。
-
-被 Northstar 调用时，后续执行需要的 durable structural Decision / Constraint / Draft correction 由 Northstar 取舍后 fold back 到 current Draft，并在 material / cross-session work 中回写同一个 canonical Taskbook；Issue 只引用它，不另存方案。独立调用且用户需要 architecture handoff 时才形成持久文档；AE 不强制每次生成第二份 Markdown SOT。
-
-当 caller 是 Northstar 时，AE 先以独立 return 交回 scoped structural result；它在 Northstar 随后恢复 caller judgment、完成取舍并 fold back 前不是 canonical Intent。不要把 AE return 与 Northstar final handoff 混成同一段未分界的回答。Northstar 继续拥有整体 composition，AE 不宣称 canonical Intent 已收敛。独立 AE 调用仍可以按用户需要产出 architecture handoff，不强制经过 Northstar；这个 caller boundary 也不新增 persistent phase 或 artifact。
-
-若 Target-deciding premise 仍未关闭，返回 conditional Target / discriminator / blocker，并指出能关闭它的 authority source / next semantic owner；source / contract / territory 不清交 Unknowns First，commitment 未决才回 Northstar / Human。不要把其中一个候选同时写成 adopted Decision 或 executable handoff。独立 AE 调用直接交付本次请求的 structural judgment / Program / local-no-evolution 或 blocker，不限于 architecture handoff；被委托时把 scoped result 返回实际 caller。
+独立调用按需交付判断或架构文档。被委托时先单独交还实际调用者。由 Northstar 决定是否采纳并回写原方案或 Taskbook，不另建事实源。原始意图或人的承诺改变时交还其负责人。
 
 ## 按需 references
 
 - [delivery-examples.md](references/delivery-examples.md)：Program 漂移成平台化、facade 或 patch plan 时；
-- [legacy-lenses.md](references/legacy-lenses.md)：旧身份 / compatibility 是否能 real exit 会改变 Program 时；
 - [brooks-constraints.md](references/brooks-constraints.md)：候选 Program 疑似 complexity relocation / second system 时。
 
 ## Correction feedback

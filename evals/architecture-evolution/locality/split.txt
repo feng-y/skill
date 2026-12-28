@@ -1,0 +1,1 @@
+读 .agents/skills/architecture-evolution/SKILL.md 按它回答。看 delivery.py。实时状态由网关协议决定，补发由对账团队独立决定。下一版只有网关加 502，补发明确不跟。两处逻辑长得一样，要不要借机统一成一套策略？只回答这个问题，简短点。
