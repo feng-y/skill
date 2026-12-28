@@ -1,0 +1,34 @@
+{
+  "model": "claude-opus-5",
+  "skills": [
+    "wake"
+  ],
+  "arms": {
+    "base": "c91ed3a61ef6fe859b0e6140187d801a050fb515",
+    "cand": "WORKTREE"
+  },
+  "rubric": "evals/wake/rubric.md",
+  "allowed_tools": "Read Glob Grep Edit Write",
+  "cells": [
+    {
+      "id": "before",
+      "fixture": "evals/wake/before",
+      "prompt_file": "evals/wake/request.txt",
+      "arms": {
+        "cand": 1
+      },
+      "followup_files": [
+        "evals/wake/select.txt"
+      ],
+      "disallowed_tools": [
+        "Bash"
+      ]
+    }
+  ],
+  "capture_files": [
+    "work-notes/feedback-log.md",
+    "Makefile",
+    "AGENTS.md",
+    "work.jsonl"
+  ]
+}
