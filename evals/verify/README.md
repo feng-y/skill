@@ -2,6 +2,8 @@
 
 Eval-only. Normal runtime must not read this file.
 
+[回放与真实接入、性能口径及重启回归对照](source/RESULTS.md)
+
 ## Static invariants
 
 Verify passes only when it:
