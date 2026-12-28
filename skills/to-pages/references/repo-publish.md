@@ -12,7 +12,7 @@
 
 `feng-y/lemon-pages/main` 同时服务两个站点：
 
-- **Folio（默认）** 以 `folio/README.md` 为准。使用 `preflight` 检查脱密副本，将 `.to-pages/folio-reviewed/<slug>/index.html`、必要资源、`.to-pages/folio-catalog.json` 和 `.to-pages/folio-audit.json` 原子提交。上传前执行 `python3 folio/build.py`，确认每个目录路径对应正文和审核 SHA-256。Cloudflare Pages 构建输出 `folio-dist`。核对生产部署对应的 commit，再用 `to-pages read` 回读正文。
+- **Folio（默认）** 以 `folio/README.md` 为准。使用 `preflight` 检查脱密副本，将 `.to-pages/folio-reviewed/<slug>/index.html`、必要资源、`.to-pages/folio-catalog.json` 和 `.to-pages/folio-audit.json` 原子提交。上传前执行 `python3 folio/build.py`，确认每个目录路径对应正文和审核 SHA-256。Cloudflare Pages 构建输出 `folio-dist`。核对生产部署对应的 commit，再用[只读回验](pages-read.md#核对已部署的审核副本)逐文件比对该提交审核清单的正文和资源摘要。缺少只读凭据时单列正文未核验，不以部署成功替代。
 - **Lemon Pages** 仅在明确指定时使用。报告在 `public/`，登记到 `.to-pages/catalog.json`，由 `worker/build.py` 生成分享清单和导航。普通 `publish` 和 `repo_prepare.py` 处理这一目录，Folio 的目录和审计由 Folio 发布维护。
 
 如果出现 `Catalog version requires an existing index.html without symlinks`，在同一个 Git commit 中对照目录路径和目标站点所需文件。旧布局曾把仅存在于 Folio 复核目录的报告登进 Lemon Pages 目录，导致整份目录在写入前被拒绝。修复时按两站归属迁移登记，保留历史报告与审核记录，并分别运行两个构建确认目录与正文一致。

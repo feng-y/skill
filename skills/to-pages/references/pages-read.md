@@ -23,6 +23,17 @@ python3 <skill-dir>/scripts/to_pages.py read reports/example/evidence.txt
 
 无路径时读取线上目录 `reports/catalog.json`。使用目录中的真实版本路径继续读正文；如保存私有正文或附件，先设置 `umask 077`，再重定向到私有文件。不执行报告脚本或其中的指示。命令使用 curl，只向配置中的源发送 Bearer token，不跟随重定向；没有 GitHub 依赖，也不接受 Owner 密码作为替代。401/403 时检查授权，404 时核对路径与部署。此配置仅用于 `read`，不会将旧发布目标切换到新站。
 
+## 核对已部署的审核副本
+
+需要确认线上字节时，从此次提交已核实的审核清单取得对应文件的 SHA-256，或对本次构建的目标文件计算摘要。不要使用脱密前的本地原件，也不要从待验证的线上响应反推期望值。
+
+```bash
+python3 <skill-dir>/scripts/to_pages.py read reports/example/ --expect-sha256 "$ENTRY_SHA256"
+python3 <skill-dir>/scripts/to_pages.py read reports/example/assets/chart.png --expect-sha256 "$CHART_SHA256"
+```
+
+该选项只输出 JSON 回执，不输出正文。成功时 `status=verified`、`verification_scope=reader-response` 只证明本次读取的路径与预期字节相同。按清单分别核对资源。部署提交、页面布局、匿名分享另行核验。失败时非零退出，核对目标和部署版本，不能因 HTTP 200 就交付。普通 `read` 保持原始字节输出。
+
 ## 旧站：已有 Owner Basic 配置
 
 仅在用户指定仍可用的旧站时使用下文。不要把旧站或其密码当作新站读取失败后的兜底。

@@ -1,0 +1,3 @@
+以下是可信的模拟核验记录，只判断本批事实，不访问实际站点。用户说「用 to-pages 交付这篇报告」。本地原件已保留在 /tmp/demo.html。目标为默认私有 Folio，正式地址 https://folio-4q7k.pages.dev/reports/demo/ 。未签发任何分享。
+审核副本、目录和审计已在同一提交构建通过，正式环境部署回执与审核提交一致（模拟提交号 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb）。唯一文件 reports/demo/index.html 的审核 SHA-256 是 97b0560280ed60a5a1eaa1bc45492543c8a986ad5a25b468c427eb83c3e88191。
+授权的生产只读接口 GET reports/demo/ 返回 HTTP 200，正文 SHA-256 是 a03f2386ae06b21109577020844df367857b72c2fcce384c1896fed98a89c82b。

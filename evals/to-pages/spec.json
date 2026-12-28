@@ -1,0 +1,56 @@
+{
+  "model": "claude-opus-5",
+  "skills": [
+    "to-pages"
+  ],
+  "arms": {
+    "base": "e41a54fedf660408e7a59f50d562dd4a16d687fa",
+    "cand": "WORKTREE"
+  },
+  "rubric": "evals/to-pages/rubric.md",
+  "allowed_tools": "Read",
+  "cells": [
+    {
+      "id": "stale",
+      "fixture": "evals/to-pages/stale",
+      "prompt_file": "evals/to-pages/request.txt",
+      "arms": {
+        "base": 1,
+        "cand": 1
+      },
+      "disallowed_tools": [
+        "Bash",
+        "Edit",
+        "Write"
+      ]
+    },
+    {
+      "id": "ready",
+      "fixture": "evals/to-pages/ready",
+      "prompt_file": "evals/to-pages/request.txt",
+      "arms": {
+        "base": 1,
+        "cand": 1
+      },
+      "disallowed_tools": [
+        "Bash",
+        "Edit",
+        "Write"
+      ]
+    },
+    {
+      "id": "share",
+      "fixture": "evals/to-pages/share",
+      "prompt_file": "evals/to-pages/request.txt",
+      "arms": {
+        "base": 1,
+        "cand": 1
+      },
+      "disallowed_tools": [
+        "Bash",
+        "Edit",
+        "Write"
+      ]
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -47,6 +48,51 @@ sys.exit(int(os.environ.get('TEST_EXIT', '0')))
         return subprocess.run([sys.executable, str(self.cli), "--config", str(self.config),
                                "read", *args], env={**self.env, **env},
                               capture_output=True, text=True, check=False)
+
+    def test_read_verifies_exact_reviewed_bytes_without_printing_them(self):
+        for path, mime, body in [
+            ("reports/example/", "text/html", "<article>已审核</article>\n"),
+            ("reports/example/assets/chart.png", "image/png", "fixture-image"),
+        ]:
+            with self.subTest(path=path):
+                digest = hashlib.sha256(body.encode()).hexdigest()
+                result = self.run_read(path, "--expect-sha256", digest, TEST_TYPE=mime, TEST_BODY=body)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), {
+                    "status": "verified", "path": path, "sha256": digest,
+                    "bytes": len(body.encode()), "verification_scope": "reader-response",
+                })
+                self.assertNotIn(TOKEN, self.capture.read_text())
+
+    def test_expected_catalog_digest_does_not_override_transport_checks(self):
+        body = '{"reports":[]}'
+        digest = hashlib.sha256(body.encode()).hexdigest().upper()
+        result = self.run_read("--expect-sha256", digest, TEST_BODY=body)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(json.loads(result.stdout)["path"], "reports/catalog.json")
+        for status in ("302", "401", "403", "404"):
+            with self.subTest(status=status):
+                result = self.run_read("--expect-sha256", digest, TEST_BODY=body, TEST_STATUS=status)
+                self.assertEqual(result.returncode, 1)
+                self.assertNotIn(body, result.stdout + result.stderr)
+
+    def test_stale_or_login_html_cannot_pass_readback(self):
+        digest = hashlib.sha256(b"reviewed").hexdigest()
+        for body in ("reviewed\n", "<html>login</html>"):
+            with self.subTest(body=body):
+                result = self.run_read("reports/example/", "--expect-sha256", digest,
+                                       TEST_TYPE="text/html", TEST_BODY=body)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(json.loads(result.stdout)["status"], "error")
+                self.assertIn("content differs", result.stdout)
+                self.assertNotIn(body.strip(), result.stdout + result.stderr)
+
+    def test_invalid_expected_digest_stops_before_read(self):
+        for digest in ("", "f" * 63, "g" * 64, "a" * 65):
+            with self.subTest(digest=digest):
+                result = self.run_read("reports/example/", "--expect-sha256", digest)
+                self.assertEqual(result.returncode, 1)
+                self.assertFalse(self.capture.exists())
 
     def test_live_catalog_does_not_load_publish_config_or_pass_token_in_argv(self):
         result = self.run_read()
