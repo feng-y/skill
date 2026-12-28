@@ -91,6 +91,7 @@ Northstar 拥有 Intent，不复制 specialist 的责任：
 - improvement request 中真正未决的是“什么改变值得推进、为什么”，而不是已经明确目标下的 implementation / architecture → `$bearing`；
 - factual territory unknown，且事实不同会改变 Intent → `$unknowns-first`；
 - 一个 bounded 功能 Intent 或故障需要基于 repo 的最小核心原型，或已有原型需要局部修订 → `$beacon`；
+- 方案范围或验收目标取决于同类故障能否被自动拦截 → 可请 `$inoculate` 只分析防线可行性和覆盖边界；
 - 长期 responsibility、knowledge ownership、boundary、variation、dependency 或 Target Architecture 需要判断 → `$architecture-evolution`；
 - material completion / safety claim 需要 proof obligation、real-artifact verification 或 sufficiency judgment → `$verify`。
 

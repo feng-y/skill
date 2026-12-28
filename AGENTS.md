@@ -39,6 +39,7 @@ Hoopoe（原 chief-time）已迁至 [Agent Stack](https://github.com/feng-y/agen
 - **`beacon`**：基于真实 repo，为一个 bounded 功能 Intent 或故障构建最小、可检查的核心原型。接口与调用草图、代表性输入输出、最小实现或故障复现都可表达这个核心，不要求可执行代码；caller 指出 live fork 时，可在同一原型中基于相同 repo 锚点并列表达其变体；问题与 Evidence 服务于原型。它是 **caller-neutral、主要由 model 按需调用的 specialist**；原 caller 保留选择、比较、组合及 Intent / Architecture / Verification judgment。
 - **`architecture-evolution`**：拥有长期 Target Architecture judgment + Current → Target Evolution Program。两层 judgment 必须分开，但不拆成两个顶层 Skill。
 - **`verify`**：拥有 engineering verification；从 authoritative claim 推导 proof obligation，选择并驱动 real-artifact verifier/backend，收集 Evidence 并判断 proven / false / unproven。
+- **`inoculate`**：从历史故障中提取不变量，实施并迭代项目 CI 防线，按同一故障全集报告前后拦截结果。独立验收由 Verify 负责，Agent 行为回归由 Eval 负责。
 - **`eval`**：拥有 agent behavioral evaluation engineering；从真实 agent surface、repo 与可用 traces 中选择 material capability/failure，构建 Task + Environment + Verifier，驱动或消费 eval backend，检查 agent/verifier trajectories 并形成可重复 measurement。它不验证产品/工程 claim，也不把 Harbor 等 backend 变成 semantic owner。
 - **`unknowns-first`**：只拥有 map-versus-territory 的**事实未知关闭**；它可以做 probe / source alignment，但不替其他 owner 关闭 Intent、concrete shape、Architecture、engineering verification 或 agent behavioral eval judgment。
 - **`wake`**：只由 Human 调用；把一段真实工作的 transcript 与项目 feedback log 变成可追溯到具体时刻、先对照当时生效 contract 归因（`pending`）、再分流到 `target-repo` / `skill` / `none` 的改进候选。它只提议，Human 逐条选中后才落地；不修本次产物，不声称 behavior uplift，不给 ledger disposition。
@@ -48,6 +49,8 @@ Hoopoe（原 chief-time）已迁至 [Agent Stack](https://github.com/feng-y/agen
 - **`weekly-report`**：根据指定 Git 仓库的事实整理工作周报，负责成果选择、归属与表达；HTML 渲染和 Pages 发布复用 to-pages，不接管发布授权或工程验收。
 
 不要复制 owner：Northstar 不判 proof sufficiency，也不把“什么 improvement 值得推进”的开放判断隐式吞进 Intent maintenance；Bearing 不接管 canonical Intent / Taskbook、Human commitment、Target Architecture、proof 或 implementation；Verify 不重写 Intent、设计 Target 或承担 agent behavioral eval；Eval 不验证产品 outcome 或改写 engineering semantics；Beacon 不接管 caller 的 semantic ownership；AE 不用 Program convenience 反推 Intent；Unknowns First 不把 factual probe 扩成 intent interview、concrete shaping、architecture design、proof judgment 或 eval design。
+
+**Inoculate routing rule:** 当决策依赖于哪些旧故障可被自动拦截，或需要为当前故障建立同类防线时，调用方可按需使用 `$inoculate`。委托只覆盖相关故障和已授权动作，结果交还调用方。普通修复不强制启动历史治理。
 
 **Beacon routing rule:** Northstar、Bearing、AE、Verify、Unknowns First 或其他 caller 在一个局部功能或故障需要核心原型、或已有原型需要局部修订时，可 model-invoke `$beacon`。不必先制造多个候选或查清全部故障根因；需要独立结构候选时，caller 在独立 context 中并行调用 Beacon，而不是串行逐个生成。Beacon 返回一个基于 repo 的核心原型（可含 caller 指定的变体）及必要 Evidence / correction；原 caller 继续判断，Northstar 负责完整 Intent 的组合与编译。不要把 Beacon 做成 Human 必经入口或固定阶段。
 
