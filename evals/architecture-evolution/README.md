@@ -4,6 +4,8 @@ Eval-only. Normal runtime must not read this file.
 
 [变更归属与兼容退出专项调研、行为对照](locality/RESULTS.md)
 
+[设计约束与持续优化的双轮对照](integrity/RESULTS.md)
+
 ## Static invariants
 
 Architecture Evolution passes only when it:

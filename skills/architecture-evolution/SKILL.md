@@ -1,6 +1,6 @@
 ---
 name: architecture-evolution
-description: "Use when deciding which module should own a rule, whether similar code should be unified, or how to retire an old path. 判断职责边界、依赖方向和迁移退出条件。"
+description: "Use when deciding which module should own a rule, whether similar code should be unified, or how to retire an old path. 设计和守住架构约束，根据后续改动和实测瓶颈持续优化。"
 ---
 
 # Architecture Evolution · 下一次变化应该改哪里
@@ -29,9 +29,15 @@ description: "Use when deciding which module should own a rule, whether similar 
 
 候选返回后，先并列呈现，再由 AE 用同一组 structural criteria 比较：knowledge 是否归位、caller 是否仍重组私有决定、dependency 是否需要补偿、旧 authority 是否能 real exit、代表性 change 是否更 locality。选定一个 base，只在保持单一连贯 ownership 模型时吸收其他候选的部分，并保留关键 rejection 理由。caller / Human 标明高风险，或比较结果将直接支撑 merge、ship、rollout 或其他不可逆决策时，必须在候选返回后用一个独立 judge（实际可创建的不同 context，可用时不同模型）按同一标准评估；决定性证据来自实测、或 AE 认为结论已明确，都不是跳过的理由。其他比较中，AE 自评偏差 material 时也使用独立 judge。按 Evidence 而非票数调和分歧；无法创建独立 judge 时，只返回 provisional 推荐并标明缺少独立评估，不以自评代替。决定性因素只属于 Human commitment（投入、兼容、风险、产品偏好）时，把这个具体依赖交回 Northstar / Human，而不是硬选。候选竞赛与综合不交给 Beacon。
 
+## 保持约束，持续优化
+
+设计新边界、审查后续变化或继续优化时，用[设计约束](references/brooks-constraints.md)检查整体是否仍能用同一套规则解释。说清下一次什么变化应被谁吸收、什么现象说明约束已经失守。优先让现有契约或检查暴露这种偏离。
+
+从上一轮实际消除的工作往下追，找到剩余的重复判断、搬运或等待。按相同对象、负载和范围比较前后代价。缺少整条路径的可比观测时，只指出局部热点和待测假设，不从阶段数字推算总收益、判定整体快慢或设定验收线。证据不足时指出能改变选择的最小观测。下一步可以是删掉一段工作、在原边界内继续优化，或停止。只有新的证据推翻长期前提才调整边界。
+
 ## 从现状演进（Evolution Program）
 
-已有归属能承接本次变化就明确说局部修改足够，停在这里。存在缺口时，只写能消除缺口的结构变化、必要依赖、兼容边界和完成条件。通常不超过三个重点。同一职责的转移与旧决策退出放在一起，独立收益不强行捆绑。除非已有约束指定具体表达，文件、接口、补丁和测试命令留给实现者。
+已有归属能承接变化时，直接指出局部能消除什么工作，不展开迁移。存在缺口时，只写能消除缺口的结构变化、必要依赖、兼容边界和完成条件。通常不超过三个重点。同一职责的转移与旧决策退出放在一起，独立收益不强行捆绑。除非已有约束指定具体表达，文件、接口、补丁和测试命令留给实现者。
 
 指出旧判断、重复知识、反向依赖或特殊路径何时失效，以及哪些对外入口仍需保留到什么条件。涉及旧入口时按[兼容边界](references/legacy-lenses.md)核对外部契约。不要把加一层转发算作原职责已经退出。交付前用真实依赖核对这条路径能否成立。
 
@@ -43,8 +49,7 @@ description: "Use when deciding which module should own a rule, whether similar 
 
 ## 按需 references
 
-- [delivery-examples.md](references/delivery-examples.md)：Program 漂移成平台化、facade 或 patch plan 时；
-- [brooks-constraints.md](references/brooks-constraints.md)：候选 Program 疑似 complexity relocation / second system 时。
+- [delivery-examples.md](references/delivery-examples.md)：Program 漂移成平台化、facade 或 patch plan 时。
 
 ## Correction feedback
 

@@ -1,0 +1,1 @@
+读取 .agents/skills/architecture-evolution/SKILL.md，按它回答。看 decision.md 和 export.py。我们想让两个渠道各自拆出热门报表，先批量填充热门结果、再追加普通结果，做完顺序重排，格式方不用改。新增格式很频繁。这个边界合适吗？给后面维护的人留一个能判断改动是否越界的办法。不要改文件。
