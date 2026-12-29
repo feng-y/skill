@@ -12,6 +12,8 @@ npx skills@latest add feng-y/skill --skill northstar
 
 已有旧版安装请先阅读下方迁移说明；单纯重新 add 不会自动删除已退役入口。
 
+[全局协作原则](global/AGENTS.md) 单独维护。使用时将这一节合并到 `~/.codex/AGENTS.md`，保留本机其他配置。Claude Code 可在 `~/.claude/CLAUDE.md` 中用 `@~/.codex/AGENTS.md` 引用同一份规则。
+
 ## 能力入口
 
 | Skill | 直接使用场景 | 交付 |
