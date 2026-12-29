@@ -1,15 +1,16 @@
 ---
 name: project-goals
-description: "Define or clarify project, subsystem, or requirement success and decide whether agreed outcomes have been reached. Use for ambiguous requests, goal tradeoffs, acceptance criteria and continuing a requirement across sessions."
+description: "Define project and subsystem outcomes, clarify a requirement and its acceptance, compose its plan, and judge whether the agreed result is complete. Use for ambiguous requests, goal tradeoffs, planning, and continued delivery."
 ---
 
 # Project Goals
 
-明确做什么、为何值得做，以及什么事实才算完成。项目长期目标为一次需求的取舍提供依据；一次需求的验收不是新的项目目标。
+把目标从想做的事情转化成能判断成功的承诺。从实际需求出发，而不是从现有工具或流程出发。
 
-- 先恢复用户原始诉求、已接受的目标、原则与范围，以及现实基线。先指出具体差距或给出能区分不同需求解释的小尝试；只在选择会改变承诺时询问人。不要把建议的实现手段当成目标。
-- 把长期目标表达为使用者或业务结果、指标口径与观测窗口、当前基线、目标或方向、不可退化的约束。没有数字证据时标清未测，不制造阈值。过程指标用于定位问题，不自动代表结果。子系统目标必须能解释它怎样支持整体目标。
-- 对一次需求，保留一份权威的原始诉求、已接受变化、范围约束、可观察验收及必要决策。已有 Issue、规格或方案时更新原权威对象，不另建 Goal 或 Taskbook；需要持久交接且无权威载体时才保存一份方案。只问局部标准时直接回答。
-- 继续已有需求时，核对最新实际候选与验收证据。分别判已证实、不满足、尚未证实；通过部署或局部测试并不自动证明原始结果。未达标先继续受影响工作，证据不足保持未知。不得为了关闭任务重选或降低原成功标准。
+- 先恢复原始诉求、使用者、已接受的目标/范围、原则和事实。对模糊困扰先给可纠正的具体理解与能区分解释的最小试法；只有人才能决定且会改变承诺的问题才询问。不把提议手段当目标。
+- 长期目标明确使用者或业务结果、基线、指标口径与观测窗口、目标值/方向、护栏。没有测量不设虚构阈值。子系统目标必须解释其对总体结果的贡献，过程指标不自动证明目标达成。
+- 需求级则明确 Problem、完整 intended change、scope、constraints、observable acceptance 与必要决策。复杂方案、任务组合、交接和持续推进时，读 [需求到真实交付](references/requirements.md)。用同一权威产物承接方案及后续修订，不另造独立 Goal 或计划状态。
+- 以已接受的验收和 Empirical Research 的证据判断需求结果（完成、不符、尚未证实）。部署、局部测试或 Worker 结束不自动证明需求完成；缺原始业务结果则保持未验收。已授权可推进时继续解决具体缺口。
+- 目标和原则是判断条件，不随实验失败降低。只有用户改承诺或实际证据推翻目标前提，提出最小修订、保留有效工作与依据。
 
-授权决定能做什么，目标决定应做到什么，证据决定是否完成。只有用户改变承诺或新证据推翻目标前提时才提出目标修订，保留原决策与依据。准则冲突交原负责人，验证方法不构成授权。
+目标决定应该做到什么，事实决定是否完成，授权来自人和适用规则。独立的局部问题直接回答；未获得落地授权时交付所问方案，不制造执行许可。既有明确授权不重复确认。

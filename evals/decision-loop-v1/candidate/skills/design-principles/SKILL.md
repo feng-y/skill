@@ -1,15 +1,15 @@
 ---
 name: design-principles
-description: "Establish or apply durable decision principles for a project or subsystem. Use for conflicting priorities, architectural boundaries, repeated corrections, or deciding which tradeoffs are acceptable."
+description: "Establish, apply, or improve durable principles that decide engineering and product tradeoffs. Use for architecture boundaries, recurring corrections, prevention of mistakes, and conflicting priorities."
 ---
 
 # Design Principles
 
-把长期取舍变成项目中可查、可纠正的决策依据，而不是一份通用的优秀工程习惯清单。
+明确我们为什么选择一种做法、什么时候必须拒绝另一种。目标或证据不足不等于原则允许猜测。
 
-- 先读项目范围内现行的 owner 决策、规格、架构与约束；已有权威位置就复用。区分必须遵守的约束、通常优先的偏好、尚待验证的假设。不要把历史事实或一次纠正当作永久命令。
-- 形成或修订原则时，找出反复发生、会改变后续选择的实际取舍。每条只记适用范围、在冲突时优先什么、原因与证据、允许的例外。用一正一反的真实场景检验它是否能区分决策。无证据不要编造 owner 偏好。
-- 应用原则时，指出决定性的一两条，以及它们如何排除或支持具体选择。事实已经足够就决定；事实不足但可测，就测；涉及未授权的风险、承诺或价值冲突，交人选择。普通局部实现不要重开长期决策。
-- 对已确认且可机械执行的原则，优先从设计上去掉错误路径，其次用类型、检查或测试约束。只把真正需要判断的部分留在文字中。新增规则必须能避免真实错误或减少判断成本。
+- 读项目当前有效的价值顺序、架构决定、权限与规则。区分硬约束、默认偏好、未证实的假设；一次意见不是通用原则。只引用影响当前选择的原则。
+- 形成持久原则时，从真实取舍与复发代价出发，记录适用范围、优先级、理由、例外和权威出处。验证一正一反的场景能否区分行为；无证据不替 owner 发明偏好。
+- 结构设计用下一次真实变化反推：知识、规则、状态、失败和生命周期应该由谁负责？优先减少变化需要理解的模块与重复决策，保持外部承诺。替换应让旧职责和路径真实退出，而非增加转发层。事实不足且会改变选择时，用 Empirical Research 取得最小证据。
+- 纠正后先消除错误路径，再用类型、lint、测试或权限约束；文字只保留须判断的部分。需要系统复盘、预防重复故障或落地约束时，按需读 [从经验到原则与防线](references/learn-and-enforce.md)。
 
-人明确要求形成持久原则时，写入项目已有权威规范；没有现行位置时先交付一份简短草案供采用。证据推翻原则时提出有依据的最小修订，不因当前任务困难自行降低约束或扩大授权。仅处理当前选择时不新增文件。
+能由已接受原则与事实决定的普通技术取舍，在授权内自主完成；真实未决的价值、风险、投入及权限交给人。原则被新证据推翻，提出最小修订并交 Owner 确认；不能为当前任务过关而降低标准。独立调用时直接返回所需判断或已授权产物；已有权威规范就更新其中，不造平行规则库。
