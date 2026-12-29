@@ -1,12 +1,14 @@
 # Skill feedback ledger
 
-Intake for signals that may change this Skill system. The primary source is each project's feedback log, written by the Skill in use when a Human correction, review finding or later Evidence overturned it. The Human-invoked `wake` Skill adds candidates the Human picks from named transcripts and the project log, including sessions where no Skill was in use. Rules live in [AGENTS.md](../../AGENTS.md#feedback-routing); this file only records rows.
+Intake for signals that may change this Skill system. The primary source is each project's feedback log, written by the Skill in use when a Human correction, review finding or later Evidence overturned it. Design Principles' history review (formerly the retired `wake` Skill, see [CHANGELOG](../../CHANGELOG.md)) adds candidates the Human picks from named transcripts and the project log, including sessions where no Skill was in use. Rules live in [AGENTS.md](../../AGENTS.md#decision-loop-and-learning); this file only records rows.
 
-Rows keep an abstracted shape and a source pointer. Raw transcripts and private context stay where they were produced. List the Human turns of a transcript with [`session_turns.py`](../../skills/wake/scripts/session_turns.py).
+Rows keep an abstracted shape and a source pointer. Raw transcripts and private context stay where they were produced. List the Human turns of a transcript with [`session_turns.py`](../../skills/design-principles/scripts/session_turns.py).
 
-Fix location (set by the Skill in use, or by wake against what was in effect at that moment): only `skill` and `pending` rows enter; `pending` means an existing rule covered the case but was not followed, so measure adherence or find a structural fix, never add a synonymous rule. `target-repo` stays in the project; `none` is not recorded here.
+Fix location (set by the Skill in use, or by the history review against what was in effect at that moment): only `skill` and `pending` rows enter; `pending` means an existing rule covered the case but was not followed, so measure adherence or find a structural fix, never add a synonymous rule. `target-repo` stays in the project; `none` is not recorded here.
 
 Disposition: `open` (not triaged) · `no-gap` (one-off, preference, outside this system, or base already behaves) · `eval` (needs a captured case to tell) · `structural` (a check / harness / tool fixes it without prose) · `runtime` (a measured stable gap in an owner contract). A row closes only with a pointer: the RESULTS / PR that measured base and reran the fix, or the reason for `no-gap`. A new row in the same class as a closed one links to it; that recurrence is cross-case Evidence, not a duplicate.
+
+Owner hypotheses in historical rows keep the entry names in effect when recorded; retired entries map to current owners per CHANGELOG. Open rows stay open until measured.
 
 | id | date | source | shape (abstracted) | class → owner hypothesis | disposition | closure / link |
 |---|---|---|---|---|---|---|

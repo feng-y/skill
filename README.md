@@ -69,11 +69,11 @@ Hoopoe、SuperAgent、RDR 和 Herdr Tools 由 [Agent Stack](https://github.com/f
 
 ### 从旧版升级
 
-已使用 `skills@1.12.2` 在独立 project scope 验证。新装 V3 发现 10 个入口，覆盖安装同名 Skill 后仍保留 4 个旧入口。更新 lock 或仅重新 add 不等于清理旧入口。
+已使用 `skills@1.12.2` 在独立 project scope 验证。V3 迁移（#264）当时新装发现 10 个入口（之后新增 session-status，当前入口以上表为准），覆盖安装同名 Skill 后仍保留 4 个旧入口。更新 lock 或仅重新 add 不等于清理旧入口。
 
 1. 确认安装 scope（项目或全局）及目标来源，核对 `npx skills list`（全局加 `-g`）和现有 lock。若任何 repo-owned 内容有本地修改，先保存到 Agent 不会发现的目录；其他来源同名条目不自动删除或覆盖。
 2. 在确认 scope 后安装 V3（项目用 `--project`，全局用 `--global`，选择当前实际使用的 Agent）。保留无关 Skills。不从旧 lock 重新安装已退役版本。
 3. 只对已确认属于本仓的四个旧入口执行具名移除：`npx skills remove architecture-evolution bearing unknowns-first wake --yes`（全局安装加 `--global`）。若不同来源或局部改动尚未处理，先不移除该项。旧版内容备份不留在 Skill discovery 路径。
-4. 对照实际 Agent discovery 与 lock 检查：本仓只剩 10 个入口；其他 Skills 和备份不受影响。重新开会话验证实际加载的是新版。若有项目与全局重叠、额外自管目录或旧 lock，逐个检查实际作用域，不用兼容 alias 掩盖残留。
+4. 对照实际 Agent discovery 与 lock 检查：本仓只剩上方能力入口表中的入口；其他 Skills 和备份不受影响。重新开会话验证实际加载的是新版。若有项目与全局重叠、额外自管目录或旧 lock，逐个检查实际作用域，不用兼容 alias 掩盖残留。
 
 测试验证了项目 scope 的实际 add/remove、Claude Code 链接与 Codex 通用目录；没有修改任何真实全局安装。
