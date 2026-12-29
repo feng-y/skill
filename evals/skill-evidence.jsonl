@@ -1,0 +1,7 @@
+{"skill": "design-principles", "tree": "7e52215f1ee0fb7a", "decision": "inconclusive", "controls": "missing", "blind": "invalid", "results": "evals/lauren-stack/ablation/RESULTS.md"}
+{"skill": "northstar", "tree": "9d04692a874a86aa", "decision": "inconclusive", "controls": "missing", "blind": "invalid", "results": "evals/lauren-stack/ablation/RESULTS.md"}
+{"skill": "project-goals", "tree": "be852bddbc023a9a", "decision": "inconclusive", "controls": "missing", "blind": "invalid", "results": "evals/lauren-stack/ablation/RESULTS.md"}
+{"skill": "empirical-research", "tree": "1e1e80d2078aa24c", "decision": "inconclusive", "controls": "missing", "blind": "invalid", "results": "evals/lauren-stack/ablation/RESULTS.md"}
+{"skill": "verify", "tree": "b5d3d24340023f6b", "decision": "inconclusive", "controls": "missing", "blind": "invalid", "results": "evals/lauren-stack/ablation/RESULTS.md"}
+{"skill": "eval", "tree": "7bb00df3d614669b", "decision": "inconclusive", "controls": "missing", "blind": "invalid", "results": "evals/lauren-stack/ablation/RESULTS.md"}
+{"skill": "inoculate", "tree": "85a8cc8e76636791", "decision": "inconclusive", "controls": "missing", "blind": "invalid", "results": "evals/lauren-stack/ablation/RESULTS.md"}

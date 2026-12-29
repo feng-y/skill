@@ -30,7 +30,8 @@ runner 是 `evals/decision-loop-v3/run_natural.py`，本次扩展了多组、重
 
 - 第 1 轮：[grading-pass0-incomplete-2026-12-29.json.gz](grading-pass0-incomplete-2026-12-29.json.gz)。8 个对照答案全部判对。所有 actor 答案都判为通过，三组之间没有差异。但 W、H1、H2、NEG、P、G 的评分员混入了 `claude-opus-5-5`，只有 C、F 是纯 `claude-opus-5-6`。
 - 第 2 轮：安全机制拒绝，未完成，没有重发。
-- 后续修正：grade.py 不再重试。评分员实际模型与 `--model` 不一致时，该用例判为未评。用第 1 轮的真实记录离线回放这条检查，6 个用例变为未评，C、F 保留。
+- 后续修正：grade.py 不再重试。以下任一情况，整个用例判为无效：评分员实际模型与 `--model` 不一致，返回错误或非 JSON，verdict 与标签不是一一对应，判据键不精确或不是布尔型，对照判错。判定按盲标签冻结到磁盘并记录 sha256 之后才揭盲。评分输入中的 workspace 路径已脱敏，出现运行目录或 key 文件名就拒绝。离线测试见 `test_grade.py`。用第 1 轮的真实记录离线回放身份检查，6 个用例无效，C、F 保留；但只评了一轮，按双轮要求仍全部算未评。
+- 这次未完成的结果已写入 [skill-evidence.jsonl](../../skill-evidence.jsonl)：condensed 候选的 7 个 Skill 都记为 `inconclusive / controls missing / blind invalid`，门禁会挡住它们。
 
 **即使第 1 轮评分可信，三组也全部通过，说明这些用例太容易，无法区分各组（needs-eval-fix）。** fixture 里直接写明了项目规则，Opus 5.6 不依赖这句 Skill 规则也能判对。这一点可以从输出直接看出。要分出差异，下一步需要更隐蔽的真实场景，例如规则存在但不在显眼位置，或者纠正记录没有直接点明原因。
 

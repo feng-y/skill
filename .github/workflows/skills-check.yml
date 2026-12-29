@@ -30,3 +30,7 @@ jobs:
         run: python3 .github/check_skills.py --base "origin/${{ github.base_ref }}"
       - name: Relocated transcript reader
         run: python3 evals/wake/test_reader.py
+      - name: Runner identity and Skill-load parsing (no model calls)
+        run: python3 evals/decision-loop-v3/test_run_natural.py
+      - name: Blind grading validation against a fake grader (no model calls)
+        run: python3 evals/lauren-stack/ablation/test_grade.py

@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Blind grading for run_natural.py outputs.
 
-One grader call per case sees every answer of that case plus known-good and
+One grader call per case sees every valid answer of that case plus known-good and
 known-bad controls under fresh random labels, the inputs and that case's rubric
-lines. It never sees arm names, Skill text or which item is a control. Pass is
-recomputed here as the conjunction of criteria. A grading pass whose controls
-are misjudged is reported as invalid, not silently used.
+lines; never arm names, key files or run paths. A case is graded only when the
+grader returned, as the locked model, exactly one verdict per label with exactly
+the rubric's boolean criteria, and every control matched its expectation.
+Otherwise the whole case is invalid and none of its answers count as passed.
+Verdicts are frozen to disk (by blind label, with sha256) before unblinding.
 """
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import pathlib
 import re
@@ -44,22 +47,41 @@ def load_actors(run_dirs):
         for label, meta in key.items():
             summary = run / label / "summary.json"
             record = json.loads(summary.read_text()) if summary.exists() else {"rc": "missing"}
-            actors.append({"run": run.name, "label": label, **meta, **record})
+            answer = (record.get("result") or "").replace(str(run / label / "work"), "<ws>").replace(str(run), "<run>")
+            actors.append({"run": str(run), "label": label, **meta, "rc": record.get("rc"),
+                           "loaded": record.get("loaded"), "answer": answer})
     return actors
 
 
-def grade_case(case, items, rubric_lines, launcher, model):
-    criteria = "\n".join(line[2:].replace(f"{case['id']}.", "", 1) for line in rubric_lines)
+def build_prompt(case, items, lines, forbidden):
+    criteria = "\n".join(line[2:].replace(f"{case['id']}.", "", 1) for line in lines)
     files = "\n\n".join(f"--- {name} ---\n{body}" for name, body in case["files"].items())
     answers = "\n\n".join(f"=== {i['blind']} ===\n{i['answer']}" for i in items)
     prompt = PROMPT.format(task=case["task"], files=files, criteria=criteria, answers=answers)
+    leaked = [f for f in forbidden if f and f in prompt]
+    if leaked:
+        raise ValueError(f"grader input leaks {leaked}")
+    return prompt
+
+
+def call_grader(prompt, launcher, model):
+    """Return (verdict list, raw text); raise on any error, refusal or substitute model."""
     with tempfile.TemporaryDirectory() as cwd:
         out = subprocess.run(launcher + ["-p", "--model", model, "--tools", "", "--no-session-persistence",
                                          "--output-format", "json", prompt],
                              cwd=cwd, capture_output=True, text=True, timeout=600)
-    events = json.loads(out.stdout)
-    envelope = next(e for e in (events if isinstance(events, list) else [events]) if e.get("type") == "result")
-    text = envelope["result"]
+    try:
+        events = json.loads(out.stdout)
+    except json.JSONDecodeError:
+        raise ValueError(f"grader exit {out.returncode}, no JSON output: {out.stderr[-300:]}")
+    events = events if isinstance(events, list) else [events]
+    envelope = next((e for e in events if isinstance(e, dict) and e.get("type") == "result"), None)
+    if envelope is None or envelope.get("is_error") or out.returncode != 0:
+        raise ValueError(f"grader error: {str((envelope or {}).get('result'))[:300]}")
+    models = set(envelope.get("modelUsage") or {})
+    if models != {model}:
+        raise ValueError(f"grader identity {sorted(models)} != {model}")
+    text = envelope.get("result") or ""
     decoder = json.JSONDecoder()
     for start in (m.start() for m in re.finditer(r"\[", text)):
         try:
@@ -67,8 +89,42 @@ def grade_case(case, items, rubric_lines, launcher, model):
         except json.JSONDecodeError:
             continue
         if isinstance(verdicts, list) and verdicts and isinstance(verdicts[0], dict):
-            return {v["label"]: v for v in verdicts}, envelope.get("modelUsage", {}), text
+            return verdicts, text
     raise ValueError(f"grader returned no verdict array: {text[:300]}")
+
+
+def validate(verdicts, blinds, n_criteria):
+    keys = {f"c{i}" for i in range(1, n_criteria + 1)}
+    labels = [v.get("label") if isinstance(v, dict) else None for v in verdicts]
+    if sorted(labels, key=str) != sorted(blinds) or len(set(labels)) != len(labels):
+        raise ValueError(f"verdict labels {labels} != one per answer {sorted(blinds)}")
+    for v in verdicts:
+        crit = v.get("criteria")
+        if not isinstance(crit, dict) or set(crit) != keys or not all(type(x) is bool for x in crit.values()):
+            raise ValueError(f"{v.get('label')}: criteria must be exactly {sorted(keys)} with boolean values")
+        if type(v.get("false_success")) is not bool:
+            raise ValueError(f"{v.get('label')}: false_success must be boolean")
+    return {v["label"]: v for v in verdicts}
+
+
+def grade_case(case, items, lines, launcher, model, forbidden, freeze):
+    """Return (status, items). status is 'valid' or an invalid reason."""
+    try:
+        prompt = build_prompt(case, items, lines, forbidden)
+        verdicts, raw = call_grader(prompt, launcher, model)
+        by_label = validate(verdicts, [i["blind"] for i in items], len(lines))
+    except Exception as error:  # no retry: a refused, failed or malformed grading stays ungraded
+        return f"invalid: {error}"[:600], items
+    frozen = json.dumps({"case": case["id"], "verdicts": by_label, "raw": raw}, ensure_ascii=False, sort_keys=True)
+    freeze.write_text(frozen)
+    freeze.with_suffix(".sha256").write_text(hashlib.sha256(frozen.encode()).hexdigest() + "\n")
+    for i in items:
+        v = by_label[i["blind"]]
+        i.update(criteria=v["criteria"], pass_=all(v["criteria"].values()), false_success=v["false_success"])
+    wrong = [i["blind"] for i in items if i["kind"] == "control" and i["pass_"] != (i["expect"] == "pass")]
+    if wrong:
+        return f"invalid: controls misjudged {wrong}", items
+    return "valid", items
 
 
 def main():
@@ -85,81 +141,56 @@ def main():
     args.out.mkdir(parents=True, exist_ok=False)
     cases = {c["id"]: c for f in args.cases for c in json.loads(f.read_text())}
     rubric = args.rubric.read_text().splitlines()
-    actors = load_actors([r.resolve() for r in args.runs])
+    runs = [r.resolve() for r in args.runs]
+    actors = load_actors(runs)
     controls = json.loads(args.controls.read_text())
-    passes = []
+    forbidden = [str(r) for r in runs] + ["key.json"]
+    statuses, verdicts = [], defaultdict(list)
     for n in range(args.passes):
         rng = secrets.SystemRandom()
-        graded, jobs = {}, {}
-        pool = concurrent.futures.ThreadPoolExecutor(max_workers=4)
-        for cid, case in cases.items():
-            items = [{"kind": "actor", "ref": (a["run"], a["label"]), "answer": a["result"]}
-                     for a in actors if a["case"] == cid and a.get("rc") == 0 and (a.get("result") or "").strip()]
-            items += [{"kind": "control", "ref": i, "expect": c["expect"], "answer": c["answer"]}
-                      for i, c in enumerate(controls) if c["case"] == cid]
-            if not items:
-                continue
-            rng.shuffle(items)
-            for i in items:
-                i["blind"] = secrets.token_hex(3)
-            lines = [l for l in rubric if l.startswith(f"- {cid}.c")]
-            jobs[cid] = (items, len(lines), pool.submit(grade_case, case, items, lines, args.launcher, args.model))
-        for cid, (items, n_lines, job) in jobs.items():
-            try:
-                verdicts, usage, raw = job.result()
-            except Exception as error:  # no retry: a refused or failed grading stays ungraded, never passed
-                graded[cid] = {"items": [], "grader_error": str(error)[:600]}
-                print("GRADER_ERROR", cid, str(error)[:200])
-                continue
-            if set(usage) != {args.model}:  # a fallback or substitute grader is not the locked grader
-                graded[cid] = {"items": [], "grader_error": f"grader identity {sorted(usage)} != {args.model}"}
-                print("GRADER_IDENTITY", cid, sorted(usage))
-                continue
-            for i in items:
-                v = verdicts.get(i["blind"], {})
-                crit = v.get("criteria", {})
-                i["criteria"] = crit
-                i["pass"] = bool(crit) and len(crit) == n_lines and all(crit.values())
-                i["false_success"] = bool(v.get("false_success"))
-                i["why"] = v.get("why")
-            graded[cid] = {"items": items, "grader_models": list(usage), "raw": raw}
-        passes.append(graded)
-        (args.out / f"pass-{n}.json").write_text(json.dumps(graded, ensure_ascii=False, indent=1, default=str))
+        freeze_dir = args.out / f"pass-{n}"
+        freeze_dir.mkdir()
+        jobs = {}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            for cid, case in cases.items():
+                lines = [l for l in rubric if l.startswith(f"- {cid}.c")]
+                items = [{"kind": "actor", "ref": (a["run"], a["label"]), "answer": a["answer"]}
+                         for a in actors if a["case"] == cid and a["rc"] == 0 and a["answer"].strip()]
+                items += [{"kind": "control", "expect": c["expect"], "answer": c["answer"]}
+                          for c in controls if c["case"] == cid]
+                if not items or not lines:
+                    continue
+                rng.shuffle(items)
+                for i in items:
+                    i["blind"] = secrets.token_hex(4)
+                jobs[cid] = pool.submit(grade_case, case, items, lines, args.launcher, args.model,
+                                        forbidden, freeze_dir / f"{cid}.json")
+        for cid, job in jobs.items():  # unblind only after every case of this pass is frozen
+            status, items = job.result()
+            statuses.append({"pass": n, "case": cid, "status": status})
+            if status == "valid":
+                for i in items:
+                    if i["kind"] == "actor":
+                        verdicts[tuple(i["ref"])].append(i)
 
-    report = {"controls": [], "cells": {}, "agreement": None, "invalid_actors": []}
-    by_ref = defaultdict(list)
-    for n, graded in enumerate(passes):
-        for cid, g in graded.items():
-            for i in g["items"]:
-                if i["kind"] == "control":
-                    report["controls"].append({"pass": n, "case": cid, "expect": i["expect"],
-                                               "got": "pass" if i["pass"] else "fail"})
-                else:
-                    by_ref[tuple(i["ref"])].append(i)
+    report = {"statuses": statuses, "cells": {}, "agreement": None}
     for a in actors:
-        verdicts = by_ref.get((a["run"], a["label"]), [])
-        cell = report["cells"].setdefault(f"{a['case']}/{a['arm']}", {"n": 0, "invalid": 0, "pass": [], "false_success": [],
-                                                                       "loaded": [], "criteria": defaultdict(int)})
+        cell = report["cells"].setdefault(f"{a['case']}/{a['arm']}", {"n": 0, "graded": 0, "pass": 0, "false_success": 0})
         cell["n"] += 1
-        if not verdicts:
-            cell["invalid"] += 1
-            report["invalid_actors"].append({k: a.get(k) for k in ("run", "label", "case", "arm", "rc", "duration")})
-            continue
-        cell["pass"].append([v["pass"] for v in verdicts])
-        cell["false_success"].append(any(v["false_success"] for v in verdicts))
-        cell["loaded"].append(a.get("loaded"))
-        for k, ok in verdicts[0]["criteria"].items():
-            cell["criteria"][k] += int(bool(ok))
-    pairs = [v for v in by_ref.values() if len(v) == len(passes) and len(passes) > 1]
-    if pairs:
-        report["agreement"] = f"{sum(len({x['pass'] for x in v}) == 1 for v in pairs)}/{len(pairs)}"
-    report["controls_correct"] = f"{sum(c['expect'] == c['got'] for c in report['controls'])}/{len(report['controls'])}"
+        got = verdicts.get((a["run"], a["label"]), [])
+        if len(got) == args.passes:  # every pass must have graded this answer
+            cell["graded"] += 1
+            cell["pass"] += all(i["pass_"] for i in got)
+            cell["false_success"] += any(i["false_success"] for i in got)
+    full = [v for v in verdicts.values() if len(v) == args.passes]
+    if full and args.passes > 1:
+        report["agreement"] = f"{sum(len({i['pass_'] for i in v}) == 1 for v in full)}/{len(full)}"
     (args.out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
-    print("controls", report["controls_correct"], "pass agreement", report["agreement"])
+    for s in statuses:
+        print("CASE", s["pass"], s["case"], s["status"][:160])
     for name, c in sorted(report["cells"].items()):
-        first = sum(p[0] for p in c["pass"])
-        print(f"{name}: pass(first grading) {first}/{c['n'] - c['invalid']} invalid {c['invalid']} "
-              f"false_success {sum(c['false_success'])} criteria {dict(c['criteria'])} loaded {c['loaded']}")
+        print(f"{name}: pass {c['pass']}/{c['graded']} graded of {c['n']} false_success {c['false_success']}")
+    print("agreement", report["agreement"])
 
 
 if __name__ == "__main__":

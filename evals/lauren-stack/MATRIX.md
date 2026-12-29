@@ -6,7 +6,7 @@
 
 | 项 | 本仓现有证据 | 实际缺口 | owner | 复跑或判据 | 状态 |
 |---|---|---|---|---|---|
-| 短判断文件，机械规则放代码 | 11 个 SKILL.md，决策类约 1–2k 字；V3 [RESULTS](../decision-loop-v3/RESULTS.md) | 已有规则的机械执行原先没有 CI；"已有规则未执行"一句重复 9 处 | AGENTS.md / `.github/check_skills.py` | `python3 .github/check_skills.py` | 入口表、链接、证据绑定已实施；重复规则的删减**未完成**（见消融） |
+| 短判断文件，机械规则放代码 | 11 个 SKILL.md，决策类约 1–2k 字；V3 [RESULTS](../decision-loop-v3/RESULTS.md) | 已有规则的机械执行原先没有 CI；"已有规则未执行"一句重复 9 处 | AGENTS.md / `.github/check_skills.py` | `python3 .github/check_skills.py` | 入口表、链接、结构化证据门禁已实施；重复规则的删减**未完成**，condensed 候选被门禁挡住（见下） |
 | Design Principles：取舍、默认、硬不变量 | V3 D、W 用例；消融 18/18 自然加载 | 区分力未测出，用例存在天花板效应 | design-principles | [ablation](ablation/RESULTS.md) | **未完成**（盲评缺失） |
 | Project Goals：优先级、验证门槛 | V3 G 用例，一轮一组 | 没有真实项目的目标回测 | project-goals | V3 `cases.json` G | 缺口（这次没有新测） |
 | Empirical Research：一手来源、可证伪原型 | V3 R、U、U2 | 自然发现率只有 3 次 smoke | empirical-research | V3 `route-fix-cases.json` | 缺口（这次没有新测） |
@@ -23,7 +23,7 @@
 | 自动故障注入（植入的缺陷必须被杀死） | inoculate 回放用"逐个还原致错变化"做正反样本；`test_check_skills.py` 有 10 个正反例 | 本仓没有 mutation 门禁；F 用例两组都提出了 mutation | inoculate / verify | `python3 .github/test_check_skills.py` | 检查器自身已实施；方法选择**已测未改**（作者本人观察） |
 | 确定性模拟回放 | 无 | 本仓没有并发代码；C 用例两组都提出强制交错复现 | verify | methods C | 不适用（本仓）；方法选择已测未改 |
 | 同条件 ABBA 性能门禁 | to-pages-markdown 用三组轮换取中位数 | Skill 仓没有性能路径 | verify | methods P | 不适用（本仓）；方法选择已测未改 |
-| 精确候选、fail-closed 合入门禁 | `check_skills.py --base` 把证据绑定到当前 Skill 树 digest，缺失或过期都判失败；arms.py 匹配不上就失败；grade.py 遇到评分员身份不符判未评 | 远端是否为必需检查没有核实（查询分支保护返回 403） | `.github/workflows/skills-check.yml` | 回放 1f074ec 报 5 项失败，当前分支通过 | 本地已实施；远端**未核实**，没有改设置 |
+| 精确候选、fail-closed 合入门禁 | `check_skills.py --base` 要求 [skill-evidence.jsonl](../skill-evidence.jsonl) 中有一行绑定当前树 digest，且 adopt/pass/complete；自报 PASS 的正文、digest 对得上但盲评 invalid、正控失败、清单格式错误都判失败（12 个正反例）。把这次 condensed 候选真实提交到临时 worktree 后，7 个 Skill 全部被挡；run_natural 区分 commit-bound 与有未提交改动的树（4 个 toy 反例）；arms.py 匹配不上就失败；grade.py 遇到评分员身份不符、verdict 不完整、键或类型不对、对照判错，整个用例判无效（3 个测试，含 8 种无效模式；3 个变异全部被抓到） | 远端是否为必需检查没有核实（查询分支保护返回 403） | `.github/workflows/skills-check.yml` | 回放 1f074ec 报 5 项失败，当前分支通过 | 本地已实施；远端**未核实**，没有改设置 |
 
 能否选对方法：P、C、F、G 四个用例，current 与 none 都选对了方法，这是作者本人的观察。current 只有 F 加载了 Skill。所以在这些 fixture 上，Skill 带来的提升没有测到，也没有理由为此补规则。
 
@@ -34,7 +34,7 @@
 | 1 短 Skill，项目知识放项目权威文件 | AGENTS.md 中的 Authority；Skill 不承载私有知识 | 重复规则见图 7 第 1 行 | AGENTS.md | check_skills 静态检查 | 部分已实施 |
 | 2 构建与评审分离：独立模型、只有真实复现才阻断、1–2 轮 | 这次之前只在全局原则里写了"必要时独立复核" | 没有仓库级要求 | AGENTS.md Review gate | 每个 PR 一次独立复核 | 规则已写；本次独立复核**未完成**（Codex 额度用尽，Opus 评分被拒，不用替代模型） |
 | 3 单一合入机制、精确 SHA、fail-closed | 已有 PR + Actions；本次新增 skills-check | 本仓没有 merge queue 或 bisect；没有改保护设置的授权 | 现有 PR/CI | skills-check.yml | 本地已实施；远端未核实 |
-| 4 每次 Skill 修改都要回测，删除零收益规则 | 证据绑定门禁；消融工具 | 证据内容是否真实，仍要靠评审判断；零收益删除未完成 | check_skills + eval | 见上 | 门禁已实施；删除**未完成** |
+| 4 每次 Skill 修改都要回测，删除零收益规则 | 结构化证据门禁；消融工具；Skill 加载以调用成功返回为准（5 个协议正反例，回放 26 个真实 actor 结果不变） | 清单那一行之后的结果文件，仍要评审核对；零收益删除未完成 | check_skills + eval | 见上 | 门禁已实施；删除**未完成** |
 
 ## 未闭环的历史项
 

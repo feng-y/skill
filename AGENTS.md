@@ -83,7 +83,7 @@
 
 答不出基于 Evidence 的理由，默认不新增。
 
-合入前由未参与实现的一方复核一次，可用时换模型。finding 须给出 `path:line`、可复现的影响和最小修法；只有已复现的缺陷阻断，其余记为建议；最多两轮，第二轮只看上一轮 finding 及其修复。`.github/check_skills.py` 在 PR 上检查入口表、链接，并要求每个改动的 Skill 在 `evals/` 有一行 `skill-tree <name> <digest>` 绑定当前候选；digest 只证明证据对应这个候选，证据是否充分仍由评审判断。
+合入前由未参与实现的一方复核一次，可用时换模型。finding 须给出 `path:line`、可复现的影响和最小修法；只有已复现的缺陷阻断，其余记为建议；最多两轮，第二轮只看上一轮 finding 及其修复。`.github/check_skills.py` 在 PR 上检查入口表和链接，并要求每个改动的 Skill 在 `evals/skill-evidence.jsonl` 有一行精确绑定当前树 digest，且 decision=adopt、controls=pass、blind=complete；未完成或无效的证据会阻止该候选。这一行只是结果索引，评审仍要核对它指向的结果文件。
 
 ## Placement
 

@@ -5,15 +5,17 @@ static (always): every skills/*/SKILL.md has frontmatter name == directory and a
 description; the README entry table lists exactly the installed Skills; relative
 Markdown links (and heading anchors) in current-truth documents resolve.
 
---base REF: every Skill whose files changed since REF must be named, with its
-current tree digest, by an `skill-tree <name> <digest>` line somewhere under evals/.
+--base REF: every Skill whose files changed since REF needs a row in
+evals/skill-evidence.jsonl for its exact current tree digest with decision adopt,
+controls pass and blind complete, pointing at an existing results file.
 Removing or renaming a top-level Skill (AGENTS.md breaking migration) also
 requires a CHANGELOG.md change.
-The digest only binds evidence to the exact candidate; reviewers still judge the
-evidence itself.
+The row binds a recorded outcome to the exact candidate; reviewers still check the
+results file behind it.
 """
 import argparse
 import hashlib
+import json
 import re
 import subprocess
 import sys
@@ -85,6 +87,32 @@ def digest(name):
     return h.hexdigest()[:16]
 
 
+MANIFEST = "evals/skill-evidence.jsonl"
+FIELDS = {"skill": None, "tree": None, "decision": {"adopt", "reject", "inconclusive"},
+          "controls": {"pass", "fail", "missing"}, "blind": {"complete", "incomplete", "invalid"}, "results": None}
+
+
+def load_manifest(errors):
+    """One JSON object per line with exactly FIELDS; any malformed row fails the gate."""
+    path, rows = ROOT / MANIFEST, []
+    for n, line in enumerate(path.read_text().splitlines() if path.exists() else [], 1):
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            errors.append(f"{MANIFEST}:{n}: not JSON")
+            continue
+        bad = (not isinstance(row, dict) or set(row) != set(FIELDS)
+               or any(allowed and row[k] not in allowed for k, allowed in FIELDS.items())
+               or not all(isinstance(row[k], str) and row[k] for k in FIELDS))
+        if bad:
+            errors.append(f"{MANIFEST}:{n}: needs exactly {sorted(FIELDS)} with allowed values")
+        elif not (ROOT / row["results"]).is_file():
+            errors.append(f"{MANIFEST}:{n}: results file {row['results']} does not exist")
+        else:
+            rows.append(row)
+    return rows, errors
+
+
 def check_evidence(base):
     diff = subprocess.run(["git", "diff", "--name-status", f"{base}...HEAD", "--", "skills/"],
                           capture_output=True, text=True, check=True).stdout.splitlines()
@@ -102,15 +130,20 @@ def check_evidence(base):
                                  capture_output=True, text=True, check=True).stdout.strip()
         if not touched:
             errors.append("a top-level Skill was removed or renamed without a CHANGELOG.md entry")
-    corpus = "\n".join(p.read_text(errors="ignore") for p in ROOT.glob("evals/**/*")
-                       if p.is_file() and p.suffix in {".md", ".json", ".jsonl", ".txt"})
+    rows, errors = load_manifest(errors)
     for name in sorted(changed):
         if not (ROOT / "skills" / name / "SKILL.md").exists():
             continue
         d = digest(name)
-        if f"skill-tree {name} {d}" not in corpus:
-            errors.append(f"skills/{name} changed; no evals/ record names `skill-tree {name} {d}` "
+        matches = [r for r in rows if r["skill"] == name and r["tree"] == d]
+        if not matches:
+            errors.append(f"skills/{name} changed; {MANIFEST} has no row for tree {d} "
                           "(missing or stale evidence for this exact candidate)")
+        elif not any(r["decision"] == "adopt" and r["controls"] == "pass" and r["blind"] == "complete"
+                     for r in matches):
+            r = matches[-1]
+            errors.append(f"skills/{name} tree {d}: evidence is decision={r['decision']} controls={r['controls']} "
+                          f"blind={r['blind']}; needs adopt/pass/complete")
     return errors
 
 
@@ -120,7 +153,7 @@ def main():
     ap.add_argument("--digest", metavar="SKILL", help="print the tree digest of one Skill and exit")
     args = ap.parse_args()
     if args.digest:
-        print(f"skill-tree {args.digest} {digest(args.digest)}")
+        print(digest(args.digest))
         return 0
     errors = check_static() + (check_evidence(args.base) if args.base else [])
     for e in errors:

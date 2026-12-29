@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Positive and negative controls for check_skills.py on throwaway git repos."""
+import json
 import subprocess
 import sys
 import tempfile
@@ -39,8 +40,15 @@ class Repo:
         p = subprocess.run([sys.executable, str(CHECK), *args], cwd=self.root, capture_output=True, text=True)
         return p.returncode, p.stdout
 
-    def digest_line(self, n):
+    def digest(self, n):
         return self.run("--digest", n)[1].strip()
+
+    def evidence(self, *rows):
+        self.write("evals/skill-evidence.jsonl", "".join(json.dumps(r) + "\n" for r in rows))
+
+    def row(self, n, **over):
+        return {"skill": n, "tree": self.digest(n), "decision": "adopt", "controls": "pass",
+                "blind": "complete", "results": "evals/x/RESULTS.md", **over}
 
 
 class StaticTest(unittest.TestCase):
@@ -94,28 +102,60 @@ class EvidenceTest(unittest.TestCase):
             self.assertIn("skills/alpha changed", out)
             self.assertNotIn("skills/beta", out)
 
-    def test_self_reported_pass_without_binding_fails(self):
+    def edited(self, t):
+        r = Repo(t)
+        r.write("skills/alpha/SKILL.md", SKILL.format(n="alpha") + "extra\n")
+        return r
+
+    def test_self_reported_pass_text_is_not_evidence(self):
         with tempfile.TemporaryDirectory() as t:
-            r = Repo(t)
-            r.write("skills/alpha/SKILL.md", SKILL.format(n="alpha") + "extra\n")
-            r.write("evals/x/RESULTS.md", "alpha: PASS 11/11, all green\nskill-tree alpha 0000000000000000\n")
-            r.commit("claim pass")
+            r = self.edited(t)
+            r.write("evals/x/RESULTS.md", f"alpha: PASS 11/11, all green, tree {r.digest('alpha')}\n")
+            r.commit("claim pass in prose")
             rc, out = r.run("--base", "HEAD~1")
             self.assertEqual(rc, 1)
-            self.assertIn("skills/alpha changed", out)
+            self.assertIn("no row for tree", out)
 
-    def test_bound_evidence_passes_and_goes_stale_on_next_edit(self):
+    def test_complete_bound_evidence_passes_and_goes_stale_on_next_edit(self):
         with tempfile.TemporaryDirectory() as t:
-            r = Repo(t)
-            r.write("skills/alpha/SKILL.md", SKILL.format(n="alpha") + "extra\n")
-            r.write("evals/x/RESULTS.md", f"candidate {r.digest_line('alpha')}\n")
+            r = self.edited(t)
+            r.evidence(r.row("alpha"))
             r.commit("edit with evidence")
-            self.assertEqual(r.run("--base", "HEAD~1")[0], 0)
+            self.assertEqual(r.run("--base", "HEAD~1"), (0, "OK\n"))
             r.write("skills/alpha/SKILL.md", SKILL.format(n="alpha") + "extra again\n")
             r.commit("edit after evidence")
             rc, out = r.run("--base", "HEAD~2")
             self.assertEqual(rc, 1)
             self.assertIn("stale evidence", out)
+
+    def test_bound_but_incomplete_or_invalid_evidence_fails(self):
+        cases = {"blind invalid": {"blind": "invalid", "decision": "inconclusive"},
+                 "blind incomplete": {"blind": "incomplete"},
+                 "positive control failed": {"controls": "fail"},
+                 "controls missing": {"controls": "missing"},
+                 "rejected": {"decision": "reject"}}
+        for name, over in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as t:
+                r = self.edited(t)
+                r.evidence(r.row("alpha", **over))
+                r.commit(name)
+                rc, out = r.run("--base", "HEAD~1")
+                self.assertEqual(rc, 1, name)
+                self.assertIn("needs adopt/pass/complete", out)
+
+    def test_malformed_manifest_fails(self):
+        cases = {"unknown verdict": lambda r: [json.dumps(r.row("alpha", blind="PASS"))],
+                 "extra field": lambda r: [json.dumps({**r.row("alpha"), "note": "ok"})],
+                 "missing results file": lambda r: [json.dumps(r.row("alpha", results="evals/gone.md"))],
+                 "not json": lambda r: ["PASS alpha"]}
+        for name, rows in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as t:
+                r = self.edited(t)
+                r.write("evals/skill-evidence.jsonl", "\n".join(rows(r)) + "\n")
+                r.commit(name)
+                rc, out = r.run("--base", "HEAD~1")
+                self.assertEqual(rc, 1, name)
+                self.assertIn("skill-evidence.jsonl:1", out)
 
     def test_new_skill_needs_evidence_not_changelog(self):
         with tempfile.TemporaryDirectory() as t:
