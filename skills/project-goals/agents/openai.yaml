@@ -1,0 +1,4 @@
+interface:
+  display_name: "Project Goals"
+  short_description: "建立项目和子系统的长期目标及成功判断依据"
+  default_prompt: "使用 $project-goals，定义或核对项目长期结果、指标与护栏，给出当前价值判断。"

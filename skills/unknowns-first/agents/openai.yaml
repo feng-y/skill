@@ -1,7 +1,0 @@
-interface:
-  display_name: "Unknowns First"
-  short_description: "核对代码、配置或运行记录，查清影响决定的事实"
-  default_prompt: "用 $unknowns-first 查清影响下一步的事实，给出最直接的依据，并指出仍会影响判断的缺口。"
-
-policy:
-  allow_implicit_invocation: true

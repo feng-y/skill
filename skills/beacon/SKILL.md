@@ -19,7 +19,7 @@ description: "Show how a specific feature or failure would play out in the curre
 
 ## 交还
 
-默认原型可丢弃。被委托时把原型和必要证据单独交还实际调用者，由其比较、组合、决定采用和持久化。事实缺口阻塞时指出具体问题或交给 `$unknowns-first`。完整方案与 Taskbook、长期架构、证明充分性和生产实现仍归各自负责人。
+默认原型可丢弃。被委托时把原型和必要证据单独交还实际调用者，由其比较、组合、决定采用和持久化。事实缺口阻塞时指出具体问题或交给 `$empirical-research`。Goal 归 Northstar，长期架构原则归 Design Principles，证明充分性归 Verify，生产实现和任务状态归原执行系统。
 
 ## Correction feedback
 

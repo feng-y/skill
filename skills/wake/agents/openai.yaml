@@ -1,6 +1,0 @@
-interface:
-  display_name: "Wake"
-  short_description: "按你的要求复盘会话，定位反复纠正的地方并提出改进建议"
-  default_prompt: "用 $wake 复盘当前或指定会话。找出最值得避免的返工，核对当时的约束，给出带出处的改进选项，等我逐条选择。"
-policy:
-  allow_implicit_invocation: false

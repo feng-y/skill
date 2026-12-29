@@ -1,5 +1,16 @@
 # Semantic Changelog
 
+## 2026-12-29 — V3 decision-loop migration (experimental, not main)
+
+Northstar narrows to concrete Intent → executable, verifiable Goal; ongoing execution and acceptance belong to the originating control plane/requirement. New Project Goals holds long-lived project value and success criteria, not requirement or task state. New Design Principles holds durable tradeoffs, architecture, and feedback-derived project principles. New Empirical Research holds factual certainty, direction and comparative research.
+
+- Bearing → Empirical Research (investment/stop/observe judgment); Unknowns First → Empirical Research (direct factual observations and coupled source mapping).
+- Architecture Evolution → Design Principles (structural ownership, constraints, migration exit, long-lived tradeoffs) and Empirical Research (actual candidate competition).
+- Wake → Design Principles (selected history review and principle improvement); transcript reader and its focused test moved, correction authority and raw-private-data boundaries retained.
+- Northstar no longer tracks parallel Taskbook progress, schedules, or makes ongoing acceptance state decisions; preserves scoped Intent intake, complete Goal, material dependency handoff and revision when Intent changes.
+- Beacon, Verify, Eval, Inoculate remain independent scoped specialist entries; to-pages/weekly-report retained with existing tools and authority. No alias router for retired Skills.
+- Existing evidence, source authority, distinct product-proof/agent-eval semantics, authorization and feedback learning stay valid. Old explicit routing names and fixed semantic layering are intentionally retired. Pinned V1/V2 results are historical; V3 must be evaluated separately before adoption.
+
 ## 2026-12-28 — Focus Unknowns First on the requested fact (feat/unknowns-first-probes)
 
 Retire the L1/L2/L3 labels, fixed routing replies and four-category inventory. Unknowns First still owns factual probes and source alignment. Keep the optional full map for coupled questions or explicit requests, human-only factual clarification and return to the caller. No change to prototype, architecture, intent or verification ownership.

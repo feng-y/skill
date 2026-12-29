@@ -31,9 +31,9 @@ description: "Verify engineering claims against the actual build, runtime or dat
 
 独立调用直接交付。受托时返回实际调用者，默认留在当前评审或验证记录。给出足以复核的对象、输入、关键观测和命令或证据指针，必要时指出下一位负责人。不要修改产品、编排修复、另建进度或方案。
 
-- 实现不符交还执行者。验证工具故障说明阻塞与恢复条件。仍缺决定性来源或基线事实时可用 `$unknowns-first`。
+- 实现不符交还执行者。验证工具故障说明阻塞与恢复条件。仍缺决定性来源或基线事实时可用 `$empirical-research`。
 - 需要局部复现或调用草图时可用 `$beacon`，由 Verify 判断原型能证明什么。
-- 验收承诺缺失、冲突或被事实推翻时交还 `$northstar` 或人。长期结构另有未决选择时交给 `$architecture-evolution`。方案采纳和 Taskbook 更新留给原负责人。
+- 验收承诺缺失、冲突或被事实推翻时交还 `$northstar` 或人。长期结构另有未决选择时交给 `$design-principles`。Goal 修订由 Northstar 处理，验收状态与执行继续由原需求责任方维护。
 - 衡量 Skill、提示或工具是否改善了代理行为交给 `$eval`。同一改动同时涉及工程结果和代理行为时，分别取证。
 
 ## Correction feedback

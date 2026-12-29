@@ -1,0 +1,4 @@
+interface:
+  display_name: "Design Principles"
+  short_description: "建立和应用长期决策原则、架构约束及纠错经验"
+  default_prompt: "使用 $design-principles，明确项目真正需要坚持的取舍规则，结合已确认的证据与例外。"
