@@ -1,6 +1,6 @@
 # Semantic Changelog
 
-## 2026-12-29 — V3 decision-loop migration (experimental, not main)
+## 2026-12-29 — V3 decision-loop migration (#264)
 
 Northstar narrows to concrete Intent → executable, verifiable Goal; ongoing execution and acceptance belong to the originating control plane/requirement. New Project Goals holds long-lived project value and success criteria, not requirement or task state. New Design Principles holds durable tradeoffs, architecture, and feedback-derived project principles. New Empirical Research holds factual certainty, direction and comparative research.
 
