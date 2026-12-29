@@ -1,6 +1,6 @@
 # skill
 
-面向 Agent 自主工作的决策闭环。三个基础决策能力、一个完整需求入口、四个专业能力与两个独立交付能力。并非十个必经阶段。
+面向 Agent 自主工作的决策闭环。三个基础决策能力、一个完整需求入口、四个专业能力与三个独立交付能力。各入口按需使用。
 
 ## Install
 
@@ -27,6 +27,7 @@ npx skills@latest add feng-y/skill --skill northstar
 | [Eval](skills/eval/SKILL.md) | Agent、Skill、Prompt、Harness 改进 | 可重复行为测量及可信结论 |
 | [Inoculate](skills/inoculate/SKILL.md) | 反复故障、历史回放、防复发 CI | 实际门禁、覆盖与漏网项 |
 | [to-pages](skills/to-pages/SKILL.md) | HTML 技术报告、授权发布 | 可读的渲染产物或核验后的 Pages |
+| [session-status](skills/session-status/SKILL.md) | 监管一次会话，核对是否跑偏 | 原始目标、进度、完成度、风险、待办与可选优化 |
 | [weekly-report](skills/weekly-report/SKILL.md) | 汇总实际工作 | Git 可追溯的成果报告 |
 
 ## 决策闭环

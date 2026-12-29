@@ -39,6 +39,7 @@
 - `eval`：Agent/Skill/Prompt/Tool/Harness 行为的可重复测量；与产品 Verify 正交。
 - `inoculate`：将真实已确认故障转为实际防线，用同一历史范围和正反样本回测；独立验收由 Verify 负责。
 - `to-pages`：本地 HTML、配置的发布/核验或明确范围内分享；实际授权与发布契约遵循该 Skill。自行渲染或修改 Skill 不产生上传授权。
+- `session-status`：以单次会话为范围，对照用户原始目标和后续决定汇报进度、差距与风险。只读汇总现有证据，不维护另一份任务状态。
 - `weekly-report`：按 Git 证据整理工作成果；渲染和发布用已有 to-pages 契约。
 
 退出独立入口：Bearing、Unknowns First、Architecture Evolution、Wake。其职责归入上述能力，而非删掉工作能力或增加兼容路由。迁移历史见 CHANGELOG.md；旧的实验结果按各自候选/基线身份保留，不当作 V3 证明。
