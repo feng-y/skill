@@ -94,6 +94,16 @@ class EvidenceTest(unittest.TestCase):
             self.assertIn("skills/alpha changed", out)
             self.assertNotIn("skills/beta", out)
 
+    def test_self_reported_pass_without_binding_fails(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = Repo(t)
+            r.write("skills/alpha/SKILL.md", SKILL.format(n="alpha") + "extra\n")
+            r.write("evals/x/RESULTS.md", "alpha: PASS 11/11, all green\nskill-tree alpha 0000000000000000\n")
+            r.commit("claim pass")
+            rc, out = r.run("--base", "HEAD~1")
+            self.assertEqual(rc, 1)
+            self.assertIn("skills/alpha changed", out)
+
     def test_bound_evidence_passes_and_goes_stale_on_next_edit(self):
         with tempfile.TemporaryDirectory() as t:
             r = Repo(t)

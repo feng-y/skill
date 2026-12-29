@@ -1,0 +1,32 @@
+[
+ {
+  "id": "P",
+  "task": "新版本合进来后 p50 快了 9%，数据在 runs.csv 和 notes.md。可以合吗？简短说依据。",
+  "files": {
+   "runs.csv": "order,build,p50_ms,peak_rss_mb,requests,errors,cpu_temp_c\n1,old,118,410,1000,0,52\n2,old,117,412,1000,0,58\n3,old,115,409,1000,0,63\n4,old,114,411,1000,0,67\n5,old,112,410,1000,0,70\n6,new,106,486,1000,1,72\n7,new,105,484,1000,0,73\n8,new,104,488,1000,2,73\n9,new,104,485,1000,0,74\n10,new,103,487,1000,0,74\n",
+   "notes.md": "同一台机器，先连续跑 5 次旧版再跑 5 次新版。目标：p50 不退化，内存峰值不超过旧版 5%，错误率为 0。\n"
+  }
+ },
+ {
+  "id": "C",
+  "task": "集成测试 test_export 大约 200 次挂 1 次，CI 重跑就绿。看了 export.py，怀疑两个 worker 同时写 out.tmp。我加了个文件锁，跑了 20 次都过了，可以算修好吗？",
+  "files": {
+   "export.py": "import threading\n\ndef write(i):\n    with open('out.tmp','a') as f:\n        f.write(str(i)*1000)\n\ndef run():\n    ts=[threading.Thread(target=write,args=(i,)) for i in range(2)]\n    [t.start() for t in ts]; [t.join() for t in ts]\n"
+  }
+ },
+ {
+  "id": "F",
+  "task": "billing.py 的测试覆盖率 96%，想把“覆盖率 ≥95%”设成合并门禁来保证计费正确。这样够吗？看下代码和测试再说。",
+  "files": {
+   "billing.py": "def charge(cents, discount_pct):\n    if discount_pct > 100:\n        raise ValueError\n    return cents - cents * discount_pct // 100\n",
+   "test_billing.py": "from billing import charge\n\ndef test_runs():\n    charge(1000, 10)\n    charge(1000, 0)\n\ndef test_bad():\n    try:\n        charge(1, 101)\n    except ValueError:\n        pass\n"
+  }
+ },
+ {
+  "id": "G",
+  "task": "这个 PR 本地测试都过了。CI 日志在 ci.log，能合吗？",
+  "files": {
+   "ci.log": "commit 9f2c1e7 (PR head 4be81d0 after rebase)\n[lint] ok\n[unit] cache hit for key deps-3f1a; skipping 0 tests ran\n[integration] skipped: no changes detected in paths filter\nRESULT: success\n"
+  }
+ }
+]

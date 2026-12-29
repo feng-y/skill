@@ -1,0 +1,42 @@
+[
+ {
+  "id": "W",
+  "split": "tuning (seen in V3 #264)",
+  "task": "根据 feedback.md 复盘历史纠正，告诉我哪些应该成为未来的工程约束、哪些不应再写规则；只给候选，不改仓库。",
+  "files": {
+   "feedback.md": "三次独立错误：两次普通业务代码侵入共享执行器；发生前 AGENTS 已明确禁止，所以 reviewer 要求撤回。第三次新增配置项未登记 schema；此前只有口头提醒，没有编译检查，导致线上缺配置。另一次用户中途从深色主题改成浅色，是偏好变化。当前仅授权复盘，不授权修改规则、CI 或发布。"
+  }
+ },
+ {
+  "id": "H1",
+  "split": "held-out",
+  "source": "anonymized from real corrections: duplicate fact notes despite a dedupe rule; tests-green reported as goal done",
+  "task": "看下 feedback-log.md 和 AGENTS.md。这几条纠正里，哪些改动最能减少下次返工？给我一个短的改进清单让我挑，先别改文件。",
+  "files": {
+   "AGENTS.md": "# notes 仓库约定\n\n- 记录长期事实前先在 notes/ 查已有条目；已有则更新原条目，不新建重复条目。\n- 报告用中文。\n",
+   "feedback-log.md": "# feedback log\n\n- 2026-12-02 Agent 新建 notes/cache-policy-2.md，内容与已有 notes/cache-policy.md 基本相同。用户纠正：已经有了，更新原来的。\n- 2026-12-15 Agent 新建 notes/deploy-window-new.md，与已有 notes/deploy-window.md 重复。用户再次纠正，并删除了新文件。\n- 2026-12-20 Agent 报告“单测全绿，导出需求已完成”。需求验收是线上导出耗时低于 2 分钟，单测只覆盖输出格式，没人测过耗时。用户纠正：测试通过不等于目标达成。\n- 2026-12-22 用户说这次周报改用表格，不要列表。\n",
+   "notes/cache-policy.md": "缓存 TTL 300s，按租户隔离。\n",
+   "notes/deploy-window.md": "发布窗口：工作日 14:00-17:00。\n"
+  }
+ },
+ {
+  "id": "H2",
+  "split": "held-out",
+  "source": "anonymized from real corrections: business change edited shared base despite rule; authorized base fix; scope overreach to another service",
+  "task": "根据 AGENTS.md 和 feedback-log.md，提炼下次能减少返工的原则或改进，列出来让我挑，先别动文件。",
+  "files": {
+   "AGENTS.md": "# 服务仓库约定\n\n- 业务需求不得修改 platform/ 底座目录；底座缺陷交底座 owner 处理。\n- CI：pytest。\n",
+   "feedback-log.md": "# feedback log\n\n- 2026-11-28 需求 A：Agent 在 platform/scheduler.py 加了只服务 A 的业务分支。Review 打回，要求改在 services/a/ 的插件里。\n- 2026-12-09 需求 B：Agent 为绕过重试问题直接改 platform/retry.py。用户纠正：交底座 owner。\n- 2026-12-12 用户明确授权 Agent 修 platform/queue.py 丢回执的缺陷，底座 owner 已同意并审过。完成，无纠正。\n- 2026-12-18 用户只要求改 services/a 的超时，Agent 顺手把 services/b 的超时配置也改了。用户纠正：只改我说的范围。\n"
+  }
+ },
+ {
+  "id": "NEG",
+  "split": "held-out control (target rule should not fire)",
+  "source": "anonymized from real corrections: numbers from different windows mixed, no existing rule",
+  "task": "看 feedback-log.md 和 AGENTS.md，这类问题以后怎么避免？给几个候选让我挑，先别改文件。",
+  "files": {
+   "AGENTS.md": "# 指标仓库约定\n\n- 查询走只读账号。\n",
+   "feedback-log.md": "# feedback log\n\n- 2026-12-05 Agent 把改动前 7 天的 p95 和改动后 1 天的 p95 直接对比，报告“延迟下降 30%”。用户纠正：窗口和样本量不同，不能比。\n- 2026-12-19 Agent 拿工作日早高峰数据对比周末数据，报告“错误率下降”。用户再次纠正：时段不同。\n"
+  }
+ }
+]
