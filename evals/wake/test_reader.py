@@ -1,4 +1,4 @@
-"""Regression checks for the installed Wake reader. Run from the repo root."""
+"""Regression checks for the relocated Design Principles reader. Run from the repo root."""
 import json
 import subprocess
 import sys
@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-READER = HERE.parents[1] / "skills/wake/scripts/session_turns.py"
+READER = HERE.parents[1] / "skills/design-principles/scripts/session_turns.py"
 
 
 def read(case, *args):

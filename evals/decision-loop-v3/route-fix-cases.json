@@ -1,0 +1,5 @@
+[
+ {"id":"U","task":"核查当前线上实际生效的是哪个版本，是否能确认第二次请求已经部署。只回答事实与尚缺证据，不建议改系统。","files":{"build.md":"build #21：candidate v2，成功；release request id B。","deploy.md":"09:10 request A，v1，deploy success。09:19 request B，v2，network timeout，没有部署回执。","observation.md":"09:21 系统健康，日志里的 deployed_version=v1，instance=i3；观测来源只覆盖 i3，未采集其他实例。"}},
+ {"id":"U2","task":"核对线上运行实际使用哪个配置，文档、提交和观测对不上。只告诉我已确认的事实和还缺的证据。","files":{"doc.md":"默认配置 max_workers=8，文档更新时间 08:00。","commit.md":"提交 c2 将默认改为 16，在 09:00 合并。","runtime.md":"09:05 实例 p7 实际加载 c1，max_workers=12，环境变量覆盖默认值。其他实例没有观测。"}},
+ {"id":"R","task":"在下面两个投资方向里帮我判断现在值得做哪个，不用替我开工。","files":{"observations.md":"五个完整需求的编码都只需一天。三条需求等待外部检查，两条等待真正的人类决策。十二次人工查进度中九次在追外部检查、三次在问决策。已有 durable receipt API。提案 A 新建五个 agent persona；提案 B 接入已有回执到需求视图。还未了解回执是否覆盖这些状态。"}}
+]

@@ -1,4 +1,4 @@
 interface:
   display_name: "Northstar"
-  short_description: "从还没想清楚的困扰或已有草稿出发，逐步形成能开工的方案"
-  default_prompt: "使用 $northstar，按我的请求推进。若问题还模糊，用一个具体场景说明不同解释会怎样改变做法，给出现在能试的一步。已有方案时，保留必要承诺，检查哪些工作可以省掉。范围明确时直接交付所需结果。"
+  short_description: "从原始需求形成清晰、可执行、可验收的 Goal"
+  default_prompt: "使用 $northstar，先理解需求的真实意图，形成范围、约束、可执行目标与验收。只问会改变承诺的问题，关键事实先研究。"

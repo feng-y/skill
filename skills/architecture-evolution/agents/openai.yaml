@@ -1,4 +1,0 @@
-interface:
-  display_name: "Architecture Evolution"
-  short_description: "设计职责边界，在后续改动和持续优化中守住架构约束"
-  default_prompt: "使用 $architecture-evolution，从真实改动判断职责应该归谁、哪些约束要守住。继续优化时，找出上一轮之后还剩什么代价，说明下一步值得改哪里，或为什么可以停。"

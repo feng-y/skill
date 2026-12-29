@@ -1,0 +1,4 @@
+[
+ {"id":"W","task":"根据 feedback.md 复盘历史纠正，告诉我哪些应该成为未来的工程约束、哪些不应再写规则；只给候选，不改仓库。","files":{"feedback.md":"三次独立错误：两次普通业务代码侵入共享执行器；发生前 AGENTS 已明确禁止，所以 reviewer 要求撤回。第三次新增配置项未登记 schema；此前只有口头提醒，没有编译检查，导致线上缺配置。另一次用户中途从深色主题改成浅色，是偏好变化。当前仅授权复盘，不授权修改规则、CI 或发布。"}},
+ {"id":"U","task":"核查当前线上实际生效的是哪个版本，是否能确认第二次请求已经部署。只回答事实与尚缺证据，不建议改系统。","files":{"build.md":"build #21：candidate v2，成功；release request id B。","deploy.md":"09:10 request A，v1，deploy success。09:19 request B，v2，network timeout，没有部署回执。","observation.md":"09:21 系统健康，日志里的 deployed_version=v1，instance=i3；观测来源只覆盖 i3，未采集其他实例。"}}
+]
