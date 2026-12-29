@@ -1,6 +1,6 @@
 # Skill Repo Evolution Discipline
 
-本文件约束**如何修改这个 skill repo 本身**，不是任何单个 Skill 的 runtime 语义。修改 Northstar、Beacon、Architecture Evolution、Verify、Eval、Unknowns First 或其他 Skill 前先遵守这里。
+本文件约束**如何修改这个 skill repo 本身**，不是任何单个 Skill 的 runtime 语义。修改 Northstar、三项基础决策能力或其他 Skill 前先遵守这里。
 
 总原则：**优先语义压缩，不做规则堆积。先增强、归位或简化既有模型；只有 Evidence 证明存在独立且稳定的责任，并且存在独立 invocation reason，才新增持久 Skill surface。**
 
@@ -8,7 +8,7 @@
 
 ## Structure and complexity
 
-- **Existing semantics first.** 先判断缺口是否已经属于现有 Intent / Beacon / Architecture / engineering Verification / agent behavioral Eval / factual unknown 语义。能通过修正、压缩或增强既有 owner 解决，就不要新增 layer、phase、state、role、contract、schema、workflow、protocol 或 taxonomy。
+- **Existing semantics first.** 先判断缺口是否已经属于现有 Intent / design principles / project goals / empirical research / Beacon / engineering Verification / agent behavioral Eval 语义。能通过修正、压缩或增强既有 owner 解决，就不要新增 layer、phase、state、role、contract、schema、workflow、protocol 或 taxonomy。
 - **Evidence before materialization.** Observation、distinction、partition、role、variation、provider、execution shape、case difference 默认只是 reasoning/evidence。只有它对应稳定 semantic、invariant、ownership 或长期 change boundary，并且独立调用有价值时，才考虑物化。
 - **New structure must remove something.** 新 abstraction / layer / protocol 必须让重复知识、分支、依赖、责任泄漏、旧路径或旧结构真实退出。若只是 `old A → new layer → old B`，默认是 complexity relocation。
 - **Protocol complexity needs reality.** 复杂协议必须由真实跨边界不确定性、独立生命周期、失败语义或稳定多实现需求证明；普通单 owner / 同步协作不因“解耦”自动升级成协议。

@@ -10,7 +10,7 @@ npx skills@latest add feng-y/skill --all
 npx skills@latest add feng-y/skill --skill northstar
 ```
 
-V3 实验分支可先显式选择对应分支/本地 checkout；main 未切换前不要把默认安装当作 V3。
+已有旧版安装请先阅读下方迁移说明；单纯重新 add 不会自动删除已退役入口。
 
 ## 能力入口
 
@@ -52,10 +52,25 @@ Goal 已明确并授权后由现有执行机制/Hoopoe 推进；Verify 证明工
 
 ## Agent 工程
 
-Hoopoe、SuperAgent、RDR 和 Herdr Tools 由 [Agent Stack](https://github.com/feng-y/agent-stack) 维护；本仓分发决策及专业 Skills，不重建执行控制面。
+Hoopoe、SuperAgent、RDR 和 Herdr Tools 由 [Agent Stack](https://github.com/feng-y/agent-stack) 维护；本仓分发决策及专业 Skills，不重建执行控制面。Hoopoe 专用操作说明仍由其 CLI（原 chief-time install-skill）独立安装；本次不迁移 CLI、配置或 Profile。
 
 明确调用 to-pages 完整交付时保留本地原件、发布独立脱密副本、核验受保护原文；明确要求分享时才签发受支持的分享链接。仅本地/只读/指定其他目标遵循相应范围；Agent 自行渲染不产生发布授权。
+
+## 对齐 Lauren 的三项元素
+
+三项基础能力对应长期决策原则、项目及子系统成功标准、新诉求与想法的实证研究（同时核对可复用 Skills）。初期由项目 Owner 与 Agent 共同完善原则和目标；随后用真实历史决策、未见过的案例及反例检验 Agent 是否能做出符合目标的判断。只在证据支持的范围内逐步放权。Northstar 仍是单次需求入口，其他 Skill 仍是按需调用的专业能力，而非增加决策层。
 
 ## 迁移和验证
 
 退出独立决策入口 Bearing、Unknowns First、Architecture Evolution、Wake；功能归入上面的职责，保留必要的工具和方法。此选择不要求原名称或原分层兼容。详细迁移见 [CHANGELOG](CHANGELOG.md)。V1/V2 的实验作为历史留在 `evals/decision-loop-v1`，V3 实际入口及验证见 `evals/decision-loop-v3`。已退役入口的历史实验必须在对应基线执行，不能用 V3 名称替换后冒充同一实验。
+
+### 从旧版升级
+
+已使用 `skills@1.12.2` 在独立 project scope 验证。新装 V3 发现 10 个入口，覆盖安装同名 Skill 后仍保留 4 个旧入口。更新 lock 或仅重新 add 不等于清理旧入口。
+
+1. 确认安装 scope（项目或全局）及目标来源，核对 `npx skills list`（全局加 `-g`）和现有 lock。若任何 repo-owned 内容有本地修改，先保存到 Agent 不会发现的目录；其他来源同名条目不自动删除或覆盖。
+2. 在确认 scope 后安装 V3（项目用 `--project`，全局用 `--global`，选择当前实际使用的 Agent）。保留无关 Skills。不从旧 lock 重新安装已退役版本。
+3. 只对已确认属于本仓的四个旧入口执行具名移除：`npx skills remove architecture-evolution bearing unknowns-first wake --yes`（全局安装加 `--global`）。若不同来源或局部改动尚未处理，先不移除该项。旧版内容备份不留在 Skill discovery 路径。
+4. 对照实际 Agent discovery 与 lock 检查：本仓只剩 10 个入口；其他 Skills 和备份不受影响。重新开会话验证实际加载的是新版。若有项目与全局重叠、额外自管目录或旧 lock，逐个检查实际作用域，不用兼容 alias 掩盖残留。
+
+测试验证了项目 scope 的实际 add/remove、Claude Code 链接与 Codex 通用目录；没有修改任何真实全局安装。
