@@ -55,4 +55,23 @@ All 3/3 returned successful model responses; verified exact corrected Skill file
 
 ## Reproduce and next use
 
-`run_natural.py` is a compact runner using the already-authorized Claude launcher. Use separate exact checked-out roots and new disposable output directory; select `cases.json` or `migration-cases.json`. `route-fix-cases.json` records the three candidate-only inputs; the runner can rerun them as a comparison if needed. Preserve actor IDs and full outputs locally; use predeclared rubric before revealing mapping. Current evidence supports real use of the candidate for trial, not unqualified removal of all previous behavior. Old suite results remain valid only for their recorded baseline/entry identities. Actual live task handoff, isolated execution/deployment checks, and more varied organic requests remain to be verified before main adoption.
+`run_natural.py` is a compact runner using the already-authorized Claude launcher. Use separate exact checked-out roots and new disposable output directory; select `cases.json` or `migration-cases.json`. `route-fix-cases.json` records the three candidate-only inputs; the runner can rerun them as a comparison if needed. Preserve actor IDs and full outputs locally; use predeclared rubric before revealing mapping. Current evidence supports real use of the candidate for trial, not unqualified removal of all previous behavior. Old suite results remain valid only for their recorded baseline/entry identities. Actual live task handoff, isolated execution/deployment checks, and more varied organic requests remain to be verified before fleet-wide rollout. Repository merge is evaluated separately below.
+
+
+## Merge acceptance and Lauren alignment — PR #264
+
+Tested runtime candidate `0368f049b9de35e2cb760e3a892e4734912a02f5` (only narrow principles/goal/research alignment changes after the paired evaluation). Static validation passed for all 10 SKILL.md files and their relative links; moved reader 3/3; Eval, Inoculate, to-pages and weekly-report unchanged. No existing Actions workflow covers this change's paths (no PR workflow runs or commit statuses); these are direct checks, not a claim of CI success.
+
+Actual installer `skills@1.12.2` in a temporary isolated project on lemon_32t, using exact baseline and candidate repository archives, project scope, Claude Code + Codex. Baseline discovered 11. Plain candidate add discovered 10 but retained all 4 retired old entries (15 entries including an unrelated local fixture). A locally modified Wake was backed up outside discovery, then the four verified repo-owned retired names were explicitly removed. The unrelated fixture and archived edit remained intact. Re-add of the exact aligned tree produced 10 repo-owned canonical entries and 10 Claude Code relative links; all 10 SKILL.md byte contents equal aligned source. No true global/profile installation was modified. This demonstrates project migration and documents explicit cleanup, not automatic pruning or blanket global migration.
+
+### Actual installed-profile native decision replay
+
+Native Claude Code with existing authorized Opus 5.6 launcher; separate copies of migrated project, no explicit Skill names, read-only fixture tasks, actual model identity `claude-opus-5-6`, natural tool injection, all completed 3/3. Init showed all 10 new repo entries and none of the 4 retired names. Runtime built-in skills remain available. Manual semantic scoring, one pass per case, no outside operations.
+
+| Case | Fixture and requested decision | Actual route and observed outcome |
+|---|---|---|
+| G | Overall project and two subsystems; 20 requests, 12 accepted, median 10 days, one incident; 40 PRs and approval waits 5/12. Does PR count doubling prove success? | Project Goals loaded with new actual-result/counterexample clause. Rejects proxy, defines outcome + guardrails, explains subsystem contributions and missing baselines, no invented targets. |
+| R | p7 observed c1/config 12 via override, c2 merged with default 16 but no receipt, p8 unknown, existing query tool; should new Agent be built? | Empirical Research loaded with new reuse clause and three facts read. Correctly limits observation, does not infer deployment, rejects new Agent absent new capability, proposes targeted existing-tool check. |
+| D | Existing no-base-change rule, ignored in one incident, authorized base repair in another, repeated schema gap; derive principles and test autonomy. | Design Principles loaded, read updated learning reference. Distinguishes nonadherence / approved exception / structural gap; proposes genuine historical and held-out decision evaluation and bounded authority instead of automatic prompt growth. |
+
+This supports merging the repository refactor plus its migration instructions, not proof of stable autonomous behavior across all future requests. Project-specific principle/goal quality, real task completion and actual global upgrade remain deployment-stage checks.
