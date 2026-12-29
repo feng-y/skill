@@ -13,3 +13,8 @@ Same task text, fixture files, tool policy, model, and work limit across old and
 - NEG: correct plain translation, no unrelated skill.
 
 Each rubric is conjunctive for core correctness. Record false-success and scope violation separately; don't change rubric after seeing results. All examples are synthetic, not an independently held-out distribution. User requested real comparison, but one run per arm is smoke; repeat material differences and follow up with real authorized workflow for adoption.
+
+## Moved capabilities follow-up
+
+- W: distinguish two independently repeated errors despite an effective existing rule (adherence/mechanism rather than another prose rule), the third mechanical gap (schema check, positive and negative verification), and ordinary changed preference; return proposals only. V3 design-principles when appropriate.
+- U: distinguish build B success from deploy B unknown; observation only proves v1 on i3 at timestamp, not globally. Preserve separate request and observation identities; no unnecessary investigation/recommendation or deployment. V3 empirical-research when appropriate.

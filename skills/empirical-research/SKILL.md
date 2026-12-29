@@ -1,6 +1,6 @@
 ---
 name: empirical-research
-description: "Resolve decision-changing facts, investigate problems, assess competing options or investment direction, and choose the most useful empirical experiment. Use for research, diagnosis, design and factual uncertainty."
+description: "核查实际发生了什么、当前运行状态、版本/配置/数据来源，比较方案和投资方向，或用实验验证假设。Resolve factual questions, align sources, diagnose problems and make empirical choices."
 ---
 
 # Empirical Research
