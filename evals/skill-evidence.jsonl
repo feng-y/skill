@@ -8,3 +8,4 @@
 {"skill": "code-review", "tree": "0628ce1bfeb9b180", "decision": "adopt", "controls": "pass", "blind": "complete", "results": "evals/code-review/RESULTS.md"}
 {"skill": "perf-analysis", "tree": "732a1d294b9815ba", "decision": "reject", "controls": "fail", "blind": "complete", "results": "evals/perf-analysis/RESULTS.md"}
 {"skill": "session-status", "tree": "5d19cee772966b69", "decision": "reject", "controls": "pass", "blind": "complete", "results": "evals/session-status/RESULTS.md"}
+{"skill": "session-status", "tree": "1da2d18b95eb2fe6", "decision": "adopt", "controls": "pass", "blind": "complete", "results": "evals/session-status/RESULTS.md"}
