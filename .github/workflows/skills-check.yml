@@ -22,8 +22,9 @@ jobs:
         run: python3 .github/test_check_skills.py -v
       - name: Static surfaces and candidate-bound evidence
         env:
-          BASE: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref) }}
-        run: python3 .github/check_skills.py --base "$BASE"
+          FLAG: ${{ github.event_name == 'push' && '--before' || '--base' }}
+          REF: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref) }}
+        run: python3 .github/check_skills.py "$FLAG" "$REF"
       - name: Relocated transcript reader
         run: python3 evals/wake/test_reader.py
       - name: Runner identity and Skill-load parsing (no model calls)

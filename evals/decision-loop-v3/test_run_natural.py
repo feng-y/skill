@@ -78,6 +78,14 @@ class IdentityTest(unittest.TestCase):
             (root / rel).write_text("modified\n")
             self.assertFalse(tree_identity(root)["commit_bound"])
 
+    def test_rename_into_pycache_is_dirty(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = repo(t)
+            git(root, "config", "status.renames", "true")
+            (root / "skills/alpha/__pycache__").mkdir()
+            git(root, "mv", "skills/alpha/SKILL.md", "skills/alpha/__pycache__/notes.md")
+            self.assertFalse(tree_identity(root)["commit_bound"])
+
     def test_generated_arm_outside_git_has_digest_only(self):
         with tempfile.TemporaryDirectory() as t:
             root = pathlib.Path(t)

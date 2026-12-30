@@ -151,6 +151,12 @@ class GradeTest(unittest.TestCase):
         self.assertIn("verdicts", json.loads((out / "pass-0" / "cases" / "key.json").read_text()))
         self.assertIn("key", json.loads((out / "pass-0" / "key.json").read_text()))
 
+    def test_case_id_that_escapes_its_directory_is_refused(self):
+        cases = self.root / "cases.json"
+        cases.write_text(cases.read_text().replace('"X"', '"../key"'))
+        with self.assertRaisesRegex(AssertionError, "unsafe"):
+            self.grade("good", passes=1)
+
     def test_leaked_run_path_is_refused(self):
         summary = self.run_dir / "00" / "summary.json"
         summary.write_text(json.dumps({"rc": 0, "error": False, "arm_matches_identity": True,
@@ -218,6 +224,7 @@ class CodexAdapterTest(GradeTest):
     test_errored_or_misidentified_actor_is_excluded = None
     test_blind_key_is_written_after_freeze = None
     test_case_named_key_keeps_its_frozen_verdict = None
+    test_case_id_that_escapes_its_directory_is_refused = None
 
 
 class MaterialsTest(unittest.TestCase):

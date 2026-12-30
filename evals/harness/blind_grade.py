@@ -1,5 +1,5 @@
 """Generic blind grader. config.json: {case: {bg, items:{key:desc}, controls:[{text, expect}]}}; samples: [{label, case, text}],
-labels "<arm>-<n>"; candidate samples also carry tree = `check_skills.py --digest SKILL` of the Skill they ran, which the PR gate requires.
+labels "<arm>-<n>"; each sample also carries tree = `check_skills.py --digest SKILL` of the Skill it ran ("none" without it), which the gate requires.
 Random ids, verdicts frozen to verdicts.jsonl before unblind.py joins the key."""
 import json,os,random,subprocess,sys
 from concurrent.futures import ThreadPoolExecutor
@@ -14,7 +14,7 @@ def ask(model,cfg,text):
         if l.startswith('{'):
             try: j=json.loads(l)
             except Exception: continue
-            if isinstance(j,dict) and set(j)==set(keys)|{'note'} and all(isinstance(j[k],bool) for k in keys): return j
+            if isinstance(j,dict) and set(j)==set(keys)|{'note'} and all(isinstance(j[k],bool) for k in keys) and isinstance(j['note'],str): return j
     return None
 if __name__=='__main__':
     tag,models=sys.argv[1],sys.argv[2].split(',')

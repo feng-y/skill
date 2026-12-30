@@ -32,6 +32,7 @@ class Repo:
         self.write("evals/x/RESULTS.md", "none yet\n")
         self.write("evals/x/t-config.json", json.dumps(CONFIG))
         self.commit("base")
+        self.base_tree = self.digest("alpha")
 
     def write(self, rel, text):
         p = self.root / rel
@@ -59,7 +60,8 @@ class Repo:
 
     def grading(self, tree, edit=None):
         """blind_grade.py artifacts: 3 runs per arm, 2 graders, new better than old on K1."""
-        d = {"samples": [{"label": f"{arm}-{i}", "case": "A", "text": "t", **({"tree": tree} if arm == "new" else {})}
+        d = {"samples": [{"label": f"{arm}-{i}", "case": "A", "text": "t",
+                          "tree": tree if arm == "new" else self.base_tree}
                          for arm in ("old", "new") for i in (1, 2, 3)]}
         labels = [s["label"] for s in d["samples"]] + ["CTRL:A:0", "CTRL:A:1"]
         d["key"] = {f"S{i}": label for i, label in enumerate(labels)}
@@ -138,6 +140,10 @@ class StaticTest(unittest.TestCase):
             r = Repo(t)
             r.write("AGENTS.md", "Markdown 示例\n\n```md\n[migration]: docs/missing.md\n[x](docs/gone.md)\n```\n")
             self.assertEqual(r.run(), (0, "OK\n"))
+            r.write("AGENTS.md", "示例\n\n  ````md\n  ```\n  [x]: docs/missing.md\n  ````\n")
+            self.assertEqual(r.run(), (0, "OK\n"))
+            r.write("AGENTS.md", "```\ncode\n```\n\n[x](docs/missing.md)\n\n```\ncode\n```\n")
+            self.assertEqual(r.run()[0], 1)
 
 
 class EvidenceTest(unittest.TestCase):
@@ -275,7 +281,17 @@ class EvidenceTest(unittest.TestCase):
             del d["key"][gone]
             d["verdicts"] = [v for v in d["verdicts"] if v["id"] != gone]
 
-        cases = {"control misjudged": (flip("CTRL:A:1", "K1", True, ("m1",)), "control"),
+        def bad_label(d):
+            d["samples"][-1]["label"] = "new-oops"
+            d["key"] = {i: "new-oops" if label == "new-3" else label for i, label in d["key"].items()}
+
+        def other_baseline(d):
+            d["samples"][0]["tree"] = "0" * 16
+
+        cases = {"label without a number": (bad_label, "is not <arm>-<n>"),
+                 "note is not text": (lambda d: d["verdicts"][0]["verdict"].update(note=42), "malformed"),
+                 "baseline from another tree": (other_baseline, "tree"),
+                 "control misjudged": (flip("CTRL:A:1", "K1", True, ("m1",)), "control"),
                  "candidate regresses": (flip("new-1", "K2", False), "regresses"),
                  "null verdict": (lambda d: d["verdicts"][0].update(verdict=None), "malformed"),
                  "non-boolean": (flip("new-1", "K1", "true"), "malformed"),
@@ -290,6 +306,104 @@ class EvidenceTest(unittest.TestCase):
                 rc, out = self.gate(edit)
                 self.assertEqual(rc, 1, name)
                 self.assertIn(reason, out)
+
+    def test_arm_compared_with_itself_fails(self):
+        rc, out = self.gate(proof={"tag": "evals/x/t", "baseline": "new", "candidate": "new"})
+        self.assertEqual(rc, 1)
+        self.assertIn("different arms", out)
+
+    def test_later_reject_overrides_earlier_adopt(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = self.edited(t)
+            r.evidence(r.row("alpha"), r.row("alpha", decision="reject"))
+            r.commit("contradiction")
+            rc, out = r.run("--base", "HEAD~1")
+            self.assertEqual(rc, 1)
+            self.assertIn("decision=reject", out)
+
+    def test_unicode_line_separator_in_note_is_accepted(self):
+        def note(d):
+            d["verdicts"][0]["verdict"]["note"] = "first\u2028second"
+        with tempfile.TemporaryDirectory() as t:
+            r = self.edited(t)
+            r.grading(r.digest("alpha"), note)
+            path = r.root / "evals/x/t-verdicts.jsonl"
+            path.write_text(path.read_text().replace("\\u2028", "\u2028"))
+            self.assertIn("\u2028", path.read_text())
+            r.evidence(r.row("alpha"))
+            r.commit("unicode note")
+            self.assertEqual(r.run("--base", "HEAD~1"), (0, "OK\n"))
+
+    def test_locked_case_without_runs_fails(self):
+        def b_controls(d):
+            for n in (0, 1):
+                source = next(i for i, label in d["key"].items() if label == f"CTRL:A:{n}")
+                d["key"][f"B{n}"] = f"CTRL:B:{n}"
+                d["verdicts"] += [{**v, "id": f"B{n}"} for v in d["verdicts"] if v["id"] == source]
+        with tempfile.TemporaryDirectory() as t:
+            r = Repo(t)
+            r.write("evals/x/t-config.json", json.dumps({**CONFIG, "B": CONFIG["A"]}))
+            r.commit("lock A and B")
+            r.write("skills/alpha/SKILL.md", SKILL.format(n="alpha") + "extra\n")
+            r.grading(r.digest("alpha"), b_controls)
+            r.evidence(r.row("alpha"))
+            r.commit("only A was run")
+            rc, out = r.run("--base", "HEAD~1")
+            self.assertEqual(rc, 1)
+            self.assertIn("every case in the rubric", out)
+
+    def test_symlink_is_not_a_locked_rubric(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = Repo(t)
+            path = r.root / "evals/x/t-config.json"
+            config = path.read_text()
+            path.unlink()
+            path.symlink_to(config)
+            r.commit("dangling rubric")
+            path.unlink()
+            path.write_text(config)
+            r.write("skills/alpha/SKILL.md", SKILL.format(n="alpha") + "extra\n")
+            r.grading(r.digest("alpha"))
+            r.evidence(r.row("alpha"))
+            r.commit("candidate")
+            rc, out = r.run("--base", "HEAD~1")
+            self.assertEqual(rc, 1)
+            self.assertIn("rubric must already be on the base", out)
+
+    def test_forced_push_is_compared_with_the_previous_tip(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = Repo(t)
+            changed = json.loads(json.dumps(CONFIG))
+            changed["A"]["items"]["K1"] = "stricter"
+            r.write("evals/x/t-config.json", json.dumps(changed))
+            r.commit("main before the push")
+            sh(r.root, "git", "checkout", "-q", "--detach", "HEAD~1")
+            r.write("skills/alpha/SKILL.md", SKILL.format(n="alpha") + "extra\n")
+            r.grading(r.digest("alpha"))
+            r.evidence(r.row("alpha"))
+            r.commit("replacement tip")
+            rc, out = r.run("--before", "main")
+            self.assertEqual(rc, 1)
+            self.assertIn("rubric must already be on the base", out)
+            self.assertEqual(r.run("--base", "main"), (0, "OK\n"))
+
+    def test_unknown_previous_tip_fails(self):
+        with tempfile.TemporaryDirectory() as t:
+            rc, out = Repo(t).run("--before", "0" * 40)
+            self.assertEqual(rc, 1)
+            self.assertIn("cannot resolve the comparison commit", out)
+
+    def test_new_skill_is_compared_with_no_skill(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = Repo(t)
+            r.write("skills/gamma/SKILL.md", SKILL.format(n="gamma"))
+            r.write("skills/gamma/references/a.md", "ok\n")
+            r.write("README.md", "| [A](skills/alpha/SKILL.md) [B](skills/beta/SKILL.md) [G](skills/gamma/SKILL.md) |\n")
+            r.base_tree = "none"
+            r.grading(r.digest("gamma"))
+            r.evidence(r.row("gamma"))
+            r.commit("add gamma")
+            self.assertEqual(r.run("--base", "HEAD~1"), (0, "OK\n"))
 
     def test_rubric_without_a_failing_control_fails(self):
         with tempfile.TemporaryDirectory() as t:

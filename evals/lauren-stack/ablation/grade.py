@@ -168,8 +168,11 @@ def main():
     args = ap.parse_args()
     if args.passes < 1:
         ap.error("--passes must be at least 1")
-    args.out.mkdir(parents=True, exist_ok=False)
     cases = {c["id"]: c for f in args.cases for c in json.loads(f.read_text())}
+    unsafe = [cid for cid in cases if not re.fullmatch(r"[A-Za-z0-9_-]+", cid)]
+    if unsafe:
+        ap.error(f"case ids name files; unsafe: {unsafe}")
+    args.out.mkdir(parents=True, exist_ok=False)
     rubric = args.rubric.read_text().splitlines()
     runs = [r.resolve() for r in args.runs]
     actors = load_actors(runs)
