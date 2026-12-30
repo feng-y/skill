@@ -101,6 +101,22 @@ class StaticTest(unittest.TestCase):
             self.assertIn("AGENTS.md: broken link docs/missing.md", out)
 
 
+    def test_skill_listed_only_in_another_table_fails(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = Repo(t)
+            r.write("README.md", "| 入口 | 用途 |\n|---|---|\n| [A](skills/alpha/SKILL.md) | Alpha |\n\n## 其他资料\n\n"
+                                 "| 资料 | 备注 |\n|---|---|\n| [B](skills/beta/SKILL.md) | Beta |\n")
+            rc, out = r.run()
+            self.assertEqual(rc, 1)
+            self.assertIn("README.md entry table ['alpha']", out)
+
+    def test_link_text_inside_code_fence_is_ignored(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = Repo(t)
+            r.write("AGENTS.md", "Markdown 示例\n\n```md\n[migration]: docs/missing.md\n[x](docs/gone.md)\n```\n")
+            self.assertEqual(r.run(), (0, "OK\n"))
+
+
 class EvidenceTest(unittest.TestCase):
     def test_unrelated_change_passes(self):
         with tempfile.TemporaryDirectory() as t:
@@ -170,6 +186,18 @@ class EvidenceTest(unittest.TestCase):
                 r.write("evals/x/later.md", "written after the commit\n")
                 rc, out = r.run("--base", "HEAD~1")
                 self.assertEqual(rc, 1, name)
+                self.assertIn("must be a repo-relative file committed at HEAD", out)
+
+    def test_results_directory_or_symlink_fails(self):
+        for results in ("evals/fixture-results", "evals/fixture-results/dangling.md"):
+            with self.subTest(results), tempfile.TemporaryDirectory() as t:
+                r = self.edited(t)
+                r.write("evals/fixture-results/keep.txt", "fixture\n")
+                Path(t, "evals/fixture-results/dangling.md").symlink_to("missing.md")
+                r.evidence(r.row("alpha", results=results))
+                r.commit("candidate without a results file")
+                rc, out = r.run("--base", "HEAD~1")
+                self.assertEqual(rc, 1, results)
                 self.assertIn("must be a repo-relative file committed at HEAD", out)
 
     def test_malformed_manifest_fails(self):

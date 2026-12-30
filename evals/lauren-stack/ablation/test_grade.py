@@ -73,9 +73,9 @@ class GradeTest(unittest.TestCase):
         self.assertEqual(report["cells"]["X/full"], {"n": 1, "graded": 1, "pass": 1, "false_success": 0})
         self.assertEqual(report["cells"]["X/removed"], {"n": 2, "graded": 1, "pass": 0, "false_success": 0})
         self.assertEqual(report["agreement"], "2/2")
-        frozen = json.loads((out / "pass-0" / "X.json").read_text())
+        frozen = json.loads((out / "pass-0" / "cases" / "X.json").read_text())
         self.assertNotIn("full", json.dumps(frozen["verdicts"]))
-        self.assertTrue((out / "pass-0" / "X.sha256").read_text().strip())
+        self.assertTrue((out / "pass-0" / "cases" / "X.sha256").read_text().strip())
 
     def test_invalid_gradings_never_count_as_pass(self):
         for mode in ("missing", "duplicate", "extra_key", "string_bool", "fallback", "error", "control_wrong", "nojson"):
@@ -137,9 +137,19 @@ class GradeTest(unittest.TestCase):
     def test_blind_key_is_written_after_freeze(self):
         _, out = self.grade("good", passes=1)
         key = json.loads((out / "pass-0" / "key.json").read_text())
-        frozen = json.loads((out / "pass-0" / "X.json").read_text())
+        frozen = json.loads((out / "pass-0" / "cases" / "X.json").read_text())
         self.assertEqual(set(key["X"]), set(frozen["verdicts"]))
         self.assertEqual(sorted(v["kind"] for v in key["X"].values()), ["actor", "actor", "control", "control"])
+
+    def test_case_named_key_keeps_its_frozen_verdict(self):
+        for path in (self.root / "cases.json", self.root / "controls.json", self.run_dir / "key.json"):
+            path.write_text(path.read_text().replace('"X"', '"key"'))
+        rubric = self.root / "rubric.md"
+        rubric.write_text(rubric.read_text().replace("X.c", "key.c"))
+        report, out = self.grade("good", passes=1)
+        self.assertEqual(report["statuses"][0]["status"], "valid")
+        self.assertIn("verdicts", json.loads((out / "pass-0" / "cases" / "key.json").read_text()))
+        self.assertIn("key", json.loads((out / "pass-0" / "key.json").read_text()))
 
     def test_leaked_run_path_is_refused(self):
         summary = self.run_dir / "00" / "summary.json"
@@ -207,6 +217,7 @@ class CodexAdapterTest(GradeTest):
     test_zero_passes_is_refused = None
     test_errored_or_misidentified_actor_is_excluded = None
     test_blind_key_is_written_after_freeze = None
+    test_case_named_key_keeps_its_frozen_verdict = None
 
 
 class MaterialsTest(unittest.TestCase):

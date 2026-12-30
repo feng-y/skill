@@ -29,7 +29,8 @@ def tree_identity(root):
     head = git("rev-parse", "HEAD") if top and pathlib.Path(top).resolve() == root.resolve() else None
     status = git("status", "--porcelain", "--untracked-files=all", "--ignored", "--", "skills")
     # ignored files are copied into the workspace too; only __pycache__ is excluded from both
-    pending = [l for l in (status or "").splitlines() if "__pycache__" not in l]
+    pending = [l for l in (status or "").splitlines()
+               if "__pycache__" not in pathlib.PurePosixPath(l[3:].strip('"')).parts]
     clean = head is not None and status is not None and not pending
     return {"commit_bound": clean, "git": head if clean else None, "dirty_head": None if clean else head,
             "skills_sha256": skills_digest(root / "skills")}

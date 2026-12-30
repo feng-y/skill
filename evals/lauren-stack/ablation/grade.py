@@ -179,7 +179,7 @@ def main():
     for n in range(args.passes):
         rng = secrets.SystemRandom()
         freeze_dir = args.out / f"pass-{n}"
-        freeze_dir.mkdir()
+        (freeze_dir / "cases").mkdir(parents=True)
         jobs = {}
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
             for cid, case in cases.items():
@@ -194,7 +194,7 @@ def main():
                 for i in items:
                     i["blind"] = secrets.token_hex(4)
                 jobs[cid] = pool.submit(grade_case, case, items, lines, args.launcher, args.model,
-                                        forbidden, freeze_dir / f"{cid}.json")
+                                        forbidden, freeze_dir / "cases" / f"{cid}.json")
         blind_key = {}
         for cid, job in jobs.items():  # unblind only after every case of this pass is frozen
             status, items = job.result()

@@ -1,0 +1,64 @@
+### 1
+rc=0
+stdout:
+adapter path failed: True
+stderr:
+
+
+### 2
+rc=0
+stdout:
+(1, "FAIL README.md entry table ['alpha'] != installed skills ['alpha', 'beta']\n1 failure(s)\n")
+stderr:
+
+
+### 3
+rc=0
+stdout:
+(1, 'FAIL AGENTS.md: broken link docs/missing.md\n1 failure(s)\n')
+stderr:
+
+
+### 4
+rc=0
+stdout:
+(1, 'FAIL evals/skill-evidence.jsonl:1: results /usr/bin/python3.10 must be a repo-relative file committed at HEAD\nFAIL skills/alpha changed; evals/skill-evidence.jsonl has no row for tree 4a2c6604a1f77824 (missing or stale evidence for this exact candidate)\n2 failure(s)\n')
+stderr:
+
+
+### 5
+rc=0
+stdout:
+['invalid: case needs at least one pass and one fail control', 'invalid: case needs at least one pass and one fail control'] 0
+{'W': [], 'NEG': [], 'F': [], 'G': []}
+stderr:
+
+
+### 6
+rc=1
+stdout:
+
+stderr:
+b/python3.10/unittest/case.py", line 845, in assertEqual
+    assertion_func(first, second, msg=msg)
+  File "/usr/lib/python3.10/unittest/case.py", line 838, in _baseAssertEqual
+    raise self.failureException(msg)
+AssertionError: 2 != 0 : usage: grade.py [-h] --runs RUNS [RUNS ...] --cases CASES [CASES ...] --rubric
+                RUBRIC --controls CONTROLS --launcher LAUNCHER [LAUNCHER ...]
+                [--model MODEL] [--passes PASSES] --out OUT
+grade.py: error: --passes must be at least 1
+
+### 7
+rc=0
+stdout:
+error 0 0
+arm_matches_identity 0 0
+stderr:
+
+
+### 8
+rc=0
+stdout:
+False False True
+stderr:
+

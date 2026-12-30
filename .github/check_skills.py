@@ -28,6 +28,22 @@ CURRENT_GLOBS = ["skills/*/SKILL.md", "skills/*/references/*.md", "evals/lauren-
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)|^\s{0,3}\[[^\]]+\]:\s*<?([^>\s]+)>?", re.M)
 
 
+FENCE = re.compile(r"^(```|~~~).*?^\1[^\n]*$", re.M | re.S)
+
+
+def entry_table(text):
+    """The first contiguous Markdown table that links a Skill; other tables do not count."""
+    block = []
+    for line in FENCE.sub("", text).splitlines() + [""]:
+        if line.lstrip().startswith("|"):
+            block.append(line)
+            continue
+        if any(re.search(r"\]\(skills/[^/]+/SKILL\.md\)", l) for l in block):
+            return "\n".join(block)
+        block = []
+    return ""
+
+
 def skills():
     return sorted(p.parent.name for p in ROOT.glob("skills/*/SKILL.md"))
 
@@ -58,14 +74,13 @@ def check_static():
         meta = frontmatter(ROOT / "skills" / name / "SKILL.md")
         if meta.get("name") != name or not meta.get("description"):
             errors.append(f"skills/{name}/SKILL.md: frontmatter needs name: {name} and a description")
-    table = "\n".join(l for l in (ROOT / "README.md").read_text().splitlines() if l.lstrip().startswith("|"))
-    listed = set(re.findall(r"\]\(skills/([^/]+)/SKILL\.md\)", table))
+    listed = set(re.findall(r"\]\(skills/([^/]+)/SKILL\.md\)", entry_table((ROOT / "README.md").read_text())))
     if listed != set(names):
         errors.append(f"README.md entry table {sorted(listed)} != installed skills {names}")
     docs = [ROOT / d for d in CURRENT_DOCS if (ROOT / d).is_file()]
     docs += [p for g in CURRENT_GLOBS for p in ROOT.glob(g)]
     for doc in docs:
-        for target in (a or b for a, b in LINK.findall(doc.read_text())):
+        for target in (a or b for a, b in LINK.findall(FENCE.sub("", doc.read_text()))):
             if re.match(r"[a-z]+:", target) or target.startswith("#") and not target[1:]:
                 continue
             file, _, anchor = target.partition("#")
@@ -94,12 +109,13 @@ FIELDS = {"skill": None, "tree": None, "decision": {"adopt", "reject", "inconclu
 
 
 def committed(rel):
-    """A repo-relative path inside the repo that exists as a file in HEAD."""
+    """A repo-relative regular file (not a directory or symlink) committed at HEAD."""
     path = Path(rel)
     if path.is_absolute() or ".." in path.parts:
         return False
-    return subprocess.run(["git", "cat-file", "-e", f"HEAD:{path.as_posix()}"], cwd=ROOT,
-                          capture_output=True).returncode == 0
+    entry = subprocess.run(["git", "ls-tree", "HEAD", "--", path.as_posix()], cwd=ROOT,
+                           capture_output=True, text=True).stdout.split()
+    return len(entry) >= 3 and entry[0] in ("100644", "100755") and entry[1] == "blob"
 
 
 def load_manifest(errors):

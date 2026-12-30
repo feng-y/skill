@@ -68,6 +68,16 @@ class IdentityTest(unittest.TestCase):
             (root / "skills/alpha/__pycache__/x.pyc").write_bytes(b"x")
             self.assertTrue(tree_identity(root)["commit_bound"])
 
+    def test_pycache_lookalike_filename_still_counts(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = repo(t)
+            rel = pathlib.Path("skills/alpha/notes__pycache__.md")
+            (root / rel).write_text("committed\n")
+            git(root, "add", str(rel))
+            git(root, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", "add notes")
+            (root / rel).write_text("modified\n")
+            self.assertFalse(tree_identity(root)["commit_bound"])
+
     def test_generated_arm_outside_git_has_digest_only(self):
         with tempfile.TemporaryDirectory() as t:
             root = pathlib.Path(t)
