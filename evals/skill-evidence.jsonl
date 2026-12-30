@@ -9,3 +9,4 @@
 {"skill": "perf-analysis", "tree": "732a1d294b9815ba", "decision": "reject", "controls": "fail", "blind": "complete", "results": "evals/perf-analysis/RESULTS.md"}
 {"skill": "session-status", "tree": "5d19cee772966b69", "decision": "reject", "controls": "pass", "blind": "complete", "results": "evals/session-status/RESULTS.md"}
 {"skill": "session-status", "tree": "1da2d18b95eb2fe6", "decision": "adopt", "controls": "pass", "blind": "complete", "results": "evals/session-status/RESULTS.md"}
+{"skill": "session-status", "tree": "2d6b494ddcfc29e0", "decision": "adopt", "controls": "pass", "blind": "complete", "results": "evals/session-status/RESULTS.md"}
