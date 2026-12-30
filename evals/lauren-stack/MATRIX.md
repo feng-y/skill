@@ -10,8 +10,8 @@
 | Design Principles：取舍、默认、硬不变量 | V3 D、W 用例；消融 18/18 自然加载 | 区分力未测出，用例存在天花板效应 | design-principles | [ablation](ablation/RESULTS.md) | **未完成**（盲评缺失） |
 | Project Goals：优先级、验证门槛 | V3 G 用例，一轮一组 | 没有真实项目的目标回测 | project-goals | V3 `cases.json` G | 缺口（这次没有新测） |
 | Empirical Research：一手来源、可证伪原型 | V3 R、U、U2 | 自然发现率只有 3 次 smoke | empirical-research | V3 `route-fix-cases.json` | 缺口（这次没有新测） |
-| Code Review：真实缺陷审计，最多 1–2 轮 | 无独立入口；Verify 判的是 claim，不是 review | 没有独立评审要求 | AGENTS.md Review gate（新增一段） | 见图 9 第 2 项 | 已写规则；独立入口**不新增**（没有证据显示有独立调用价值） |
-| Perf Analysis：实时计数器、交错 ABBA | Verify 已覆盖同口径基线、计时范围、完成量和错误；P 用例中 none 和 current 都发现顺序效应并要求 ABBA | P 用例 current 没有加载 Verify；硬件计数器没有 fixture | verify | methods P | **已测未改**（作者本人观察，盲评未完成）；不新增入口 |
+| Code Review：真实缺陷审计，最多 1–2 轮 | main `5c8d2d9` 新增 [code-review](../../skills/code-review/SKILL.md)，盲测 [RESULTS](../code-review/RESULTS.md) 在清单中为 adopt/pass/complete（评分员 Sonnet + Fable，每组 3 次） | 只用单一被测模型；项目 REVIEW.md 与它的配合未测 | code-review | evals/code-review | 已实施（他人完成）；本分支原先写的"不新增"已作废 |
+| Perf Analysis：实时计数器、交错 ABBA | Verify 已覆盖同口径基线、计时范围、完成量和错误；P 用例中 none 和 current 都发现顺序效应并要求 ABBA | P 用例 current 没有加载 Verify；硬件计数器没有 fixture | verify | methods P | 不新增入口：main 上 [perf-analysis 盲测](../perf-analysis/RESULTS.md) 结论为 reject、零提升（清单 reject/fail/complete，其中 nodoc 正控设计有误）；本分支 P 用例的观察方向一致，但未经盲评 |
 | Create Skill：盲评 A/B、消融删减 | eval / inoculate / AGENTS；本次新增多组 runner、消融生成器、盲评与对照 | 盲评被拒、评分员身份不纯 | eval + AGENTS | ablation 复跑命令 | 工具已实施；结论**未完成** |
 | 图 6 Prioritization | project-goals 与 empirical-research 的取舍判断 | 没有专门测量 | project-goals | — | 缺口 |
 
@@ -32,7 +32,7 @@
 | 项 | 本仓现有证据 | 实际缺口 | owner | 复跑或判据 | 状态 |
 |---|---|---|---|---|---|
 | 1 短 Skill，项目知识放项目权威文件 | AGENTS.md 中的 Authority；Skill 不承载私有知识 | 重复规则见图 7 第 1 行 | AGENTS.md | check_skills 静态检查 | 部分已实施 |
-| 2 构建与评审分离：独立模型、只有真实复现才阻断、1–2 轮 | 这次之前只在全局原则里写了"必要时独立复核" | 没有仓库级要求 | AGENTS.md Review gate | 每个 PR 一次独立复核 | 规则已写；本次独立复核**未完成**（Codex 额度用尽，Opus 评分被拒，不用替代模型） |
+| 2 构建与评审分离：独立模型、只有真实复现才阻断、1–2 轮 | 这次之前只在全局原则里写了"必要时独立复核" | 没有仓库级要求 | AGENTS.md Review gate | 每个 PR 一次独立复核 | 规则与 code-review Skill 已在 main；本分支 `f5b093d..ab1e67d` 的独立复核**未完成** |
 | 3 单一合入机制、精确 SHA、fail-closed | 已有 PR + Actions；本次新增 skills-check | 本仓没有 merge queue 或 bisect；没有改保护设置的授权 | 现有 PR/CI | skills-check.yml | 本地已实施；远端未核实 |
 | 4 每次 Skill 修改都要回测，删除零收益规则 | 结构化证据门禁；消融工具；Skill 加载以调用成功返回为准（5 个协议正反例，回放 26 个真实 actor 结果不变） | 清单那一行之后的结果文件，仍要评审核对；零收益删除未完成 | check_skills + eval | 见上 | 门禁已实施；删除**未完成** |
 
