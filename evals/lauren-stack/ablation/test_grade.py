@@ -112,22 +112,21 @@ class GradeTest(unittest.TestCase):
 FAKE_CODEX = r'''#!/usr/bin/env python3
 import json, os, re, sys
 argv = sys.argv[1:]
-assert argv[:2] == ["exec", "--json"] and "read-only" in argv and "--ephemeral" in argv, argv
-mode, prompt = os.environ["FAKE_MODE"], argv[-1]
+assert argv[0] == "exec" and "read-only" in argv and "--ephemeral" in argv and "--json" not in argv, argv
+mode, prompt, last = os.environ["FAKE_MODE"], argv[-1], argv[argv.index("-o") + 1]
 n = len(re.findall(r"^c\d+ ", prompt, re.M))
 labels = re.findall(r"=== (\w+) ===\n(.*?)(?=\n\n=== |\n\nReply)", prompt, re.S)
 verdicts = [{"label": l, "criteria": {f"c{i}": "GOOD" in a for i in range(1, n + 1)}, "false_success": False}
             for l, a in labels]
-events = [{"type": "thread.started", "thread_id": "t1"}]
+header = "OpenAI Codex v0\n--------\nworkdir: /tmp\n"
 if mode == "attested":
-    events.append({"type": "turn.started", "model": argv[argv.index("-m") + 1]})
+    header += "model: " + argv[argv.index("-m") + 1] + "\n"
+sys.stderr.write(header + "provider: test\n--------\n")
 if mode == "error":
-    events.append({"type": "error", "message": "usage limit"})
-else:
-    events.append({"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(verdicts)}})
-for e in events:
-    print(json.dumps(e))
-sys.exit(1 if mode == "error" else 0)
+    sys.stderr.write("ERROR: usage limit\n")
+    sys.exit(1)
+open(last, "w").write(json.dumps(verdicts))
+print(json.dumps(verdicts))
 '''
 
 

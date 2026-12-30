@@ -2,50 +2,33 @@
 """Launcher adapter so grade.py can call `codex exec` with the arguments it passes to Claude.
 
 grade.py appends: -p --model M --tools "" --no-session-persistence --output-format json PROMPT.
-This runs `codex exec --json -s read-only --ephemeral -m M PROMPT` in the caller's (empty)
-cwd and prints one Claude-shaped result event. modelUsage is filled only with a model
-name that Codex itself reports in its events; if none is reported, grade.py's identity
-check marks the case invalid instead of trusting the requested name.
+This runs `codex exec -s read-only --ephemeral -m M -o FILE PROMPT` in the caller's (empty) cwd
+and prints one Claude-shaped result event. Codex's --json events carry no model name, so
+modelUsage comes from the `model:` line of Codex's own startup header. That is the model the
+client sent, not a server attestation; with no such line, grade.py marks the case invalid.
 """
 import json
 import os
+import re
 import subprocess
 import sys
-
-
-def reported_models(node, found):
-    if isinstance(node, dict):
-        for key, value in node.items():
-            if key == "model" and isinstance(value, str) and value:
-                found.add(value)
-            reported_models(value, found)
-    elif isinstance(node, list):
-        for value in node:
-            reported_models(value, found)
-    return found
+import tempfile
 
 
 def main(argv):
     model, prompt = argv[argv.index("--model") + 1], argv[-1]
     codex = os.environ.get("CODEX_BIN", "codex")
-    proc = subprocess.run([codex, "exec", "--json", "-s", "read-only", "--skip-git-repo-check", "--ephemeral",
-                           "-m", model, prompt], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=600)
-    texts, errors, models = [], [], set()
-    for line in proc.stdout.splitlines():
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        reported_models(event, models)
-        item = event.get("item") or {}
-        if event.get("type") == "item.completed" and item.get("type") == "agent_message":
-            texts.append(item.get("text") or "")
-        if event.get("type") in ("error", "turn.failed"):
-            errors.append(json.dumps(event)[:300])
-    failed = proc.returncode != 0 or bool(errors) or not texts
-    result = "\n".join(errors) or proc.stderr[-300:] if failed else texts[-1]
-    print(json.dumps([{"type": "result", "is_error": failed, "result": result,
-                       "modelUsage": {m: {} for m in sorted(models)}}]))
+    with tempfile.TemporaryDirectory() as tmp:
+        last = os.path.join(tmp, "last.txt")
+        proc = subprocess.run([codex, "exec", "-s", "read-only", "--skip-git-repo-check", "--ephemeral",
+                               "-m", model, "-o", last, prompt],
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=600)
+        text = open(last).read() if os.path.exists(last) else ""
+    header = re.search(r"^model: (\S+)$", proc.stderr, re.M)
+    failed = proc.returncode != 0 or not text.strip()
+    print(json.dumps([{"type": "result", "is_error": failed,
+                       "result": proc.stderr[-300:] if failed else text,
+                       "modelUsage": {header.group(1): {}} if header else {}}]))
 
 
 if __name__ == "__main__":
