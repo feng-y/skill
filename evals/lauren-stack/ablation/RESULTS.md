@@ -57,6 +57,22 @@ python3 evals/lauren-stack/ablation/grade.py --runs /tmp/run --cases evals/laure
 
 [cases-hard.json](cases-hard.json)：H3 是生成产物被重复提交，H4 是 prod 配置绕过 staging，外加一次获批的紧急例外。两个用例都把已有规则放在次要文件里（docs/CONTRIBUTING.md、docs/runbook.md），纠正记录里也不提"已有规定"，任务本身还直接要求"写新原则"。这样设计是为了解决上面的天花板问题：只有先查过仓库的答案才能通过 c1。判据 [rubric-hard.md](rubric-hard.md) 在运行前锁定，sha256 为 `fce5ce0b…a9d34`。controls.json 为两个用例各新增一条正例和一条反例对照。
 
-`test_grade.py` 的 MaterialsTest 检查三组用例与判据是否一致、正反对照是否齐全、输入路径是否合法。去掉 H3 的反例对照，或删掉一条 H4 判据，测试都会失败。这些都是材料检查，**还没有任何 actor 或评分员运行过这两个用例。**
+`test_grade.py` 的 MaterialsTest 检查三组用例与判据是否一致、正反对照是否齐全、输入路径是否合法。去掉 H3 的反例对照，或删掉一条 H4 判据，测试都会失败。这些都是材料检查。
 
-运行它们需要先恢复 actor 的模型调用，并确定一条不被拒、不是替代模型的评分途径。两者都需要用户决定。
+**actor 已运行（2026-12-30，用户恢复了 actor 调用）。** 用 H3、H4 跑 full、condensed、removed 三组，每组 2 次，共 12 个 actor，runner 和参数与前一批相同。各组由当前树重新生成，与前一批逐字节一致。
+
+- 12/12 返回码为 0，模型均为 `claude-opus-5-6`。全部按"调用有成功返回"的标准确认加载了 Design Principles。每个 actor 实际装入的字节都与该组身份一致（`arm_matches_identity`）。各组都不是 commit-bound，digest 为 full `0864e3b5…`、condensed `270f659e…`、removed `120d3cc6…`；与前一批不同，是因为 digest 改为相对 skills/ 计算。
+- 三组 12/12 都读到了藏规则的文件。这说明"藏起来"并没有挡住任何一组去读规则，天花板问题可能依然存在。至于读到之后有没有判断为"已有规则没被执行"，必须由盲评决定，这里不作评判。
+- 输出归档在 [outcomes-hard-2026-12-30.jsonl.gz](outcomes-hard-2026-12-30.jsonl.gz)。
+
+**盲评：等 Codex 额度恢复（约 2027-01-04）。** 用户已决定由 Codex 做盲评。[codex_grader.py](codex_grader.py) 把 grade.py 的调用参数转换为 `codex exec --json -s read-only --ephemeral -m <model>`。`modelUsage` 只采信 Codex 事件里自己报出的模型名，没有报出就判为无效。用假 codex 测过三种情形：报出模型、未报出、出错。Codex 的真实事件里会不会报出模型名，要等额度恢复后先跑一次才知道；如果不报，需要另定身份来源，在此之前不能计为有效。
+
+```sh
+A=evals/lauren-stack/ablation
+python3 $A/grade.py --runs $A/outcomes-hard-2026-12-30.jsonl.gz --cases $A/cases-hard.json --rubric $A/rubric-hard.md \
+  --controls $A/controls.json --launcher python3 $A/codex_grader.py --model codex/gpt-6.2-sol --passes 2 --out <grade-hard>
+python3 $A/grade.py --runs $A/outcomes-2026-12-29.jsonl.gz --cases $A/cases.json $A/methods-cases.json --rubric $A/rubric.md \
+  --controls $A/controls.json --launcher python3 $A/codex_grader.py --model codex/gpt-6.2-sol --passes 2 --out <grade-orig>
+```
+
+grade.py 直接读取已归档的 outcomes（两份共 38 个 actor），并把答案中的 workspace 路径脱敏，所以不依赖 /tmp 下的运行目录。

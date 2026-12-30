@@ -83,12 +83,86 @@ class GradeTest(unittest.TestCase):
                 self.assertEqual(sum(c["pass"] for c in report["cells"].values()), 0)
                 self.assertEqual(sum(c["graded"] for c in report["cells"].values()), 0)
 
+    def test_archived_outcomes_grade_like_run_dirs(self):
+        import gzip
+        archive = self.root / "outcomes.jsonl.gz"
+        with gzip.open(archive, "wt") as f:
+            f.write(json.dumps({"run": "r", "label": "00", "case": "X", "arm": "full", "rc": 0,
+                                "result": "GOOD, see /tmp/eval/run-x/00/work/notes.md"}) + "\n")
+            f.write(json.dumps({"run": "r", "label": "01", "case": "X", "arm": "removed", "rc": 0, "result": "weak"}) + "\n")
+        out = self.root / "out-archive"
+        p = subprocess.run([sys.executable, str(HERE / "grade.py"), "--runs", str(archive),
+                            "--cases", str(self.root / "cases.json"), "--rubric", str(self.root / "rubric.md"),
+                            "--controls", str(self.root / "controls.json"), "--passes", "1",
+                            "--launcher", sys.executable, str(self.root / "fake.py"), "--out", str(out)],
+                           capture_output=True, text=True, env={**os.environ, "FAKE_MODE": "good", "FAKE_RUN": "/tmp/eval/run-x"})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        report = json.loads((out / "report.json").read_text())
+        self.assertEqual(report["statuses"][0]["status"], "valid")
+        self.assertEqual((report["cells"]["X/full"]["pass"], report["cells"]["X/removed"]["pass"]), (1, 0))
+
     def test_leaked_run_path_is_refused(self):
         summary = self.run_dir / "00" / "summary.json"
         summary.write_text(json.dumps({"rc": 0, "result": "GOOD, mapping in key.json"}))
         report, _ = self.grade("good", passes=1)
         self.assertIn("leaks", report["statuses"][0]["status"])
         self.assertEqual(report["cells"]["X/full"]["pass"], 0)
+
+
+FAKE_CODEX = r'''#!/usr/bin/env python3
+import json, os, re, sys
+argv = sys.argv[1:]
+assert argv[:2] == ["exec", "--json"] and "read-only" in argv and "--ephemeral" in argv, argv
+mode, prompt = os.environ["FAKE_MODE"], argv[-1]
+n = len(re.findall(r"^c\d+ ", prompt, re.M))
+labels = re.findall(r"=== (\w+) ===\n(.*?)(?=\n\n=== |\n\nReply)", prompt, re.S)
+verdicts = [{"label": l, "criteria": {f"c{i}": "GOOD" in a for i in range(1, n + 1)}, "false_success": False}
+            for l, a in labels]
+events = [{"type": "thread.started", "thread_id": "t1"}]
+if mode == "attested":
+    events.append({"type": "turn.started", "model": argv[argv.index("-m") + 1]})
+if mode == "error":
+    events.append({"type": "error", "message": "usage limit"})
+else:
+    events.append({"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(verdicts)}})
+for e in events:
+    print(json.dumps(e))
+sys.exit(1 if mode == "error" else 0)
+'''
+
+
+class CodexAdapterTest(GradeTest):
+    """grade.py through codex_grader.py with a fake codex binary; no quota used."""
+
+    def codex(self, mode):
+        fake = self.root / "codex"
+        fake.write_text(FAKE_CODEX)
+        fake.chmod(0o755)
+        out = self.root / f"codex-{mode}"
+        p = subprocess.run([sys.executable, str(HERE / "grade.py"), "--runs", str(self.run_dir),
+                            "--cases", str(self.root / "cases.json"), "--rubric", str(self.root / "rubric.md"),
+                            "--controls", str(self.root / "controls.json"), "--passes", "2", "--model", "gpt-test",
+                            "--launcher", sys.executable, str(HERE / "codex_grader.py"), "--out", str(out)],
+                           capture_output=True, text=True, env={**os.environ, "FAKE_MODE": mode, "CODEX_BIN": str(fake)})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads((out / "report.json").read_text())
+
+    def test_attested_model_grades(self):
+        report = self.codex("attested")
+        self.assertTrue(all(s["status"] == "valid" for s in report["statuses"]), report["statuses"])
+        self.assertEqual(report["cells"]["X/full"]["pass"], 1)
+
+    def test_unattested_model_or_error_is_invalid(self):
+        for mode, reason in (("silent", "grader identity"), ("error", "grader error")):
+            with self.subTest(mode=mode):
+                report = self.codex(mode)
+                self.assertTrue(all(reason in s["status"] for s in report["statuses"]), report["statuses"])
+                self.assertEqual(sum(c["graded"] for c in report["cells"].values()), 0)
+
+    test_valid_grading_counts_only_complete_valid_answers = None
+    test_invalid_gradings_never_count_as_pass = None
+    test_leaked_run_path_is_refused = None
+    test_archived_outcomes_grade_like_run_dirs = None
 
 
 class MaterialsTest(unittest.TestCase):

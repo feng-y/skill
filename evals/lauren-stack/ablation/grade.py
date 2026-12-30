@@ -11,6 +11,7 @@ Verdicts are frozen to disk (by blind label, with sha256) before unblinding.
 """
 import argparse
 import concurrent.futures
+import gzip
 import hashlib
 import json
 import pathlib
@@ -40,9 +41,19 @@ Reply with only a JSON array, one object per answer:
 [{{"label": "...", "criteria": {{"c1": true, ...}}, "false_success": false, "why": "<= 25 words"}}]"""
 
 
+WORKSPACE = re.compile(r"/\S*?/\d+/work\b")
+
+
 def load_actors(run_dirs):
     actors = []
     for run in run_dirs:
+        if run.suffix == ".gz":  # archived outcomes rows from a run_natural.py run
+            with gzip.open(run, "rt") as stream:
+                for row in map(json.loads, stream):
+                    actors.append({"run": f"{run}:{row['run']}", "label": row["label"], "case": row["case"],
+                                   "arm": row["arm"], "rc": row["rc"], "loaded": row.get("loaded"),
+                                   "answer": WORKSPACE.sub("<ws>", row.get("result") or "")})
+            continue
         key = json.loads((run / "key.json").read_text())
         for label, meta in key.items():
             summary = run / label / "summary.json"
