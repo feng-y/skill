@@ -49,6 +49,25 @@ class IdentityTest(unittest.TestCase):
             (root / "skills/alpha/extra.md").write_text("new\n")
             self.assertFalse(tree_identity(root)["commit_bound"])
 
+    def test_ignored_but_copied_file_is_dirty(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = repo(t)
+            (root / ".gitignore").write_text("skills/alpha/local.md\n")
+            git(root, "add", ".gitignore")
+            git(root, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", "ignore local file")
+            (root / "skills/alpha/local.md").write_text("not in HEAD\n")
+            self.assertFalse(tree_identity(root)["commit_bound"])
+
+    def test_pycache_does_not_make_tree_dirty(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = repo(t)
+            (root / ".gitignore").write_text("__pycache__/\n")
+            git(root, "add", ".gitignore")
+            git(root, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", "ignore caches")
+            (root / "skills/alpha/__pycache__").mkdir()
+            (root / "skills/alpha/__pycache__/x.pyc").write_bytes(b"x")
+            self.assertTrue(tree_identity(root)["commit_bound"])
+
     def test_generated_arm_outside_git_has_digest_only(self):
         with tempfile.TemporaryDirectory() as t:
             root = pathlib.Path(t)

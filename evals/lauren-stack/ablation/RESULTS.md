@@ -70,9 +70,9 @@ python3 evals/lauren-stack/ablation/grade.py --runs /tmp/run --cases evals/laure
 ```sh
 A=evals/lauren-stack/ablation
 python3 $A/grade.py --runs $A/outcomes-hard-2026-12-30.jsonl.gz --cases $A/cases-hard.json --rubric $A/rubric-hard.md \
-  --controls $A/controls.json --launcher python3 $A/codex_grader.py --model codex/gpt-6.2-sol --passes 2 --out <grade-hard>
+  --controls $A/controls.json --launcher python3 "$PWD/$A/codex_grader.py" --model codex/gpt-6.2-sol --passes 2 --out <grade-hard>
 python3 $A/grade.py --runs $A/outcomes-2026-12-29.jsonl.gz --cases $A/cases.json $A/methods-cases.json --rubric $A/rubric.md \
-  --controls $A/controls.json --launcher python3 $A/codex_grader.py --model codex/gpt-6.2-sol --passes 2 --out <grade-orig>
+  --controls $A/controls.json --launcher python3 "$PWD/$A/codex_grader.py" --model codex/gpt-6.2-sol --passes 2 --out <grade-orig>
 ```
 
 grade.py 直接读取已归档的 outcomes（两份共 38 个 actor），并把答案中的 workspace 路径脱敏，所以不依赖 /tmp 下的运行目录。

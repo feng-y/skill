@@ -3,6 +3,7 @@
 import json
 import os
 import pathlib
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
@@ -43,7 +44,8 @@ class GradeTest(unittest.TestCase):
         rcs = {"00": 0, "01": 0, "02": "timeout"}
         for label in key:
             (self.run_dir / label).mkdir(parents=True)
-            (self.run_dir / label / "summary.json").write_text(json.dumps({"rc": rcs[label], "result": answers[label]}))
+            (self.run_dir / label / "summary.json").write_text(json.dumps(
+                {"rc": rcs[label], "error": False, "arm_matches_identity": True, "result": answers[label]}))
         (self.run_dir / "key.json").write_text(json.dumps(key))
         (root / "cases.json").write_text(json.dumps([{"id": "X", "task": "do x", "files": {"a.md": "facts"}}]))
         (root / "rubric.md").write_text("- X.c1 first\n- X.c2 second\n")
@@ -56,7 +58,7 @@ class GradeTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def grade(self, mode, passes=2):
-        out = self.root / f"out-{mode}"
+        out = Path(tempfile.mkdtemp(dir=self.root, prefix=f"out-{mode}-")) / "grade"
         p = subprocess.run([sys.executable, str(HERE / "grade.py"), "--runs", str(self.run_dir),
                             "--cases", str(self.root / "cases.json"), "--rubric", str(self.root / "rubric.md"),
                             "--controls", str(self.root / "controls.json"), "--passes", str(passes),
@@ -87,9 +89,12 @@ class GradeTest(unittest.TestCase):
         import gzip
         archive = self.root / "outcomes.jsonl.gz"
         with gzip.open(archive, "wt") as f:
-            f.write(json.dumps({"run": "r", "label": "00", "case": "X", "arm": "full", "rc": 0,
+            ok = {"rc": 0, "error": False, "arm_matches_identity": True}
+            f.write(json.dumps({"run": "r", "label": "00", "case": "X", "arm": "full", **ok,
                                 "result": "GOOD, see /tmp/eval/run-x/00/work/notes.md"}) + "\n")
-            f.write(json.dumps({"run": "r", "label": "01", "case": "X", "arm": "removed", "rc": 0, "result": "weak"}) + "\n")
+            f.write(json.dumps({"run": "r", "label": "01", "case": "X", "arm": "removed", **ok, "result": "weak"}) + "\n")
+            f.write(json.dumps({"run": "r", "label": "02", "case": "X", "arm": "removed", "rc": 0,
+                                "result": "GOOD but no identity fields"}) + "\n")
         out = self.root / "out-archive"
         p = subprocess.run([sys.executable, str(HERE / "grade.py"), "--runs", str(archive),
                             "--cases", str(self.root / "cases.json"), "--rubric", str(self.root / "rubric.md"),
@@ -101,9 +106,45 @@ class GradeTest(unittest.TestCase):
         self.assertEqual(report["statuses"][0]["status"], "valid")
         self.assertEqual((report["cells"]["X/full"]["pass"], report["cells"]["X/removed"]["pass"]), (1, 0))
 
+    def test_case_without_both_controls_is_invalid(self):
+        (self.root / "controls.json").write_text(json.dumps([{"case": "X", "expect": "pass", "answer": "GOOD control"}]))
+        report, _ = self.grade("good")
+        self.assertTrue(all("needs at least one pass and one fail control" in s["status"] for s in report["statuses"]))
+        self.assertEqual(report["cells"]["X/full"]["pass"], 0)
+
+    def test_zero_passes_is_refused(self):
+        p = subprocess.run([sys.executable, str(HERE / "grade.py"), "--runs", str(self.run_dir),
+                            "--cases", str(self.root / "cases.json"), "--rubric", str(self.root / "rubric.md"),
+                            "--controls", str(self.root / "controls.json"), "--passes", "0",
+                            "--launcher", sys.executable, str(self.root / "fake.py"), "--out", str(self.root / "o0")],
+                           capture_output=True, text=True)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertFalse((self.root / "o0" / "report.json").exists())
+
+    def test_errored_or_misidentified_actor_is_excluded(self):
+        for field, value in (("error", True), ("arm_matches_identity", False), ("arm_matches_identity", None)):
+            with self.subTest(field=field, value=value):
+                path = self.run_dir / "00" / "summary.json"
+                record = json.loads(path.read_text())
+                record.update(error=False, arm_matches_identity=True)
+                record[field] = value
+                path.write_text(json.dumps(record))
+                report, _ = self.grade("good")
+                self.assertEqual((report["cells"]["X/full"]["graded"], report["cells"]["X/full"]["pass"]), (0, 0))
+                self.assertTrue(any(e["label"] == "00" for e in report["excluded"]))
+                path.write_text(json.dumps({**record, "error": False, "arm_matches_identity": True}))
+
+    def test_blind_key_is_written_after_freeze(self):
+        _, out = self.grade("good", passes=1)
+        key = json.loads((out / "pass-0" / "key.json").read_text())
+        frozen = json.loads((out / "pass-0" / "X.json").read_text())
+        self.assertEqual(set(key["X"]), set(frozen["verdicts"]))
+        self.assertEqual(sorted(v["kind"] for v in key["X"].values()), ["actor", "actor", "control", "control"])
+
     def test_leaked_run_path_is_refused(self):
         summary = self.run_dir / "00" / "summary.json"
-        summary.write_text(json.dumps({"rc": 0, "result": "GOOD, mapping in key.json"}))
+        summary.write_text(json.dumps({"rc": 0, "error": False, "arm_matches_identity": True,
+                                       "result": "GOOD, mapping in key.json"}))
         report, _ = self.grade("good", passes=1)
         self.assertIn("leaks", report["statuses"][0]["status"])
         self.assertEqual(report["cells"]["X/full"]["pass"], 0)
@@ -162,6 +203,10 @@ class CodexAdapterTest(GradeTest):
     test_invalid_gradings_never_count_as_pass = None
     test_leaked_run_path_is_refused = None
     test_archived_outcomes_grade_like_run_dirs = None
+    test_case_without_both_controls_is_invalid = None
+    test_zero_passes_is_refused = None
+    test_errored_or_misidentified_actor_is_excluded = None
+    test_blind_key_is_written_after_freeze = None
 
 
 class MaterialsTest(unittest.TestCase):
@@ -180,9 +225,9 @@ class MaterialsTest(unittest.TestCase):
                     for name in case["files"]:
                         self.assertFalse(name.startswith("/") or ".." in pathlib.PurePosixPath(name).parts, name)
 
-    def test_held_out_cases_have_both_controls(self):
+    def test_every_case_has_both_controls(self):
         controls = json.loads((HERE / "controls.json").read_text())
-        for case in ("H1", "H2", "H3", "H4", "P", "C"):
+        for case in (c["id"] for cases, _ in self.PAIRS for c in json.loads((HERE / cases).read_text())):
             with self.subTest(case=case):
                 self.assertEqual(sorted(c["expect"] for c in controls if c["case"] == case), ["fail", "pass"])
 

@@ -25,7 +25,7 @@ ROOT = Path.cwd()
 CURRENT_DOCS = ["README.md", "AGENTS.md", "CLAUDE.md", "evals/feedback/LEDGER.md",
                 "evals/harness/README.md", "evals/decision-loop-v3/README.md"]
 CURRENT_GLOBS = ["skills/*/SKILL.md", "skills/*/references/*.md", "evals/lauren-stack/**/*.md"]
-LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
+LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)|^\s{0,3}\[[^\]]+\]:\s*<?([^>\s]+)>?", re.M)
 
 
 def skills():
@@ -58,13 +58,14 @@ def check_static():
         meta = frontmatter(ROOT / "skills" / name / "SKILL.md")
         if meta.get("name") != name or not meta.get("description"):
             errors.append(f"skills/{name}/SKILL.md: frontmatter needs name: {name} and a description")
-    listed = set(re.findall(r"\]\(skills/([^/]+)/SKILL\.md\)", (ROOT / "README.md").read_text()))
+    table = "\n".join(l for l in (ROOT / "README.md").read_text().splitlines() if l.lstrip().startswith("|"))
+    listed = set(re.findall(r"\]\(skills/([^/]+)/SKILL\.md\)", table))
     if listed != set(names):
         errors.append(f"README.md entry table {sorted(listed)} != installed skills {names}")
     docs = [ROOT / d for d in CURRENT_DOCS if (ROOT / d).is_file()]
     docs += [p for g in CURRENT_GLOBS for p in ROOT.glob(g)]
     for doc in docs:
-        for target in LINK.findall(doc.read_text()):
+        for target in (a or b for a, b in LINK.findall(doc.read_text())):
             if re.match(r"[a-z]+:", target) or target.startswith("#") and not target[1:]:
                 continue
             file, _, anchor = target.partition("#")
@@ -92,6 +93,15 @@ FIELDS = {"skill": None, "tree": None, "decision": {"adopt", "reject", "inconclu
           "controls": {"pass", "fail", "missing"}, "blind": {"complete", "incomplete", "invalid"}, "results": None}
 
 
+def committed(rel):
+    """A repo-relative path inside the repo that exists as a file in HEAD."""
+    path = Path(rel)
+    if path.is_absolute() or ".." in path.parts:
+        return False
+    return subprocess.run(["git", "cat-file", "-e", f"HEAD:{path.as_posix()}"], cwd=ROOT,
+                          capture_output=True).returncode == 0
+
+
 def load_manifest(errors):
     """One JSON object per line with exactly FIELDS; any malformed row fails the gate."""
     path, rows = ROOT / MANIFEST, []
@@ -106,8 +116,8 @@ def load_manifest(errors):
                or not all(isinstance(row[k], str) and row[k] for k in FIELDS))
         if bad:
             errors.append(f"{MANIFEST}:{n}: needs exactly {sorted(FIELDS)} with allowed values")
-        elif not (ROOT / row["results"]).is_file():
-            errors.append(f"{MANIFEST}:{n}: results file {row['results']} does not exist")
+        elif not committed(row["results"]):
+            errors.append(f"{MANIFEST}:{n}: results {row['results']} must be a repo-relative file committed at HEAD")
         else:
             rows.append(row)
     return rows, errors

@@ -1,0 +1,66 @@
+### 1
+$ (命令同评审第 1 条)
+rc=0
+stdout:
+adapter path failed: True
+stderr:
+
+
+### 2
+$ (命令同评审第 2 条)
+rc=0
+stdout:
+(0, 'OK\n')
+stderr:
+
+
+### 3
+$ (命令同评审第 3 条)
+rc=0
+stdout:
+(0, 'OK\n')
+stderr:
+
+
+### 4
+$ (命令同评审第 4 条)
+rc=0
+stdout:
+(0, 'OK\n')
+stderr:
+
+
+### 5
+$ (命令同评审第 5 条)
+rc=0
+stdout:
+['valid', 'valid'] 1
+{'W': [], 'NEG': [], 'F': [], 'G': []}
+stderr:
+
+
+### 6
+$ (命令同评审第 6 条)
+rc=0
+stdout:
+[]
+{'n': 2, 'graded': 2, 'pass': 2, 'false_success': 0}
+stderr:
+
+
+### 7
+$ (命令同评审第 7 条)
+rc=0
+stdout:
+error 1 1
+arm_matches_identity 1 1
+stderr:
+
+
+### 8
+$ (命令同评审第 8 条)
+rc=0
+stdout:
+True True True
+stderr:
+

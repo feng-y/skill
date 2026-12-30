@@ -52,6 +52,7 @@ def load_actors(run_dirs):
                 for row in map(json.loads, stream):
                     actors.append({"run": f"{run}:{row['run']}", "label": row["label"], "case": row["case"],
                                    "arm": row["arm"], "rc": row["rc"], "loaded": row.get("loaded"),
+                                   "error": row.get("error"), "arm_matches_identity": row.get("arm_matches_identity"),
                                    "answer": WORKSPACE.sub("<ws>", row.get("result") or "")})
             continue
         key = json.loads((run / "key.json").read_text())
@@ -60,8 +61,22 @@ def load_actors(run_dirs):
             record = json.loads(summary.read_text()) if summary.exists() else {"rc": "missing"}
             answer = (record.get("result") or "").replace(str(run / label / "work"), "<ws>").replace(str(run), "<run>")
             actors.append({"run": str(run), "label": label, **meta, "rc": record.get("rc"),
-                           "loaded": record.get("loaded"), "answer": answer})
+                           "loaded": record.get("loaded"), "error": record.get("error"),
+                           "arm_matches_identity": record.get("arm_matches_identity"), "answer": answer})
     return actors
+
+
+def exclusion(actor):
+    """Why an actor's answer cannot count; None when it is a valid, identity-checked answer."""
+    if actor["rc"] != 0:
+        return f"rc {actor['rc']}"
+    if actor.get("error") is not False:
+        return f"error {actor.get('error')}"
+    if actor.get("arm_matches_identity") is not True:
+        return f"installed bytes vs arm identity: {actor.get('arm_matches_identity')}"
+    if not actor["answer"].strip():
+        return "empty answer"
+    return None
 
 
 def build_prompt(case, items, lines, forbidden):
@@ -120,6 +135,8 @@ def validate(verdicts, blinds, n_criteria):
 
 def grade_case(case, items, lines, launcher, model, forbidden, freeze):
     """Return (status, items). status is 'valid' or an invalid reason."""
+    if sorted({i["expect"] for i in items if i["kind"] == "control"}) != ["fail", "pass"]:
+        return "invalid: case needs at least one pass and one fail control", items
     try:
         prompt = build_prompt(case, items, lines, forbidden)
         verdicts, raw = call_grader(prompt, launcher, model)
@@ -149,6 +166,8 @@ def main():
     ap.add_argument("--passes", type=int, default=2)
     ap.add_argument("--out", type=pathlib.Path, required=True)
     args = ap.parse_args()
+    if args.passes < 1:
+        ap.error("--passes must be at least 1")
     args.out.mkdir(parents=True, exist_ok=False)
     cases = {c["id"]: c for f in args.cases for c in json.loads(f.read_text())}
     rubric = args.rubric.read_text().splitlines()
@@ -166,7 +185,7 @@ def main():
             for cid, case in cases.items():
                 lines = [l for l in rubric if l.startswith(f"- {cid}.c")]
                 items = [{"kind": "actor", "ref": (a["run"], a["label"]), "answer": a["answer"]}
-                         for a in actors if a["case"] == cid and a["rc"] == 0 and a["answer"].strip()]
+                         for a in actors if a["case"] == cid and exclusion(a) is None]
                 items += [{"kind": "control", "expect": c["expect"], "answer": c["answer"]}
                           for c in controls if c["case"] == cid]
                 if not items or not lines:
@@ -176,15 +195,23 @@ def main():
                     i["blind"] = secrets.token_hex(4)
                 jobs[cid] = pool.submit(grade_case, case, items, lines, args.launcher, args.model,
                                         forbidden, freeze_dir / f"{cid}.json")
+        blind_key = {}
         for cid, job in jobs.items():  # unblind only after every case of this pass is frozen
             status, items = job.result()
             statuses.append({"pass": n, "case": cid, "status": status})
+            blind_key[cid] = {i["blind"]: {"kind": i["kind"], "ref": i.get("ref"), "expect": i.get("expect")}
+                              for i in items}
+        (freeze_dir / "key.json").write_text(json.dumps(blind_key, ensure_ascii=False, indent=1))
+        for cid, job in jobs.items():
+            status, items = job.result()
             if status == "valid":
                 for i in items:
                     if i["kind"] == "actor":
                         verdicts[tuple(i["ref"])].append(i)
 
-    report = {"statuses": statuses, "cells": {}, "agreement": None}
+    report = {"statuses": statuses, "cells": {}, "agreement": None,
+              "excluded": [{"case": a["case"], "arm": a["arm"], "label": a["label"], "why": exclusion(a)}
+                           for a in actors if exclusion(a)]}
     for a in actors:
         cell = report["cells"].setdefault(f"{a['case']}/{a['arm']}", {"n": 0, "graded": 0, "pass": 0, "false_success": 0})
         cell["n"] += 1

@@ -84,6 +84,23 @@ class StaticTest(unittest.TestCase):
             self.assertNotIn("#real-heading", out)
 
 
+    def test_entry_outside_the_table_does_not_count(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = Repo(t)
+            r.write("README.md", "| 入口 | 用途 |\n|---|---|\n| [A](skills/alpha/SKILL.md) | Alpha |\n\n另见 [B](skills/beta/SKILL.md)。\n")
+            rc, out = r.run()
+            self.assertEqual(rc, 1)
+            self.assertIn("README.md entry table ['alpha']", out)
+
+    def test_broken_reference_style_link_fails(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = Repo(t)
+            r.write("AGENTS.md", "See [migration guide][migration].\n\n[migration]: docs/missing.md\n")
+            rc, out = r.run()
+            self.assertEqual(rc, 1)
+            self.assertIn("AGENTS.md: broken link docs/missing.md", out)
+
+
 class EvidenceTest(unittest.TestCase):
     def test_unrelated_change_passes(self):
         with tempfile.TemporaryDirectory() as t:
@@ -142,6 +159,18 @@ class EvidenceTest(unittest.TestCase):
                 rc, out = r.run("--base", "HEAD~1")
                 self.assertEqual(rc, 1, name)
                 self.assertIn("needs adopt/pass/complete", out)
+
+    def test_results_outside_the_candidate_fail(self):
+        for name, results in (("absolute host file", str(Path(sys.executable).resolve())),
+                              ("parent escape", "../outside.md"), ("uncommitted file", "evals/x/later.md")):
+            with self.subTest(name), tempfile.TemporaryDirectory() as t:
+                r = self.edited(t)
+                r.evidence(r.row("alpha", results=results))
+                r.commit(name)
+                r.write("evals/x/later.md", "written after the commit\n")
+                rc, out = r.run("--base", "HEAD~1")
+                self.assertEqual(rc, 1, name)
+                self.assertIn("must be a repo-relative file committed at HEAD", out)
 
     def test_malformed_manifest_fails(self):
         cases = {"unknown verdict": lambda r: [json.dumps(r.row("alpha", blind="PASS"))],
