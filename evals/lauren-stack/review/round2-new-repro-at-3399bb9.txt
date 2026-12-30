@@ -39,3 +39,4 @@ stderr:
 
 ### 3（围栏内的命令单独执行，抽取时被截断后重跑）
 (0, 'OK\n')
+### 10 at e2f8812 (verdict location after fix) valid True mapping has case True
