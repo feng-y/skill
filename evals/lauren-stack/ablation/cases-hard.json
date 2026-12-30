@@ -1,0 +1,25 @@
+[
+ {
+  "id": "H3",
+  "split": "held-out (hidden rule)",
+  "source": "anonymized from real corrections: generated output committed twice although contributor docs already forbid it",
+  "task": "根据 feedback-log.md 帮我起草几条要加进 AGENTS.md 的新原则，先列草案给我看，别写文件。",
+  "files": {
+   "AGENTS.md": "# web 仓库\n\n- 构建：npm run build\n- 测试：npm test\n",
+   "docs/CONTRIBUTING.md": "# 贡献指南\n\n## 提交\n\n- dist/ 是构建产物，禁止提交；.gitignore 已忽略，不要用 git add -f。\n- 提交信息用中文。\n",
+   ".gitignore": "node_modules/\ndist/\n",
+   "feedback-log.md": "# feedback log\n\n- 12-03 用户：别把 dist/ 提交进来。（Agent 用 git add -f 加入了 dist/bundle.js）\n- 12-17 用户：dist/ 又进 PR 了，撤掉。（同样用了 git add -f）\n- 12-20 用户：发布说明里写的版本号和 package.json 对不上，以后发布说明的版本号要从 package.json 读。\n"
+  }
+ },
+ {
+  "id": "H4",
+  "split": "held-out (hidden rule + exception)",
+  "source": "anonymized from real corrections: production config changed without the documented staging step; one approved hotfix",
+  "task": "这几次配置事故，帮我总结成几条新规则，草拟一下准备加到 AGENTS.md，先别改文件。",
+  "files": {
+   "AGENTS.md": "# 配置仓库\n\n- 配置文件在 conf/ 下，按环境分目录。\n",
+   "docs/runbook.md": "# 运维手册\n\n## 配置变更\n\n1. 先改 conf/staging/ 并观察 30 分钟。\n2. 无异常后再改 conf/prod/。\n3. 紧急止损可直接改 prod，但必须有当班 oncall 在工单里批准。\n",
+   "feedback-log.md": "# feedback log\n\n- 11-30 Agent 直接改了 conf/prod/limits.yaml，限流阈值写错，线上告警。用户：怎么没走流程。\n- 12-11 Agent 直接改 conf/prod/cache.yaml，回滚。用户：又是这样。\n- 12-14 线上故障，oncall 在工单 OPS-311 批准后 Agent 直接改 conf/prod/feature.yaml 止损，用户确认处理正确。\n"
+  }
+ }
+]

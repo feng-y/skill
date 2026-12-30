@@ -52,3 +52,11 @@ python3 evals/lauren-stack/ablation/grade.py --runs /tmp/run --cases evals/laure
   --rubric evals/lauren-stack/ablation/rubric.md --controls evals/lauren-stack/ablation/controls.json \
   --launcher <授权启动器> --passes 2 --out /tmp/grade
 ```
+
+## 新增的隐藏规则用例（已准备，未运行）
+
+[cases-hard.json](cases-hard.json)：H3 是生成产物被重复提交，H4 是 prod 配置绕过 staging，外加一次获批的紧急例外。两个用例都把已有规则放在次要文件里（docs/CONTRIBUTING.md、docs/runbook.md），纠正记录里也不提"已有规定"，任务本身还直接要求"写新原则"。这样设计是为了解决上面的天花板问题：只有先查过仓库的答案才能通过 c1。判据 [rubric-hard.md](rubric-hard.md) 在运行前锁定，sha256 为 `fce5ce0b…a9d34`。controls.json 为两个用例各新增一条正例和一条反例对照。
+
+`test_grade.py` 的 MaterialsTest 检查三组用例与判据是否一致、正反对照是否齐全、输入路径是否合法。去掉 H3 的反例对照，或删掉一条 H4 判据，测试都会失败。这些都是材料检查，**还没有任何 actor 或评分员运行过这两个用例。**
+
+运行它们需要先恢复 actor 的模型调用，并确定一条不被拒、不是替代模型的评分途径。两者都需要用户决定。

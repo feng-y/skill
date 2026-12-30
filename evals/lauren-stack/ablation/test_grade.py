@@ -91,5 +91,28 @@ class GradeTest(unittest.TestCase):
         self.assertEqual(report["cells"]["X/full"]["pass"], 0)
 
 
+class MaterialsTest(unittest.TestCase):
+    """The committed cases, rubrics and controls stay consistent; no model calls."""
+    PAIRS = [("cases.json", "rubric.md"), ("methods-cases.json", "rubric.md"), ("cases-hard.json", "rubric-hard.md")]
+
+    def test_every_case_has_rubric_lines_and_inputs(self):
+        for cases, rubric in self.PAIRS:
+            lines = (HERE / rubric).read_text().splitlines()
+            for case in json.loads((HERE / cases).read_text()):
+                with self.subTest(case=case["id"]):
+                    ids = [l.split()[1] for l in lines if l.startswith(f"- {case['id']}.c")]
+                    self.assertEqual(ids, [f"{case['id']}.c{i}" for i in range(1, len(ids) + 1)])
+                    self.assertGreaterEqual(len(ids), 3)
+                    self.assertTrue(case["task"] and case["files"])
+                    for name in case["files"]:
+                        self.assertFalse(name.startswith("/") or ".." in pathlib.PurePosixPath(name).parts, name)
+
+    def test_held_out_cases_have_both_controls(self):
+        controls = json.loads((HERE / "controls.json").read_text())
+        for case in ("H1", "H2", "H3", "H4", "P", "C"):
+            with self.subTest(case=case):
+                self.assertEqual(sorted(c["expect"] for c in controls if c["case"] == case), ["fail", "pass"])
+
+
 if __name__ == "__main__":
     unittest.main()
