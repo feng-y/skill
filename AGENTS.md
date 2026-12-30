@@ -40,6 +40,7 @@
 - `inoculate`：将真实已确认故障转为实际防线，用同一历史范围和正反样本回测；独立验收由 Verify 负责。
 - `to-pages`：本地 HTML、配置的发布/核验或明确范围内分享；实际授权与发布契约遵循该 Skill。自行渲染或修改 Skill 不产生上传授权。
 - `session-status`：以单次会话为范围，对照用户原始目标和后续决定汇报进度、差距与风险。只读汇总现有证据，不维护另一份任务状态。
+- `code-review`：评审改动的方法。独立评审、阻断项须在被评审 SHA 上复现、最多两轮。判定标准和评论格式以仓库自己的评审约定为准。
 - `weekly-report`：按 Git 证据整理工作成果；渲染和发布用已有 to-pages 契约。
 
 退出独立入口：Bearing、Unknowns First、Architecture Evolution、Wake。其职责归入上述能力，而非删掉工作能力或增加兼容路由。迁移历史见 CHANGELOG.md；旧的实验结果按各自候选/基线身份保留，不当作 V3 证明。
@@ -83,7 +84,7 @@
 
 答不出基于 Evidence 的理由，默认不新增。
 
-合入前由未参与实现的一方复核一次，可用时换模型。finding 须给出 `path:line`、可复现的影响和最小修法；只有已复现的缺陷阻断，其余记为建议；最多两轮，第二轮只看上一轮 finding 及其修复。`.github/check_skills.py` 在 PR 上检查入口表和链接，并要求每个改动的 Skill 在 `evals/skill-evidence.jsonl` 有一行精确绑定当前树 digest，且 decision=adopt、controls=pass、blind=complete；未完成或无效的证据会阻止该候选。这一行只是结果索引，评审仍要核对它指向的结果文件。
+合入前由未参与实现的一方复核一次，可用时换模型。finding 须给出 `path:line`、可复现的影响和最小修法；只有已复现的缺陷阻断，其余记为建议；每轮都在当前 SHA 上重跑之前的复现和测试，修复引入的新缺陷照样阻断；最多两轮讨论非阻断意见，第二轮起不扩大范围。`.github/check_skills.py` 在 PR 上检查入口表和链接，并要求每个改动的 Skill 在 `evals/skill-evidence.jsonl` 有一行精确绑定当前树 digest，且 decision=adopt、controls=pass、blind=complete；未完成或无效的证据会阻止该候选。这一行只是结果索引，评审仍要核对它指向的结果文件。
 
 ## Placement
 

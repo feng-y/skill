@@ -27,6 +27,7 @@ npx skills@latest add feng-y/skill --skill northstar
 | [Eval](skills/eval/SKILL.md) | Agent、Skill、Prompt、Harness 改进 | 可重复行为测量及可信结论 |
 | [Inoculate](skills/inoculate/SKILL.md) | 反复故障、历史回放、防复发 CI | 实际门禁、覆盖与漏网项 |
 | [to-pages](skills/to-pages/SKILL.md) | HTML 技术报告、授权发布 | 可读的渲染产物或核验后的 Pages |
+| [code-review](skills/code-review/SKILL.md) | 独立评审改动 | 只为能复现的问题阻断，最多两轮 |
 | [session-status](skills/session-status/SKILL.md) | 监管一次会话，核对是否跑偏 | 原始目标、进度、完成度、风险、待办与可选优化 |
 | [weekly-report](skills/weekly-report/SKILL.md) | 汇总实际工作 | Git 可追溯的成果报告 |
 
