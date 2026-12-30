@@ -1,4 +1,5 @@
-"""Generic blind grader. config.json: {case: {bg, items:{key:desc}, controls:[{text, expect}]}}; samples: [{label, case, text}].
+"""Generic blind grader. config.json: {case: {bg, items:{key:desc}, controls:[{text, expect}]}}; samples: [{label, case, text}],
+labels "<arm>-<n>"; candidate samples also carry tree = `check_skills.py --digest SKILL` of the Skill they ran, which the PR gate requires.
 Random ids, verdicts frozen to verdicts.jsonl before unblind.py joins the key."""
 import json,os,random,subprocess,sys
 from concurrent.futures import ThreadPoolExecutor

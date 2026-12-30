@@ -11,6 +11,11 @@ CHECK = Path(__file__).resolve().with_name("check_skills.py")
 SKILL = "---\nname: {n}\ndescription: does {n}\n---\n\n# {n}\n\nSee [ref](references/a.md).\n"
 
 
+CONFIG = {"A": {"bg": "b", "items": {"K1": "one", "K2": "two"},
+                "controls": [{"text": "good", "expect": {"K1": True, "K2": True}},
+                             {"text": "bad", "expect": {"K1": False, "K2": False}}]}}
+
+
 def sh(cwd, *cmd):
     subprocess.run(cmd, cwd=cwd, check=True, capture_output=True)
 
@@ -25,6 +30,7 @@ class Repo:
         self.write("README.md", "| [A](skills/alpha/SKILL.md) | [B](skills/beta/SKILL.md) |\n")
         self.write("CHANGELOG.md", "# log\n")
         self.write("evals/x/RESULTS.md", "none yet\n")
+        self.write("evals/x/t-config.json", json.dumps(CONFIG))
         self.commit("base")
 
     def write(self, rel, text):
@@ -48,7 +54,24 @@ class Repo:
 
     def row(self, n, **over):
         return {"skill": n, "tree": self.digest(n), "decision": "adopt", "controls": "pass",
-                "blind": "complete", "results": "evals/x/RESULTS.md", **over}
+                "blind": "complete", "results": "evals/x/RESULTS.md",
+                "proof": {"tag": "evals/x/t", "baseline": "old", "candidate": "new"}, **over}
+
+    def grading(self, tree, edit=None):
+        """blind_grade.py artifacts: 3 runs per arm, 2 graders, new better than old on K1."""
+        d = {"samples": [{"label": f"{arm}-{i}", "case": "A", "text": "t", **({"tree": tree} if arm == "new" else {})}
+                         for arm in ("old", "new") for i in (1, 2, 3)]}
+        labels = [s["label"] for s in d["samples"]] + ["CTRL:A:0", "CTRL:A:1"]
+        d["key"] = {f"S{i}": label for i, label in enumerate(labels)}
+        good = {"new": True, "old": False, "CTRL:A:0": True, "CTRL:A:1": False}
+        d["verdicts"] = [{"model": m, "id": i, "verdict": {"K1": good[label if label[0] == "C" else label[:3]],
+                                                             "K2": label != "CTRL:A:1", "note": ""}}
+                         for m in ("m1", "m2") for i, label in d["key"].items()]
+        if edit:
+            edit(d)
+        for part in ("samples", "key"):
+            self.write(f"evals/x/t-{part}.json", json.dumps(d[part]))
+        self.write("evals/x/t-verdicts.jsonl", "".join(json.dumps(v) + "\n" for v in d["verdicts"]))
 
 
 class StaticTest(unittest.TestCase):
@@ -138,6 +161,7 @@ class EvidenceTest(unittest.TestCase):
     def edited(self, t):
         r = Repo(t)
         r.write("skills/alpha/SKILL.md", SKILL.format(n="alpha") + "extra\n")
+        r.grading(r.digest("alpha"))
         return r
 
     def test_self_reported_pass_text_is_not_evidence(self):
@@ -199,6 +223,92 @@ class EvidenceTest(unittest.TestCase):
                 rc, out = r.run("--base", "HEAD~1")
                 self.assertEqual(rc, 1, results)
                 self.assertIn("must be a repo-relative file committed at HEAD", out)
+
+    def gate(self, edit=None, config=None, **over):
+        with tempfile.TemporaryDirectory() as t:
+            r = self.edited(t)
+            r.grading(r.digest("alpha"), edit)
+            if config:
+                r.write("evals/x/t-config.json", json.dumps(config))
+            r.evidence(r.row("alpha", **over))
+            r.commit("candidate")
+            return r.run("--base", "HEAD~1")
+
+    def test_hand_written_pass_without_grading_fails(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = self.edited(t)
+            row = r.row("alpha")
+            del row["proof"]
+            r.evidence(row)
+            r.commit("hand-written pass")
+            rc, out = r.run("--base", "HEAD~1")
+            self.assertEqual(rc, 1)
+            self.assertIn("adopt needs proof", out)
+
+    def test_rubric_changed_with_the_skill_fails(self):
+        loose = json.loads(json.dumps(CONFIG))
+        loose["A"]["items"]["K1"] = "anything goes"
+        rc, out = self.gate(config=loose)
+        self.assertEqual(rc, 1)
+        self.assertIn("rubric must already be on the base", out)
+
+    def test_grading_that_does_not_support_adopt_fails(self):
+        def flip(label, key, value, models=("m1", "m2")):
+            def edit(d):
+                for v in d["verdicts"]:
+                    if d["key"][v["id"]] == label and v["model"] in models:
+                        v["verdict"][key] = value
+            return edit
+
+        def one_grader(d):
+            d["verdicts"] = [v for v in d["verdicts"] if v["model"] == "m1"]
+
+        def other_tree(d):
+            d["samples"][-1]["tree"] = "0" * 16
+
+        def duplicate(d):
+            d["verdicts"].append(d["verdicts"][0])
+
+        def drop_sample(d):
+            del d["samples"][-1]
+            gone = next(i for i, label in d["key"].items() if label == "new-3")
+            del d["key"][gone]
+            d["verdicts"] = [v for v in d["verdicts"] if v["id"] != gone]
+
+        cases = {"control misjudged": (flip("CTRL:A:1", "K1", True, ("m1",)), "control"),
+                 "candidate regresses": (flip("new-1", "K2", False), "regresses"),
+                 "null verdict": (lambda d: d["verdicts"][0].update(verdict=None), "malformed"),
+                 "non-boolean": (flip("new-1", "K1", "true"), "malformed"),
+                 "missing verdict": (lambda d: d["verdicts"].pop(), "exactly one verdict"),
+                 "duplicate verdict": (duplicate, "exactly one verdict"),
+                 "one grader": (one_grader, "2 graders"),
+                 "sample from another tree": (other_tree, "tree"),
+                 "too few runs": (drop_sample, "3 runs"),
+                 "hidden sample": (lambda d: d["samples"].pop(), "key does not match")}
+        for name, (edit, reason) in cases.items():
+            with self.subTest(name):
+                rc, out = self.gate(edit)
+                self.assertEqual(rc, 1, name)
+                self.assertIn(reason, out)
+
+    def test_rubric_without_a_failing_control_fails(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = Repo(t)
+            config = json.loads(json.dumps(CONFIG))
+            config["A"]["controls"][1]["expect"]["K2"] = True
+            r.write("evals/x/t-config.json", json.dumps(config))
+            r.commit("rubric lands first")
+            r.write("skills/alpha/SKILL.md", SKILL.format(n="alpha") + "extra\n")
+
+            def k2_true(d):
+                for v in d["verdicts"]:
+                    v["verdict"]["K2"] = True
+            r.grading(r.digest("alpha"), k2_true)
+            r.evidence(r.row("alpha"))
+            r.commit("candidate")
+            rc, out = r.run("--base", "HEAD~1")
+            self.assertEqual(rc, 1)
+            self.assertIn("needs a passing and a failing control", out)
 
     def test_malformed_manifest_fails(self):
         cases = {"unknown verdict": lambda r: [json.dumps(r.row("alpha", blind="PASS"))],

@@ -10,8 +10,8 @@ evals/skill-evidence.jsonl for its exact current tree digest with decision adopt
 controls pass and blind complete, pointing at an existing results file.
 Removing or renaming a top-level Skill (AGENTS.md breaking migration) also
 requires a CHANGELOG.md change.
-The row binds a recorded outcome to the exact candidate; reviewers still check the
-results file behind it.
+An adopt row must also name its blind_grade.py artifacts (proof); the outcome is
+recomputed from them, and their rubric must already be on the base.
 """
 import argparse
 import hashlib
@@ -127,7 +127,10 @@ def load_manifest(errors):
         except json.JSONDecodeError:
             errors.append(f"{MANIFEST}:{n}: not JSON")
             continue
+        proof = row.pop("proof", None) if isinstance(row, dict) else None
         bad = (not isinstance(row, dict) or set(row) != set(FIELDS)
+               or proof is not None and not (isinstance(proof, dict) and set(proof) == {"tag", "baseline", "candidate"}
+                                             and all(isinstance(v, str) and v for v in proof.values()))
                or any(allowed and row[k] not in allowed for k, allowed in FIELDS.items())
                or not all(isinstance(row[k], str) and row[k] for k in FIELDS))
         if bad:
@@ -135,11 +138,70 @@ def load_manifest(errors):
         elif not committed(row["results"]):
             errors.append(f"{MANIFEST}:{n}: results {row['results']} must be a repo-relative file committed at HEAD")
         else:
-            rows.append(row)
+            rows.append({**row, "proof": proof})
     return rows, errors
 
 
+def recompute(proof, tree, base):
+    """Why the committed blind_grade.py artifacts do not support adopting `tree`; None if they do.
+
+    Reads <tag>-config.json (rubric and controls), -samples.json, -key.json and -verdicts.jsonl
+    at HEAD. This rejects a claim its own artifacts contradict; it cannot detect forged artifacts.
+    """
+    def show(ref, part):
+        return subprocess.run(["git", "show", f"{ref}:{proof['tag']}-{part}"], cwd=ROOT,
+                              capture_output=True, text=True, check=True).stdout
+    try:
+        rubric = show("HEAD", "config.json")
+        samples, key = json.loads(show("HEAD", "samples.json")), json.loads(show("HEAD", "key.json"))
+        verdicts = [json.loads(line) for line in show("HEAD", "verdicts.jsonl").splitlines()]
+    except (subprocess.CalledProcessError, json.JSONDecodeError):
+        return f"grading artifacts {proof['tag']}-* are missing or not JSON at HEAD"
+    try:
+        if show(base, "config.json") != rubric:
+            raise ValueError
+    except (subprocess.CalledProcessError, ValueError):
+        return "the rubric must already be on the base unchanged; land rubric edits in an earlier change"
+    config, by_label = json.loads(rubric), {s["label"]: s for s in samples}
+    controls = {f"CTRL:{c}:{n}": (c, ctl["expect"]) for c, v in config.items() for n, ctl in enumerate(v["controls"])}
+    if len(by_label) != len(samples) or sorted(key.values()) != sorted([*by_label, *controls]):
+        return "key does not match the samples and controls one to one"
+    models = {v["model"] for v in verdicts}
+    if len(models) < 2:
+        return "needs at least 2 graders"
+    if sorted((v["model"], v["id"]) for v in verdicts) != sorted((m, i) for m in models for i in key):
+        return "needs exactly one verdict per grader and item"
+
+    arms = {proof["baseline"]: {}, proof["candidate"]: {}}
+    for v in verdicts:
+        label, got = key[v["id"]], v["verdict"]
+        case = controls[label][0] if label in controls else by_label[label]["case"]
+        items = config[case]["items"]
+        if not isinstance(got, dict) or set(got) != {*items, "note"} or any(type(got[k]) is not bool for k in items):
+            return f"malformed verdict for {label}"
+        if label in controls:
+            if any(got[k] != want for k, want in controls[label][1].items()):
+                return f"control {label} misjudged by {v['model']}"
+            continue
+        arm = label.rsplit("-", 1)[0]
+        if arm == proof["candidate"] and by_label[label].get("tree") != tree:
+            return f"sample {label} was not run on tree {tree}"
+        if arm in arms:
+            for k in items:
+                arms[arm].setdefault((case, k), []).append(got[k])
+    old, new = arms[proof["baseline"]], arms[proof["candidate"]]
+    if not new or old.keys() != new.keys() or min(map(len, [*old.values(), *new.values()])) < 3 * len(models):
+        return "baseline and candidate need the same cases with at least 3 runs each"
+    for case in {c for c, _ in new}:
+        wants = [ctl["expect"] for ctl in config[case]["controls"]]
+        if not all({True, False} <= {w.get(k) for w in wants} for k in config[case]["items"]):
+            return f"case {case} needs a passing and a failing control for every item"
+    worse = [f"{c}.{k}" for c, k in sorted(new) if sum(new[c, k]) * len(old[c, k]) < sum(old[c, k]) * len(new[c, k])]
+    return f"candidate regresses on {', '.join(worse)}" if worse else None
+
+
 def check_evidence(base):
+    fork = subprocess.run(["git", "merge-base", base, "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
     diff = subprocess.run(["git", "diff", "--name-status", f"{base}...HEAD", "--", "skills/"],
                           capture_output=True, text=True, check=True).stdout.splitlines()
     changed, structural = set(), False
@@ -165,8 +227,14 @@ def check_evidence(base):
         if not matches:
             errors.append(f"skills/{name} changed; {MANIFEST} has no row for tree {d} "
                           "(missing or stale evidence for this exact candidate)")
-        elif not any(r["decision"] == "adopt" and r["controls"] == "pass" and r["blind"] == "complete"
-                     for r in matches):
+            continue
+        adopted = [r for r in matches if (r["decision"], r["controls"], r["blind"]) == ("adopt", "pass", "complete")]
+        if adopted:
+            r = adopted[-1]
+            why = recompute(r["proof"], d, fork) if r["proof"] else "adopt needs proof {tag, baseline, candidate}"
+            if why:
+                errors.append(f"skills/{name} tree {d}: {why}")
+        else:
             r = matches[-1]
             errors.append(f"skills/{name} tree {d}: evidence is decision={r['decision']} controls={r['controls']} "
                           f"blind={r['blind']}; needs adopt/pass/complete")
