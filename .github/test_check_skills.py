@@ -142,6 +142,8 @@ class StaticTest(unittest.TestCase):
             self.assertEqual(r.run(), (0, "OK\n"))
             r.write("AGENTS.md", "示例\n\n  ````md\n  ```\n  [x]: docs/missing.md\n  ````\n")
             self.assertEqual(r.run(), (0, "OK\n"))
+            r.write("AGENTS.md", "```md\n  ```~\n[x](docs/missing.md)\n```\n")
+            self.assertEqual(r.run(), (0, "OK\n"))
             r.write("AGENTS.md", "```\ncode\n```\n\n[x](docs/missing.md)\n\n```\ncode\n```\n")
             self.assertEqual(r.run()[0], 1)
 
@@ -393,11 +395,31 @@ class EvidenceTest(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertIn("cannot resolve the comparison commit", out)
 
+    def test_unchanged_symlink_keeps_the_base_digest(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = Repo(t)
+            (r.root / "skills/alpha/alias.txt").symlink_to("references/a.md")
+            r.commit("base with a symlink")
+            r.base_tree = r.digest("alpha")
+            r.write("skills/alpha/SKILL.md", SKILL.format(n="alpha") + "extra\n")
+            r.grading(r.digest("alpha"))
+            r.evidence(r.row("alpha"))
+            r.commit("candidate")
+            self.assertEqual(r.run("--base", "HEAD~1"), (0, "OK\n"))
+
+    def test_empty_manifest_has_no_rows(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = Repo(t)
+            r.evidence()
+            r.commit("empty manifest")
+            self.assertEqual(r.run("--base", "HEAD~1"), (0, "OK\n"))
+
     def test_new_skill_is_compared_with_no_skill(self):
         with tempfile.TemporaryDirectory() as t:
             r = Repo(t)
-            r.write("skills/gamma/SKILL.md", SKILL.format(n="gamma"))
             r.write("skills/gamma/references/a.md", "ok\n")
+            r.commit("reference material before the Skill exists")
+            r.write("skills/gamma/SKILL.md", SKILL.format(n="gamma"))
             r.write("README.md", "| [A](skills/alpha/SKILL.md) [B](skills/beta/SKILL.md) [G](skills/gamma/SKILL.md) |\n")
             r.base_tree = "none"
             r.grading(r.digest("gamma"))

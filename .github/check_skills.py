@@ -16,6 +16,7 @@ recomputed from them, and their rubric must already be on the base.
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -28,7 +29,7 @@ CURRENT_GLOBS = ["skills/*/SKILL.md", "skills/*/references/*.md", "evals/lauren-
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)|^\s{0,3}\[[^\]]+\]:\s*<?([^>\s]+)>?", re.M)
 
 
-FENCE = re.compile(r"^ {0,3}(`{3,}(?!`)|~{3,}(?!~))[^\n]*\n.*?^ {0,3}\1[`~]*[ \t]*$", re.M | re.S)
+FENCE = re.compile(r"^ {0,3}((`|~)\2{2,}(?!\2))[^\n]*\n.*?^ {0,3}\1\2*[ \t]*$", re.M | re.S)
 
 
 def entry_table(text):
@@ -94,15 +95,17 @@ def check_static():
 
 
 def digest(name, ref=None):
-    """Tree digest of a Skill in the working tree, or at a git ref ("none" if absent there)."""
+    """Tree digest of a Skill in the working tree, or at a git ref ("none" without a SKILL.md there).
+    A symlink counts as its target path, which is what git stores."""
     root = ROOT / "skills" / name
     if ref:
         names = git("ls-tree", "-r", "-z", "--name-only", ref, "--", f"skills/{name}/").decode().split("\0")[:-1]
         files = [(ROOT / n, git("show", f"{ref}:{n}")) for n in names]
-        if not files:
+        if root / "SKILL.md" not in dict(files):
             return "none"
     else:
-        files = [(p, p.read_bytes()) for p in root.rglob("*") if p.is_file()]
+        files = [(p, os.readlink(p).encode() if p.is_symlink() else p.read_bytes())
+                 for p in root.rglob("*") if p.is_symlink() or p.is_file()]
     h = hashlib.sha256()
     for p, data in sorted(files):
         if "__pycache__" not in p.parts:
@@ -131,7 +134,7 @@ def committed(rel, ref="HEAD"):
 
 def jsonl(text):
     # not splitlines(): U+2028 and friends are legal inside JSON strings
-    return text.removesuffix("\n").split("\n")
+    return text.removesuffix("\n").split("\n") if text else []
 
 
 def load_manifest(errors):

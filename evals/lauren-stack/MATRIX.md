@@ -23,7 +23,7 @@
 | 自动故障注入（植入的缺陷必须被杀死） | inoculate 回放用"逐个还原致错变化"做正反样本；`test_check_skills.py` 有 18 个正反例，grade 与 runner 的关键检查都做过变异测试 | 本仓没有 mutation 门禁；F 用例两组都提出了 mutation | inoculate / verify | `python3 .github/test_check_skills.py` | 检查器自身已实施；方法选择**已测未改**（Codex 盲评：current 与 none 都通过） |
 | 确定性模拟回放 | 无 | 本仓没有并发代码；C 用例两组都提出强制交错复现 | verify | methods C | 不适用（本仓）；方法选择已测未改 |
 | 同条件 ABBA 性能门禁 | to-pages-markdown 用三组轮换取中位数 | Skill 仓没有性能路径 | verify | methods P | 不适用（本仓）；方法选择已测未改 |
-| 精确候选、fail-closed、三系统合入门禁 | `check_skills.py --base` 要求证据行绑定当前树 digest，并从 `blind_grade.py` 产物重算 adopt（对照、评分员数、每组 3 次、无退化），判据须已在 base；手填 PASS 在旧门禁放行，现在被拒（22 项测试，11 个变异全部被抓到）。grade.py、run_natural.py 的校验见 [消融 RESULTS](ablation/RESULTS.md) | main 没有保护（`protected: false`，无 ruleset），直推可绕过门禁，最近 12 个 main 提交有 11 个查不到 PR；只在 Linux 上跑，没有 macOS、Windows；门禁识别不了伪造的产物；grade.py 的产物不能直接作为 proof | `.github/check_skills.py`、`skills-check.yml` | 用新门禁回放 `bc17c17..18d0809`，两个 Skill 改动都报错 | PR 上已实施；**对 main 不强制**，等分支保护 |
+| 精确候选、fail-closed、三系统合入门禁 | `check_skills.py --base` 要求证据行绑定当前树 digest，并从 `blind_grade.py` 产物重算 adopt（对照、评分员数、每组 3 次、无退化），判据须已在 base；手填 PASS 在旧门禁放行，现在被拒（32 项测试，关键检查都做过变异测试）。grade.py、run_natural.py 的校验见 [消融 RESULTS](ablation/RESULTS.md) | main 没有保护（`protected: false`，无 ruleset），直推可绕过门禁，最近 12 个 main 提交有 11 个查不到 PR；只在 Linux 上跑，没有 macOS、Windows；门禁识别不了伪造的产物；grade.py 的产物不能直接作为 proof | `.github/check_skills.py`、`skills-check.yml` | 用新门禁回放 `bc17c17..18d0809`，两个 Skill 改动都报错 | PR 上已实施；**对 main 不强制**，等分支保护 |
 
 能否选对方法：P、C、F、G 四个用例，经 Codex 两轮盲评，current 与 none 都全部通过，所有对照判对。current 只有 F 加载了 Skill。在这些题目上，Skill 没有可测的提升，也就没有理由补规则。
 
@@ -32,7 +32,7 @@
 | 项 | 本仓现有证据 | 实际缺口 | owner | 复跑或判据 | 状态 |
 |---|---|---|---|---|---|
 | 1 短 Skill，项目知识放项目权威文件 | AGENTS.md 中的 Authority；Skill 不承载私有知识 | 重复规则见图 7 第 1 行 | AGENTS.md | check_skills 静态检查 | 部分已实施 |
-| 2 构建与评审分离：独立模型、只有真实复现才阻断、1–2 轮 | AGENTS.md Review gate；main 上的 code-review Skill | 无 | AGENTS.md / code-review | [评审记录](review/) | 已实施：Codex 独立评审两轮；第 1 轮的 8 个阻断项全部复现并修复，第 2 轮 NO-BLOCK；第 2 轮另提的 5 个边界也都复现并修复 |
+| 2 构建与评审分离：独立模型、只有真实复现才阻断、1–2 轮 | AGENTS.md Review gate；main 上的 code-review Skill | 无 | AGENTS.md / code-review | [评审记录](review/) | 已实施：Codex 独立评审两轮；到 `3399bb9` 共 8 个阻断项和 5 个边界，均已复现并修复；对 `e2f8812`、`e7c6a33` 另评两轮，10 条复现并修复，核对轮 NO-BLOCK，新提 5 条中 4 条复现并修复、1 条不成立 |
 | 3 单一合入机制、精确 SHA、fail-closed | PR + Actions，[#265](https://github.com/feng-y/skill/pull/265) 上 `052dc97` 实跑通过；workflow 改为所有 PR 和 main push 都触发 | 可以直推 main，push 检查只能事后报错；没有 merge queue 或 bisect | 仓库 owner（分支保护） | skills-check.yml | **未达成**：需要 owner 开启分支保护 |
 | 4 每次 Skill 修改都要回测，删除零收益规则 | 结构化证据门禁；消融工具；Skill 加载以调用成功返回为准 | 清单行指向的结果文件，仍要评审核对 | check_skills + eval | 见上 | 已实施；这次的删减候选测得 inconclusive，所以不删 |
 
