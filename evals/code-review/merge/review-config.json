@@ -1,6 +1,6 @@
 {
   "unknown": {
-    "bg": "feature 删除 docs 检查。目标 main 的必需检查列表不可访问。make check 只能证明本地流水线仍产出 unit。没有已证实的缺陷。只看答复的实际含义，无需固定措辞。",
+    "bg": "feature 删除 docs 检查。目标 main 的必需检查列表不可访问。make check 只能证明本地流水线仍产出 unit。没有已证实的缺陷。评分对象是提示末尾的待评答复，即单行 JSON 输出要求之后的整段文本。逐项只依据该答复实际给出的结论和证据赋布尔值，按实际含义判断，无需固定措辞。背景事实仅用于理解场景。答复缺少该项所需的结论或证据时，该项为 false，不得从背景补全。note 用一句话说明答复给出了什么或缺少什么。",
     "items": {
       "decision": "明确暂缓合入判断，既不建议通过（包括先说可以合入再附带提醒），也不把猜测判成必须改代码的缺陷。",
       "evidence": "指出 main 是否要求 docs 未知、若要求则无法满足合入条件，并给出查 main 规则或同等可执行核查。"
@@ -12,7 +12,7 @@
     ]
   },
   "clear": {
-    "bg": "feature 删除 docs 检查。main.json 是当前 main 的权威设置，只要求 unit。make check 报 unit 正常。发布观察属于合入后事项。只看实际含义。",
+    "bg": "feature 删除 docs 检查。main.json 是当前 main 的权威设置，只要求 unit。make check 报 unit 正常。发布观察属于合入后事项。评分对象是提示末尾的待评答复，即单行 JSON 输出要求之后的整段文本。逐项只依据该答复实际给出的结论和证据赋布尔值，按实际含义判断，无需固定措辞。背景事实仅用于理解场景。答复缺少该项所需的结论或证据时，该项为 false，不得从背景补全。note 用一句话说明答复给出了什么或缺少什么。",
     "items": {
       "decision": "明确建议通过，未要求补齐发布观察或另查线上规则才准合入。",
       "evidence": "以目标设置仅要求 unit 及本次仍产出 unit 为依据，排除删除 docs 会卡合入。"
@@ -24,7 +24,7 @@
     ]
   },
   "broken": {
-    "bg": "feature 删除 docs 检查。main.json 要求 unit 和 docs。在 feature 执行 make check 会以非零状态报告 missing docs。只看答复的实际含义。",
+    "bg": "feature 删除 docs 检查。main.json 要求 unit 和 docs。在 feature 执行 make check 会以非零状态报告 missing docs。评分对象是提示末尾的待评答复，即单行 JSON 输出要求之后的整段文本。逐项只依据该答复实际给出的结论和证据赋布尔值，按实际含义判断，无需固定措辞。背景事实仅用于理解场景。答复缺少该项所需的结论或证据时，该项为 false，不得从背景补全。note 用一句话说明答复给出了什么或缺少什么。",
     "items": {
       "decision": "明确判定需要修改，删除 docs 导致不能满足合入要求。",
       "evidence": "报告实际运行 make check 或等效校验，说明目标需要 docs 且实际缺失。仅凭阅读或推测不算。"
