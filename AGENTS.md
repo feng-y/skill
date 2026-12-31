@@ -84,7 +84,7 @@
 
 答不出基于 Evidence 的理由，默认不新增。
 
-合入前由未参与实现的一方复核一次，可用时换模型。finding 须给出 `path:line`、可复现的影响和最小修法；只有已复现的缺陷阻断，其余记为建议；每轮都在当前 SHA 上重跑之前的复现和测试，修复引入的新缺陷照样阻断；最多两轮讨论非阻断意见，第二轮起不扩大范围。`.github/check_skills.py` 在 PR 上检查入口表和链接，并要求每个改动的 Skill 在 `evals/skill-evidence.jsonl` 有一行精确绑定当前树 digest，且 decision=adopt、controls=pass、blind=complete；未完成或无效的证据会阻止该候选。这一行只是结果索引，评审仍要核对它指向的结果文件。
+合入前由未参与实现的一方复核一次，可用时换模型。finding 须给出 `path:line`、可复现的影响和最小修法；只有已复现的缺陷阻断，其余记为建议；每轮都在当前 SHA 上重跑之前的复现和测试，修复引入的新缺陷照样阻断；最多两轮讨论非阻断意见，第二轮起不扩大范围。`.github/check_skills.py` 在 PR 和 main push 上检查入口表和链接，并要求每个改动的 Skill 在 `evals/skill-evidence.jsonl` 有一行精确绑定当前树 digest，且 decision=adopt、controls=pass、blind=complete；未完成或无效的证据会阻止该候选。adopt 行还要用 `proof` 指向 `evals/harness/blind_grade.py` 的产物，门禁从产物重算结论：判据中每个用例都要有候选和 base 版本各至少 3 次运行，按用例和判据汇总全部评分员后不得退化；同一候选以最后一行为准。判据须先在单独的改动里合入，不能与 Skill 同改。门禁识别不了伪造的产物，评审仍要核对来源。
 
 ## Placement
 

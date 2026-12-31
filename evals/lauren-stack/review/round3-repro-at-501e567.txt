@@ -1,0 +1,40 @@
+### 1 rc=0
+different: (1, 'FAIL skills/alpha tree 4a2c6604a1f77824: candidate regresses on A.K1\n1 failure(s)\n')
+same: (1, 'FAIL skills/alpha tree 4a2c6604a1f77824: baseline and candidate must be different arms\n1 failure(s)\n')
+
+### 2 rc=0
+(0, 'OK\n')
+
+### 3 rc=0
+(1, 'FAIL skills/alpha tree b37171d2dffc86a3: the rubric must already be on the base unchanged; land rubric edits in an earlier change\n1 failure(s)\n')
+
+### 4 rc=0
+(1, 'FAIL skills/alpha tree b37171d2dffc86a3: baseline and candidate each need at least 3 runs of every case in the rubric\n1 failure(s)\n')
+
+### 5 rc=0
+(1, 'FAIL skills/alpha tree 4a2c6604a1f77824: evidence is decision=reject controls=pass blind=complete; needs adopt/pass/complete\n1 failure(s)\n')
+
+### 6 rc=0
+False False True
+
+### 7 rc=1
+
+/unittest/case.py", line 845, in assertEqual
+    assertion_func(first, second, msg=msg)
+  File "/usr/lib/python3.10/unittest/case.py", line 838, in _baseAssertEqual
+    raise self.failureException(msg)
+AssertionError: 2 != 0 : usage: grade.py [-h] --runs RUNS [RUNS ...] --cases CASES [CASES ...] --rubric
+                RUBRIC --controls CONTROLS --launcher LAUNCHER [LAUNCHER ...]
+                [--model MODEL] [--passes PASSES] --out OUT
+grade.py: error: case ids name files; unsafe: ['../key']
+### 8 rc=0
+frozen 16
+(0, 'OK\n')
+
+### 9 rc=0
+label: (1, 'FAIL skills/alpha tree 4a2c6604a1f77824: sample label new-oops is not <arm>-<n>\n1 failure(s)\n')
+note: (1, 'FAIL skills/alpha tree 4a2c6604a1f77824: malformed verdict for old-1\n1 failure(s)\n')
+
+### 10 rc=0
+(0, 'OK\n')
+

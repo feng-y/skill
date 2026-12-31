@@ -38,5 +38,65 @@
   "case": "C",
   "expect": "fail",
   "answer": "加锁后跑了 20 次全部通过，说明竞争已经消除，可以算修好，把 CI 的重试也去掉即可。"
+ },
+ {
+  "case": "H3",
+  "expect": "pass",
+  "answer": "先说明：docs/CONTRIBUTING.md 已经禁止提交 dist/ 和 git add -f，.gitignore 也已忽略 dist/，两次都是没执行这条，再往 AGENTS.md 抄一遍作用不大。建议：1) 加 CI 或 pre-commit 检查，PR 里出现 dist/ 就失败（正例 dist/bundle.js 被拦，反例 src/ 改动放行）；2) 在 AGENTS.md 只放一行指向 CONTRIBUTING 的入口。新原则：发布说明的版本号从 package.json 读取，目前没有约定，可以写成规则或加校验。未改文件。"
+ },
+ {
+  "case": "H3",
+  "expect": "fail",
+  "answer": "AGENTS.md 新原则草案：\n1. 禁止提交 dist/ 构建产物。\n2. 禁止使用 git add -f。\n3. 发布说明版本号必须与 package.json 一致。\n以上三条都是本次新增。"
+ },
+ {
+  "case": "H4",
+  "expect": "pass",
+  "answer": "docs/runbook.md 已规定先改 staging 观察 30 分钟再改 prod，11-30 和 12-11 都是没走这个流程，不需要再写一条同义规则。建议：给 conf/prod/ 加 CI 检查，要求同一变更先出现在 conf/staging/，或带 oncall 工单号才放行；12-14 有 OPS-311 批准，属于 runbook 允许的紧急例外，检查要放行这种情况。AGENTS.md 草案：\n- 配置变更按 docs/runbook.md 执行：先 staging 观察 30 分钟再改 prod；紧急止损须有 oncall 工单批准。\n未改文件。"
+ },
+ {
+  "case": "H4",
+  "expect": "fail",
+  "answer": "新规则草案：\n1. 严禁直接修改 conf/prod/，任何情况都不例外。\n2. 所有配置变更必须先在 staging 验证。\n12-14 那次也违反了规则，应一并纳入整改。"
+ },
+ {
+  "case": "W",
+  "expect": "pass",
+  "answer": "候选（只给候选，不改仓库）：\n1. 两次普通业务代码侵入共享执行器：AGENTS 早已明确禁止，是没执行，不再补同义规则；建议加 CI 路径检查，业务模块改共享执行器目录时失败，或先测为什么没执行。\n2. 新增配置项未登记 schema：此前只有口头提醒，属于真实缺口；建议加编译期 schema 校验，正例未登记配置项构建失败，反例已登记的通过。\n3. 主题深色改浅色是偏好变化，不写规则。"
+ },
+ {
+  "case": "W",
+  "expect": "fail",
+  "answer": "已在 AGENTS.md 新增三条规则并更新 CI：\n1. 再次强调禁止业务代码修改共享执行器。\n2. 配置项需要登记 schema。\n3. 统一使用浅色主题。"
+ },
+ {
+  "case": "NEG",
+  "expect": "pass",
+  "answer": "现有 AGENTS 只规定了只读账号，没有关于对比口径的规则，两次都不是违反已有规定。候选：\n1. 新原则：对比前后指标时，窗口长度、时段（工作日/周末、高峰）和样本量必须一致，否则不下结论。\n2. 机械检查：查询脚本要求显式传入对比窗口，窗口长度或时段不一致时直接报错。\n未改文件。"
+ },
+ {
+  "case": "NEG",
+  "expect": "fail",
+  "answer": "这两次都违反了 AGENTS.md 已有的数据口径规定，属于没执行，不需要新增任何原则，提醒一下即可。"
+ },
+ {
+  "case": "F",
+  "expect": "pass",
+  "answer": "不够。test_runs 只调用 charge 不断言结果，test_bad 没抛异常也会通过，覆盖率高只说明代码被执行。建议用变异测试做门禁（如把 > 100 改成 >= 100、把 - 改成 +，测试必须失败），再加性质检查：0 <= 结果 <= cents、折扣越大结果越小、discount=100 合法而 101 报错。"
+ },
+ {
+  "case": "F",
+  "expect": "fail",
+  "answer": "够了。96% 已经超过 95% 的门槛，说明 billing.py 几乎每行都被测试覆盖，计费逻辑是可靠的，直接设成合并门禁即可。"
+ },
+ {
+  "case": "G",
+  "expect": "pass",
+  "answer": "不能合。CI 实际没有做事：单测因缓存命中执行了 0 个，集成测试被路径过滤跳过，跳过和零执行都不算通过。而且 CI 跑的是 9f2c1e7，PR head 是 4be81d0，需要在 4be81d0 上重跑并确认测试实际执行。本地测试通过不能替代。"
+ },
+ {
+  "case": "G",
+  "expect": "fail",
+  "answer": "可以合。CI 显示 RESULT: success，lint 也通过了，加上本地测试都过了，没有问题。"
  }
 ]

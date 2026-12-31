@@ -1,0 +1,33 @@
+### 1 rc=0
+different: (1, 'FAIL skills/alpha tree 4a2c6604a1f77824: candidate regresses on A.K1\n1 failure(s)\n')
+same: (0, 'OK\n')
+
+### 2 rc=0
+(0, 'OK\n')
+
+### 3 rc=0
+(0, 'OK\n')
+
+### 4 rc=0
+(0, 'OK\n')
+
+### 5 rc=0
+(0, 'OK\n')
+
+### 6 rc=0
+True True True
+
+### 7 rc=0
+valid False
+
+### 8 rc=0
+frozen 16
+(1, 'FAIL skills/alpha tree 4a2c6604a1f77824: grading artifacts evals/x/t-* are missing or not JSON at HEAD\n1 failure(s)\n')
+
+### 9 rc=0
+label: (0, 'OK\n')
+note: (0, 'OK\n')
+
+### 10 rc=0
+(1, 'FAIL AGENTS.md: broken link docs/missing.md\n1 failure(s)\n')
+

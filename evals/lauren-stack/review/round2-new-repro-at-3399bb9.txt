@@ -1,0 +1,42 @@
+### 2
+rc=0
+stdout:
+(0, 'OK\n')
+stderr:
+
+
+### 3
+rc=1
+stdout:
+
+stderr:
+bash: line 9: warning: here-document at line 1 delimited by end-of-file (wanted `PY')
+  File "<stdin>", line 8
+    repo.write("AGENTS.md", "Markdown 示例\n\n
+                            ^
+SyntaxError: unterminated string literal (detected at line 8)
+
+### 4
+rc=0
+stdout:
+evals/fixture-results (0, 'OK\n')
+evals/fixture-results/dangling.md (0, 'OK\n')
+stderr:
+
+
+### 8
+rc=0
+stdout:
+True True True
+stderr:
+
+
+### 10
+rc=0
+stdout:
+valid False
+stderr:
+
+### 3（围栏内的命令单独执行，抽取时被截断后重跑）
+(0, 'OK\n')
+### 10 at e2f8812 (verdict location after fix) valid True mapping has case True

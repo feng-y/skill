@@ -20,14 +20,18 @@ def skills_digest(skills):
 
 def tree_identity(root):
     """commit_bound only when root is a git toplevel whose skills/ has no staged,
-    unstaged or untracked change; otherwise the arm is an uncommitted tree known
+    unstaged, untracked or ignored (but copied) file; otherwise the arm is an uncommitted tree known
     only by its digest (e.g. a generated ablation arm or a dirty checkout)."""
     def git(*a):
         p = subprocess.run(["git", "-C", str(root), *a], capture_output=True, text=True)
         return p.stdout.strip() if p.returncode == 0 else None
     top = git("rev-parse", "--show-toplevel")
     head = git("rev-parse", "HEAD") if top and pathlib.Path(top).resolve() == root.resolve() else None
-    clean = head is not None and git("status", "--porcelain", "--untracked-files=all", "--", "skills") == ""
+    status = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "-z", "--no-renames",
+                             "--untracked-files=all", "--ignored", "--", "skills"], capture_output=True, text=True)
+    # ignored files are copied into the workspace too; only __pycache__ is excluded from both
+    pending = [e for e in status.stdout.split("\0")[:-1] if "__pycache__" not in pathlib.PurePosixPath(e[3:]).parts]
+    clean = head is not None and status.returncode == 0 and not pending
     return {"commit_bound": clean, "git": head if clean else None, "dirty_head": None if clean else head,
             "skills_sha256": skills_digest(root / "skills")}
 

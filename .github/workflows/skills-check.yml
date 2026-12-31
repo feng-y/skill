@@ -1,16 +1,10 @@
 name: Skill surface check
+# No path filter: a required check that never starts would block the PR forever.
+# The push run only reports a direct push to main; it cannot stop one.
 on:
   pull_request:
-    paths:
-      - 'skills/**'
-      - 'evals/**'
-      - 'README.md'
-      - 'AGENTS.md'
-      - 'CLAUDE.md'
-      - 'CHANGELOG.md'
-      - '.github/check_skills.py'
-      - '.github/test_check_skills.py'
-      - '.github/workflows/skills-check.yml'
+  push:
+    branches: [main]
 permissions:
   contents: read
 jobs:
@@ -27,7 +21,10 @@ jobs:
       - name: Checker controls
         run: python3 .github/test_check_skills.py -v
       - name: Static surfaces and candidate-bound evidence
-        run: python3 .github/check_skills.py --base "origin/${{ github.base_ref }}"
+        env:
+          FLAG: ${{ github.event_name == 'push' && '--before' || '--base' }}
+          REF: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref) }}
+        run: python3 .github/check_skills.py "$FLAG" "$REF"
       - name: Relocated transcript reader
         run: python3 evals/wake/test_reader.py
       - name: Runner identity and Skill-load parsing (no model calls)

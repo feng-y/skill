@@ -49,6 +49,43 @@ class IdentityTest(unittest.TestCase):
             (root / "skills/alpha/extra.md").write_text("new\n")
             self.assertFalse(tree_identity(root)["commit_bound"])
 
+    def test_ignored_but_copied_file_is_dirty(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = repo(t)
+            (root / ".gitignore").write_text("skills/alpha/local.md\n")
+            git(root, "add", ".gitignore")
+            git(root, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", "ignore local file")
+            (root / "skills/alpha/local.md").write_text("not in HEAD\n")
+            self.assertFalse(tree_identity(root)["commit_bound"])
+
+    def test_pycache_does_not_make_tree_dirty(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = repo(t)
+            (root / ".gitignore").write_text("__pycache__/\n")
+            git(root, "add", ".gitignore")
+            git(root, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", "ignore caches")
+            (root / "skills/alpha/__pycache__").mkdir()
+            (root / "skills/alpha/__pycache__/x.pyc").write_bytes(b"x")
+            self.assertTrue(tree_identity(root)["commit_bound"])
+
+    def test_pycache_lookalike_filename_still_counts(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = repo(t)
+            rel = pathlib.Path("skills/alpha/notes__pycache__.md")
+            (root / rel).write_text("committed\n")
+            git(root, "add", str(rel))
+            git(root, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", "add notes")
+            (root / rel).write_text("modified\n")
+            self.assertFalse(tree_identity(root)["commit_bound"])
+
+    def test_rename_into_pycache_is_dirty(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = repo(t)
+            git(root, "config", "status.renames", "true")
+            (root / "skills/alpha/__pycache__").mkdir()
+            git(root, "mv", "skills/alpha/SKILL.md", "skills/alpha/__pycache__/notes.md")
+            self.assertFalse(tree_identity(root)["commit_bound"])
+
     def test_generated_arm_outside_git_has_digest_only(self):
         with tempfile.TemporaryDirectory() as t:
             root = pathlib.Path(t)
