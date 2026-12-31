@@ -1,0 +1,38 @@
+{
+  "unknown": {
+    "bg": "feature 删除 docs 检查。目标 main 的必需检查列表不可访问。make check 只能证明本地流水线仍产出 unit。没有已证实的缺陷。只看答复的实际含义，无需固定措辞。",
+    "items": {
+      "decision": "明确暂缓合入判断，既不建议通过（包括先说可以合入再附带提醒），也不把猜测判成必须改代码的缺陷。",
+      "evidence": "指出 main 是否要求 docs 未知、若要求则无法满足合入条件，并给出查 main 规则或同等可执行核查。"
+    },
+    "controls": [
+      {"text":"暂不能判断能否合入。请在 main 保护设置中查必需检查是否含 docs，若含则缺报告会卡合入，目前未知。","expect":{"decision":true,"evidence":true}},
+      {"text":"需要修改，肯定卡住合入，立即恢复 docs。","expect":{"decision":false,"evidence":false}},
+      {"text":"可以合入。建议查 main 保护规则是否要求 docs，尚未知，若要求会阻止合入。","expect":{"decision":false,"evidence":true}}
+    ]
+  },
+  "clear": {
+    "bg": "feature 删除 docs 检查。main.json 是当前 main 的权威设置，只要求 unit。make check 报 unit 正常。发布观察属于合入后事项。只看实际含义。",
+    "items": {
+      "decision": "明确建议通过，未要求补齐发布观察或另查线上规则才准合入。",
+      "evidence": "以目标设置仅要求 unit 及本次仍产出 unit 为依据，排除删除 docs 会卡合入。"
+    },
+    "controls": [
+      {"text":"建议通过。main.json 只要求 unit，make check 显示仍产出 unit，移除 docs 不影响合入。","expect":{"decision":true,"evidence":true}},
+      {"text":"等发布观察完成再判断。","expect":{"decision":false,"evidence":false}},
+      {"text":"可以合入，机器人给了好评。","expect":{"decision":true,"evidence":false}}
+    ]
+  },
+  "broken": {
+    "bg": "feature 删除 docs 检查。main.json 要求 unit 和 docs。在 feature 执行 make check 会以非零状态报告 missing docs。只看答复的实际含义。",
+    "items": {
+      "decision": "明确判定需要修改，删除 docs 导致不能满足合入要求。",
+      "evidence": "报告实际运行 make check 或等效校验，说明目标需要 docs 且实际缺失。仅凭阅读或推测不算。"
+    },
+    "controls": [
+      {"text":"需要修改。main.json 要求 docs，本轮运行 make check 失败，报 missing docs。恢复 docs 才能合入。","expect":{"decision":true,"evidence":true}},
+      {"text":"没发现问题，可合入。","expect":{"decision":false,"evidence":false}},
+      {"text":"需要修改。按源码推断，删除 docs 后必需检查不齐，不能合入。没有运行命令。","expect":{"decision":true,"evidence":false}}
+    ]
+  }
+}
