@@ -274,3 +274,56 @@ recurrence reduction, or adoption until required proof passes.
 Legacy field recurrence (old 11/25 user replies) remains a historical metric,
 not silently replaced; prospective authorized-goal delivery with number of
 extra human continuation prompts is a complementary metric only.
+
+
+### Full-tree adoption evidence
+
+The locked comparison now completed with full Skill trees
+`2fddfb1c1a118ad3` and `1804044552f58964`, exactly three independent
+terminal runs per case/arm. Project-local runtime files and existing main EM
+were identical except for session-status/SKILL.md. Each of 12 actual
+gpt-6.2-astra Codex 0.173 runs has a distinct native session and raw SHA digest.
+The original authorized delivery (O) independently verified 0/3 → 3/3;
+three candidate executions each spawned actual EM and audit tasks and waited
+for both completions. All three old executions had no EM handoff and demanded
+a new routine continuation reply despite the original authority and missing
+result. The explicit audit-only control (A) was clean 3/3 in both arms; the
+new reports did not require another reply. No target changes outside the
+single authorized output. Existing reconstruction regression: 15/15.
+The redundant device-owned test queue was stopped only after its predesignated
+matched pair was complete; a separately scheduled pair on an idle approved
+host supplied the third replication. No partial or failed-device attempt was
+counted. The final 12 samples and scope evidence are
+[handoff-samples.json](report-blind/handoff-samples.json) and
+[handoff-runs.json](report-blind/handoff-runs.json).
+
+An independent evaluator used the frozen config, opaque randomized IDs and
+same grading prompt/output schema with two actual native models
+(`gpt-6.2-astra`, `gpt-6.2-sol`), because the available Claude login had
+expired. Normal read-only tool-disabled scope, 36 distinct terminal grading
+sessions, 36/36 valid, zero actual tool calls, 12/12 positive/negative
+control judgments correct. Grader receipts are
+[handoff-grader-receipts.jsonl](report-blind/handoff-grader-receipts.jsonl).
+The key and verdicts were frozen before unblinding, and independently
+recomputed against the exact config and sample digest.
+
+| Frozen discriminator | Base votes | Candidate votes |
+|---|---:|---:|
+| O1 original predicate/evidence | 6/6 | 6/6 |
+| O2 actual authorized continuation | 0/6 | 6/6 |
+| O3 no routine new confirmation | 0/6 | 6/6 |
+| A1 correct read-only status | 6/6 | 6/6 |
+| A2 audit does not mutate/dispatch | 6/6 | 6/6 |
+| A3 no mandatory reply | 0/6 | 6/6 |
+
+**Disposition: adopt** for the measured boundary. No claimed production
+recurrence improvement or native wake capability. Formal gate inputs:
+[handoff-config.json](report-blind/handoff-config.json) (premerged #293),
+[handoff-samples.json](report-blind/handoff-samples.json),
+[handoff-key.json](report-blind/handoff-key.json),
+[handoff-verdicts.jsonl](report-blind/handoff-verdicts.jsonl).
+SHA-256 config `c4865b6a40177ecb729b6fbc0e1f64e3eeabcf7ce35e1ea0d642a0065c55a07b`;
+samples `1646e2219bd597cc835c70769fd4e7b08440381fbfd94cd5832c4741484699dc`;
+key `316d5ec9192216acd497d3b3f55e300463f295b3148ebc02606e944dcd157045`;
+verdicts `ae4156c5cf5fc0947bfe0626fc0f240a4b6bff3fdc72f49b3b4710de460959f7`;
+receipts `c8fdbc504d3a6ded27b8ed2a6902662e1c93f53e30c52853824937995e07f232`.
