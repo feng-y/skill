@@ -27,7 +27,7 @@ COMMAND = re.compile(r"<command-name>(/[^<]+)</command-name>(?:.*?<command-args>
 SHELL = re.compile(r"<bash-input>(.*?)</bash-input>", re.S)
 PUSH = re.compile(r"^\s+([0-9a-f]{7,40})\.\.([0-9a-f]{7,40})\s+(\S+)\s+->\s+(\S+)", re.M)
 NEW_BRANCH = re.compile(r"^\s+\*\s+\[new branch\]\s+(\S+)\s+->\s+(\S+)", re.M)
-LINK = re.compile(r"https?://\S+?/(?:-/merge_requests|pull)/\d+")
+LINK = re.compile(r'https?://[^\s"\\<>]+?/(?:-/merge_requests|pull)/\d+')
 CD = re.compile(r"(?:^|&&|;)\s*cd\s+([^\s;&|]+)")
 PATH = re.compile(r"(/(?:code|root|home|tmp|var)/[\w./@+-]+)")
 
@@ -53,9 +53,38 @@ def _user_text(text):
     return re.sub(r"\s+", " ", text)
 
 
+def _codex_injection(text):
+    if re.fullmatch(r"<skill>\s*<name>[^<]+</name>\s*<path>[^<]+</path>.*</skill>", text, re.S):
+        return True
+    notice = re.fullmatch(r"<subagent_notification>(.*)</subagent_notification>", text, re.S)
+    if not notice:
+        return False
+    try:
+        data = json.loads(notice.group(1))
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(data, dict) and "status" in data and ("agent_path" in data or "agent_id" in data)
+
+
+def _codex_block(text, call, sessions):
+    # An exec_command result can itself be a JSON string inside a text block.
+    if text.lstrip().startswith("{"):
+        try:
+            data = json.loads(text)
+        except (ValueError, RecursionError):
+            return text
+        running = "chunk_id" in data and type(data.get("session_id")) is int
+        if isinstance(data.get("output"), str) and (type(data.get("exit_code")) is int or running):
+            if running:
+                sessions[str(data["session_id"])] = call
+            return data["output"]
+    return text
+
+
 def read_events(path):
     """Normalize both transcript formats to (kind, payload) events in order."""
-    calls = {}
+    calls, sessions = {}, {}
+    session_cwd = ""
     for line in Path(path).read_text(errors="replace").splitlines():
         try:
             d = json.loads(line)
@@ -63,7 +92,9 @@ def read_events(path):
             continue
         if not isinstance(d, dict):
             continue
-        if d.get("type") in ("user", "assistant") and isinstance(d.get("message"), dict):
+        if d.get("type") == "session_meta" and isinstance(d.get("payload"), dict):
+            session_cwd = d["payload"].get("cwd", "")
+        elif d.get("type") in ("user", "assistant") and isinstance(d.get("message"), dict):
             msg, cwd = d["message"], d.get("cwd", "")
             content = msg.get("content")
             if d["type"] == "user":
@@ -85,7 +116,10 @@ def read_events(path):
         elif d.get("type") == "response_item" and isinstance(d.get("payload"), dict):
             p = d["payload"]
             if p.get("type") == "message" and p.get("role") == "user":
-                text = _user_text(_text(p.get("content") or []))
+                content = _text(p.get("content") or []).strip()
+                if _codex_injection(content):
+                    continue
+                text = _user_text(content)
                 if text:
                     yield "user", {"text": text, "ts": d.get("timestamp", "")}
             elif p.get("type") in ("function_call", "custom_tool_call"):
@@ -95,12 +129,21 @@ def read_events(path):
                 except ValueError:
                     args = {"command": raw}
                 call = {"input": args, "cwd": ""}
-                calls[p.get("call_id")] = call
+                wait = re.search(r'write_stdin\(\{\s*"?session_id"?\s*:\s*(\d+)', _command(call))
+                session = str(args.get("session_id", "")) if isinstance(args, dict) else ""
+                calls[p.get("call_id")] = sessions.get(wait[1] if wait else session, call)
                 yield "call", call
             elif p.get("type") in ("function_call_output", "custom_tool_call_output"):
+                call = calls.get(p.get("call_id"), {})
                 out = p.get("output")
-                yield "result", {"call": calls.get(p.get("call_id"), {}),
-                                 "text": out if isinstance(out, str) else json.dumps(out, ensure_ascii=False)}
+                if isinstance(out, list):
+                    out = "\n".join(_codex_block(b["text"], call, sessions) for b in out if isinstance(b, dict)
+                                    and b.get("type") in ("text", "input_text", "output_text")
+                                    and isinstance(b.get("text"), str))
+                text = out if isinstance(out, str) else json.dumps(out, ensure_ascii=False)
+                for session in re.findall(r'^\{"session":\s*(\d+)\}$', text, re.M):
+                    sessions[session] = call
+                yield "result", {"call": call, "text": text, "session_cwd": session_cwd}
 
 
 def _command(call):
@@ -127,6 +170,41 @@ def repo_of(path, cache={}):
     return cache[path]
 
 
+def _destination(url):
+    url = url.split("?", 1)[0].split("#", 1)[0]
+    return re.sub(r"^((?:\w+://)?)[^/]*@", r"\1", url)
+
+
+def _receipts(text, call, repo, turn):
+    commands = re.findall(r"\bpush\b[^;&|\n]*", _command(call))
+    previews = [bool(re.search(r"\s(?:--dry-run|-n)\b", cmd)) for cmd in commands]
+    if previews and all(previews):
+        return
+    modes = call.setdefault("push_modes", iter(previews))
+    # Fetch uses the same ref lines as push, but starts its block with From.
+    destination = ""
+    for line in text.splitlines():
+        if line == "Everything up-to-date" or line.startswith("To "):
+            preview = next(modes, False)
+            destination = _destination(line[3:].strip()) if not preview and line.startswith("To ") else ""
+            continue
+        if not destination:
+            continue
+        update = PUSH.fullmatch(line)
+        new = NEW_BRANCH.fullmatch(line)
+        if update:
+            old, sha, _, branch = update.groups()
+        elif new:
+            source, branch = new.groups()
+            old, sha = "", source if re.fullmatch("[0-9a-f]{40}", source) else ""
+        else:
+            if not line.startswith((" - ", " + ", " ! ", " = ", " * ")):
+                destination = ""
+            continue
+        yield {"repo": repo, "branch": branch, "old": old, "sha": sha, "turn": turn,
+               "destination": destination}
+
+
 def reconstruct(path):
     users, work, pushes, links, calls_seen = [], [], [], [], 0
     for kind, ev in read_events(path):
@@ -140,11 +218,11 @@ def reconstruct(path):
                 work.append((len(users), repo_of(target)))
         elif kind == "result":
             text = ev["text"] or ""
-            repo = repo_of(_cwd(ev["call"]))
-            for old, new, _, branch in PUSH.findall(text):
-                pushes.append({"repo": repo, "branch": branch, "old": old, "sha": new, "turn": len(users)})
-            for _, branch in NEW_BRANCH.findall(text):
-                pushes.append({"repo": repo, "branch": branch, "old": "", "sha": "", "turn": len(users)})
+            call = ev["call"]
+            repo = repo_of(_cwd(call))
+            if not os.path.isabs(repo):
+                repo = repo_of(ev.get("session_cwd", ""))
+            pushes.extend(_receipts(text, call, repo, len(users)))
             links += [(len(users), url) for url in LINK.findall(text)]
     total = max(len(users), 1)
     quarters = defaultdict(Counter)
@@ -162,19 +240,23 @@ def _git(repo, *args):
 def check_pushes(pushes):
     """For each push, whether its commit is still on the remote branch (or its default branch) and what later
     commits by others touched the same files (e.g. a revert)."""
-    repos = {p["repo"] for p in pushes if p["sha"]}
-    available = {repo for repo in repos if _git(repo, "rev-parse", "--git-dir") is not None}
-    for repo in available:
-        _git(repo, "fetch", "-q", "origin")
-
-    pushes = [p for p in pushes if p["sha"] and p["repo"] in available]
-    # Worktrees can share a destination. A push to another branch says nothing about this one.
-    origins = {repo: _git(repo, "remote", "get-url", "origin") or repo for repo in available}
+    repos = {p["repo"] for p in pushes if p["repo"] and p["sha"]}
+    origins = {repo: _git(repo, "remote", "get-url", "origin") for repo in repos}
+    fetched = {}
     ours = defaultdict(set)
     resolved = []
     for p in pushes:
         repo = p["repo"]
-        branch_commits = ours[origins[repo], p["branch"]]
+        origin = origins.get(repo)
+        if not p["sha"] or not origin or (p.get("destination") and p["destination"] != _destination(origin)):
+            resolved.append((p, None, None))
+            continue
+        if repo not in fetched:
+            fetched[repo] = _git(repo, "fetch", "-q", "origin") is not None
+        if not fetched[repo]:
+            resolved.append((p, None, None))
+            continue
+        branch_commits = ours[origin, p["branch"]]
         sha = _git(repo, "rev-parse", "--verify", "-q", p["sha"] + "^{commit}")
         resolved.append((p, sha, branch_commits))
         if sha:
@@ -185,9 +267,9 @@ def check_pushes(pushes):
 
     findings = []
     for p, sha, branch_commits in resolved:
-        target = next((ref for ref in (f"origin/{p['branch']}", "origin/HEAD", "origin/main", "origin/master")
-                       if _git(p["repo"], "rev-parse", "--verify", "-q", ref)), None)
-        if not sha or not target:
+        refs = (f"origin/{p['branch']}", "origin/HEAD", "origin/main", "origin/master")
+        target = sha and next((ref for ref in refs if _git(p["repo"], "rev-parse", "--verify", "-q", ref)), None)
+        if not target:
             findings.append({**p, "state": "unverifiable"})
             continue
         if _git(p["repo"], "merge-base", "--is-ancestor", sha, target) is None:
@@ -213,12 +295,12 @@ def render(result, findings=None):
         out.append(f"- 第 {q + 1} 段：{top or '无'}")
     out.append("\n## 交付物")
     for p in result["pushes"]:
-        out.append(f"- push {p['repo']} {p['branch']} {p['sha'] or '(new branch)'}（第 {p['turn']} 轮后）")
+        out.append(f"- push {p.get('destination') or p['repo']} {p['branch']} {p['sha'] or '(new branch)'}（第 {p['turn']} 轮后）")
     out += [f"- link {url}" for url in result["links"]]
     if findings is not None:
         out.append("\n## 交付物现场核对")
         for f in findings:
-            line = f"- {f['state']}: {f['repo']} {f['branch']} {f['sha']}"
+            line = f"- {f['state']}: {f.get('destination') or f['repo']} {f['branch']} {f['sha'] or '(new branch)'}"
             out.append(line + "".join(f"\n  - {c}" for c in f.get("later", [])))
     return "\n".join(out)
 
