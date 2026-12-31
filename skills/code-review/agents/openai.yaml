@@ -1,4 +1,4 @@
 interface:
   display_name: "Code Review"
-  short_description: "独立评审改动，只为能复现的问题阻断，最多两轮"
-  default_prompt: "使用 $code-review 评审这次改动：按仓库约定和需求检查，阻断项附上实际跑过的复现，最多两轮。"
+  short_description: "独立评审改动，只为确证的问题阻断，缺关键事实时不下结论，非阻断争论最多两轮"
+  default_prompt: "使用 $code-review 评审这次改动：按仓库约定和需求检查，阻断项附上实际跑过的复现，缺关键事实时列出待验证项，非阻断意见最多讨论两轮。"
