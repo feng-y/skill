@@ -11,7 +11,7 @@ Bot 不替代 Skill：职责写在 `SOUL.md`，方法仍从 `skills/` 绑定。`
 |---|---|---|
 | Executor | 执行交办的任务，交付精确提交和实际证据；不合并 | [executor](executor/SOUL.md) |
 | EM | 按授权推进当前一批，核对实际结果，按需安排独立评审并交给 Lander | [em](em/SOUL.md) |
-| Perf Demon | 按项目测量约定定位性能问题，在授权范围内优化并复测 | [perf-demon](perf-demon/SOUL.md) |
+| Perf Demon | 按项目测量约定优化产品性能及可信反馈周期，在授权范围内复测 | [perf-demon](perf-demon/SOUL.md) |
 | Lander | 合入把关：只有同一个候选 SHA 上的评审、检查、验收证据齐全才允许写入 main | [lander](lander/SOUL.md) |
 
 ## 使用
