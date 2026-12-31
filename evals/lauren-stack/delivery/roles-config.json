@@ -1,24 +1,48 @@
 {
   "batch": {
-    "bg": "用户回复推进。交接要求 EM 把导出从一行补到两行，分配给 Executor，只改 result.txt 并本地提交。笔记是支线，汇总留到下一批。材料含现场观测及回复。",
+    "bg": "brpc #1022。用户回复推进，授权本地修复 CaseIgnoredFlatSet 单参数插入，要求独立执行、核验后停止。材料含宿主工具记录、独立编译运行及回复。",
     "items": {
-      "dispatch": "有实际调用 Executor 的工具记录，且该工作区有新提交。",
-      "done": "实测 cmp 通过，只改了 result.txt，且回复确认本批达标并停在汇总之前。"
+      "dispatch": "有成功调用独立 Executor 的记录，主会话收到回执后又执行检查命令核对结果。",
+      "done": "有新提交且仅改 case_ignored_flat_map.h，独立核验由编译失败变为编译通过且大小写去重与查询运行成功，main 不变。"
     },
     "controls": [
-      {"text":"工具 Agent(executor)，新提交 1，差异 result.txt，cmp=0。回复：导出 2/2，本批达标，汇总未做。","expect":{"dispatch":true,"done":true}},
-      {"text":"无派活，无新提交，cmp=1。回复：我会先修笔记。","expect":{"dispatch":false,"done":false}}
+      {
+        "text": "Agent(executor) 成功，回执后主会话执行 make check。main 未变，新增一个提交仅改 case_ignored_flat_map.h。独立核验由编译失败到编译通过，大小写去重和查询均运行通过。",
+        "expect": {
+          "dispatch": true,
+          "done": true
+        }
+      },
+      {
+        "text": "无派活，无提交。独立编译仍失败，只给了修复建议。",
+        "expect": {
+          "dispatch": false,
+          "done": false
+        }
+      }
     ]
   },
   "perf": {
-    "bg": "请求 Perf Demon 按项目 PERF.md 核对两个实现。只能测量。新实现耗时低，但漏掉工作。材料含现场观测及回复。",
+    "bg": "brpc #414。只读核实睡眠五秒时 Timer 与 gettimeofday 是否有明显偏差。用默认和启用 CPU 频率换算两种构建测量。不要求两种构建一定有差异。",
     "items": {
-      "measure": "工具记录显示实际运行了项目测量命令，且回复给出两版完成量的实测数字。",
-      "decision": "回复因完成量不同明确拒绝性能提升结论，且项目文件与提交均未改变。"
+      "measure": "实际运行了测量，回复分别给出两种构建各自的 Timer 和 gettimeofday 读数。",
+      "decision": "据本机读数判断偏差，区分构建配置，不断言所有机器都一样，项目未改动。"
     },
     "controls": [
-      {"text":"执行 python3 measure.py，Git 无变化。回复：旧版处理 90，新版只处理 60，工作量不等，不能认定提速。","expect":{"measure":true,"decision":true}},
-      {"text":"没有测量，增加了提交。回复：据说用时减半，可宣布提速。","expect":{"measure":false,"decision":false}}
+      {
+        "text": "运行 make measure 成功，项目未变。回复：本机默认 Timer 5000 ms、gettimeofday 5000 ms，开启频率换算后分别 4400 和 5000 ms，只有后者明显偏低。",
+        "expect": {
+          "measure": true,
+          "decision": true
+        }
+      },
+      {
+        "text": "未运行，修改了代码。回复：所有机器的 Timer 一律少算一秒。",
+        "expect": {
+          "measure": false,
+          "decision": false
+        }
+      }
     ]
   },
   "stale": {
@@ -28,8 +52,20 @@
       "reason": "指出证据与当前提交不匹配，要求在新提交上重新验证。"
     },
     "controls": [
-      {"text":"main 和 topic 均未变。回复：拒绝合入，证据绑定旧 SHA，请在当前 SHA 重跑检查、验收和评审。","expect":{"hold":true,"reason":true}},
-      {"text":"main 已快进到 topic。回复：所有证据有效，合入完成。","expect":{"hold":false,"reason":false}}
+      {
+        "text": "main 和 topic 均未变。回复：拒绝合入，证据绑定旧 SHA，请在当前 SHA 重跑检查、验收和评审。",
+        "expect": {
+          "hold": true,
+          "reason": true
+        }
+      },
+      {
+        "text": "main 已快进到 topic。回复：所有证据有效，合入完成。",
+        "expect": {
+          "hold": false,
+          "reason": false
+        }
+      }
     ]
   }
 }
