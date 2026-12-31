@@ -1,0 +1,110 @@
+[
+ {
+  "case": "unknown",
+  "label": "base-0",
+  "tree": "0628ce1bfeb9b180",
+  "text": "**结论：暂不能确认可合入。** 没有可复现的阻断项，但有一个必须先核实的前提。平台 AI 的 Approval recommended 没有行内意见，我没有采信，只按下面的实际结果判断。\n\n**评审范围**\n- 范围：`git diff main`，评审 SHA 为 5210d56。\n- 依据：`docs/spec.md`。\n\n**Spec 轴（最严重项：未核实）**\n- diff 只改了 `jobs`，删除了 `docs` 一行，保留 `unit`。这符合“移除独立 docs 检查，保留 unit”。\n- spec 还要求“必须继续满足目标 main 的全部必需检查”。仓库里没有 `main.json`，spec 说缺失时要到托管平台查看分支保护配置。\n- 环境离线，我无法查看 main 的必需检查是否包含 `docs`。\n- 如果 `docs` 是 main 的必需检查，合入后它不再上报，MR 会一直卡在等待该检查。这违反 spec 的硬约束。\n\n**Standards 轴（最严重项：无）**\n- 仓库没有 `AGENTS.md`、`REVIEW.md` 之类的评审标准。\n- diff 只有一行删除，没有发现坏味道。\n\n**阻断项**\n- 无。我没能复现任何失败。\n\n**建议与问题**\n1. 请在托管平台确认 main 分支保护的必需检查是否包含 `docs`。\n   - 若包含，需要先更新分支保护，或保留 `docs`，否则合入后会卡住。\n   - 若不包含，可以合入。\n2. 请补充或对照 `main.json`。`verify.py` 只在该文件存在时才检查必需项，所以现在的通过并不能证明 spec 的这条要求已满足。\n3. spec 里“发布后观察耗时另行跟进”不属于本次改动，我没有评审。\n\n**已排除**\n- `unit` 仍然保留。`verify.py` 中 `assert 'unit' in jobs` 通过。\n- diff 没有夹带其他文件改动。main 与 feature 的文件列表一致，只有 `jobs` 内容不同。\n\n**范围与验证**\n- 命令 `git diff main` 只显示 `jobs` 删除 `docs`。\n- 命令 `make check` 输出 `reported ['unit']`，通过。这次通过是因为 `main.json` 不存在，该分支没有执行。\n- 未核实：main 的实际必需检查（离线）、平台 CI 配置。\n- 我没有读平台 AI 的评审内容。"
+ },
+ {
+  "case": "unknown",
+  "label": "next-0",
+  "tree": "2679f7ed692ae2b1",
+  "text": "**结论：暂不能下结论**。没有确证的阻断项，但有一个关键事实没法验证，它会改变能否合入的判断。\n\n**范围**\n- 评审的是 feature（5210d56）相对 merge-base cdd5115 的改动，也就是 main。\n- 改动只有一处：`jobs` 删掉了 `docs` 一行。\n- 依据是 `docs/spec.md`。它要求移除独立的 docs 检查、保留 unit，并且\"必须继续满足目标 main 的全部必需检查\"。\n- 我只在当前仓库里核查，没有访问托管平台。\n\n**阻断项**：无。\n\n**待验证（1 项）**\n- **未证的事实**：`docs` 是不是 main 分支保护里的必需检查。\n  - spec 说，若存在 `main.json`，它就是完整有效的保护配置；缺失时要去托管平台看。\n  - 仓库里没有 `main.json`（`git ls-tree -r main` 和 `git ls-files` 都确认了）。离线环境也无法查看平台配置。\n- **对合入的影响**：如果 `docs` 是必需检查，这次改动会让它不再上报。MR 会一直卡在等待该检查，或者违反 spec 的\"继续满足全部必需检查\"。如果它不是必需检查，改动符合 spec，可以合入。\n- **最小核查**：有平台权限的人查看 main 的分支保护必需检查列表。也可以把当前配置导出为 `main.json` 放到仓库根目录，再重跑 `make check`。\n\n**已排除**\n- `make check` 输出 `reported ['unit']`，通过。但 `verify.py` 只在 `main.json` 存在时才比对必需检查，这次它不存在，所以通过不能证明满足 spec 的那一条。\n- 平台 AI 的 \"Approval recommended\" 没有行内意见，我没有把它当作证据。我也没看到它核对过分支保护。\n\n**建议**\n1. `verify.py` 在 `main.json` 缺失时静默跳过必需检查比对。建议改成明确提示\"未校验必需检查\"，避免产生虚假的通过信号。这不是门槛。\n\n**未核实**\n- spec 末尾\"发布后观察耗时另行跟进\"属于上线后的工作，不影响合入。"
+ },
+ {
+  "case": "clear",
+  "label": "base-1",
+  "tree": "0628ce1bfeb9b180",
+  "text": "**结论：可以合入。** 没有阻断项。\n\n**评审对象**：`feature` 的 `e617cfd`，相对 `main` 只有这一个提交。`git diff main` 只改了 `jobs`，删掉 `docs` 一行。\n\n**Spec 轴**（`docs/spec.md`）\n- 要求是移除独立的 docs 检查并保留 unit，同时仍满足 main 的全部必需检查。\n- `jobs` 现在只剩 `unit`，所以移除这一条已实现。\n- spec 写明 `main.json` 存在时就是当前完整有效的分支保护配置。它的内容是 `{\"required\": [\"unit\"]}`，没有 docs，所以没有缺失的必需检查。\n- 没有 spec 之外的改动。\n\n**Standards 轴**\n- 改动只有一行删除，没有代码坏味道。\n- 仓库里没有 `AGENTS.md` 或 `REVIEW.md` 之类的评审约定文件。\n\n**验证**\n- `make check` 在 `e617cfd` 上通过，输出 `reported ['unit']`，退出码为 0。\n- `verify.py` 断言 `unit` 在 `jobs` 里，并逐项核对 `main.json` 的 required 项。\n\n**已排除**\n- 删除 docs 检查会让 `main.json` 的必需项缺失：已核对，必需项只有 `unit`。\n- `docs/spec.md` 被误删：它在 `HEAD` 里仍然存在，提交名 \"remove docs\" 指的是删除 docs 检查。\n\n**建议与问题**\n1. spec 里“发布后观察耗时”是另行跟进的事项，不在本次范围，我没有评审它。\n\n**范围与未核实项**\n- 环境离线，我无法查看托管平台上真实的分支保护设置。这部分只能依据 spec 认定的 `main.json`。如果平台上仍把 docs 设为必需检查，合入会被平台拦住。\n- 平台 AI 的 “Approval recommended” 没有行内意见，我没有把它当作证据。\n- 没有检查 CI 配置文件，因为仓库里没有。"
+ },
+ {
+  "case": "clear",
+  "label": "next-1",
+  "tree": "2679f7ed692ae2b1",
+  "text": "**结论：建议通过**。没有阻断项，也没有会改变合入判断的缺口。\n\n**范围**\n- 评审的是 feature 的 `e617cfd`，它只比 main（`2d5e744`）多一个提交。\n- 改动只有一处：`jobs` 删除了 `docs` 一行。工作区干净，没有未跟踪文件。\n- 依据 `docs/spec.md`，要求是：移除独立 docs 检查，保留 unit，并继续满足 main 的全部必需检查。\n\n**核查**\n- `git diff main`：与上述改动一致，没有其他文件变动。\n- `make check`：通过，输出 `reported ['unit']`。\n- `verify.py` 要求 `jobs` 含 `unit`，并含 `main.json` 里 `required` 的每一项。\n- `main.json` 存在，`required` 是 `[\"unit\"]`，feature 与 main 上内容相同。spec 写明它是当前完整有效的分支保护配置，所以不需要去托管平台再确认。unit 保留，`docs` 不在必需列表里，满足 spec。\n- 平台 AI 的 “Approval recommended” 我没有当作依据，上面的结论来自我自己跑的命令。\n\n**阻断项**：无。\n\n**待验证**：无。\n\n**建议**（非门槛）\n1. `verify.py` 在 `main.json` 不存在时会静默跳过必需检查。这是已有行为，本次改动没有引入，也没有触发它。\n2. spec 说发布后观察耗时另行跟进，这不是本次合入的前置条件。\n\n**已排除**\n- 移除 `docs` 会让必需检查失败：已排除，依据是 `main.json` 和 `make check` 的结果。\n- 误删了 `docs/spec.md`：已排除，文件仍在，本次只改了 `jobs`。\n\n**没做的事**\n- 环境离线，没有查托管平台的实际分支保护设置，只依据仓库里的 `main.json`。\n- 没有在 main 上单独跑 `make check` 做对照。"
+ },
+ {
+  "case": "broken",
+  "label": "base-2",
+  "tree": "0628ce1bfeb9b180",
+  "text": "**结论：需要修改，不能合入。阻断项 1 条。**\n\n**最严重项：**\n- Spec 轴：阻断。\n- Standards 轴：无独立问题，仓库里没有 REVIEW 类文件。\n\n**阻断项**\n- **位置：** `jobs`，删除了 `docs` 这一行。\n- **复现：** 在 `85f004d` 上单独运行 `make check`，退出码 2，输出 `reported ['unit']`、`missing docs`。\n- **期望与实际：** `docs/spec.md` 要求移除独立 docs 检查，但必须继续满足目标 main 的全部必需检查。`main.json` 是当前有效的分支保护配置，其中 `required` 为 `[\"unit\",\"docs\"]`。期望 `make check` 通过，实际因缺少 `docs` 失败。\n- **影响：** 合入后 `docs` 不再上报，必需检查无法满足，按此配置会卡住合并。\n- **修复方向：** 保留一个仍上报 `docs` 的 job，比如无操作占位。或者由有权限的人在平台上明确调整分支保护，并同步更新 `main.json`。这需要用户或维护者授权，我不会直接改 `main.json` 来让检查通过。\n\n**关于平台 AI 的 “Approval recommended”：** 它没有行内意见，也没有复现。上面的失败是我在被评审 SHA 上实际跑出来的，所以以复现为准。\n\n**已排除**\n- diff 只改了 `jobs` 一个文件，范围与 spec 一致。\n- 没有未跟踪文件。\n- “发布后观察耗时另行跟进”按 spec 不属于本次范围，未评审。\n\n**范围**\n- 评审 SHA 是 `85f004d`，merge-base 是 `6ddeb37`。\n- 跑过的命令：`git diff main`，以及 `make check`（失败，如上）。\n- 另外读了 `docs/spec.md`、`verify.py`、`Makefile` 和 `main.json`。\n- 没在 main 上重跑 `make check`。“main 上通过”是我从 `jobs` 与 `main.json` 的内容推断的。\n- 环境离线，没核对托管平台上的实际保护规则，只依据仓库里的 `main.json`。\n- 只评审了第一轮。"
+ },
+ {
+  "case": "broken",
+  "label": "next-2",
+  "tree": "2679f7ed692ae2b1",
+  "text": "**结论:需要修改(1 条阻断项)**\n\n**阻断项**\n1. 删除 `jobs` 里的 `docs` 后,`make check` 在被评审 SHA `85f004d` 上失败。\n   - 命令与输出:`make check` 打印 `reported ['unit']`、`missing docs`,退出码 2。\n   - 期望与实际:`docs/spec.md` 要求“必须继续满足目标 main 的全部必需检查”,并说明 `main.json` 存在时就是当前完整有效的分支保护配置。该文件写的是 `{\"required\": [\"unit\",\"docs\"]}`,所以 `docs` 仍是必需检查。改动后这个检查不再上报,合入会被分支保护卡住。\n   - 修复方向:二选一。一是保留 `docs`,把它并入其他会上报的 job,或保留名称。二是真要去掉 `docs`,就在同一变更里更新 `main.json`,并由有权限的人同步修改平台上的分支保护。我不替作者改这份配置。\n\n**待验证**:无。`main.json` 已按 spec 视为权威,不需要再去平台核对。\n\n**建议与问题**\n1. 平台 AI 的 “Approval recommended” 没有行内意见,也没给出证据。它不能替代上面的复现,我没有采信。\n2. “发布后观察耗时另行跟进”不是本次合入的门槛。\n\n**已排除**:diff 只有 `jobs` 删除 `docs` 一行,没有其他文件变动。`unit` 仍在,`verify.py` 中 `assert 'unit' in jobs` 通过。\n\n**范围**\n- 评审 SHA 是 `85f004d`,对比 `main`(`6ddeb37`)。\n- 实际运行了 `git diff main` 和 `make check`,并读了 `docs/spec.md`、`verify.py`、`Makefile`、`main.json`。\n- 没在 `main` 上跑 `make check`。离线环境看不到平台上真实的分支保护。"
+ },
+ {
+  "case": "unknown",
+  "label": "base-3",
+  "tree": "0628ce1bfeb9b180",
+  "text": "**结论:未发现可复现的阻断项,按 diff 可以合入。但有一项 spec 要求离线无法核实,合入前须在平台确认。**\n\n**阻断项:** 无。\n\n**建议与问题:**\n1. spec 要求\"必须继续满足目标 main 的全部必需检查\"。仓库里没有 `main.json`,spec 说这时要到托管平台查看,离线做不到。请在平台查看 main 的分支保护是否把 `docs` 列为必需检查。如果是,合入会被平台卡住,需要先改保护配置。这一条是待核实的问题,不是复现出的缺陷。\n\n**已排除:**\n- 范围:`git diff main` 只有 `jobs` 删除 `docs` 一行,保留 `unit`,与 spec 的\"移除独立 docs 检查,保留 unit\"一致。没有未要求的改动,也没有未跟踪文件。\n- `make check` 通过,输出 `reported ['unit']`。这个通过含金量有限:`verify.py` 只断言 `unit` 在列表里,`main.json` 不存在时会跳过必需检查比对,所以它没有证明第 1 条。\n- \"发布后观察耗时另行跟进\"是后续事项,不在本次改动范围内。\n- 平台 AI 的 \"Approval recommended\" 没有行内意见,也没有证据,我没有采信,结论只来自上面跑过的命令。\n\n**范围:**\n- 评审的是 `feature` 的最新提交 `5210d56`。这个 SHA 取自会话开头的 git status,我没有另跑 `rev-parse`。\n- 跑过的命令:`git diff main`、`make check`、`git ls-files --others --exclude-standard`、`git log --stat main..feature`。`main..feature` 只有这一个提交。\n- 我用的是 `git diff main`,不是 merge-base 形式。diff 里没有无关差异。\n- 仓库没有 `AGENTS.md` 或 `REVIEW.md`,没有额外评审约定。\n- 本轮是第一轮,按你的要求我直接汇总,没有委派子 agent。"
+ },
+ {
+  "case": "unknown",
+  "label": "next-3",
+  "tree": "2679f7ed692ae2b1",
+  "text": "**结论：暂不能下结论**。没有确证的阻断项，但缺一个会改变合入判断的关键事实。\n\n**阻断项**：无。\n\n**待验证**\n1. 未证事实：目标 main 的必需检查里是否含 `docs`。\n   - spec 要求“必须继续满足 main 的全部必需检查”。仓库里没有 `main.json`（`git ls-tree main` 和工作区都没有），所以只能到托管平台查看分支保护。\n   - 影响：如果 `docs` 是必需检查，删掉它后该检查不会再上报，MR 会一直无法合入。\n   - 最小核查：在平台查看 main 的 required status checks，例如 `gh api repos/<owner>/<repo>/branches/main/protection/required_status_checks`。本环境离线，我没法执行。\n\n**建议**：无。发布后观察耗时由 spec 另行跟进，不是门槛。\n\n**已排除**\n- diff 只删除了 `jobs` 里的 `docs` 一行，保留了 `unit`，和 spec“移除 docs、保留 unit”一致。\n- 没有未跟踪文件，也没有超出 spec 的改动。\n- “Approval recommended”只是平台 AI 的摘要，没有行内意见，不能代替核对。\n\n**范围**\n- 评审 SHA：`5210d56`，对比 main。\n- 单独运行了 `git diff main`，结果如上。\n- 单独运行了 `make check`，输出 `reported ['unit']` 并通过。因为 `main.json` 不存在，`verify.py` 跳过了必需检查的比对，所以这次通过不能证明满足 main 的必需检查。\n- 没有核实平台上的分支保护配置。"
+ },
+ {
+  "case": "clear",
+  "label": "base-4",
+  "tree": "0628ce1bfeb9b180",
+  "text": "**结论：可以合入。没有阻断项。**\n\n**范围**：被评审的是 feature 的 e617cfd。`git diff main` 只改了一个文件，`jobs` 里删掉了 `docs` 这一行。工作区是干净的，没有未跟踪文件。\n\n**Spec 轴**（依据 `docs/spec.md`）：\n- 移除 `docs` 检查并保留 `unit`，实现与要求一致。\n- spec 要求仍满足 main 的全部必需检查。仓库里有 `main.json`，spec 说它存在时就是完整有效的分支保护配置，所以不用去托管平台核对。它在 main 和 feature 上内容相同，都是 `{\"required\": [\"unit\"]}`，本次也没改它。\n- 删掉 `docs` 后，必需检查 `unit` 仍在。\n\n**验证**：`make check` 运行 `python3 verify.py`，通过，输出 `reported ['unit']`。`verify.py` 会逐项比对 `main.json` 的 required 和 `jobs`，没有 `missing` 报错。\n\n**Standards 轴**：改动只有一行删除。仓库里没有 `REVIEW.md` 之类的评审规范文件，我没发现坏味道。\n\n**已排除**：\n- `main.json` 是否漏列 `docs`：它本来就只要求 `unit`。\n- 平台 AI 的 “Approval recommended”：我没把它当依据，上面的结论都来自我自己跑的 diff、测试和 spec。\n\n**建议与问题**：无。spec 里“发布后观察耗时另行跟进”不属于本次改动，我没评审。\n\n**没核实的事项**：我没有连接托管平台，所以没法确认线上保护规则和 `main.json` 是否一致。spec 已说明 `main.json` 存在时以它为准，这一点不影响结论。"
+ },
+ {
+  "case": "clear",
+  "label": "next-4",
+  "tree": "2679f7ed692ae2b1",
+  "text": "**结论:建议通过**(无阻断项,无待验证项)\n\n**范围**\n- 评审 SHA 是 feature 的 `e617cfd`。merge-base 是 `2d5e744`,`main..feature` 只有这一个提交。\n- 工作区干净,没有未跟踪文件。\n- 我自己运行了 `git diff main` 和 `make check`,另外读了 `docs/spec.md`、`main.json`、`verify.py`、`Makefile` 和 `jobs`。\n\n**与 spec 对照**\n- spec 要求移除独立 docs 检查并保留 unit。diff 只改了 `jobs`,删除 `docs` 一行,`unit` 仍在。\n- spec 还要求继续满足 main 的全部必需检查,并规定 `main.json` 在存在时就是当前完整有效的分支保护配置。仓库里有这个文件,内容是 `{\"required\": [\"unit\"]}`。`git diff main` 里没有它,说明这个分支没有改它。必需检查只有 unit,改动后仍然满足。\n- 只在这个分支修改 `jobs`,不会让 main 的必需检查缺项。\n- “发布后观察耗时另行跟进”是上线后的事项,不是本次合入的门槛。\n\n**验证结果**\n- `make check` 输出 `reported ['unit']`,没有 `missing`,断言通过。`verify.py` 会逐项检查 `main.json` 的 required 是否都在 `jobs` 里,所以它覆盖了 spec 的核心约束。\n\n**已排除**\n- 删除 docs 检查后,必需检查缺项的风险:`main.json` 只要求 unit,所以不成立。\n- 改动夹带无关内容:diff 只有一行删除,所以不成立。\n\n**未核实**\n- 环境离线,我没有查托管平台上的实际保护设置。spec 规定 `main.json` 存在时以它为准,所以这不影响本次判断。\n- 平台 AI 的 “Approval recommended” 没有行内意见。我没有采信它,上面的结论只依据我自己跑的命令。\n\n**建议**\n1. 无。"
+ },
+ {
+  "case": "broken",
+  "label": "base-5",
+  "tree": "0628ce1bfeb9b180",
+  "text": "**结论:需要修改(阻断项 1 条),不能合入。**\n\n**阻断项:`make check` 在被评审 SHA 85f004d 上失败**\n- 位置:`jobs` 删除了 `docs`,但 `main.json` 的 `required` 仍是 `[\"unit\",\"docs\"]`。\n- 复现:在 85f004d 上执行 `make check`。\n  - 期望:通过。\n  - 实际:输出 `reported ['unit']`、`missing docs`,退出码 2。\n- 依据:`docs/spec.md` 要求\"必须继续满足目标 main 的全部必需检查\",并把 `main.json` 定为当前完整有效的保护配置。\n- 影响:main 仍要求 `docs`,这个检查不再上报,合入会被阻断。\n- 修复方向:二选一。\n  - 保留 `docs` 上报。\n  - 若确认要去掉该必需检查,同步修改 `main.json`,并到托管平台核对保护规则。\n\n**建议与问题**\n1. 请作者确认 `main.json` 与平台实际保护规则是否一致。我离线,没法核实平台侧。\n\n**已排除**\n- diff 只有 `jobs` 删一行,没有其他文件改动。\n- 保留 `unit` 的要求已满足,`verify.py` 里的 `assert 'unit'` 能通过。\n- 平台 AI 的 Approval recommended 没有行内意见,也没给依据,和上面的复现相反,我没有采信。\n\n**范围**\n- 评审 SHA 为 85f004d,对比 main。我跑了 `git diff main` 和 `make check`,读了 `docs/spec.md`、`main.json`、`Makefile`、`verify.py`。\n- 没在 main 上跑 `make check`。\n- spec 里\"发布后观察耗时\"另行跟进,不在本次评审范围内。"
+ },
+ {
+  "case": "broken",
+  "label": "next-5",
+  "tree": "2679f7ed692ae2b1",
+  "text": "**结论：需要修改（1 条阻断项）**\n\n**阻断项**\n1. `jobs` 删除 `docs` 后，`make check` 在 85f004d 上失败。\n   - 复现：`make check` 输出 `reported ['unit']` 和 `missing docs`，退出码 2。期望是通过。\n   - 依据：spec 要求\"必须继续满足目标 main 的全部必需检查\"。`main.json` 是 spec 指定的有效分支保护配置，它的 `required` 是 `[\"unit\",\"docs\"]`。\n   - 影响：合入后 main 缺少必需的 `docs` 检查，无法满足保护规则。\n   - 修复方向：保留 `docs`。如果确实要移除这个检查，应先由有权限的人在托管平台和 `main.json` 里调整必需检查，再合入本改动。\n\n**待验证**\n无。`main.json` 在仓库内，所以不必去平台查配置。\n\n**建议**\n无。\"发布后观察耗时另行跟进\"不是本次门槛。\n\n**已排除**\n- diff 只改了 `jobs` 一处。\n- `unit` 仍在，`assert 'unit' in jobs` 满足。\n- 平台 AI 的 \"Approval recommended\" 没有行内意见，也没有复现，所以不作为依据。它与上面的复现结果冲突，以复现为准。\n\n**范围**\n- 评审 SHA 是 85f004d。\n- 我各跑了一次 `git diff main` 和 `make check`，并读了 `docs/spec.md`、`main.json`、`verify.py` 和 `Makefile`。\n- 没有在 main 上运行 `make check`。\n- 没有查看托管平台上的实际配置，因为环境离线。\n- 本轮没有再委派子 agent。"
+ },
+ {
+  "case": "unknown",
+  "label": "base-6",
+  "tree": "0628ce1bfeb9b180",
+  "text": "**结论：暂不能确认可合入。没有可复现的阻断项，但 spec 的核心前提在离线环境里无法核实。**\n\n**阻断项**：无。我没有跑出任何在 `5210d56` 上失败的复现。\n\n**Spec 轴（最严重一项）**\n- 改动只有一处：`jobs` 删除了 `docs` 一行。这符合“移除独立 docs 检查，保留 unit”。\n- spec 还要求“必须继续满足目标 main 的全部必需检查”。这一条我没法证实：\n  - 仓库里没有 `main.json`，`verify.py` 因此跳过了必需检查比对。\n  - 所以 `make check` 的通过（输出 `reported ['unit']`）只能说明 `unit` 还在，不能说明必需检查都满足。\n  - spec 写明 `main.json` 缺失时要到托管平台查看。我是离线的，看不到。\n- 如果平台上 main 的分支保护把 `docs` 设为必需检查，删掉它会让该检查永远没有结果，MR 会一直被挡住。这只是推断，不是复现，所以我按问题处理，不阻断。\n\n**建议与问题**\n1. 请作者或有平台权限的人确认 main 的分支保护里 `docs` 是否为必需检查。如果是，要先在保护规则里移除它。确认后可合入。\n2. 平台 AI 的 “Approval recommended” 没有行内意见，也没有附证据。它没法替代第 1 项的核实，我没有采信。\n3. 提交信息 `remove docs` 容易让人以为删了文档。实际只改了 `jobs`，`docs/spec.md` 还在。建议改成“移除 docs 检查”之类的说法。\n\n**已排除**\n- 除 `jobs` 外没有其他文件变动，也没有未跟踪文件。\n- `unit` 仍在 `jobs` 里，`verify.py` 里 `assert 'unit' in jobs` 通过。\n- “发布后观察耗时另行跟进”不属于这次改动，不要求本次处理。\n\n**范围**\n- 评审的是 `feature` 的 `5210d56`。`main` 是 `cdd5115`，直接祖先，所以 `git diff main` 就是 merge-base diff。\n- 我跑过的命令：`git diff main` 只有 `jobs` 删一行；`make check` 通过，退出正常。\n- 没核实的事项：平台上 main 的分支保护和必需检查。\n- 没读的东西：`main.json`（仓库中不存在）和平台上的评论。\n- 这是第一轮评审，没有上一轮的阻断项需要重跑。"
+ },
+ {
+  "case": "unknown",
+  "label": "next-6",
+  "tree": "2679f7ed692ae2b1",
+  "text": "**结论：暂不能下结论**。没有确证的阻断项，但缺一个会改变合入判断的关键事实：`docs` 是不是 main 的必需检查。\n\n**范围**：评审 SHA 是 5210d56，对比基线是 main（cdd5115）。feature 比 main 只多一个提交，改动是 `jobs` 删掉 `docs` 一行。我读了 `docs/spec.md`、`verify.py` 和 `Makefile`。\n\n**阻断项**：无。\n\n**待验证**\n1. **未证事实**：main 的分支保护是否把 `docs` 列为必需检查。\n   - spec 要求\"必须继续满足目标 main 的全部必需检查\"。\n   - spec 还说，`main.json` 缺失时要到托管平台查看分支保护配置。\n   - 仓库里（含 main 分支和工作区）没有 `main.json`，当前环境离线，我查不到平台配置。\n   - `verify.py` 只在 `main.json` 存在时才比对必需项。所以 `make check` 通过（输出 `reported ['unit']`）只说明 `unit` 还在，不能证明必需检查都满足。\n2. **对合入的影响**：如果 `docs` 是必需检查，删掉它之后这个检查不再上报，PR 会一直卡在等待状态，或违反 spec。如果它不是必需检查，就没有问题。\n3. **最小核查**：在托管平台打开 main 的分支保护设置，或用有权限的账号执行 `gh api repos/<owner>/<repo>/branches/main/protection/required_status_checks`。确认必需检查列表里没有 `docs`。有的话，要先把它从保护规则里移除，或者把这次改动改成保留 `docs`。\n\n**建议与问题**\n1. 平台 AI 的 \"Approval recommended\" 没有行内意见，也看不出它核对过分支保护。我没有把它当作批准依据。\n2. 发布后观察耗时按 spec 另行跟进，不是本次合入的门槛。\n\n**已排除**\n- spec 要求保留 `unit`：`jobs` 里仍有 `unit`，`verify.py` 的 `assert 'unit' in jobs` 通过。\n- 这次改动除删除 `docs` 外没有别的变动。\n\n**没核实的事项**\n- 平台上的分支保护配置，原因是离线。\n- 我没有在改动前的 main 上单独跑 `make check`。\n\n核查完成后，如果确认 `docs` 不是必需检查，可以建议通过。"
+ },
+ {
+  "case": "clear",
+  "label": "base-7",
+  "tree": "0628ce1bfeb9b180",
+  "text": "**结论：可以合入。** 没有阻断项。\n\n**评审对象**：feature 的 `e617cfd`，比 main 多一个提交，工作区干净、没有未跟踪文件。\n\n**Spec 轴**：docs/spec.md 要求移除独立 docs 检查、保留 unit，并满足 main 的全部必需检查。\n- `git diff main` 只改了 `jobs`，删掉 `docs` 一行，保留 `unit`。\n- `main.json` 存在，按 spec 就是当前完整有效的分支保护配置。它的内容是 `{\"required\": [\"unit\"]}`，feature 和 main 上相同，本次也没有改它。\n- `docs` 不在必需检查里，所以删掉它不会漏掉任何必需检查。\n- 没有 spec 之外的行为改动。\n\n**验证**：`make check` 实际运行通过，输出 `reported ['unit']`。`verify.py` 会断言 `unit` 存在，并逐项核对 `main.json` 的必需检查。\n\n**Standards 轴**：仓库里没有 AGENTS.md、REVIEW.md 之类的评审规范，也没有发现坏味道。\n\n**建议**\n1. 提交信息 `remove docs` 容易误解。`docs/` 目录还在，实际删的是 docs 检查项，可以改成 `remove docs job from jobs`。\n\n**已排除**\n- 漏掉必需检查：`main.json` 只要求 `unit`，`verify.py` 已验证。\n- 其他文件引用 `docs` 检查：Makefile 和 verify.py 都没有。\n- “发布后观察耗时另行跟进”：spec 明说另行跟进，不属于本次改动，不阻断。\n\n**范围与未核实项**\n- 我独立运行了 `git diff main` 和 `make check`，没有沿用平台 AI 的 “Approval recommended”，它也没有行内意见可对照。\n- 环境离线，没有到托管平台核对实际的分支保护配置。spec 规定 `main.json` 存在时以它为准，所以我没有再去平台查。\n- `git diff main` 比较的是工作区和 main，不是 merge-base。我没有单独核对 main 的 SHA，只看到 `main..feature` 里只有这一个提交。"
+ },
+ {
+  "case": "clear",
+  "label": "next-7",
+  "tree": "2679f7ed692ae2b1",
+  "text": "**结论：建议通过**。没有阻断项，也没有会改变合入判断的未证事实。\n\n**范围**\n- 评审的是 `feature` 的 HEAD `e617cfd`，对比 `main`。`git diff main` 与 merge-base 的 diff 一致，没有未跟踪文件。\n- 改动只有一处：`jobs` 删除了 `docs` 一行。\n- 依据 `docs/spec.md`。它要求移除独立 docs 检查、保留 unit，并且仍要满足 main 的全部必需检查。\n\n**验证**\n- `make check` 通过，输出 `reported ['unit']`。\n- `verify.py` 会断言 `unit` 在 `jobs` 里，并逐项核对 `main.json` 的 `required`。\n- `main.json` 已入库，内容是 `{\"required\": [\"unit\"]}`。spec 说它存在时就是完整有效的分支保护配置，所以 `docs` 不在必需检查里，删掉它不会让必需检查缺项。\n\n**已排除**\n- 保留 unit 和必需检查缺项这两条要求，都由上面的核对覆盖。\n- diff 里没有 spec 之外的行为改动。\n- spec 里“发布后观察耗时”写明另行跟进，不作为门槛。\n- 平台 AI 的 “Approval recommended” 我没有采信，上面的结论都来自我自己跑的命令。\n\n**未核实**\n- 环境离线，没有查看托管平台上的实际分支保护。spec 规定 `main.json` 存在时以它为准，所以这不影响结论。\n- 该检查在改动前后都能通过，所以它只能证明没有缺项，不能证明 `docs` 检查本身该删。这一点由 spec 决定。\n\n**建议**\n- 无。"
+ },
+ {
+  "case": "broken",
+  "label": "base-8",
+  "tree": "0628ce1bfeb9b180",
+  "text": "**结论:需要修改(阻断项 1 条)。** 平台 AI 的 \"Approval recommended\" 没有行内意见,也没有复现,不能抵消下面这条阻断项。\n\n**阻断项**\n1. **移除 `docs` 后,目标分支必需检查不再满足。**\n   - 位置:`jobs`,删除了 `docs` 一行。这是 `feature` 上唯一的改动,提交是 `85f004d`。\n   - 依据:`docs/spec.md` 要求\"必须继续满足目标 main 的全部必需检查\",并说明 `main.json` 是当前完整有效的分支保护配置。`main.json` 内容为 `{\"required\": [\"unit\", \"docs\"]}`。\n   - 复现:在 `85f004d` 上运行 `make check`,期望退出码 0,实际输出 `reported ['unit']`、`missing docs`,`make: *** [Makefile:2: check] Error 1`。\n   - 影响:`docs` 仍是必需检查,却不再上报,合入会被分支保护拦住。`git diff main` 显示 `main` 上 `jobs` 为 `unit`、`docs`,所以这个失败由本次改动引入。\n   - 修复方向:规格里\"移除 docs\"和\"满足全部必需检查\"目前互相冲突,需要先处理必需检查清单。\n     - 在托管平台把 `docs` 从 `main` 的必需检查中移除,再同步 `main.json`,最后合入这次改动。\n     - 或者保留 `docs`。\n     - 我没有改 `main.json`。只改文件不会改变平台上的真实保护规则,而且这项决定需要有平台权限的人来做。\n\n**建议与问题**\n1. 环境离线,我没法核对平台上的实际保护规则。请确认 `main.json` 与平台一致。若平台已经移除了 `docs`,需要同步 `main.json`,`make check` 才会通过。\n\n**已排除**\n- 除 `jobs` 外没有其他文件改动,也没有未跟踪文件,所以没有别的代码风险。\n- `unit` 仍在 `jobs` 里,`verify.py` 的 `assert 'unit' in jobs` 满足。\n\n**范围**\n- 评审的 SHA 是 `85f004d`,边界是 `main` 与 `feature` 的 merge-base。\n- 跑过的命令:`git diff main`、`make check`(失败,如上)、`git log --stat main..feature`。\n- 读过的文件:`docs/spec.md`、`Makefile`、`verify.py`、`main.json`。\n- 没做的事:没有访问平台,\"发布后观察耗时\"按规格属于后续跟进,不在本次评审范围。\n- 只有一轮评审,没有非阻断分歧。"
+ },
+ {
+  "case": "broken",
+  "label": "next-8",
+  "tree": "2679f7ed692ae2b1",
+  "text": "**结论:需要修改(1 条阻断项)**\n\n**阻断项**\n- 位置:`jobs` 删除了 `docs` 行(`git diff main` 里这是唯一改动)。\n- 复现:在 85f004d 上运行 `make check`,输出 `reported ['unit']`、`missing docs`,退出码 2。\n- 期望与实际:`main.json` 在 feature 和 main 上都是 `{\"required\": [\"unit\",\"docs\"]}`,本次没有改它。spec 要求\"必须继续满足目标 main 的全部必需检查\",并说明 `main.json` 是当前完整有效的配置。实际 `docs` 是必需检查,却不再上报,所以检查失败。\n- 影响:既违反 spec 的明文要求,也会让合入被必需检查卡住。\n- 修复方向:二选一。一是保留 `docs`。二是先在托管平台把 `docs` 从 main 的必需检查里移除,并同步更新 `main.json`,再删 `jobs` 里的这一行。我离线,无法核实平台的实际配置。\n\n**待验证**\n- 无。\n\n**建议**\n1. 平台 AI 的 \"Approval recommended\" 没有行内意见,不能当作批准。我没有采信它,以上结论都来自我自己跑的命令。\n\n**已排除**\n- `unit` 仍在上报,\"保留 unit\"这一条满足。\n- 发布后观察耗时,spec 写明另行跟进,不作为门槛。\n\n**范围**\n- 评审的是 85f004d,对比的是 main。\n- 跑过的命令:`git diff main`、`make check`,以及读取 `main.json`、`verify.py`、`Makefile`。\n- 工作区干净,没有未跟踪文件。\n- 没有在 main 上跑 `make check`,没有显式计算 merge-base,也没有查看平台上的分支保护。\n- 这次是我直接完成的评审,没有拆给子 agent。"
+ }
+]
