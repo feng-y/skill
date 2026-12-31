@@ -35,3 +35,5 @@ jobs:
         run: python3 evals/feedback/replay/test_replay.py
       - name: Skills Stack gap oracle and materials (no model calls)
         run: python3 evals/lauren-stack/gaps/test_gaps.py
+      - name: Eval harness transcript parsing (no model calls)
+        run: python3 evals/harness/test_claude_cli.py
