@@ -121,12 +121,13 @@ class GoalSkeletonTests(unittest.TestCase):
                 {"chunk_id": "a", "session_id": 42, "output": preview})}]):
             with self.subTest(first=first):
                 path = write([
-                    codex_line({"type": "function_call", "call_id": "a", "arguments": json.dumps({"cmd": command})}),
+                    codex_line({"type": "function_call", "call_id": "a", "arguments": json.dumps({"cmd": command, "workdir": "/tmp/fixture"})}),
                     codex_line({"type": "function_call_output", "call_id": "a", "output": first}),
                     codex_line({"type": "function_call", "call_id": "b", "arguments": '{"session_id":42}'}),
                     codex_line({"type": "function_call_output", "call_id": "b", "output": update}),
                 ])
-                self.assertEqual([p["branch"] for p in reconstruct.reconstruct(path)["pushes"]], ["main"])
+                pushes = reconstruct.reconstruct(path)["pushes"]
+                self.assertEqual([(p["repo"], p["branch"]) for p in pushes], [("/tmp/fixture", "main")])
 
     def test_up_to_date_push_consumes_its_own_command(self):
         command = "git push origin main && git push --dry-run origin HEAD:preview && git push origin HEAD:live"

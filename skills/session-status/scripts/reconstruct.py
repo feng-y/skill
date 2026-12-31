@@ -66,7 +66,7 @@ def _codex_injection(text):
     return isinstance(data, dict) and "status" in data and ("agent_path" in data or "agent_id" in data)
 
 
-def _codex_block(text):
+def _codex_block(text, call, sessions):
     # An exec_command result can itself be a JSON string inside a text block.
     if text.lstrip().startswith("{"):
         try:
@@ -75,6 +75,8 @@ def _codex_block(text):
             return text
         running = "chunk_id" in data and type(data.get("session_id")) is int
         if isinstance(data.get("output"), str) and (type(data.get("exit_code")) is int or running):
+            if running:
+                sessions[str(data["session_id"])] = call
             return data["output"]
     return text
 
@@ -132,12 +134,12 @@ def read_events(path):
                 calls[p.get("call_id")] = sessions.get(wait[1] if wait else session, call)
                 yield "call", call
             elif p.get("type") in ("function_call_output", "custom_tool_call_output"):
+                call = calls.get(p.get("call_id"), {})
                 out = p.get("output")
                 if isinstance(out, list):
-                    out = "\n".join(_codex_block(b["text"]) for b in out if isinstance(b, dict)
+                    out = "\n".join(_codex_block(b["text"], call, sessions) for b in out if isinstance(b, dict)
                                     and b.get("type") in ("text", "input_text", "output_text")
                                     and isinstance(b.get("text"), str))
-                call = calls.get(p.get("call_id"), {})
                 text = out if isinstance(out, str) else json.dumps(out, ensure_ascii=False)
                 for session in re.findall(r'^\{"session":\s*(\d+)\}$', text, re.M):
                     sessions[session] = call
@@ -178,7 +180,7 @@ def _receipts(text, call, repo, turn):
     previews = [bool(re.search(r"\s(?:--dry-run|-n)\b", cmd)) for cmd in commands]
     if previews and all(previews):
         return
-    modes = iter(previews)
+    modes = call.setdefault("push_modes", iter(previews))
     # Fetch uses the same ref lines as push, but starts its block with From.
     destination = ""
     for line in text.splitlines():
