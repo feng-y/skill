@@ -51,6 +51,7 @@ runner 是 `evals/decision-loop-v3/run_natural.py`，经 pro_cc 启动，Skill �
 
 - 不能删除这 9 处规则中的任何一处，也不能宣称它们零收益或有收益。每组样本很少，H2 的方向还取决于评分员的判法。
 - 方法选择组只有一个 actor 模型、每组 1 次，只能说明在这些题目上没有测到 Skill 的提升。
+- 方法选择组的 none 指没装仓库 Skill：Claude Code 自带的同名 `verify`、`code-review` 两组都有，none 组 4 个 actor 都没有加载它们。current 组 F 加载的是仓库版 Verify，已从注入正文核实。
 - 生产与 fixture 的差别：输入很短，关键信息集中；没有真实仓库的噪声和多轮纠正；actor 只有 Opus 5.6 一个模型，评分员只有 Codex 一个，且身份由客户端报出。
 
 ## 复跑

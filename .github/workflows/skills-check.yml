@@ -31,3 +31,5 @@ jobs:
         run: python3 evals/decision-loop-v3/test_run_natural.py
       - name: Blind grading validation against a fake grader (no model calls)
         run: python3 evals/lauren-stack/ablation/test_grade.py
+      - name: Feedback replay oracle and materials (no model calls)
+        run: python3 evals/feedback/replay/test_replay.py

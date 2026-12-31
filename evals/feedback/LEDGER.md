@@ -8,7 +8,7 @@ Fix location (set by the Skill in use, or by the history review against what was
 
 Disposition: `open` (not triaged) · `no-gap` (one-off, preference, outside this system, or base already behaves) · `eval` (needs a captured case to tell) · `structural` (a check / harness / tool fixes it without prose) · `runtime` (a measured stable gap in an owner contract). A row closes only with a pointer: the RESULTS / PR that measured base and reran the fix, or the reason for `no-gap`. A new row in the same class as a closed one links to it; that recurrence is cross-case Evidence, not a duplicate.
 
-Owner hypotheses in historical rows keep the entry names in effect when recorded; retired entries map to current owners per CHANGELOG. Open rows stay open until measured.
+Owner hypotheses in historical rows keep the entry names in effect when recorded; retired entries map to current owners per CHANGELOG. Open rows stay open until measured; F7–F15 have a prepared, not yet run, [replay](replay/README.md).
 
 | id | date | source | shape (abstracted) | class → owner hypothesis | disposition | closure / link |
 |---|---|---|---|---|---|---|
