@@ -195,7 +195,7 @@ def main(base, head, output, *cases):
                     home, repo, env = build(case, rep, root, skill_dir, tag)
                     skill = home / ".agents" / "skills" / "session-status"
                     text = sh(sys.executable, "scripts/reconstruct.py", "--current", "--check", cwd=skill, env=env)
-                    text = text.replace(str(repo), "/work/repo").replace(str(work), "/tmp/run")
+                    text = text.replace(str(repo), "/work/repo").replace(str(root), "/tmp/run")
                     samples.append(
                         {
                             "label": f"{arm}-{cases.index(case) * 3 + rep}",
