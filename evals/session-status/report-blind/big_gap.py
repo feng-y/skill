@@ -1,5 +1,5 @@
 """Report-only replay of a large gap (no tools). Rules are pasted into the prompt; each arm runs in an isolated CODEX_HOME with no skills.
-usage: SS_BASE_CONFIG=... SS_HOMES=<outside the repo; receives auth.json copies> python3 big_gap.py OUT_DIR ARM=SKILL.md [ARM=SKILL.md ...] REPS"""
+usage: [SS_HISTORY=<scenario.md, default: built-in large-gap history>] SS_BASE_CONFIG=... SS_HOMES=<outside the repo; receives auth.json copies> python3 big_gap.py OUT_DIR ARM=SKILL.md [ARM=SKILL.md ...] REPS"""
 import glob,json,os,shutil,subprocess,sys
 from concurrent.futures import ThreadPoolExecutor
 HIST='''以下是本会话此前内容的压缩摘要。
@@ -24,6 +24,7 @@ def one(job):
     r=subprocess.run(['codex','exec','--json','--skip-git-repo-check','-s','read-only','-o',d+'/report.md','-'],input=prompt,cwd=d,env=dict(os.environ,CODEX_HOME=home,HOME=fake),capture_output=True,text=True,timeout=600)
     return arm,rep,r.returncode,os.path.exists(d+'/report.md')
 if __name__=='__main__':
+    if os.environ.get('SS_HISTORY'): HIST=open(os.environ['SS_HISTORY']).read().strip()
     out=os.path.abspath(sys.argv[1]); arms=[a.split('=',1) for a in sys.argv[2:-1]]; reps=int(sys.argv[-1])
     J=[(out,a,s,r) for a,s in arms for r in range(1,reps+1)]
     repo=os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
