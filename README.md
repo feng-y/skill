@@ -55,6 +55,18 @@ Northstar 是完整需求入口，专注 Intake → Goal，并不承担长期项
 
 Goal 已明确并授权后由现有执行机制/Hoopoe 推进；Verify 证明工程结果，原需求责任方依据 Goal 判断完成。Scope/Intent 改变或被事实推翻才回 Northstar，不因普通执行失败重新采访。原则与项目目标留在项目权威文档，证据留在实际研究、PR、实验或运行记录，不增设并行状态。权限来自用户与项目约定，不来自 Skill。
 
+## 五项交付职责
+
+| 职责 | 从动作到结果 | 现有能力与证据 |
+|---|---|---|
+| 方案 | 完成可判定的结果 | Northstar 绑定原始 Intent 与可证伪验收；Project Goals 提供长期判断依据 |
+| Review | 先实证，再独立验收 | Empirical Research 核查事实与候选；Verify / code-review 以独立结果和当前对象证据判断，不接管实施 |
+| 推进 | 一个责任主体持续交付 | EM 在已授权的整个 Goal 内推进，Executor 交付局部；session-status 只观察、核对证据，不替 EM 派活 |
+| 交付效率 | 缩短可信反馈周期 | Perf Demon 同口径测量改动到验证的时间并保护行为覆盖；Lander 优化合入等待，不放宽同 SHA 门禁 |
+| Shift Left | 同类错误不再需要人工纠正 | Design Principles 提炼约束，Inoculate 将其转为架构、类型、lint、Replay 或行为防线并回放反例；Eval 衡量 Agent 行为改变 |
+
+普通局部请求按需处理；不新增模式、固定流程或状态。完整 Goal 的授权不等于合入、发布或不可逆操作的授权。
+
 ## Agent 工程
 
 Hoopoe、SuperAgent、RDR 和 Herdr Tools 由 [Agent Stack](https://github.com/feng-y/agent-stack) 维护；本仓分发决策及专业 Skills，不重建执行控制面。Hoopoe 专用操作说明仍由其 CLI（原 chief-time install-skill）独立安装；本次不迁移 CLI、配置或 Profile。
