@@ -15,3 +15,4 @@
 {"skill": "session-status", "tree": "50787a8315abf9a5", "decision": "adopt", "controls": "pass", "blind": "complete", "results": "evals/session-status/RESULTS.md", "proof": {"tag": "evals/session-status/range/range", "baseline": "base", "candidate": "next"}}
 {"skill": "load-bots", "tree": "df815940a58409fa", "decision": "adopt", "controls": "pass", "blind": "complete", "results": "evals/lauren-stack/delivery/RESULTS.md", "proof": {"tag": "evals/lauren-stack/delivery/roles", "baseline": "base", "candidate": "next"}}
 {"skill": "load-bots", "tree": "376c2ce13c361c95", "decision": "adopt", "controls": "pass", "blind": "complete", "results": "evals/load-bots/RESULTS.md", "proof": {"tag": "evals/load-bots/l1", "baseline": "base", "candidate": "cand"}}
+{"skill": "load-bots", "tree": "8eb5b3b53e097586", "decision": "inconclusive", "controls": "missing", "blind": "incomplete", "results": "evals/perf-demon/feedback-cycle/RUNTIME-CANDIDATE.md"}
