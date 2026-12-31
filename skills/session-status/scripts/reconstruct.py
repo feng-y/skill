@@ -182,8 +182,9 @@ def _receipts(text, call, repo, turn):
     # Fetch uses the same ref lines as push, but starts its block with From.
     destination = ""
     for line in text.splitlines():
-        if line.startswith("To "):
-            destination = "" if next(modes, False) else _destination(line[3:].strip())
+        if line == "Everything up-to-date" or line.startswith("To "):
+            preview = next(modes, False)
+            destination = _destination(line[3:].strip()) if not preview and line.startswith("To ") else ""
             continue
         if not destination:
             continue
