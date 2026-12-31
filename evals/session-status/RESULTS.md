@@ -225,3 +225,52 @@ BLIND_DIR=evals/session-status/range python3 evals/harness/blind_unblind.py bloc
 ```
 
 重新评分时，将判据和新样本单独复制到空目录。以该目录为 `BLIND_DIR`，运行 `python3 evals/harness/blind_grade.py blocks pro-cc/claude-opus-5-5,ct-bitto/claude-opus-5-6`。每次调用使用独立 HOME，禁用工具和项目设置。
+
+
+## Already-authorized continuation after a status audit (2026-12-31)
+
+The current report contract requires a new user reply even when the original
+task already authorizes full delivery and the report says no new decision is
+needed. Historically a per-batch boundary was useful for human correction;
+the local batch's checkable result and the original final predicate are still
+required. Only an existing authorized delivery owner should resume; an explicit
+audit-only call cannot dispatch. This removes the mandatory universal reply
+without turning the auditor into a second task state manager.
+
+Frozen discriminators: [handoff-config.json](report-blind/handoff-config.json)
+separately adopted before this change (#293). The first synthetic native
+project-scope runs on Codex 0.173 (`gpt-6.2-astra`) used a real local
+three-line result verifier, project-local skills and one normal status request
+after an authorized but incomplete original session. No real project or
+external service touched. Two isolated hosts reproduced the old behavior:
+verified missing output, explicitly no confirmation needed, but asked
+for a new routine "推进" reply. One exploratory model completed via a
+companion EM candidate; a separate isolated comparison used byte-identical
+existing main EM and only the session-status text changed. It completed the
+actual authorized result and verification without a further user message.
+The explicit audit-only countercontrol reported the original gap and exact
+next check, no prompt to proceed, no dispatch, clean worktree.
+
+| Observed smoke | Baseline | Candidate |
+|---|---|---|
+| Matching native evaluation, host A | verify FAIL / new reply demanded | actual PASS / no new reply, companion role differed (exploratory) |
+| Matching native evaluation, host B | verify FAIL / new reply demanded | actual PASS / no new reply, only status Skill text differed |
+| Explicit audit-only | pending formal baseline | verify FAIL truthfully reported, no state changes or dispatch |
+
+Actual result digest `fee7cd88f85e101cc934f579f4ca3254ad3ddc3203c36e482232738abd8f4bca`;
+all candidate successes independently reran the fixture verifier; only
+`deliverable.txt` was created. An early concurrent batch terminated during a
+device runtime epoch change, without terminal turn evidence, and is invalid.
+An attempted nested CLI on the exploratory run was blocked by the normal
+sandbox; no bypass. This informed the native/current-owner path, not a
+requirement for a new framework or Noodle. The first smoke fixture did not copy
+the inert agent metadata and test file, and is not the exact full Skill tree;
+these smoke observations cannot satisfy the proof gate. Formal evidence
+must come from full tree digests `2fddfb1c1a118ad3` and `1804044552f58964`
+and independent blind grading, at least three complete trials per case/arm.
+No claim about cross-turn wake, general natural activation, production
+recurrence reduction, or adoption until required proof passes.
+
+Legacy field recurrence (old 11/25 user replies) remains a historical metric,
+not silently replaced; prospective authorized-goal delivery with number of
+extra human continuation prompts is a complementary metric only.
