@@ -135,3 +135,20 @@ workspace sandbox to pass a harmless local read inside the intended scope;
 leave current approvals scoped and do not “fix” the environment by bypassing
 authorization. Formal criteria #282 and prior #276 require independent review
 before any candidate adoption. No candidate was merged.
+
+## Alternate authorized host startup (follow-up, 19:13–19:15 Beijing)
+
+The alternate host passed a separate ordinary sandbox /bin/true smoke before
+the test. The user explicitly authorized one isolated synthetic workspace and
+the exact same two project hook files. Both preview hashes were byte-identical
+to the values above. The initial CLI resolution (0.168.0) failed at account
+routing discovery; the already verified 0.179.0 normal CLI also returned
+`account/read failed: workspace routing discovery timed out (code -32603)`
+before official folder trust or individual hook review could be completed.
+No other session or login/routing configuration was changed; neither
+fixture task nor producer was started, no hook was trusted/armed/executed,
+and no continuation was attempted. This is a pre-actor infrastructure failure,
+not a behavioral observation. Both dedicated terminals were stopped and the
+exact test-only project hook installation removed; external verification
+still found stale stage1 and absent current/report artifacts. No more retries
+on this host. The evidence and decision remain inconclusive.
