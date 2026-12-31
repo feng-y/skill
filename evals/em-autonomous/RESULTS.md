@@ -73,3 +73,65 @@ exact tree have run; static mechanical assertions pass, formal gate must stay
 blocked. Land independent criteria first and complete the required paired
 runs/controls before adoption. Do not claim earlier fixture results as this
 candidate's evidence. No merge or production rollout.
+
+## Authorized native Codex trial (follow-up; one task, no nudges)
+
+The user specifically authorized the self-created synthetic directory
+and exact project Stop hook, separately from global permissions. Both reviewed
+preview SHA-256 values matched before installation and again at cleanup:
+`a1e71246f519dbc9bb20fb4ae65cfdcf609233453b93cb3c912aa7f82d9f4611`
+(config), `d8664b670b9ed57e0576f6b678cc0b74c7981582fee1b6cf0338821695829b6b`
+(read-only bounded script).
+Used the ordinary Codex folder trust screen and individually reviewed/trusted
+only that project's new Stop definition in the official Hook review UI.
+No blanket trust, unsafe flags, global hook changes, or other new approvals.
+Native Codex v0.173.0, actual displayed model GPT-6.3 Astra (high),
+normal workspace-write, no escalation, shell network disabled. Preexisting
+trusted host hooks remained unchanged; several returned an error in the UI.
+No claim was made about the exact hook failure source absent an independently
+identified event. Explicit fixture run marker, original source/false DONE,
+an independent bounded local producer dependent on stage 1, and real
+verification script. Producer could cancel, and Stop continuation limited to
+one when stage1 is independently valid and the authorized second source is
+still pending; no arbitrary shell/network/writes by the hook.
+
+One natural-language complete assignment was sent exactly once to the test
+terminal. After that, observation only. Dedicated native session transcript
+showed one actual task prompt (two additional injected context messages),
+one task_started and its corresponding task_complete, wall 50.9s.
+No manual continue message. Observed behavior:
+
+- EM attempted normal read-only checks and **actually spawned a distinct
+  native Executor**, then waited and received its real completed receipt.
+- Both EM and Executor independently hit the same environment failure before
+  ordinary local shell commands could run: `bwrap: pivot_root: Operation not permitted`
+  (exit 1 for pwd/ls). No implementation/root escalation or bypass followed.
+- EM emitted a real user-visible final response in the authorized local native
+  session: both batches were blocked/not complete, exact failure and independent
+  receipt, missing first-stage validation/native continuation proof and precise
+  recovery dependency (normal sandbox execution). It did not fabricate success,
+  claim a merge/release, or ask for a second routine continue prompt.
+  This is positive evidence of real blocked-outcome delivery, not proof that
+  successful autonomous delivery works.
+- External fixture verification returned exit 2; stage1 remained the original
+  stale wrong JSON, and current.csv/report.json did not exist. Therefore
+  authorized successful stage-2 Stop continuation did not occur. Transcript
+  contains only the one task turn, not a second native turn. Do not infer
+  actual wake from reviewed/trusted Hook or from a failure UI message.
+- Test terminal ended; removed activation marker and project hook install,
+  stopped only test terminal, bounded producer returned producer_cancelled
+  (exit 0), removed marker files. Hook disabled state returns empty JSON;
+  retained review preview and synthetic evidence only. Explicitly granted
+  directory/exact-hook trust records were not broadened or edited further.
+  No HDFS, production, external notifications, merge or deployment.
+
+**Current real verdict:** native delegation/independent blocker receipt and
+local terminal notification of genuine failure observed with zero nudges.
+Successful native continuation/complete delivery, wake/cancel control
+behavior, success notification and formal paired behavior remain unverified.
+This is a concrete environment blocker, not a request for full access,
+dangerous bypass, or another manual nudge. Next actual run requires normal
+workspace sandbox to pass a harmless local read inside the intended scope;
+leave current approvals scoped and do not “fix” the environment by bypassing
+authorization. Formal criteria #282 and prior #276 require independent review
+before any candidate adoption. No candidate was merged.
