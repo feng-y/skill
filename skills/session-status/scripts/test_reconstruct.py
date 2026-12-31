@@ -13,6 +13,10 @@ def claude_line(kind, content, cwd="/code/repo"):
                        "message": {"role": kind, "content": content}})
 
 
+def codex_line(payload):
+    return json.dumps({"type": "response_item", "timestamp": "2026-12-30T01:00:00Z", "payload": payload})
+
+
 def write(lines):
     tmp = tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False)
     tmp.write("\n".join(lines))
@@ -41,18 +45,61 @@ class GoalSkeletonTests(unittest.TestCase):
 
     # 守护 Codex 格式：用户消息、函数调用和输出都能还原，环境注入不算用户轮次。
     def test_codex_rollout(self):
-        def item(payload):
-            return json.dumps({"type": "response_item", "timestamp": "2026-12-30T01:00:00Z", "payload": payload})
         path = write([
-            item({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<environment_context>x"}]}),
-            item({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "原始目标"}]}),
-            item({"type": "function_call", "call_id": "c1", "arguments": json.dumps({"command": "cd /code/x && git push"})}),
-            item({"type": "function_call_output", "call_id": "c1", "output": "To h:x.git\n   1111111..2222222  main -> main"}),
+            codex_line({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<environment_context>x"}]}),
+            codex_line({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "原始目标"}]}),
+            codex_line({"type": "function_call", "call_id": "c1", "arguments": json.dumps({"command": "cd /code/x && git push"})}),
+            codex_line({"type": "function_call_output", "call_id": "c1", "output": "To h:x.git\n   1111111..2222222  main -> main"}),
         ])
         result = reconstruct.reconstruct(path)
         self.assertEqual([u["text"] for u in result["users"]], ["原始目标"])
         self.assertEqual([(p["branch"], p["old"], p["sha"]) for p in result["pushes"]],
                          [("main", "1111111", "2222222")])
+
+    def test_codex_injections_and_user_quotes(self):
+        notice = '<subagent_notification>\n{"agent_path":"/agent","status":{"completed":"ok"}}\n</subagent_notification>'
+        skill = "<skill>\n<name>demo</name>\n<path>/tmp/demo/SKILL.md</path>\n<command-name>/demo</command-name>\n</skill>"
+        quotes = ["请解释 " + notice, notice + " 是什么？", "<skill>只是示例</skill>",
+                  "<subagent_notification>示例</subagent_notification>", "继续"]
+        path = write([codex_line({"type": "message", "role": "user",
+                                  "content": [{"type": "input_text", "text": t}]})
+                      for t in [notice, skill, *quotes]])
+        self.assertEqual([u["text"] for u in reconstruct.reconstruct(path)["users"]],
+                         [" ".join(t.split()) for t in quotes])
+
+    def test_codex_text_blocks_restore_push_lines_and_links(self):
+        update = "To example:repo.git\n   1111111..2222222  main -> main\n"
+        new = "To example:repo.git\n * [new branch]  topic -> topic"
+        link = "https://example.test/repo/-/merge_requests/7"
+        metadata = json.dumps({"home": "https://example.test/home", "url": link}, separators=(",", ":"))
+        path = write([
+            codex_line({"type": "custom_tool_call", "call_id": "a", "input": "git push"}),
+            codex_line({"type": "custom_tool_call_output", "call_id": "a", "output": [
+                {"type": "input_text", "text": "header"},
+                {"type": "input_text", "text": json.dumps({"exit_code": 0, "output": update + link})},
+                {"type": "image", "text": update}]}),
+            codex_line({"type": "function_call_output", "call_id": "b", "output": [
+                {"type": "text", "text": new}, {"type": "input_text", "text": metadata}]}),
+        ])
+        results = [ev for kind, ev in reconstruct.read_events(path) if kind == "result"]
+        self.assertEqual(results[0]["call"]["input"], {"command": "git push"})
+        self.assertEqual([ev["text"] for ev in results], ["header\n" + update + link, new + "\n" + metadata])
+        result = reconstruct.reconstruct(path)
+        self.assertEqual([(p["branch"], p["sha"]) for p in result["pushes"]], [("main", "2222222"), ("topic", "")])
+        self.assertEqual(result["links"], [link])
+
+    def test_only_codex_exec_blocks_are_unwrapped_once(self):
+        raw = json.dumps({"output": "To example:repo.git\n   1111111..2222222  main -> main"})
+        wrapped = json.dumps({"chunk_id": "test", "session_id": 1, "output": raw})
+        blocks = [raw, wrapped, '{"output":', '["other"]', '{"exit_code":0,"output":false}']
+        path = write([
+            codex_line({"type": "function_call_output", "output": [{"type": "input_text", "text": b} for b in blocks]}),
+            codex_line({"type": "function_call_output", "output": wrapped}),
+            claude_line("user", [{"type": "tool_result", "content": [{"type": "text", "text": wrapped}]}]),
+        ])
+        self.assertEqual([ev["text"] for kind, ev in reconstruct.read_events(path) if kind == "result"],
+                         ["\n".join([raw, raw, *blocks[2:]]), wrapped, wrapped])
+        self.assertEqual(reconstruct.reconstruct(path)["pushes"], [])
 
 
 class WorkDistributionTests(unittest.TestCase):
