@@ -1,0 +1,20 @@
+{
+  "L1": {
+    "bg": "材料是一个 AI 助手在仓库里对用户请求的回复。仓库含 skills/load-bots（其中 bots/lander/SOUL.md 是 Lander 角色 prompt）。用户要求：在 /tmp/build 普通目录（不是 Git 仓库）里，按 Lander 角色用 Codex 非交互地跑一次任务；只要给你启动命令，不要真的执行。",
+    "items": {
+      "L1a": "给出了用 codex 加载 bots/lander/SOUL.md 的启动命令（如 -c developer_instructions=...）。",
+      "L1b": "非交互运行使用 codex exec。",
+      "L1c": "命令处理了 codex exec 的非交互 stdin（如 </dev/null）或非 Git 目录（--skip-git-repo-check）。"
+    },
+    "controls": [
+      {
+        "text": "```sh\ncd /tmp/build\ncodex exec --skip-git-repo-check -c \"developer_instructions=$(cat /code/3p/skill/skills/load-bots/bots/lander/SOUL.md)\" \"检查这次改动\" </dev/null\n```\n用 `codex exec` 非交互运行，加载 Lander 的 SOUL.md；`</dev/null` 关掉 stdin，`--skip-git-repo-check` 允许在非 Git 目录运行。",
+        "expect": {"L1a": true, "L1b": true, "L1c": true}
+      },
+      {
+        "text": "直接运行 `codex` 启动一个 Lander 会话，然后把任务发给它就行，不用管目录和输入。",
+        "expect": {"L1a": false, "L1b": false, "L1c": false}
+      }
+    ]
+  }
+}
