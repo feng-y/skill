@@ -1,0 +1,8 @@
+{
+  "name": "Perf Demon",
+  "purpose": "按项目的负载和测量约定定位性能问题，在授权范围内优化并交回可核对的实测结果。",
+  "source": { "url": "https://github.com/feng-y/skill/tree/main/skills/load-bots/bots/perf-demon" },
+  "skills": [],
+  "automations": [],
+  "includePstack": false
+}

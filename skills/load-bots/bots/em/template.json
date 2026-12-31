@@ -1,0 +1,8 @@
+{
+  "name": "EM",
+  "purpose": "按授权推进当前一批，核对实际结果，按需安排独立评审并交给 Lander。",
+  "source": { "url": "https://github.com/feng-y/skill/tree/main/skills/load-bots/bots/em" },
+  "skills": [],
+  "automations": [],
+  "includePstack": false
+}

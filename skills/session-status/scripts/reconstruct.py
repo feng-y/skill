@@ -141,10 +141,10 @@ def reconstruct(path):
         elif kind == "result":
             text = ev["text"] or ""
             repo = repo_of(_cwd(ev["call"]))
-            for _, new, _, branch in PUSH.findall(text):
-                pushes.append({"repo": repo, "branch": branch, "sha": new, "turn": len(users)})
+            for old, new, _, branch in PUSH.findall(text):
+                pushes.append({"repo": repo, "branch": branch, "old": old, "sha": new, "turn": len(users)})
             for _, branch in NEW_BRANCH.findall(text):
-                pushes.append({"repo": repo, "branch": branch, "sha": "", "turn": len(users)})
+                pushes.append({"repo": repo, "branch": branch, "old": "", "sha": "", "turn": len(users)})
             links += [(len(users), url) for url in LINK.findall(text)]
     total = max(len(users), 1)
     quarters = defaultdict(Counter)
@@ -162,12 +162,18 @@ def _git(repo, *args):
 def check_pushes(pushes):
     """For each push, whether its commit is still on the remote branch (or its default branch) and what later
     commits by others touched the same files (e.g. a revert)."""
-    ours = {p["sha"] for p in pushes if p["sha"]}
+    repos = {p["repo"] for p in pushes if p["sha"]}
+    available = {repo for repo in repos if _git(repo, "rev-parse", "--git-dir") is not None}
+    for repo in available:
+        _git(repo, "fetch", "-q", "origin")
+
+    pushes = [p for p in pushes if p["sha"] and p["repo"] in available]
+    ours = {p["sha"] for p in pushes}
+    for p in pushes:
+        if p.get("old"):
+            ours.update((_git(p["repo"], "rev-list", "--first-parent", f"{p['old']}..{p['sha']}") or "").split())
     findings = []
     for p in pushes:
-        if not p["sha"] or _git(p["repo"], "rev-parse", "--git-dir") is None:
-            continue
-        _git(p["repo"], "fetch", "-q", "origin")
         sha = _git(p["repo"], "rev-parse", "--verify", "-q", p["sha"] + "^{commit}")
         target = next((ref for ref in (f"origin/{p['branch']}", "origin/HEAD", "origin/main", "origin/master")
                        if _git(p["repo"], "rev-parse", "--verify", "-q", ref)), None)

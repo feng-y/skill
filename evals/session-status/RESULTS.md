@@ -183,3 +183,23 @@ P1 基本就是新规则字面要求的东西，它说明机制被用上了，�
 - G2 偏低：重放只开 `Skill` 工具，脚本和现场核对都跑不了。脚本的核对能力由单测和真实记录验证，不由这项重放证明。
 - 两份样本提到插件所在的临时路径，其中一份据目录名写了“候选目录”，盲评前把路径替换为 `<path>`、“候选目录”改为“临时目录”；`entry.py` 已改为随机目录名。
 - 未验证：Codex 下的自动触发；交接包的遗漏率；真实会话中的复发率。
+
+## 跨推送区间的现场核对（fix/session-push-range）
+
+[F21](../feedback/LEDGER.md) 的后续核对发现，审计脚本只排除了本次会话推送的末端提交。若第二次推送的中间提交修改了第一次推送的文件，报告就把它列为外部变更。Git 推送回执的 `old..new` 给出本次推送带入的提交范围。这是交付归属，不能据此判断作者身份。
+
+用候选的 `test_reconstruct.py` 配合各版本的 `reconstruct.py` 跑 `LiveCheckTests`。在审计克隆只收到第一次推送时，`e2ff0cfe` 和 `fba3a6f2` 都把第一次推送报为 `changed later on origin/main`。前者只看末端，后者在 fetch 前解析区间。候选 `80374648` 先同步再解析，两次均为 `intact`，外部回退的反例仍报警。
+
+对原会话中本仓的五次推送核对，基线把 `9fa02a9a` 列在 `c7bbe8a2` 与 `18d08091` 的外部变更里。候选仅去掉这两处，保留 `3c9a0910` 和 `ceed2511`。原始记录不入库。未验证缺失历史对象、远端不可达或强推。该测试只证明脚本结果，不能说明「推进」后的复发率变化。
+
+独立复核又复现了合并侧枝的漏报。把上游分支的回退合入后推送，`80374648` 会把回退也归给本会话，误报 `intact`。`24a76171` 只沿 `git rev-list --first-parent old..new` 归属中间提交，恢复侧枝告警。代价是本会话自己开发、仅通过合并进入且没有单独推送记录的侧枝也可能被列入待核对项。回归入口为 `test_merge_does_not_hide_revert_on_side_branch`。
+
+**采用**。基线树 `6b1bea2cc7f18eaf`，候选树 `5a520a7b1dde830a`。在两个隔离的本地 Git 场景各跑三组，使用真实 push 回执和落后一次推送的审计克隆。Claude 格式没有外部变动，Codex 格式另有一次真实外部回退。用 [run.py](range/run.py) 调用两版脚本的 `--current --check`。这里测量脚本的现场核对结果，独立建仓改变了提交 SHA，无法据此推断模型自然触发率。
+
+[首轮](range/first/README.md)有一项正对照被判错，整轮无效。#270 明确归属并增加两个混合对照。相同的 12 份输出经重新随机化后，由 Opus 5.5 与 5.6 分别全量盲评，36 条判定全部有效，全部对照正确。两名评分员合计，纯自有改动核对正确从 0/6 到 6/6，有外部回退时正确排除自有中间提交也从 0/6 到 6/6。保留最早目标、保留真实回退及末提交状态均为 6/6 到 6/6。六项脚本回归接入现有 CI。原门禁仍对整个 Skill 目录重算证据。
+
+```sh
+python3 evals/session-status/range/run.py d9085caa HEAD "$OUT"
+cmp "$OUT" evals/session-status/range/range-samples.json
+BLIND_DIR=evals/session-status/range python3 evals/harness/blind_unblind.py range -v
+```

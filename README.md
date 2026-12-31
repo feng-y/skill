@@ -1,6 +1,6 @@
 # skill
 
-面向 Agent 自主工作的决策闭环。三个基础决策能力、一个完整需求入口、四个专业能力与三个独立交付能力。各入口按需使用。
+面向 Agent 自主工作的决策闭环。各入口按需使用。
 
 ## Install
 
@@ -28,7 +28,7 @@ npx skills@latest add feng-y/skill --skill northstar
 | [Inoculate](skills/inoculate/SKILL.md) | 反复故障、历史回放、防复发 CI | 实际门禁、覆盖与漏网项 |
 | [to-pages](skills/to-pages/SKILL.md) | HTML 技术报告、授权发布 | 可读的渲染产物或核验后的 Pages |
 | [code-review](skills/code-review/SKILL.md) | 独立评审改动 | 只为能复现的问题阻断，最多两轮 |
-| [session-status](skills/session-status/SKILL.md) | 监管一次会话，核对是否跑偏 | 原始目标、进度、完成度、风险、待办与可选优化 |
+| [session-status](skills/session-status/SKILL.md) | 审计或交接一次会话 | 原始目标、结果证据、偏离、主差距和下一批完成判定 |
 | [load-bots](skills/load-bots/SKILL.md) | 用 Claude Code 或 Codex 直接启动 Bot 角色 | 加载 [bots/<name>/SOUL.md](skills/load-bots/SKILL.md) 的会话 |
 | [weekly-report](skills/weekly-report/SKILL.md) | 汇总实际工作 | Git 可追溯的成果报告 |
 
@@ -59,7 +59,7 @@ Goal 已明确并授权后由现有执行机制/Hoopoe 推进；Verify 证明工
 
 Hoopoe、SuperAgent、RDR 和 Herdr Tools 由 [Agent Stack](https://github.com/feng-y/agent-stack) 维护；本仓分发决策及专业 Skills，不重建执行控制面。Hoopoe 专用操作说明仍由其 CLI（原 chief-time install-skill）独立安装；本次不迁移 CLI、配置或 Profile。
 
-Bot 角色（目录加 prompt，如 [Executor/Lander](skills/load-bots/bots/README.md)）放在 `skills/load-bots/bots/`，随 load-bots 安装；机械权限和合入门禁仍归宿主与仓库。
+Bot 角色（目录加 prompt，如 [EM、Executor、Perf Demon 和 Lander](skills/load-bots/bots/README.md)）放在 `skills/load-bots/bots/`，随 load-bots 安装；机械权限和合入门禁仍归宿主与仓库。
 
 明确调用 to-pages 完整交付时保留本地原件、发布独立脱密副本、核验受保护原文；明确要求分享时才签发受支持的分享链接。仅本地/只读/指定其他目标遵循相应范围；Agent 自行渲染不产生发布授权。
 

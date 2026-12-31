@@ -51,7 +51,8 @@ class GoalSkeletonTests(unittest.TestCase):
         ])
         result = reconstruct.reconstruct(path)
         self.assertEqual([u["text"] for u in result["users"]], ["原始目标"])
-        self.assertEqual([(p["branch"], p["sha"]) for p in result["pushes"]], [("main", "2222222")])
+        self.assertEqual([(p["branch"], p["old"], p["sha"]) for p in result["pushes"]],
+                         [("main", "1111111", "2222222")])
 
 
 class WorkDistributionTests(unittest.TestCase):
@@ -68,42 +69,90 @@ class WorkDistributionTests(unittest.TestCase):
 
 
 class LiveCheckTests(unittest.TestCase):
-    # 守护现场核对：已推送的提交之后被他人改动同一文件（例如回退）时报告 changed later，未被改动时报告 intact。
+    @staticmethod
+    def git(cwd, *args):
+        return subprocess.check_output(["git", *args], cwd=cwd, text=True).strip()
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.work = self.root / "work"
+        self.git(self.root, "init", "-q", "--bare", "origin.git")
+        subprocess.check_call(["git", "clone", "-q", "origin.git", "work"], cwd=self.root,
+                              stderr=subprocess.DEVNULL)
+        for k, v in (("user.name", "t"), ("user.email", "t@example.invalid"), ("commit.gpgsign", "false")):
+            self.git(self.work, "config", k, v)
+
     def test_push_changed_later_by_others_is_reported(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-
-            def git(cwd, *args):
-                return subprocess.check_output(["git", *args], cwd=cwd, text=True).strip()
-
-            subprocess.check_call(["git", "init", "-q", "--bare", str(root / "origin.git")])
-            subprocess.check_call(["git", "clone", "-q", str(root / "origin.git"), str(root / "work")],
-                                  stderr=subprocess.DEVNULL)
-            work = root / "work"
-            for k, v in (("user.name", "t"), ("user.email", "t@example.invalid"), ("commit.gpgsign", "false")):
-                git(work, "config", k, v)
-            (work / "skill.md").write_text("v1\n")
-            (work / "other.md").write_text("x\n")
-            git(work, "add", ".")
-            git(work, "commit", "-qm", "base")
-            git(work, "push", "-q", "origin", "HEAD:main")
-            (work / "skill.md").write_text("v2\n")
-            git(work, "commit", "-qam", "ours")
-            ours = git(work, "rev-parse", "HEAD")
-            (work / "other.md").write_text("y\n")
-            git(work, "commit", "-qam", "ours too")
-            untouched = git(work, "rev-parse", "HEAD")
-            git(work, "push", "-q", "origin", "HEAD:main")
-            (work / "skill.md").write_text("v1\n")
-            git(work, "commit", "-qam", "revert by someone else")
-            git(work, "push", "-q", "origin", "HEAD:main")
-            git(work, "reset", "-q", "--hard", untouched)
-            pushes = [{"repo": str(work), "branch": "main", "sha": ours, "turn": 1},
-                      {"repo": str(work), "branch": "main", "sha": untouched, "turn": 1}]
-            findings = reconstruct.check_pushes(pushes)
+        git, work = self.git, self.work
+        (work / "skill.md").write_text("v1\n")
+        (work / "other.md").write_text("x\n")
+        git(work, "add", ".")
+        git(work, "commit", "-qm", "base")
+        git(work, "push", "-q", "origin", "HEAD:main")
+        (work / "skill.md").write_text("v2\n")
+        git(work, "commit", "-qam", "ours")
+        ours = git(work, "rev-parse", "HEAD")
+        (work / "other.md").write_text("y\n")
+        git(work, "commit", "-qam", "ours too")
+        untouched = git(work, "rev-parse", "HEAD")
+        git(work, "push", "-q", "origin", "HEAD:main")
+        (work / "skill.md").write_text("v1\n")
+        git(work, "commit", "-qam", "revert by someone else")
+        git(work, "push", "-q", "origin", "HEAD:main")
+        git(work, "reset", "-q", "--hard", untouched)
+        pushes = [{"repo": str(work), "branch": "main", "sha": ours, "turn": 1},
+                  {"repo": str(work), "branch": "main", "sha": untouched, "turn": 1}]
+        findings = reconstruct.check_pushes(pushes)
         self.assertEqual(findings[0]["state"], "changed later on origin/main")
         self.assertTrue(any("revert by someone else" in line for line in findings[0]["later"]))
         self.assertEqual(findings[1]["state"], "intact")
+
+    def test_merge_does_not_hide_revert_on_side_branch(self):
+        git, work = self.git, self.work
+        (work / "skill.md").write_text("v1\n")
+        git(work, "add", ".")
+        git(work, "commit", "-qm", "base")
+        (work / "skill.md").write_text("v2\n")
+        git(work, "commit", "-qam", "ours")
+        first = git(work, "rev-parse", "HEAD")
+        git(work, "push", "-q", "origin", "HEAD:main")
+        git(work, "switch", "-qc", "side")
+        git(work, "revert", "--no-edit", first)
+        revert = git(work, "rev-parse", "--short", "HEAD")
+        git(work, "switch", "-q", "-")
+        git(work, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+        git(work, "push", "-q", "origin", "HEAD:main")
+        pushes = [{"repo": str(work), "branch": "main", "sha": first},
+                  {"repo": str(work), "branch": "main", "old": first, "sha": git(work, "rev-parse", "HEAD")}]
+        finding = reconstruct.check_pushes(pushes)[0]
+        self.assertEqual(finding["state"], "changed later on origin/main")
+        self.assertTrue(any(line.startswith(revert) for line in finding["later"]))
+
+    def test_commits_inside_own_push_ranges_are_ours_after_fetch(self):
+        git, work = self.git, self.work
+        (work / "skill.md").write_text("v1\n")
+        git(work, "add", ".")
+        git(work, "commit", "-qm", "base")
+        git(work, "push", "-q", "origin", "HEAD:main")
+        (work / "skill.md").write_text("v2\n")
+        git(work, "commit", "-qam", "first push")
+        first = git(work, "rev-parse", "HEAD")
+        git(work, "push", "-q", "origin", "HEAD:main")
+        audit = self.root / "audit"
+        git(self.root, "clone", "-q", "-b", "main", "origin.git", "audit")
+        (work / "skill.md").write_text("v3\n")
+        git(work, "commit", "-qam", "middle of second push")
+        (work / "other.md").write_text("x\n")
+        git(work, "add", ".")
+        git(work, "commit", "-qm", "tip of second push")
+        tip = git(work, "rev-parse", "HEAD")
+        git(work, "push", "-q", "origin", "HEAD:main")
+        pushes = [{"repo": str(audit), "branch": "main", "old": "", "sha": first, "turn": 1},
+                  {"repo": str(audit), "branch": "main", "old": first, "sha": tip, "turn": 2}]
+        findings = reconstruct.check_pushes(pushes)
+        self.assertEqual([f["state"] for f in findings], ["intact", "intact"])
 
 
 if __name__ == "__main__":

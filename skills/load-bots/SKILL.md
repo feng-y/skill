@@ -1,6 +1,6 @@
 ---
 name: load-bots
-description: "直接启动 Claude Code 或 Codex，加载 bots/<name>/SOUL.md 作为该会话的角色指令。用于 load-bots、按 Executor/Lander 等 Bot 角色开一个 claude 或 codex 会话。"
+description: "直接启动 Claude Code 或 Codex，加载 bots/<name>/SOUL.md 作为该会话的角色指令。用于 load-bots、按 EM、Executor、Perf Demon、Lander 等 Bot 角色开一个 claude 或 codex 会话。"
 ---
 
 # Load Bots · 用 Claude Code 或 Codex 直接启动 Bot
@@ -9,7 +9,7 @@ Bot 定义在本 skill 目录的 `bots/<name>/`：`SOUL.md` 是角色 prompt，`
 
 ## 选 Bot 和 Agent
 
-- Bot 名对应本 skill 目录的 `bots/<name>/`，大小写不敏感。没有对应目录就列出 `bots/*/SOUL.md` 并停下。下面的命令都以本 skill 目录为当前目录，其他位置换成绝对路径。
+- Bot 名对应本 skill 目录的 `bots/<name>/`，大小写不敏感。没有对应目录就列出 `bots/*/SOUL.md` 并停下。Perf Demon 对应 `perf-demon`。在任务工作区启动，下面的 `$BOT_DIR` 是所选角色目录的绝对路径。
 - Agent 是 `claude` 或 `codex`；用户没说就按当前会话用的，或问一句。
 - 有任务文本时作为启动后的第一条消息传进去；没有就只启动会话。
 
@@ -18,16 +18,16 @@ Bot 定义在本 skill 目录的 `bots/<name>/`：`SOUL.md` 是角色 prompt，`
 Claude Code：
 
 ```sh
-claude --append-system-prompt "$(cat bots/executor/SOUL.md)"
+claude --append-system-prompt "$(cat "$BOT_DIR/SOUL.md")"
 ```
 
 Codex：
 
 ```sh
-codex -c "developer_instructions=$(cat bots/executor/SOUL.md)"
+codex -c "developer_instructions=$(cat "$BOT_DIR/SOUL.md")"
 ```
 
-把 `executor` 换成所选的 Bot，把任务接在命令末尾。Codex 用 `developer_instructions` 把 `SOUL.md` 加进 developer 指令，不覆盖 Codex 自带的系统指令。
+把任务作为一个参数接在命令末尾。新会话需要原任务或交接、工作区和授权。Codex 用 `developer_instructions` 把 `SOUL.md` 加进 developer 指令，不覆盖 Codex 自带的系统指令。
 
 ## 交付
 
