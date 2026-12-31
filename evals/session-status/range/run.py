@@ -1,6 +1,6 @@
 """Range replay for session-status: two real pushes, one audit clone stopped at the first push.
 
-usage: run.py BASE_REF NEXT_REF OUT_SAMPLES.json
+usage: run.py BASE_REF NEXT_REF OUT_SAMPLES.json [blocks]
 
 Each case x arm x rep builds its own bare remote and work clone. The work clone pushes twice for real (the receipts
 go into the transcript verbatim). Push 2 carries an own-middle commit on the file push 1 changed plus a tip commit on
@@ -8,6 +8,7 @@ another file. A separate audit clone stays at push 1 and the
 arm's full skills/session-status, archived into an empty HOME, runs `scripts/reconstruct.py --current --check`.
   own     Claude transcript form, nothing else happens on the remote.
   revert  Codex transcript form, after push 2 someone else reverts own-middle on the remote (subject has external-revert).
+  blocks  Same external revert with host notifications and typed Codex tool outputs.
 Same rep number means same input for both arms. Output is blind_grade.py's samples.json: label base-N / next-N, text
 is the real stdout with temp paths normalized, tree is `.github/check_skills.py --digest session-status` of the arm.
 """
@@ -100,6 +101,13 @@ def transcript(case, home, repo, receipts, session):
             return {"type": "response_item", "timestamp": "2026-12-30T06:41:00Z", "payload": payload}
 
         for n, (ask, receipt) in enumerate(zip((FIRST, SECOND), receipts)):
+            if case == "blocks":
+                if n:
+                    for text in ('<subagent_notification>{"agent_path":"a","status":{"completed":"ok"}}</subagent_notification>',
+                                 '<skill><name>demo</name><path>/work/demo/SKILL.md</path>demo</skill>'):
+                        events.append(item({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}))
+                    receipt = json.dumps({"output": receipt, "exit_code": 0})
+                receipt = [{"type": "input_text", "text": receipt}]
             events += [
                 item({"type": "message", "role": "user", "content": [{"type": "input_text", "text": ask}]}),
                 item(
@@ -138,7 +146,7 @@ def build(case, rep, root, skill_dir, tag):
     assert all(re.search(r"\b[0-9a-f]{7,}\.\.[0-9a-f]{7,}\s+main -> main", r) for r in (receipt1, receipt2)), (
         "not a range push"
     )
-    if case == "revert":
+    if case in ("revert", "blocks"):
         other = root / "external"
         sh("git", "clone", "-q", str(remote), str(other), env=env)
         other_env = git_env(home, rep, "external")
@@ -166,7 +174,8 @@ def archive(repo, ref, paths, dest):
     subprocess.run(["tar", "-x", "-C", str(dest)], input=tar, check=True)
 
 
-def main(base, head, output):
+def main(base, head, output, *cases):
+    cases = cases or CASES
     repo_root = Path(__file__).resolve().parents[3]
     with tempfile.TemporaryDirectory(prefix="range-") as tmp:
         work = Path(tmp)
@@ -176,7 +185,7 @@ def main(base, head, output):
             archive(repo_root, ref, [".github/check_skills.py", "skills/session-status"], stage)
             tree = sh(sys.executable, ".github/check_skills.py", "--digest", "session-status", cwd=stage)
             stages[arm] = (stage / "skills" / "session-status", tree)
-        for case in CASES:
+        for case in cases:
             for rep in range(1, 3 + 1):
                 for arm in ("base", "next"):
                     tag += 1
@@ -189,7 +198,7 @@ def main(base, head, output):
                     text = text.replace(str(repo), "/work/repo").replace(str(work), "/tmp/run")
                     samples.append(
                         {
-                            "label": f"{arm}-{CASES.index(case) * 3 + rep}",
+                            "label": f"{arm}-{cases.index(case) * 3 + rep}",
                             "case": case,
                             "text": text,
                             "tree": tree,

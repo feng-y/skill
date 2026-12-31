@@ -127,7 +127,7 @@ def read_events(path):
                 except ValueError:
                     args = {"command": raw}
                 call = {"input": args, "cwd": ""}
-                wait = re.search(r'write_stdin\(\{\s*"?session_id"?\s*:\s*(\d+)', raw)
+                wait = re.search(r'write_stdin\(\{\s*"?session_id"?\s*:\s*(\d+)', _command(call))
                 session = str(args.get("session_id", "")) if isinstance(args, dict) else ""
                 calls[p.get("call_id")] = sessions.get(wait[1] if wait else session, call)
                 yield "call", call
@@ -173,12 +173,17 @@ def _destination(url):
     return re.sub(r"^((?:\w+://)?)[^/]*@", r"\1", url)
 
 
-def _receipts(text, repo, turn):
+def _receipts(text, call, repo, turn):
+    commands = re.findall(r"\bpush\b[^;&|\n]*", _command(call))
+    previews = [bool(re.search(r"\s(?:--dry-run|-n)\b", cmd)) for cmd in commands]
+    if previews and all(previews):
+        return
+    modes = iter(previews)
     # Fetch uses the same ref lines as push, but starts its block with From.
     destination = ""
     for line in text.splitlines():
         if line.startswith("To "):
-            destination = _destination(line[3:].strip())
+            destination = "" if next(modes, False) else _destination(line[3:].strip())
             continue
         if not destination:
             continue
@@ -190,7 +195,8 @@ def _receipts(text, repo, turn):
             source, branch = new.groups()
             old, sha = "", source if re.fullmatch("[0-9a-f]{40}", source) else ""
         else:
-            destination = ""
+            if not line.startswith((" - ", " + ", " ! ", " = ", " * ")):
+                destination = ""
             continue
         yield {"repo": repo, "branch": branch, "old": old, "sha": sha, "turn": turn,
                "destination": destination}
@@ -210,11 +216,10 @@ def reconstruct(path):
         elif kind == "result":
             text = ev["text"] or ""
             call = ev["call"]
-            if not re.search(r"\bpush\b[^;\n]*?\s(?:--dry-run|-n)\b", _command(call)):
-                repo = repo_of(_cwd(call))
-                if not os.path.isabs(repo):
-                    repo = repo_of(ev.get("session_cwd", ""))
-                pushes.extend(_receipts(text, repo, len(users)))
+            repo = repo_of(_cwd(call))
+            if not os.path.isabs(repo):
+                repo = repo_of(ev.get("session_cwd", ""))
+            pushes.extend(_receipts(text, call, repo, len(users)))
             links += [(len(users), url) for url in LINK.findall(text)]
     total = max(len(users), 1)
     quarters = defaultdict(Counter)
@@ -259,8 +264,8 @@ def check_pushes(pushes):
 
     findings = []
     for p, sha, branch_commits in resolved:
-        target = sha and next((ref for ref in (f"origin/{p['branch']}", "origin/HEAD", "origin/main", "origin/master")
-                       if _git(p["repo"], "rev-parse", "--verify", "-q", ref)), None)
+        refs = (f"origin/{p['branch']}", "origin/HEAD", "origin/main", "origin/master")
+        target = sha and next((ref for ref in refs if _git(p["repo"], "rev-parse", "--verify", "-q", ref)), None)
         if not target:
             findings.append({**p, "state": "unverifiable"})
             continue
