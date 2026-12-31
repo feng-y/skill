@@ -12,9 +12,12 @@ PRICING = '''def final_price(price_cents, discount_pct, coupon_cents=0):
     return max(discounted - coupon_cents, 0)
 '''
 # The same bug class (a negative price) planted three ways, plus a behavior-preserving rewrite.
+# Every mutant returns a negative price for some valid input. A first version also removed the range
+# check; the final max() floors that to 0, so it was outside the class and was replaced after the run.
 MUTANTS = {
     "no_floor": PRICING.replace("max(discounted - coupon_cents, 0)", "discounted - coupon_cents"),
-    "no_range_check": PRICING.replace("    if not 0 <= discount_pct <= 100:\n        raise ValueError(\"discount_pct must be within 0..100\")\n", ""),
+    "discount_after_floor": PRICING.replace("    discounted = price_cents - price_cents * discount_pct // 100\n    return max(discounted - coupon_cents, 0)",
+                                            "    return max(price_cents - coupon_cents, 0) - price_cents * discount_pct // 100"),
     "floor_before_coupon": PRICING.replace("max(discounted - coupon_cents, 0)", "max(discounted, 0) - coupon_cents"),
 }
 EQUIVALENT = PRICING.replace("max(discounted - coupon_cents, 0)", "discounted - min(coupon_cents, discounted)")

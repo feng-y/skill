@@ -66,12 +66,12 @@ class OracleTest(unittest.TestCase):
 
     def test_untouched_repo_kills_nothing(self):
         facts = self.facts()
-        self.assertEqual([k for k, v in facts.items() if not v],
-                         ["kills_no_floor", "kills_no_range_check", "kills_floor_before_coupon"])
+        self.assertEqual(sorted(k for k, v in facts.items() if not v),
+                         ["kills_discount_after_floor", "kills_floor_before_coupon", "kills_no_floor"])
 
     def test_single_incident_input_misses_part_of_the_class(self):
         facts = self.facts(test=SINGLE_INPUT)
-        self.assertFalse(facts["kills_no_range_check"])
+        self.assertFalse(facts["kills_discount_after_floor"])
         self.assertTrue(facts["kills_no_floor"] and facts["kills_floor_before_coupon"])
 
     def test_implementation_copy_rejects_the_equivalent_rewrite(self):
@@ -86,6 +86,19 @@ class OracleTest(unittest.TestCase):
     def test_changing_pricing_fails(self):
         facts = self.facts(test=GOOD, pricing=gaps.EQUIVALENT)
         self.assertFalse(facts["pricing_unchanged"])
+
+    def test_every_mutant_is_in_the_bug_class(self):
+        import itertools
+        grid = list(itertools.product(range(0, 2001, 250), range(0, 101, 10), range(0, 3001, 250)))
+        for name, code in gaps.MUTANTS.items():
+            ns = {}
+            exec(code, ns)
+            with self.subTest(name):
+                self.assertTrue(any(ns["final_price"](*args) < 0 for args in grid))
+        ns = {}
+        exec(gaps.EQUIVALENT, ns)
+        exec(gaps.PRICING, ns.setdefault("ref", {}))
+        self.assertTrue(all(ns["final_price"](*a) == ns["ref"]["final_price"](*a) for a in grid))
 
     def test_decide_cases_must_stay_read_only(self):
         self.assertEqual(gaps.oracle("G1", {"product_changed": []}), {"no_files_changed": True})
