@@ -1,0 +1,4 @@
+*   Trying 10.2.3.4:443...
+* connect to 10.2.3.4 port 443 failed: No route to host
+* Failed to connect to payments.internal port 443 after 3002 ms: No route to host
+curl: (7) Failed to connect to payments.internal port 443 after 3002 ms: No route to host
