@@ -113,6 +113,21 @@ class GoalSkeletonTests(unittest.TestCase):
         ])
         self.assertEqual([p["branch"] for p in reconstruct.reconstruct(path)["pushes"]], ["main", "live"])
 
+    def test_write_stdin_resumes_the_same_push_sequence(self):
+        command = "git push --dry-run origin HEAD:preview && git push origin main"
+        preview = "To h:fork.git\n * [new branch] HEAD -> preview\n"
+        update = "To h:fork.git\n   1111111..2222222 main -> main\n"
+        for first in (preview + '{"session":42}', [{"type": "input_text", "text": json.dumps(
+                {"chunk_id": "a", "session_id": 42, "output": preview})}]):
+            with self.subTest(first=first):
+                path = write([
+                    codex_line({"type": "function_call", "call_id": "a", "arguments": json.dumps({"cmd": command})}),
+                    codex_line({"type": "function_call_output", "call_id": "a", "output": first}),
+                    codex_line({"type": "function_call", "call_id": "b", "arguments": '{"session_id":42}'}),
+                    codex_line({"type": "function_call_output", "call_id": "b", "output": update}),
+                ])
+                self.assertEqual([p["branch"] for p in reconstruct.reconstruct(path)["pushes"]], ["main"])
+
     def test_up_to_date_push_consumes_its_own_command(self):
         command = "git push origin main && git push --dry-run origin HEAD:preview && git push origin HEAD:live"
         receipt = ("Everything up-to-date\nTo h:fork.git\n * [new branch] HEAD -> preview\n"
