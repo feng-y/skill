@@ -17,3 +17,4 @@
 {"skill": "load-bots", "tree": "376c2ce13c361c95", "decision": "adopt", "controls": "pass", "blind": "complete", "results": "evals/load-bots/RESULTS.md", "proof": {"tag": "evals/load-bots/l1", "baseline": "base", "candidate": "cand"}}
 {"skill": "northstar", "tree": "9157e1d7169b53e3", "decision": "inconclusive", "controls": "fail", "blind": "invalid", "results": "evals/five-delivery/RESULTS.md"}
 {"skill": "load-bots", "tree": "8dc23ccbd4ee2b2f", "decision": "inconclusive", "controls": "fail", "blind": "invalid", "results": "evals/five-delivery/RESULTS.md"}
+{"skill": "load-bots", "tree": "d0391c6c89475f8c", "decision": "inconclusive", "controls": "pass", "blind": "incomplete", "results": "evals/five-delivery/RESULTS.md"}
