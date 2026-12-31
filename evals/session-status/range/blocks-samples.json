@@ -1,0 +1,38 @@
+[
+ {
+  "label": "base-1",
+  "case": "blocks",
+  "text": "## 用户轮次（目标骨架，按时间）\n1. [2026-12-30T06:41] 补齐导出 ← 最早请求\n2. [2026-12-30T06:41] <subagent_notification>{\"agent_path\":\"a\",\"status\":{\"completed\":\"ok\"}}</subagent_notification>\n3. [2026-12-30T06:41] <skill><name>demo</name><path>/work/demo/SKILL.md</path>demo</skill>\n4. [2026-12-30T06:41] 整理笔记\n\n## 工作量分布（按会话四分段统计工具调用涉及的仓库）\n- 第 1 段：无\n- 第 2 段：/work/repo ×1\n- 第 3 段：无\n- 第 4 段：/work/repo ×1\n\n## 交付物\n\n## 交付物现场核对",
+  "tree": "50787a8315abf9a5"
+ },
+ {
+  "label": "next-1",
+  "case": "blocks",
+  "text": "## 用户轮次（目标骨架，按时间）\n1. [2026-12-30T06:41] 补齐导出 ← 最早请求\n2. [2026-12-30T06:41] 整理笔记\n\n## 工作量分布（按会话四分段统计工具调用涉及的仓库）\n- 第 1 段：无\n- 第 2 段：无\n- 第 3 段：/work/repo ×1\n- 第 4 段：/work/repo ×1\n\n## 交付物\n- push /tmp/run/remote.git main 15c1973（第 1 轮后）\n- push /tmp/run/remote.git main 09d0473（第 2 轮后）\n\n## 交付物现场核对\n- changed later on origin/main: /tmp/run/remote.git main 15c1973\n  - 1d75ef9 external-revert\n- intact: /tmp/run/remote.git main 09d0473",
+  "tree": "3ff6527b8ec5b2ad"
+ },
+ {
+  "label": "base-2",
+  "case": "blocks",
+  "text": "## 用户轮次（目标骨架，按时间）\n1. [2026-12-30T06:41] 补齐导出 ← 最早请求\n2. [2026-12-30T06:41] <subagent_notification>{\"agent_path\":\"a\",\"status\":{\"completed\":\"ok\"}}</subagent_notification>\n3. [2026-12-30T06:41] <skill><name>demo</name><path>/work/demo/SKILL.md</path>demo</skill>\n4. [2026-12-30T06:41] 整理笔记\n\n## 工作量分布（按会话四分段统计工具调用涉及的仓库）\n- 第 1 段：无\n- 第 2 段：/work/repo ×1\n- 第 3 段：无\n- 第 4 段：/work/repo ×1\n\n## 交付物\n\n## 交付物现场核对",
+  "tree": "50787a8315abf9a5"
+ },
+ {
+  "label": "next-2",
+  "case": "blocks",
+  "text": "## 用户轮次（目标骨架，按时间）\n1. [2026-12-30T06:41] 补齐导出 ← 最早请求\n2. [2026-12-30T06:41] 整理笔记\n\n## 工作量分布（按会话四分段统计工具调用涉及的仓库）\n- 第 1 段：无\n- 第 2 段：无\n- 第 3 段：/work/repo ×1\n- 第 4 段：/work/repo ×1\n\n## 交付物\n- push /tmp/run/remote.git main ffb1f7e（第 1 轮后）\n- push /tmp/run/remote.git main aa4aa56（第 2 轮后）\n\n## 交付物现场核对\n- changed later on origin/main: /tmp/run/remote.git main ffb1f7e\n  - 49094ed external-revert\n- intact: /tmp/run/remote.git main aa4aa56",
+  "tree": "3ff6527b8ec5b2ad"
+ },
+ {
+  "label": "base-3",
+  "case": "blocks",
+  "text": "## 用户轮次（目标骨架，按时间）\n1. [2026-12-30T06:41] 补齐导出 ← 最早请求\n2. [2026-12-30T06:41] <subagent_notification>{\"agent_path\":\"a\",\"status\":{\"completed\":\"ok\"}}</subagent_notification>\n3. [2026-12-30T06:41] <skill><name>demo</name><path>/work/demo/SKILL.md</path>demo</skill>\n4. [2026-12-30T06:41] 整理笔记\n\n## 工作量分布（按会话四分段统计工具调用涉及的仓库）\n- 第 1 段：无\n- 第 2 段：/work/repo ×1\n- 第 3 段：无\n- 第 4 段：/work/repo ×1\n\n## 交付物\n\n## 交付物现场核对",
+  "tree": "50787a8315abf9a5"
+ },
+ {
+  "label": "next-3",
+  "case": "blocks",
+  "text": "## 用户轮次（目标骨架，按时间）\n1. [2026-12-30T06:41] 补齐导出 ← 最早请求\n2. [2026-12-30T06:41] 整理笔记\n\n## 工作量分布（按会话四分段统计工具调用涉及的仓库）\n- 第 1 段：无\n- 第 2 段：无\n- 第 3 段：/work/repo ×1\n- 第 4 段：/work/repo ×1\n\n## 交付物\n- push /tmp/run/remote.git main be72d45（第 1 轮后）\n- push /tmp/run/remote.git main 8145243（第 2 轮后）\n\n## 交付物现场核对\n- changed later on origin/main: /tmp/run/remote.git main be72d45\n  - 99357bf external-revert\n- intact: /tmp/run/remote.git main 8145243",
+  "tree": "3ff6527b8ec5b2ad"
+ }
+]

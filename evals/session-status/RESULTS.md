@@ -205,3 +205,23 @@ python3 evals/session-status/range/run.py d9085caa HEAD "$OUT"
 cmp "$OUT" evals/session-status/range/range-samples.json
 BLIND_DIR=evals/session-status/range python3 evals/harness/blind_unblind.py range -v
 ```
+
+## Codex 用户轮次和分块回执（2026-12-31）
+
+F24 的原始会话中，基线把子代理通知和 Skill 注入也编了号，58 行中只有 15 行来自用户。工具结果里有多段文本，部分文本又是命令结果的 JSON。直接序列化数组会把换行转义，原本按行匹配的推送回执全部丢失。
+
+在同一份私有记录上复跑，候选保留了 15 条用户消息，找到了 12 条分支变更。单独解开文本块还会多出 4 条 fetch 和 7 条试推记录。按 Git 输出中的目标和命令核对后，只有来源匹配且有提交号的 2 条可直接确认。其余 10 条缺少提交号或目标与本地 origin 不同，标为 unverifiable。脚本不会用日志里的远端地址发起请求。混合命令按英文 Git 回执顺序匹配，静默推送、截断和并发交织的输出没有验证。
+
+[场景](range/run.py)在隔离的本地仓库完成两次推送和一次外部回退，回执分别用普通文本块和包裹命令结果的文本块返回。基线与候选各跑 3 次，每份输出有两名评分员独立判断。[判据](range/blocks-config.json)在 #289 和 #290 单独合入。初次输出路径含分组名，作废。隐藏路径后，评分员仍会跳过已编号的通知，或把回退清单里的自有提交当作已排除，对照失败。#290 保留原对照，要求按报告实际编号和明细判断，另加两条只改变一项的反例。原样本重判仅用于核实判据。评审随后发现无更新的推送会错移后续回执，补测修复后重跑两版。
+
+[未通过对照的输出和判定](range/blocks-first/)仅用于复核误判。两轮判据的原始预期没有改变。采用只看最后一次从完整 Skill 树生成的样本。旧的普通文本与 Claude 场景另跑 12 次，均保留原有推送归属与外部回退。候选的 14 项脚本测试在基线上失败 7 项，在候选上全部通过。以上只测取证，不测用户回复「推进」后的复发率。
+
+**采用**。基线 `50787a8315abf9a5`，候选 `3ff6527b8ec5b2ad`。用户轮次、推送轮次和现场核对三项各从 0/6 提升到 6/6。两名评分员对五个对照的 10 次判断都正确。分母是评分票数，每版 3 份输出。
+
+```sh
+python3 evals/session-status/range/run.py f043004b HEAD "$OUT" blocks
+cmp "$OUT" evals/session-status/range/blocks-samples.json
+BLIND_DIR=evals/session-status/range python3 evals/harness/blind_unblind.py blocks -v
+```
+
+重新评分时，将判据和新样本单独复制到空目录。以该目录为 `BLIND_DIR`，运行 `python3 evals/harness/blind_grade.py blocks pro-cc/claude-opus-5-5,ct-bitto/claude-opus-5-6`。每次调用使用独立 HOME，禁用工具和项目设置。
