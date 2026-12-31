@@ -27,7 +27,7 @@ COMMAND = re.compile(r"<command-name>(/[^<]+)</command-name>(?:.*?<command-args>
 SHELL = re.compile(r"<bash-input>(.*?)</bash-input>", re.S)
 PUSH = re.compile(r"^\s+([0-9a-f]{7,40})\.\.([0-9a-f]{7,40})\s+(\S+)\s+->\s+(\S+)", re.M)
 NEW_BRANCH = re.compile(r"^\s+\*\s+\[new branch\]\s+(\S+)\s+->\s+(\S+)", re.M)
-LINK = re.compile(r"https?://\S+?/(?:-/merge_requests|pull)/\d+")
+LINK = re.compile(r'https?://[^\s"\\<>]+?/(?:-/merge_requests|pull)/\d+')
 CD = re.compile(r"(?:^|&&|;)\s*cd\s+([^\s;&|]+)")
 PATH = re.compile(r"(/(?:code|root|home|tmp|var)/[\w./@+-]+)")
 
@@ -51,6 +51,32 @@ def _user_text(text):
     if not text or text.startswith(NOISE):
         return None
     return re.sub(r"\s+", " ", text)
+
+
+def _codex_injection(text):
+    if re.fullmatch(r"<skill>\s*<name>[^<]+</name>\s*<path>[^<]+</path>.*</skill>", text, re.S):
+        return True
+    notice = re.fullmatch(r"<subagent_notification>(.*)</subagent_notification>", text, re.S)
+    if not notice:
+        return False
+    try:
+        data = json.loads(notice.group(1))
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(data, dict) and "status" in data and ("agent_path" in data or "agent_id" in data)
+
+
+def _codex_block(text):
+    # An exec_command result can itself be a JSON string inside a text block.
+    if text.lstrip().startswith("{"):
+        try:
+            data = json.loads(text)
+        except (ValueError, RecursionError):
+            return text
+        running = "chunk_id" in data and type(data.get("session_id")) is int
+        if isinstance(data.get("output"), str) and (type(data.get("exit_code")) is int or running):
+            return data["output"]
+    return text
 
 
 def read_events(path):
@@ -85,7 +111,10 @@ def read_events(path):
         elif d.get("type") == "response_item" and isinstance(d.get("payload"), dict):
             p = d["payload"]
             if p.get("type") == "message" and p.get("role") == "user":
-                text = _user_text(_text(p.get("content") or []))
+                content = _text(p.get("content") or []).strip()
+                if _codex_injection(content):
+                    continue
+                text = _user_text(content)
                 if text:
                     yield "user", {"text": text, "ts": d.get("timestamp", "")}
             elif p.get("type") in ("function_call", "custom_tool_call"):
@@ -99,6 +128,10 @@ def read_events(path):
                 yield "call", call
             elif p.get("type") in ("function_call_output", "custom_tool_call_output"):
                 out = p.get("output")
+                if isinstance(out, list):
+                    out = "\n".join(_codex_block(b["text"]) for b in out if isinstance(b, dict)
+                                    and b.get("type") in ("text", "input_text", "output_text")
+                                    and isinstance(b.get("text"), str))
                 yield "result", {"call": calls.get(p.get("call_id"), {}),
                                  "text": out if isinstance(out, str) else json.dumps(out, ensure_ascii=False)}
 

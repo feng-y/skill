@@ -91,7 +91,8 @@ class GoalSkeletonTests(unittest.TestCase):
     def test_only_codex_exec_blocks_are_unwrapped_once(self):
         raw = json.dumps({"output": "To example:repo.git\n   1111111..2222222  main -> main"})
         wrapped = json.dumps({"chunk_id": "test", "session_id": 1, "output": raw})
-        blocks = [raw, wrapped, '{"output":', '["other"]', '{"exit_code":0,"output":false}']
+        unrelated = json.dumps({"session_id": "chat", "output": "ordinary data"})
+        blocks = [raw, wrapped, unrelated, '{"output":', '["other"]', '{"exit_code":0,"output":false}']
         path = write([
             codex_line({"type": "function_call_output", "output": [{"type": "input_text", "text": b} for b in blocks]}),
             codex_line({"type": "function_call_output", "output": wrapped}),
