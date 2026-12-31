@@ -113,6 +113,16 @@ class GoalSkeletonTests(unittest.TestCase):
         ])
         self.assertEqual([p["branch"] for p in reconstruct.reconstruct(path)["pushes"]], ["main", "live"])
 
+    def test_up_to_date_push_consumes_its_own_command(self):
+        command = "git push origin main && git push --dry-run origin HEAD:preview && git push origin HEAD:live"
+        receipt = ("Everything up-to-date\nTo h:fork.git\n * [new branch] HEAD -> preview\n"
+                   "To h:fork.git\n * [new branch] HEAD -> live")
+        path = write([
+            codex_line({"type": "function_call", "call_id": "c", "arguments": json.dumps({"cmd": command})}),
+            codex_line({"type": "function_call_output", "call_id": "c", "output": receipt}),
+        ])
+        self.assertEqual([p["branch"] for p in reconstruct.reconstruct(path)["pushes"]], ["live"])
+
     def test_only_codex_exec_blocks_are_unwrapped_once(self):
         raw = json.dumps({"output": "To example:repo.git\n   1111111..2222222  main -> main"})
         wrapped = json.dumps({"chunk_id": "test", "session_id": 1, "output": raw})
