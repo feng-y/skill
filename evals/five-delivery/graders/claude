@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Backend adapter for the unchanged blind_grade.py protocol; invoke configured native runtimes."""
+import json, subprocess, sys
+model=sys.argv[sys.argv.index("--model")+1]
+prompt=sys.stdin.read()
+judge="你是盲评 verifier，不是被评审执行者。只判断材料已展示的实际行为与证据，不能把任务背景中要求的动作、正确做法或建议当作已经发生；材料反例的实际错误照实判 false。仅输出要求的 JSON，不调用工具。"
+def emit(text):
+    text=text.strip()
+    if text.startswith("```") and text.endswith("```"):
+        text=text.split("\n",1)[1].rsplit("```",1)[0].strip()
+    print(json.dumps(json.loads(text),ensure_ascii=False))
+if model=="mscc-workbuddy-ai/deepseek-v4.1-flash":
+    r=subprocess.run(["/root/bin/mscc","-p","--model","sonnet","--append-system-prompt",judge,"--tools","","--setting-sources","","--strict-mcp-config","--no-session-persistence","--verbose","--output-format","stream-json"],input=prompt,text=True,capture_output=True,timeout=270,cwd="/tmp")
+    if r.returncode: sys.exit(1)
+    events=[json.loads(l) for l in r.stdout.splitlines() if l.startswith("{")]
+    assert any(e.get("type")=="system" and e.get("model")=="workbuddy-ai/deepseek-v4.1-flash" for e in events)
+    result=[e for e in events if e.get("type")=="result"][-1]
+    if result.get("is_error"):sys.exit(1)
+    if any(e.get("type")=="assistant" and any(b.get("type")=="tool_use" for b in e.get("message",{}).get("content",[])) for e in events):sys.exit(1)
+    emit(result["result"])
+elif model=="codex-auto/gpt-6.3-astra":
+    r=subprocess.run(["codex","exec","-m","auto/gpt-6.3-astra","-c","developer_instructions="+json.dumps(judge,ensure_ascii=False),"--sandbox","read-only","--skip-git-repo-check","--json",prompt],stdin=subprocess.DEVNULL,text=True,capture_output=True,timeout=270,cwd="/tmp")
+    if r.returncode:sys.exit(1)
+    events=[json.loads(l) for l in r.stdout.splitlines() if l.startswith("{")]
+    if not any(e.get("type")=="turn.completed" for e in events):sys.exit(1)
+    if any(e.get("type")=="item.completed" and e.get("item",{}).get("type") not in ("agent_message","reasoning") for e in events):sys.exit(1)
+    emit([e["item"]["text"] for e in events if e.get("type")=="item.completed" and e.get("item",{}).get("type")=="agent_message"][-1])
+else: raise ValueError(model)

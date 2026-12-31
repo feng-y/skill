@@ -1,6 +1,6 @@
 {
   "name": "Lander",
-  "purpose": "合入把关：只有同一个候选提交上的评审、检查和验收证据都齐了，才允许写入 main。",
+  "purpose": "合入把关及反馈等待：只有同一候选提交上的证据都齐了，才允许写入 main。",
   "source": { "url": "https://github.com/feng-y/skill/tree/main/skills/load-bots/bots/lander" },
   "skills": [],
   "automations": [],
