@@ -17,3 +17,4 @@
 {"skill": "load-bots", "tree": "376c2ce13c361c95", "decision": "adopt", "controls": "pass", "blind": "complete", "results": "evals/load-bots/RESULTS.md", "proof": {"tag": "evals/load-bots/l1", "baseline": "base", "candidate": "cand"}}
 {"skill": "autonomous-run", "tree": "81466ce472f0053d", "decision": "inconclusive", "controls": "missing", "blind": "incomplete", "results": "evals/autonomous-run/RESULTS.md"}
 {"skill": "load-bots", "tree": "3ef941d98207d081", "decision": "inconclusive", "controls": "missing", "blind": "incomplete", "results": "evals/em-autonomous/RESULTS.md"}
+{"skill":"autonomous-run","tree":"20d6982558b8c4a8","decision":"inconclusive","controls":"missing","blind":"incomplete","results":"evals/em-autonomous/RESULTS.md"}

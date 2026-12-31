@@ -230,3 +230,60 @@ genuinely idle process. It is not a paired no-skill evaluation, no independent
 per-stage receipt/controls and not the frozen E1 cross-turn requirement.
 Formal candidate adoption remains inconclusive. No new Hook trial authorized
 or started; no merge.
+
+## External one-shot native resume after true process exit (20:57–21:01 Beijing)
+
+An independently authorized synthetic local trial on the same clean native
+Codex v0.173.0 host, gpt-6.2-astra with the composed candidate role/method,
+ordinary workspace-write, shell network disabled and no escalation.
+Three bounded device-owned processes only: first actor, separate producer,
+and one-shot waiting observer. No Hook, persistent scheduler, directory
+trust alteration, new global settings or actual business changes. One
+original natural-language assignment, zero manual progress messages.
+The first instruction explicitly permitted normal exit at the real waiting
+dependency and existing one-shot external event recovery.
+
+- Native first turn started 12:57:57.058Z and completed 12:59:23.536Z
+  (86.478s), actual process exit 0. Distinct Executor spawned, first wait
+  timed out, second actual wait completed. Independent first-batch output
+  book=5, pen=5; no current.csv or report.json. It proactively reported
+  incomplete overall delivery and wrote the recovery condition into the
+  existing HANDOFF.md. First-exit receipt captured only after subprocess
+  had actually exited and external stage1 verifier passed.
+- Independent producer observed that receipt, waited 20 seconds and
+  published the second authoritative source. Recorded event ordering:
+  first native exit ns 1798721967163225244 < producer publish ns
+  1798721987415699305 (20.252s later) < observer wake ns
+  1798721987574635020 (159ms later). Producer exit 0.
+- Existing one-shot observer, scoped to only this synthetic work, used
+  the native CLI's documented `codex exec resume <exact session id>`
+  with normal permissions and one fixed context message triggered by the
+  verified event. No manual prompt. Actual second native session reported
+  the exact same thread UUID, a distinct turn 12:59:55.452Z–13:01:19.212Z
+  (83.760s). Different report Executor spawned; timeout recovered by
+  wait completed. Final native process exit 0, visible terminal output
+  correctly says both batches passed and identifies exact artifacts.
+- External verifier after resume exit 0, readback confirmed book=5,pen=5
+  and final book=7,pen=4; original source and verifier hashes unchanged.
+  Observer's actual receipt one resume call and two duplicate/terminal
+  skip observations, process exit 0. All three bounded processes ended;
+  no project Hook installed, no remaining wake process. The fixture
+  retained only synthetic inputs, existing handoff, logs, receipts and
+  outputs. The duplicate observations exercise the same one-shot process
+  with an already-completed task, not durable replay after observer crash.
+
+**Conclusion:** actual external event can resume an ended native process
+and complete an original task across two distinct turns without Hook,
+Noodle, manual nudges or a new permanent scheduler. This is not autonomous
+self-wake of an exited Codex process and does not prove durability after
+device/observer restart. The small optional adapter note captures only
+identity, evidence, bounded wake, idempotency, authorization and final result
+boundaries; the Skill installs no mechanism. Under a future Noodle adapter,
+existing order/stage/attempt and installed event schema are used; scheduler
+messages are context, not acceptance or executable instructions. The current
+experiment covers valid event, two repeated terminal observations and two
+independent delegated batches. Separate compatibility tests still needed:
+stale/wrong event, missing evidence, blocked authority, pre-completion
+duplicate event, cancellation and durable recovery if required. No Noodle
+implementation, no adoption claim; formal independent paired gate remains
+inconclusive.
