@@ -27,7 +27,7 @@ npx skills@latest add feng-y/skill --skill northstar
 | [Eval](skills/eval/SKILL.md) | Agent、Skill、Prompt、Harness 改进 | 可重复行为测量及可信结论 |
 | [Inoculate](skills/inoculate/SKILL.md) | 反复故障、历史回放、防复发 CI | 实际门禁、覆盖与漏网项 |
 | [to-pages](skills/to-pages/SKILL.md) | HTML 技术报告、授权发布 | 可读的渲染产物或核验后的 Pages |
-| [code-review](skills/code-review/SKILL.md) | 独立评审改动 | 只为能复现的问题阻断，最多两轮 |
+| [code-review](skills/code-review/SKILL.md) | 独立评审改动 | 区分确证缺陷、缺关键证据和建议通过，非阻断意见最多讨论两轮 |
 | [session-status](skills/session-status/SKILL.md) | 审计或交接一次会话 | 原始目标、结果证据、偏离、主差距和下一批完成判定 |
 | [load-bots](skills/load-bots/SKILL.md) | 用 Claude Code 或 Codex 直接启动 Bot 角色 | 加载 [bots/<name>/SOUL.md](skills/load-bots/SKILL.md) 的会话 |
 | [weekly-report](skills/weekly-report/SKILL.md) | 汇总实际工作 | Git 可追溯的成果报告 |
