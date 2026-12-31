@@ -15,8 +15,17 @@ for d in "$dir"/bots/*/; do
   fi
 done
 [ -n "$soul" ] || { echo "load-bot: no bot '$bot' under $dir/bots" >&2; exit 1; }
+prompt=$(cat "$soul")
+if [ "$(basename "$(dirname "$soul")")" = em ]; then
+  continuation="$dir/../autonomous-run/SKILL.md"
+  if [ -f "$continuation" ]; then
+    prompt=$(printf '%s\n\n%s\n' "$prompt" "$(cat "$continuation")")
+  else
+    echo "load-bot: autonomous-run not installed alongside load-bots; EM may continue in the current run, but native wake is not enabled by this launcher." >&2
+  fi
+fi
 if [ "$agent" = codex ]; then
-  exec codex exec --skip-git-repo-check -c "developer_instructions=$(cat "$soul")" "$@" </dev/null
+  exec codex exec --skip-git-repo-check -c "developer_instructions=$prompt" "$@" </dev/null
 else
-  exec claude --append-system-prompt "$(cat "$soul")" "$@"
+  exec claude --append-system-prompt "$prompt" "$@"
 fi

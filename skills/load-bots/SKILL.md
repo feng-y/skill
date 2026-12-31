@@ -5,7 +5,7 @@ description: "直接启动 Claude Code 或 Codex，加载 bots/<name>/SOUL.md �
 
 # Load Bots · 用 Claude Code 或 Codex 直接启动 Bot
 
-Bot 定义在本 skill 目录的 `bots/<name>/`：`SOUL.md` 是角色 prompt，`template.json` 是给 Orca / Agent Stack 的模板。直接启动时只加载 `SOUL.md`。
+Bot 定义在本 skill 目录的 `bots/<name>/`：`SOUL.md` 是角色 prompt，`template.json` 是给 Orca / Agent Stack 的模板。直接启动加载 `SOUL.md`；EM 还会加载同安装作用域已有的 autonomous-run 方法，只有用户明确授权完整工作才持续交付，不自动安装或启用 Hook。
 
 ## 选 Bot 和 Agent
 
@@ -38,5 +38,5 @@ Codex 非交互用 `codex exec`，把任务接在末尾，关掉 stdin（`</dev/
 ## 交付
 
 - 说清启动了哪个 Bot、哪种 Agent、命令是什么，以及是否带了首条任务。
-- 启动后的会话自己遵守 `SOUL.md` 的约束；本 skill 不改写或转述 `SOUL.md`。
+- 启动后的会话自己遵守角色和已加载方法的约束；本 skill 不改写角色、不创建唤醒或授权。EM 优先用上面的脚本；手动启动若只传角色，则不要声称已加载 autonomous-run。
 - 不起 Orca 或 Agent Stack 的 Bot 运行时、不创建 Bot 记录；需要常驻、连接器或自动化时用 `bots/README.md` 的模板方式。
