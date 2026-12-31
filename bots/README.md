@@ -1,0 +1,32 @@
+# Bots
+
+这里的每个 Bot 是一个目录加一份 prompt，按 Orca 的 Bot 形式组织：
+
+- `SOUL.md`：这个 Bot 是谁、怎么工作、绝不做什么。
+- `template.json`：供 Agent Stack 的 Bot CLI 导入的社区模板元数据（`pstack-template` 格式）。
+
+Bot 不替代 Skill：职责写在 `SOUL.md`，方法仍从 `skills/` 绑定。`template.json` 的 `skills` 列出需要绑定的 Skill 名；没有列出的 Bot 只有 prompt。
+
+| Bot | 职责 | 目录 |
+|---|---|---|
+| Executor | 执行交办的任务，交付精确提交和实际证据；不合并 | [executor](executor/SOUL.md) |
+| Lander | 合入把关：只有同一个候选 SHA 上的评审、检查、验收证据齐全才允许写入 main | [lander](lander/SOUL.md) |
+
+## 使用
+
+用 Agent Stack 的 Bot CLI 检视和安装（`STATE` 是私有的状态目录）：
+
+```sh
+cli=/code/3p/agent-stack/bot/dist/cli.js
+node "$cli" "$STATE" inspect bots/executor/template.json bots/executor
+node "$cli" "$STATE" install bots/executor/template.json bots/executor
+node "$cli" "$STATE" enable "$BOT_ID"
+```
+
+需要绑定本仓 Skill 时，在启用前按精确 commit 绑定：
+
+```sh
+node "$cli" "$STATE" bind-skills "$BOT_ID" /code/3p/skill "$COMMIT_SHA"
+```
+
+`SOUL.md` 和 `template.json` 只是角色定义。**“只有 Lander 能写 main”靠的是宿主或仓库的合入权限与门禁，不是 prompt**；Agent Stack Bot v1 的运行时是只读的，能写代码的执行者仍是 Hoopoe 的 native Worker。

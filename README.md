@@ -58,6 +58,8 @@ Goal 已明确并授权后由现有执行机制/Hoopoe 推进；Verify 证明工
 
 Hoopoe、SuperAgent、RDR 和 Herdr Tools 由 [Agent Stack](https://github.com/feng-y/agent-stack) 维护；本仓分发决策及专业 Skills，不重建执行控制面。Hoopoe 专用操作说明仍由其 CLI（原 chief-time install-skill）独立安装；本次不迁移 CLI、配置或 Profile。
 
+Bot 角色（目录加 prompt，如 [Executor/Lander](bots/README.md)）也放在本仓 `bots/`；机械权限和合入门禁仍归宿主与仓库。
+
 明确调用 to-pages 完整交付时保留本地原件、发布独立脱密副本、核验受保护原文；明确要求分享时才签发受支持的分享链接。仅本地/只读/指定其他目标遵循相应范围；Agent 自行渲染不产生发布授权。
 
 ## 对齐 Lauren 的三项元素
