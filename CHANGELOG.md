@@ -1,5 +1,9 @@
 # Semantic Changelog
 
+## 2026-12-31 · session-status 与 EM 的分工（9fa02a9a，feat/verified-session-delivery）
+
+`session-status` 保留审计、交接、主差距和下一批完成判定。审计不再启动原生会话目标或负责续跑。在加载 EM 的会话中，由 EM 按授权推进约定的一批，验收后停下。其他会话仍由原需求责任方执行。宿主管理执行状态和权限，加载角色不自动接管其他会话。
+
 ## 2026-12-29 — V3 decision-loop migration (#264)
 
 Northstar narrows to concrete Intent → executable, verifiable Goal; ongoing execution and acceptance belong to the originating control plane/requirement. New Project Goals holds long-lived project value and success criteria, not requirement or task state. New Design Principles holds durable tradeoffs, architecture, and feedback-derived project principles. New Empirical Research holds factual certainty, direction and comparative research.

@@ -39,3 +39,23 @@
 ## 未闭环的历史项
 
 [LEDGER](../feedback/LEDGER.md) 中 F7–F15 仍为 open，本次没有关闭。session-status 的 Claude 路径和自然触发仍未验证（见 [RESULTS](../session-status/RESULTS.md)）。
+
+## Org Chart 右侧的职责对照
+
+以 `e2ff0cfe` 为基线。依据是用户提供的 Org Chart、Blinded、Skills Stack 原图，本仓 [入口表](../../README.md#能力入口)、[Bot 定义](../../skills/load-bots/bots/README.md) 和 Agent Stack `636f186` 的 `bot/README.md`、`bot/src/skills.ts`。图中的岗位决定谁负责结果，Skill 提供可复用的方法。
+
+| 工作 | 现有能力 | 边界和缺口 |
+|---|---|---|
+| 确定交付目标 | northstar 汇总本次 Goal。project-goals 给长期指标，design-principles 给取舍依据，empirical-research 核实事实和比较候选 | 目标变化时重新确认。普通执行失败留给 EM 处理 |
+| EM 推进 | session-status 还原原始目标、偏离和本批完成判定。load-bots 启动指定角色 | 基线没有 EM。候选沿用上次约定，核对执行回执，未达标继续本批，达标停下。加载角色不会监听其他会话的「推进」 |
+| Executor 实现 | Executor 交付候选和证据。beacon 复现故障或试做原型，inoculate 把确认的失败变成可执行检查 | 原型和防线各有独立用途。实际写入需要宿主提供获授权的工作区和执行渠道 |
+| EM 组织独立评审 | code-review 负责独立评审，verify 对工程结果取证，eval 测 Agent 行为 | 三者回答不同问题。构建者不能自批。未实现图中的双构建者竞选、三系统队列和失败二分 |
+| Perf Demon 性能任务 | empirical-research 选择实验，verify 核对同口径结果。项目提供负载、工具和标准 | 新增 perf-demon 承接明确交办的性能任务。通用方法在[既有实验](../perf-analysis/RESULTS.md)上无明确增益，保留项目内测量，不恢复通用 Skill |
+| Lander 合入 | Lander 核对同一 SHA 的评审、检查、验收和目标基线，实际合入后返回 SHA | EM 负责组织和接收证据。仓库权限和 CI 才能限制谁能写 main |
+| 交付材料 | weekly-report 按 Git 证据汇总，to-pages 渲染并按授权发布 | 报告、发布回执不能替代目标验收 |
+
+### 为什么由 EM 推进
+
+[F19 与 F21](../feedback/LEDGER.md) 分别记录了推进停在局部、报告偏向支线。审计已在 [9fa02a9a 的实验](../session-status/RESULTS.md) 中分离。把执行塞回审计会让只读查询重新承担派活。EM 沿用现有 Bot 目录和加载器，不再增加顶层 Skill 或任务台账。只读 Bot 与可写 Worker 仍由宿主区分。
+
+[brpc 实做结果](delivery/RESULTS.md)覆盖独立派活、编译运行、计时诊断和过期合入。EM 在三次修复中均调用 Executor 并在收到回执后复核。独立复核和 Lander 的成功合入在本地隔离副本验证过一次，交接由宿主完成。四份模板均经 Agent Stack CLI inspect 检查。仍需在真实会话跟踪同一主差距反复出现的比例。

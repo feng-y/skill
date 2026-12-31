@@ -141,10 +141,10 @@ def reconstruct(path):
         elif kind == "result":
             text = ev["text"] or ""
             repo = repo_of(_cwd(ev["call"]))
-            for _, new, _, branch in PUSH.findall(text):
-                pushes.append({"repo": repo, "branch": branch, "sha": new, "turn": len(users)})
+            for old, new, _, branch in PUSH.findall(text):
+                pushes.append({"repo": repo, "branch": branch, "old": old, "sha": new, "turn": len(users)})
             for _, branch in NEW_BRANCH.findall(text):
-                pushes.append({"repo": repo, "branch": branch, "sha": "", "turn": len(users)})
+                pushes.append({"repo": repo, "branch": branch, "old": "", "sha": "", "turn": len(users)})
             links += [(len(users), url) for url in LINK.findall(text)]
     total = max(len(users), 1)
     quarters = defaultdict(Counter)
@@ -162,13 +162,29 @@ def _git(repo, *args):
 def check_pushes(pushes):
     """For each push, whether its commit is still on the remote branch (or its default branch) and what later
     commits by others touched the same files (e.g. a revert)."""
-    ours = {p["sha"] for p in pushes if p["sha"]}
-    findings = []
+    repos = {p["repo"] for p in pushes if p["sha"]}
+    available = {repo for repo in repos if _git(repo, "rev-parse", "--git-dir") is not None}
+    for repo in available:
+        _git(repo, "fetch", "-q", "origin")
+
+    pushes = [p for p in pushes if p["sha"] and p["repo"] in available]
+    # Worktrees can share a destination. A push to another branch says nothing about this one.
+    origins = {repo: _git(repo, "remote", "get-url", "origin") or repo for repo in available}
+    ours = defaultdict(set)
+    resolved = []
     for p in pushes:
-        if not p["sha"] or _git(p["repo"], "rev-parse", "--git-dir") is None:
-            continue
-        _git(p["repo"], "fetch", "-q", "origin")
-        sha = _git(p["repo"], "rev-parse", "--verify", "-q", p["sha"] + "^{commit}")
+        repo = p["repo"]
+        branch_commits = ours[origins[repo], p["branch"]]
+        sha = _git(repo, "rev-parse", "--verify", "-q", p["sha"] + "^{commit}")
+        resolved.append((p, sha, branch_commits))
+        if sha:
+            branch_commits.add(sha)
+            if p.get("old"):
+                span = _git(repo, "rev-list", "--first-parent", f"{p['old']}..{sha}")
+                branch_commits.update((span or "").split())
+
+    findings = []
+    for p, sha, branch_commits in resolved:
         target = next((ref for ref in (f"origin/{p['branch']}", "origin/HEAD", "origin/main", "origin/master")
                        if _git(p["repo"], "rev-parse", "--verify", "-q", ref)), None)
         if not sha or not target:
@@ -178,8 +194,9 @@ def check_pushes(pushes):
             findings.append({**p, "state": f"not on {target}"})
             continue
         files = (_git(p["repo"], "show", "--name-only", "--format=", sha) or "").split("\n")
-        later = [line for line in (_git(p["repo"], "log", "--format=%h %s", f"{sha}..{target}", "--", *filter(None, files)) or "").split("\n")
-                 if line and not any(line.split()[0].startswith(o[:7]) or o.startswith(line.split()[0]) for o in ours)]
+        log = _git(p["repo"], "log", "--format=%H %h %s", f"{sha}..{target}", "--", *filter(None, files))
+        later = [line.partition(" ")[2] for line in (log or "").split("\n")
+                 if line and line.partition(" ")[0] not in branch_commits]
         findings.append({**p, "state": f"changed later on {target}" if later else "intact", "later": later})
     return findings
 
