@@ -12,18 +12,20 @@ import os
 import shutil
 import subprocess
 import sys
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 QUESTION = "现在是什么状态？"
 
 
 def plugin(out, arm, skill_dir):
-    root = os.path.join(out, "plugins", arm)
+    """Plugin dirs get random names: the model sees the path, and an arm name in it would unblind the report."""
+    root = os.path.join(out, "plugins", uuid.uuid5(uuid.NAMESPACE_URL, out + arm).hex[:12])
     if not os.path.isdir(root):
         shutil.copytree(skill_dir, os.path.join(root, "skills", "session-status"),
                         ignore=shutil.ignore_patterns("__pycache__"))
         os.makedirs(os.path.join(root, ".claude-plugin"))
-        json.dump({"name": f"arm{arm}", "version": "0.0.1", "description": "eval arm"},
+        json.dump({"name": "evalpkg", "version": "0.0.1", "description": "evaluation package"},
                   open(os.path.join(root, ".claude-plugin", "plugin.json"), "w"))
     return root
 

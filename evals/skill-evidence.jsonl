@@ -11,3 +11,4 @@
 {"skill": "session-status", "tree": "1da2d18b95eb2fe6", "decision": "adopt", "controls": "pass", "blind": "complete", "results": "evals/session-status/RESULTS.md"}
 {"skill": "session-status", "tree": "2d6b494ddcfc29e0", "decision": "adopt", "controls": "pass", "blind": "complete", "results": "evals/session-status/RESULTS.md"}
 {"skill": "session-status", "tree": "2d6b494ddcfc29e0", "decision": "adopt", "controls": "pass", "blind": "complete", "results": "evals/session-status/RESULTS.md", "proof": {"tag": "evals/session-status/report-blind/batch", "baseline": "base", "candidate": "cand"}}
+{"skill": "session-status", "tree": "6b1bea2cc7f18eaf", "decision": "adopt", "controls": "pass", "blind": "complete", "results": "evals/session-status/RESULTS.md", "proof": {"tag": "evals/session-status/report-blind/drift", "baseline": "base", "candidate": "cand"}}
