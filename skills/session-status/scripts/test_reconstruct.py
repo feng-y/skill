@@ -109,6 +109,26 @@ class LiveCheckTests(unittest.TestCase):
         self.assertTrue(any("revert by someone else" in line for line in findings[0]["later"]))
         self.assertEqual(findings[1]["state"], "intact")
 
+    def test_pushing_topic_does_not_hide_external_revert_on_main(self):
+        git, work = self.git, self.work
+        (work / "skill.md").write_text("v1\n")
+        git(work, "add", ".")
+        git(work, "commit", "-qm", "base")
+        (work / "skill.md").write_text("v2\n")
+        git(work, "commit", "-qam", "ours")
+        first = git(work, "rev-parse", "HEAD")
+        git(work, "push", "-q", "origin", "HEAD:main", "HEAD:topic")
+        git(work, "revert", "--no-edit", first)
+        revert = git(work, "rev-parse", "--short", "HEAD")
+        git(work, "push", "-q", "origin", "HEAD:main")
+        git(work, "commit", "--allow-empty", "-qm", "topic work")
+        git(work, "push", "-q", "origin", "HEAD:topic")
+        pushes = [{"repo": str(work), "branch": "main", "sha": first},
+                  {"repo": str(work), "branch": "topic", "old": first, "sha": git(work, "rev-parse", "HEAD")}]
+        finding = reconstruct.check_pushes(pushes)[0]
+        self.assertEqual(finding["state"], "changed later on origin/main")
+        self.assertTrue(any(line.startswith(revert) for line in finding["later"]))
+
     def test_merge_does_not_hide_revert_on_side_branch(self):
         git, work = self.git, self.work
         (work / "skill.md").write_text("v1\n")
@@ -153,6 +173,8 @@ class LiveCheckTests(unittest.TestCase):
                   {"repo": str(audit), "branch": "main", "old": first, "sha": tip, "turn": 2}]
         findings = reconstruct.check_pushes(pushes)
         self.assertEqual([f["state"] for f in findings], ["intact", "intact"])
+        pushes[1]["repo"] = str(work)
+        self.assertEqual(reconstruct.check_pushes(pushes)[0]["state"], "intact")
 
 
 if __name__ == "__main__":
