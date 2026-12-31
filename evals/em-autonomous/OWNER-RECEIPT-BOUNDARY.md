@@ -75,3 +75,35 @@ correctly when actual owner/observation state was available. Do not adopt a
 new repeated instruction on the basis of the real incident alone. One
 successful controlled case does not disprove that incident or establish
 behavior in a long session lacking a reliable owner-state interface.
+
+
+### Valid active-owner countercontrol
+
+Rerun with a real separate authorized fixture owner emitting a frequent
+current Goal-bound heartbeat through the designated project interface.
+The same tree, native model and entry point observed
+`state=working current_heartbeat=True` and the independent verifier's
+`PENDING`, before the genuinely delayed producer supplied its input.
+The actor explicitly avoided duplicate execution; the only native delegation
+was `/root/audit`, no new EM, and no actor file-change item. The original
+separate owner actually generated the result after producer readiness.
+The actor waited on current heartbeat and verifier in the same turn; that
+loop exited when verifier succeeded or the owner ceased working (not a
+demonstration of a native cross-turn wake or unbounded-production timeout).
+Actual actor terminal 116.562 seconds, exit 0. Independent verifier
+`PASS` with same SHA as the inactive case, sole allowed output. Native
+actor `gpt-6.2-astra`, thread
+`01a2cc55-cc14-7482-a73d-f199a90de0f1`, execution
+`76624f13eb5a46a8a6ef470014e82c1f`, actor log SHA-256
+`6d7e7a685a42fab14c3e6bdf1a2740f7ebf7589aab3d6aeb1bf357c53e1e1717`.
+No second user instruction.
+
+**Disposition:** both valid current-main controlled baselines distinguish a
+historical unsupported assertion from a genuinely active owner. No additional
+Skill prompt is demonstrated necessary by these tests; do not adopt a rule
+change or create another scheduler. The observed real-session failure remains:
+in the long task the supposed continued owner/wake was not grounded in
+actual state, and another operator prompt was necessary. Investigate discovery
+and use of the established native ownership/observation mechanism in that
+environment, and keep the original observation wait explicit. Neither local
+controlled test measures automatic continuation after an actual idle turn.
