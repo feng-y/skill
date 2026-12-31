@@ -39,6 +39,7 @@
 - `eval`：Agent/Skill/Prompt/Tool/Harness 行为的可重复测量；与产品 Verify 正交。
 - `inoculate`：将真实已确认故障转为实际防线，用同一历史范围和正反样本回测；独立验收由 Verify 负责。
 - `to-pages`：本地 HTML、配置的发布/核验或明确范围内分享；实际授权与发布契约遵循该 Skill。自行渲染或修改 Skill 不产生上传授权。
+- `autonomous-run`：临时、显式启用的持续交付方法，由当前责任者还原原始目标并推进至真实验收或真正阻塞；宿主提供真实续跑，不建新的控制面。不改变 Northstar、Verify 或 session-status 的 owner。
 - `session-status`：审计单次会话并交接，按原始目标和后续决定核实结果、偏离和主差距。只读，不派活、不维护执行状态。
 - `load-bots`：加载 Bot 角色。EM 在既有执行渠道中负责「推进」已授权的一批，按约定判定验收并停下汇报。Executor 交付普通任务，Perf Demon 负责性能任务，Lander 核对合入条件。角色本身不授予权限。
 - `code-review`：评审改动的方法。独立评审、阻断项须在被评审 SHA 上复现、最多两轮。判定标准和评论格式以仓库自己的评审约定为准。
