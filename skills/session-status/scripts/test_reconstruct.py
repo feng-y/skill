@@ -103,6 +103,16 @@ class GoalSkeletonTests(unittest.TestCase):
         result = reconstruct.reconstruct(path)
         self.assertEqual([p["branch"] for p in result["pushes"]], ["test"])
 
+    def test_dry_run_does_not_hide_real_push_in_same_call(self):
+        first = "To h:fork.git\n * [new branch] HEAD -> preview\n"
+        second = "To h:fork.git\n   1111111..2222222 main -> main\n - [deleted] old\n * [new branch] HEAD -> live"
+        path = write([
+            codex_line({"type": "function_call", "call_id": "c", "arguments": json.dumps(
+                {"cmd": "git push -n origin HEAD:preview && git push origin main :old HEAD:live"})}),
+            codex_line({"type": "function_call_output", "call_id": "c", "output": first + second}),
+        ])
+        self.assertEqual([p["branch"] for p in reconstruct.reconstruct(path)["pushes"]], ["main", "live"])
+
     def test_only_codex_exec_blocks_are_unwrapped_once(self):
         raw = json.dumps({"output": "To example:repo.git\n   1111111..2222222  main -> main"})
         wrapped = json.dumps({"chunk_id": "test", "session_id": 1, "output": raw})
