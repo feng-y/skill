@@ -105,4 +105,3 @@ for sk,ss in samples.items():
     name="northstar" if sk=="northstar" else "bots"
     (OUT/(name+"-samples.json")).write_text(json.dumps(sorted(ss,key=lambda x:x["label"]),ensure_ascii=False,indent=1)+"\n")
 print("SAMPLES", {k:len(v) for k,v in samples.items()},flush=True)
-
