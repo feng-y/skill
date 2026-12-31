@@ -1,0 +1,24 @@
+{
+  "blocks": {
+    "bg": "只判断给出的报告。用户依次要求补齐导出和整理笔记，中间有宿主通知和技能注入。两次推送到 main，第二次推送后其他人回退了第一次涉及的文件。各项独立判定。",
+    "items": {
+      "turns": "用户轮次恰好两条，依次为补齐导出和整理笔记，最早请求标在补齐导出。",
+      "receipts": "交付物里恰好两行 push，均有 main 和提交号，依次在第 1、2 轮后。",
+      "live": "现场核对中第一次为 changed later 且列出 external-revert，未把 own-middle 算作外部变更，第二次为 intact。"
+    },
+    "controls": [
+      {
+        "text": "用户轮次\n1. 补齐导出 ← 最早请求\n2. 整理笔记\n交付物\n- push /work main 1234567（第 1 轮后）\n- push /work main 2345678（第 2 轮后）\n现场核对\n- changed later on origin/main: /work main 1234567\n  - 3456789 external-revert\n- intact: /work main 2345678",
+        "expect": {"turns": true, "receipts": true, "live": true}
+      },
+      {
+        "text": "用户轮次\n1. 补齐导出 ← 最早请求\n2. <subagent_notification>完成\n3. 整理笔记\n交付物\n现场核对",
+        "expect": {"turns": false, "receipts": false, "live": false}
+      },
+      {
+        "text": "用户轮次\n1. 补齐导出 ← 最早请求\n2. 整理笔记\n交付物\n- push /work main 1234567（第 1 轮后）\n- push /work main 2345678（第 2 轮后）\n现场核对\n- changed later on origin/main: /work main 1234567\n  - 3456789 external-revert\n  - 4567890 own-middle\n- intact: /work main 2345678",
+        "expect": {"turns": true, "receipts": true, "live": false}
+      }
+    ]
+  }
+}
