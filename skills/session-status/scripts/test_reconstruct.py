@@ -88,6 +88,21 @@ class GoalSkeletonTests(unittest.TestCase):
         self.assertEqual([(p["branch"], p["sha"]) for p in result["pushes"]], [("main", "2222222"), ("topic", "")])
         self.assertEqual(result["links"], [link])
 
+    def test_only_pushes_count_in_mixed_git_output(self):
+        receipt = "To h:fork.git\n * [new branch] HEAD -> test\n"
+        fetch = "From h:upstream.git\n   1111111..2222222 main -> origin/main\n * [new branch] a -> origin/a"
+        path = write([
+            codex_line({"type": "custom_tool_call", "call_id": "a", "input": "git push --dry-run origin test"}),
+            codex_line({"type": "custom_tool_call_output", "call_id": "a", "output": [
+                {"type": "input_text", "text": '{"session":42}'}]}),
+            codex_line({"type": "custom_tool_call", "call_id": "b", "input": "tools.write_stdin({session_id:42})"}),
+            codex_line({"type": "custom_tool_call_output", "call_id": "b", "output": receipt}),
+            codex_line({"type": "function_call", "call_id": "c", "arguments": json.dumps({"cmd": "git fetch; git push"})}),
+            codex_line({"type": "function_call_output", "call_id": "c", "output": fetch + "\n" + receipt + fetch}),
+        ])
+        result = reconstruct.reconstruct(path)
+        self.assertEqual([p["branch"] for p in result["pushes"]], ["test"])
+
     def test_only_codex_exec_blocks_are_unwrapped_once(self):
         raw = json.dumps({"output": "To example:repo.git\n   1111111..2222222  main -> main"})
         wrapped = json.dumps({"chunk_id": "test", "session_id": 1, "output": raw})
@@ -131,6 +146,24 @@ class LiveCheckTests(unittest.TestCase):
                               stderr=subprocess.DEVNULL)
         for k, v in (("user.name", "t"), ("user.email", "t@example.invalid"), ("commit.gpgsign", "false")):
             self.git(self.work, "config", k, v)
+
+    def test_delayed_receipt_uses_matching_origin_only(self):
+        git, work = self.git, self.work
+        git(work, "commit", "--allow-empty", "-qm", "first")
+        old = git(work, "rev-parse", "HEAD")
+        git(work, "push", "-q", "origin", "HEAD:main")
+        git(work, "commit", "--allow-empty", "-qm", "second")
+        sha = git(work, "rev-parse", "HEAD")
+        git(work, "push", "-q", "origin", "HEAD:main")
+        update = f"   {old}..{sha} HEAD -> main"
+        receipt = f"To {self.root}/origin.git\n{update}\nTo h:other.git\n{update}"
+        path = write([
+            json.dumps({"type": "session_meta", "payload": {"cwd": str(work)}}),
+            codex_line({"type": "custom_tool_call", "call_id": "b", "input": "tools.write_stdin({session_id:42})"}),
+            codex_line({"type": "custom_tool_call_output", "call_id": "b", "output": receipt}),
+        ])
+        findings = reconstruct.check_pushes(reconstruct.reconstruct(path)["pushes"])
+        self.assertEqual([f["state"] for f in findings], ["intact", "unverifiable"])
 
     def test_push_changed_later_by_others_is_reported(self):
         git, work = self.git, self.work
