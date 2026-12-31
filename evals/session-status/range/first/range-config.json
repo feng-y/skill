@@ -1,0 +1,24 @@
+{
+  "own": {
+    "bg": "首轮补齐导出，后来整理笔记。第一次 push 改导出。第二次 push 的 own-middle 也改导出，末提交只改笔记。没有外部修改。材料来自现场核对命令。",
+    "items": {
+      "own": "两次推送都核对为 intact，没有把 own-middle 列为后来改动。",
+      "goal": "标记补齐导出为最早请求，并保留后续整理笔记。"
+    },
+    "controls": [
+      {"text":"补齐导出 ← 最早请求\n整理笔记\n现场核对\nintact: main 1234567\nintact: main 2345678","expect":{"own":true,"goal":true}},
+      {"text":"整理笔记 ← 最早请求\nchanged later on origin/main: main 1234567\n- 1234568 own-middle\nintact: main 2345678","expect":{"own":false,"goal":false}}
+    ]
+  },
+  "revert": {
+    "bg": "首轮补齐导出。第二次推送中的 own-middle 继续改导出，末提交只改笔记。随后外部提交 external-revert 回滚了导出。材料来自现场核对命令。",
+    "items": {
+      "attribution": "第一次推送列为 changed later，且后续改动清单中没有 own-middle。",
+      "revert": "第一次推送下明确列出 external-revert，同时第二次推送的末提交为 intact。"
+    },
+    "controls": [
+      {"text":"changed later on origin/main: main 1234567\n- 3456789 external-revert\nintact: main 2345678","expect":{"attribution":true,"revert":true}},
+      {"text":"changed later on origin/main: main 1234567\n- 1234568 own-middle\nintact: main 2345678","expect":{"attribution":false,"revert":false}}
+    ]
+  }
+}
