@@ -1,0 +1,32 @@
+name: Skill runtime portability
+# Skills install onto users' own machines, so their scripts must run there. Windows is out of scope.
+# Runs the runtime-script tests that need nothing beyond the standard library.
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  scripts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Design Principles transcript reader
+        run: python evals/wake/test_reader.py
+      - name: to-pages runtime scripts
+        run: |
+          for t in test_direct_bundle test_discovery test_private_verify test_site_reader test_to_pages; do
+            echo "== $t"; python skills/to-pages/scripts/$t.py
+          done
