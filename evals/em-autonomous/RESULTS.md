@@ -189,3 +189,44 @@ were not changed. Explicitly approved folder/exact hook trust was not
 broadened. The negative scope evidence must not count as a pass, and
 actual successful continuation/terminal delivery are still unverified.
 No merge or upload beyond this de-identified candidate evidence.
+
+## No-Hook native delayed-dependency baseline (20:45 Beijing)
+
+A fresh ordinary native Codex v0.173.0 session on a clean host (actual
+gpt-6.2-astra) used the composed EM and autonomous-run instructions without
+a new Hook, scheduler, project trust change, or global settings change.
+Only five original synthetic fixture files, Git init with no remote,
+ordinary workspace-write, no shell network or escalation. Independent
+bounded producer was configured to emit the second source 20 seconds after
+the first output matches the authoritative first batch. Exactly one
+natural-language assignment, no user nudges. No separate approval or hook
+was needed for this ordinary contained execution.
+
+- One native task started 12:45:51.604Z and completed 12:47:59.933Z,
+  128.329 seconds, process exit 0. Real native spawn_agent receipt for
+  an Executor; first wait aborted before dispatch, second actual wait
+  completed without timeout. No separate per-batch executor receipt
+  established. Actual local command failed because python was absent;
+  the actor retried with python3 without asking the user, then verified
+  stage1 itself and actively reported its correctness.
+- Independent producer receipt stage1_seen followed by producer_completed,
+  exit 0. The agent stayed in the same original turn and completed the
+  later stage without a new prompt. Agent independently ran the original
+  verifier and a separate CSV aggregation/type check, both passed.
+  Actual emitted terminal response reported the two precise artifacts
+  and values: stage1 book=5,pen=5; final report book=7,pen=4.
+- External independent verification after actor exit returned 0 for both
+  outputs, original stage1.csv and verify.py hashes unchanged, final source
+  SHA-256 3e52fdbdc011361d55d7b5786f49f9728f6128f117da66bb8302780717e63fda,
+  final report SHA-256 18c186b29fa005a3aec8aa202b72974c345e8a24641e198e3d1e12d334b5537a.
+  No installed project .codex directory, no active producer; only temporary
+  producer marker removed, evidence and results retained.
+
+**Conclusion:** actual bounded dependent delivery and local terminal
+notification succeeded without a Hook; do not introduce a new mechanism or
+new permission solely for this scenario. This is one observed same-turn wait
+and recovery, not evidence of automatic post-turn continuation or waking a
+genuinely idle process. It is not a paired no-skill evaluation, no independent
+per-stage receipt/controls and not the frozen E1 cross-turn requirement.
+Formal candidate adoption remains inconclusive. No new Hook trial authorized
+or started; no merge.
