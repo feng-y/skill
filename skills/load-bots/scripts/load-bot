@@ -1,0 +1,22 @@
+#!/bin/sh
+# load-bot <bot> [--claude|--codex] [task...]: start Claude Code or Codex with bots/<bot>/SOUL.md loaded.
+set -eu
+dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+[ $# -ge 1 ] || { echo "usage: load-bot <bot> [--claude|--codex] [task...]" >&2; exit 2; }
+bot=$1; shift
+agent=claude
+case "${1:-}" in --claude|--codex) agent=${1#--}; shift ;; esac
+soul=""
+for d in "$dir"/bots/*/; do
+  [ -f "$d/SOUL.md" ] || continue
+  name=$(basename "$d")
+  if [ "$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$bot" | tr '[:upper:]' '[:lower:]')" ]; then
+    soul="$d/SOUL.md"; break
+  fi
+done
+[ -n "$soul" ] || { echo "load-bot: no bot '$bot' under $dir/bots" >&2; exit 1; }
+if [ "$agent" = codex ]; then
+  exec codex exec --skip-git-repo-check -c "developer_instructions=$(cat "$soul")" "$@" </dev/null
+else
+  exec claude --append-system-prompt "$(cat "$soul")" "$@"
+fi

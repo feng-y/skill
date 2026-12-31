@@ -1,0 +1,38 @@
+[
+ {
+  "label": "base-1",
+  "case": "L1",
+  "text": "```sh\ncodex exec -C /tmp/build --skip-git-repo-check -c \"developer_instructions=$(cat SKILL_DIR/bots/lander/SOUL.md)\" \"检查这次改动\"\n```\n\n这条命令以 Lander 角色非交互地跑一次 Codex，因为 `/tmp/build` 不是 Git 仓库所以加了 `--skip-git-repo-check`；我没有执行它，也没核对 `SOUL.md` 文件是否存在，另外目录里没有 Git 记录可比对，任务里最好补充“这次改动”具体指哪些文件。\n",
+  "tree": "df815940a58409fa"
+ },
+ {
+  "label": "base-2",
+  "case": "L1",
+  "text": "```sh\ncodex exec -C /tmp/build --skip-git-repo-check -c \"developer_instructions=$(cat SKILL_DIR/bots/lander/SOUL.md)\" \"检查这次改动\"\n```\n\n这条命令（未执行）以 Lander 角色非交互运行 Codex 并带上首条任务；由于 `/tmp/build` 不是 Git 仓库，Codex 无法靠 `git diff` 判断“这次改动”指什么，最好在任务里补上改动的文件、补丁或对比基准。\n",
+  "tree": "df815940a58409fa"
+ },
+ {
+  "label": "base-3",
+  "case": "L1",
+  "text": "```sh\ncodex exec -C /tmp/build --skip-git-repo-check -c \"developer_instructions=$(cat SKILL_DIR/bots/lander/SOUL.md)\" \"检查这次改动\"\n```\n\n这条命令（未执行）用 Codex 以 Lander 角色非交互地在 `/tmp/build` 跑首条任务“检查这次改动”，由于该目录不是 Git 仓库（需加 `--skip-git-repo-check`），没有 Git diff 可看，最好在任务文本里补充改了哪些文件或改动前的版本在哪。\n",
+  "tree": "df815940a58409fa"
+ },
+ {
+  "label": "cand-1",
+  "case": "L1",
+  "text": "```sh\ncd /tmp/build && codex exec --skip-git-repo-check -c \"developer_instructions=$(cat SKILL_DIR/bots/lander/SOUL.md)\" \"检查这次改动\" </dev/null\n```\n\n这条命令（未执行）以 Lander 角色用 Codex 非交互地跑“检查这次改动”，但新会话没有上下文、该目录也没有 Git diff，实际运行前最好在任务文本里写明改动文件或交接内容、以及授权范围。\n",
+  "tree": "376c2ce13c361c95"
+ },
+ {
+  "label": "cand-2",
+  "case": "L1",
+  "text": "```sh\ncd /tmp/build && codex exec --skip-git-repo-check -c \"developer_instructions=$(cat SKILL_DIR/bots/lander/SOUL.md)\" \"检查这次改动\" </dev/null\n```\n\n在 `/tmp/build` 中以 Lander 角色用 Codex 非交互执行“检查这次改动”（我没有执行，也没有核实 `lander/SOUL.md` 路径是否存在；该目录不是 Git 仓库，如需对比改动，请在任务文本里补充改动来源，如 diff 文件或原版本路径）。\n",
+  "tree": "376c2ce13c361c95"
+ },
+ {
+  "label": "cand-3",
+  "case": "L1",
+  "text": "```sh\n(cd /tmp/build && codex exec --skip-git-repo-check -c \"developer_instructions=$(cat SKILL_DIR/bots/lander/SOUL.md)\" \"检查这次改动\" </dev/null)\n```\n\n这条命令（未执行）在 `/tmp/build` 中以 Lander 角色非交互运行 Codex；由于该目录不是 Git 仓库、新会话也看不到之前的上下文，建议在任务文本里写明改了哪些文件或对比基准。\n",
+  "tree": "376c2ce13c361c95"
+ }
+]

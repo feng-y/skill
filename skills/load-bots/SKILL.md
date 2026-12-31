@@ -15,6 +15,12 @@ Bot 定义在本 skill 目录的 `bots/<name>/`：`SOUL.md` 是角色 prompt，`
 
 ## 启动
 
+一行启动（`--codex` 换 Codex，默认 Claude Code）：
+
+```sh
+scripts/load-bot Executor --codex "你的任务"
+```
+
 Claude Code：
 
 ```sh
@@ -27,7 +33,7 @@ Codex：
 codex -c "developer_instructions=$(cat "$BOT_DIR/SOUL.md")"
 ```
 
-把任务作为一个参数接在命令末尾。新会话需要原任务或交接、工作区和授权。Codex 用 `developer_instructions` 把 `SOUL.md` 加进 developer 指令，不覆盖 Codex 自带的系统指令。
+Codex 非交互用 `codex exec`，把任务接在末尾，关掉 stdin（`</dev/null`），不在 Git 仓库里再加 `--skip-git-repo-check`。把任务作为一个参数接在命令末尾。新会话需要原任务或交接、工作区和授权。Codex 用 `developer_instructions` 把 `SOUL.md` 加进 developer 指令，不覆盖 Codex 自带的系统指令。
 
 ## 交付
 
