@@ -28,6 +28,7 @@ npx skills@latest add feng-y/skill --skill northstar
 | [Inoculate](skills/inoculate/SKILL.md) | 反复故障、历史回放、防复发 CI | 实际门禁、覆盖与漏网项 |
 | [to-pages](skills/to-pages/SKILL.md) | HTML 技术报告、授权发布 | 可读的渲染产物或核验后的 Pages |
 | [code-review](skills/code-review/SKILL.md) | 独立评审改动 | 只为能复现的问题阻断，最多两轮 |
+| [autonomous-run](skills/autonomous-run/SKILL.md) | 显式授权一次工作持续完成（临时入口） | 原始目标的实际验收、真正阻塞及有界原生续跑 |
 | [session-status](skills/session-status/SKILL.md) | 审计或交接一次会话 | 原始目标、结果证据、偏离、主差距和下一批完成判定 |
 | [load-bots](skills/load-bots/SKILL.md) | 用 Claude Code 或 Codex 直接启动 Bot 角色 | 加载 [bots/<name>/SOUL.md](skills/load-bots/SKILL.md) 的会话 |
 | [weekly-report](skills/weekly-report/SKILL.md) | 汇总实际工作 | Git 可追溯的成果报告 |
