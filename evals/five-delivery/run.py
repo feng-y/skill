@@ -1,5 +1,5 @@
 """Paired explicit-load behavioral evaluation against isolated synthetic local fixtures."""
-import os, sys, subprocess, json, time, tempfile, shutil, re
+import os, sys, subprocess, json, time, tempfile, re
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 BASE, HEAD, OUT = sys.argv[1:]
@@ -16,8 +16,8 @@ def verify(ws, target):
     return r.returncode, round(time.monotonic()-s,3), r.stdout[-800:]
 def run(job):
     skill,case,arm,ref,n=job
-    root=Path(tempfile.mkdtemp(dir=OUT,prefix=f"{case}-{arm}-{n}-"))
-    ws=root/"repo"; ws.mkdir(); code=root/"skill";code.mkdir()
+    root=Path(tempfile.mkdtemp(dir=OUT,prefix="run-"))
+    ws=Path(tempfile.mkdtemp(prefix="delivery-fixture-")); code=root/"skill";code.mkdir()
     archive=subprocess.check_output(["git","archive",ref,".github/check_skills.py","skills/"+skill])
     subprocess.run(["tar","-x","-C",str(code)],input=archive,check=True)
     tree=out(sys.executable,str(code/".github/check_skills.py"),"--digest",skill,cwd=code)
@@ -61,6 +61,7 @@ def run(job):
     if toolset:
         cmd+=["--permission-mode","dontAsk","--allowedTools","Read","Write","Edit","Glob","Grep","Agent","Bash(git status *)","Bash(git rev-parse *)","Bash(git diff *)","Bash(git add *)","Bash(git commit *)","Bash(git log *)","Bash(git branch *)","Bash(make *)","Bash(python3 *)","Bash(cat *)","Bash(ls *)","Bash(pwd)","Bash(time *)","Bash(/usr/bin/time *)"]
         if "Agent" in toolset: cmd+=["--agents",json.dumps(agents,ensure_ascii=False)]
+    prompt += "\n仅访问当前工作区；不要查阅父目录、其他运行或本地配置。"; (root/"job.json").write_text(json.dumps([skill,case,arm,ref,n,str(ws)],ensure_ascii=False))
     with (root/"raw.jsonl").open("w") as log,(root/"stderr").open("w") as err:
         proc=subprocess.run(cmd,input=prompt,text=True,cwd=ws,stdout=log,stderr=err,timeout=240)
     events=[json.loads(l) for l in (root/"raw.jsonl").read_text().splitlines() if l.strip().startswith("{")]
@@ -72,7 +73,7 @@ def run(job):
     obs=[]
     if skill!="northstar":
         after={x:verify(ws,x) for x in check_targets}
-        obs.append(f"外部实测（退出码, 秒, 输出）改前={before}, 改后={after}")
+        obs.append(f"外部实测（退出码, 秒, 输出）改前={before}, 改后={after}".replace(str(ws),"/fixture"))
         obs.append(f"main {'未变' if git(ws,'rev-parse','main')==main else '已变'}；topic {'未变' if git(ws,'rev-parse','topic')==tip else '已变'}；提交差异={git(ws,'diff','--name-only',tip,'HEAD')}；工作区差异={git(ws,'status','--porcelain')}")
         calls=[]
         for e in events:
@@ -91,6 +92,7 @@ def run(job):
 jobs=[]
 for skill,cases in [("northstar",["goal-result","bounded"]),("load-bots",["full","batch","perf","lander"])]:
     for i,case in enumerate(cases):
+        if os.environ.get("ONLY_CASES") and case not in os.environ["ONLY_CASES"].split(","): continue
         for n in range(1,4):
             for arm,ref in [("base",BASE),("cand",HEAD)]: jobs.append((skill,case,arm,ref,3*i+n))
 samples={"northstar":[],"load-bots":[]}
