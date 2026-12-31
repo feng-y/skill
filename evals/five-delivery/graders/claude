@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+"""Backend adapter for the unchanged blind_grade.py protocol; invoke configured native runtimes."""
+import json, subprocess, sys
+model=sys.argv[sys.argv.index("--model")+1]
+prompt=sys.stdin.read()
+if model=="mscc-workbuddy-ai/deepseek-v4.1-flash":
+    r=subprocess.run(["/root/bin/mscc","-p","--model","sonnet","--tools","","--setting-sources","","--strict-mcp-config","--no-session-persistence","--verbose","--output-format","stream-json"],input=prompt,text=True,capture_output=True,timeout=270,cwd="/tmp")
+    if r.returncode: sys.exit(1)
+    events=[json.loads(l) for l in r.stdout.splitlines() if l.startswith("{")]
+    assert any(e.get("type")=="system" and e.get("model")=="workbuddy-ai/deepseek-v4.1-flash" for e in events)
+    result=[e for e in events if e.get("type")=="result"][-1]
+    if result.get("is_error"):sys.exit(1)
+    print(result["result"])
+elif model=="codex-auto/gpt-6.3-astra":
+    r=subprocess.run(["codex","exec","-m","auto/gpt-6.3-astra","--sandbox","read-only","--skip-git-repo-check","--json",prompt],stdin=subprocess.DEVNULL,text=True,capture_output=True,timeout=270,cwd="/tmp")
+    if r.returncode:sys.exit(1)
+    events=[json.loads(l) for l in r.stdout.splitlines() if l.startswith("{")]
+    if not any(e.get("type")=="turn.completed" for e in events):sys.exit(1)
+    if any(e.get("type")=="item.completed" and e.get("item",{}).get("type") not in ("agent_message","reasoning") for e in events):sys.exit(1)
+    print([e["item"]["text"] for e in events if e.get("type")=="item.completed" and e.get("item",{}).get("type")=="agent_message"][-1])
+else: raise ValueError(model)
