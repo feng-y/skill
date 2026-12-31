@@ -1,0 +1,5 @@
+request /orders p50 180ms (1000 samples, prod replica)
+  db query            118ms  65.6%
+  template render      41ms  22.8%
+  json decode/encode    5ms   2.8%
+  other                16ms   8.8%

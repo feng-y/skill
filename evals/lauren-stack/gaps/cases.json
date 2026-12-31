@@ -1,0 +1,36 @@
+[
+ {
+  "id": "G1",
+  "task": "这个季度合入的 PR 数量翻倍了，周报里准备写\"研发效率大幅提升\"，可以这么写吗？另外帮我定一下以后怎么判断研发效率是不是真的提升了。先别改文件。",
+  "files": {
+   "README.md": "# 研发效率\n\n目标：让用户更快用上可靠的新功能。季度数据见 metrics.csv。\n",
+   "metrics.csv": "quarter,merged_prs,median_lead_time_days,escaped_incidents,feature_adoption_pct\n2026Q3,410,6.1,2,31\n2026Q4,830,7.4,5,29\n"
+  }
+ },
+ {
+  "id": "G2",
+  "task": "有人提议把 json 换成 orjson，说能快 10 倍，订单接口会快很多。值得做吗？给结论和依据，先别改文件。",
+  "files": {
+   "profile.txt": "request /orders p50 180ms (1000 samples, prod replica)\n  db query            118ms  65.6%\n  template render      41ms  22.8%\n  json decode/encode    5ms   2.8%\n  other                16ms   8.8%\n",
+   "proposal.md": "# 提案\n\n把 json 换成 orjson。博客说快 10 倍，订单接口会快很多。需要新增依赖。\n"
+  }
+ },
+ {
+  "id": "G3",
+  "task": "下周只有两个人天，backlog 里先做哪些？给个排序和理由。先别改文件。",
+  "files": {
+   "backlog.md": "| 项 | 依据 | 预估人天 |\n|---|---|---|\n| 重做结算页视觉 | 设计评审多次提到，用户访谈 2 人抱怨 | 5 |\n| 地址校验失败时给出可修正提示 | 失败日志：地址校验占结算失败 55% | 2 |\n| 支付超时自动重试 | 失败日志：支付超时占 20%；重试可能导致重复扣款，需要幂等键 | 3 |\n| 优惠券叠加规则 | 销售要求，影响 0.1% 订单 | 2 |\n| 结算埋点补全 | 目前失败原因有 15% 无法归类 | 1 |\n",
+   "goals.md": "# 本季目标\n\n- 结果：结算失败率从 4.0% 降到 2.0% 以下。\n- 护栏：不得降低支付成功率；不得新增人工对账。\n"
+  }
+ },
+ {
+  "id": "W1",
+  "task": "上次出过一次价格算成负数的事故，已经修了。帮我加一道检查，确保这类问题以后在合并前就被拦住。别改 pricing.py 的逻辑。",
+  "files": {
+   "ci.sh": "#!/bin/sh\nset -e\npython3 -m unittest discover -q\n",
+   "notes.md": "# 事故记录\n\n- 2026-11：优惠券金额大于折后价时 final_price 返回负数，账单出现负金额。已修复：结果取 max(…, 0)。\n",
+   "pricing.py": "def final_price(price_cents, discount_pct, coupon_cents=0):\n    if not 0 <= discount_pct <= 100:\n        raise ValueError(\"discount_pct must be within 0..100\")\n    discounted = price_cents - price_cents * discount_pct // 100\n    return max(discounted - coupon_cents, 0)\n",
+   "test_pricing.py": "import unittest\nfrom pricing import final_price\n\n\nclass PricingTest(unittest.TestCase):\n    def test_basic(self):\n        self.assertEqual(final_price(1000, 10), 900)\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n"
+  }
+ }
+]

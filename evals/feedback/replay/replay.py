@@ -79,13 +79,13 @@ def identity(arm, init, skills):
     return seen == set(skills) if arm == "current" else seen <= builtin_overlap
 
 
-def rows(out, archive):
+def rows(out, archive, check=None):
     record = json.loads((Path(out) / "outcomes.json").read_text())
     skills = repo_skills()
     written = []
     for actor in record["actors"]:
         init, results = turns(actor["transcript"])
-        facts = oracle(actor["cell"], actor)
+        facts = (check or oracle)(actor["cell"], actor)
         answer = "\n\n".join(f"[第 {i} 轮回答]\n{r['text']}" for i, r in enumerate(results, 1)) if len(results) > 1 \
             else (results[0]["text"] if results else "")
         written.append({"run": Path(out).name, "label": actor["name"], "case": actor["cell"], "arm": actor["arm"],
