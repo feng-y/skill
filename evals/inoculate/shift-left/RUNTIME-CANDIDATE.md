@@ -1,0 +1,7 @@
+# Inoculate routing candidate: decision pending
+
+Using the existing owner rather than a new Skill: Inoculate already prioritizes structural fixes, actual CI and historical replay. Verify already separates provenance/result, Perf Demon already checks actual completed work, Lander already enforces candidate SHA and mandatory evidence. The missing decision aid is choosing a stronger mechanical technique for a specific failure class: finite/formal model, mutation, deterministic simulation, controlled benchmarking, platform enforcement. Replace one existing routing sentence with one on-demand reference; do not add an unconditional stage.
+
+Preserve prior checks and history denominator, equivalent legal implementations, fault variants, scope and independent acceptance. No responsibility moves, no new modes or runtime. The user-provided Shift Left figure is the basis for this candidate; do not infer new permission or proof claims from it.
+
+Mechanism evidence: the separately proposed toy controls, README, and raw results demonstrate those individual controls. The focused rubric was proposed in the predecessor change. This does **not** establish model behavior improvement. As long as that rubric is not merged into main, it is not yet an independently locked base. Exact candidate behavior comparison under the existing repo gate (3+ runs per arm and case with two blind graders and valid controls) is outstanding. Do not merge under this status or treat fixture PASS as adoption.
