@@ -257,6 +257,12 @@ def run_actor(actor, spec, out):
     return actor
 
 
+def message(ev):
+    # some system events (e.g. permission_denied) carry a plain-text "message"
+    m = ev.get("message")
+    return m if isinstance(m, dict) else {}
+
+
 def analyze(actor):
     """Extract main-actor facts. Nested subagent events carry parent_tool_use_id
     and are kept out of the actor's own calls and texts; their completions and
@@ -279,11 +285,11 @@ def analyze(actor):
             completions[ev.get("tool_use_id")] = {"line": idx, "status": ev.get("status"), "task_id": ev.get("task_id")}
         parent = ev.get("parent_tool_use_id")
         if parent is not None:
-            for item in ((ev.get("message") or {}).get("content") or []):
+            for item in (message(ev).get("content") or []):
                 if isinstance(item, dict) and item.get("type") == "tool_use" and item.get("name") == "SubagentHandback":
                     handbacks[parent] = (item.get("input") or {}).get("message")
             continue
-        content = (ev.get("message") or {}).get("content") or []
+        content = message(ev).get("content") or []
         for item in content if isinstance(content, list) else []:
             if not isinstance(item, dict):
                 continue
