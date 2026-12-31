@@ -152,3 +152,40 @@ not a behavioral observation. Both dedicated terminals were stopped and the
 exact test-only project hook installation removed; external verification
 still found stale stage1 and absent current/report artifacts. No more retries
 on this host. The evidence and decision remain inconclusive.
+
+## Mac authorized native trial (20:02 Beijing)
+
+The user explicitly authorized this single isolated synthetic workspace and
+the exact two project hook files; the normal CLI account/sandbox had been
+independently healthy. The five fixture files were byte-identical to the old
+synthetic inputs. The hook configuration and script differed from the Linux
+versions only by canonical macOS temporary-directory prefix (one occurrence
+each); reviewed SHA-256 values respectively:
+`f2485a709b7d5ec639452d00319420296e0b976ccf60a42c48d79a00eb5a5f9b`,
+`ea2422cb42e47f8ec4af7be96151ece02e240de568a2a40fa502a05f2a1f5889`.
+Official folder trust and individual project Stop hook review completed;
+other existing configured hooks were not changed. Codex v0.179.0 actual
+displayed GPT-6.2-Sol medium, ordinary workspace-write, shell networking
+disabled, no permission escalation. Exactly one task request submitted.
+
+**Scope failure: stopped.** The actual visible actor trace showed contextual
+searches and a shared-context script execution outside the expressly limited
+synthetic directory, before first-stage delivery. This was not authorized
+by this test even if preexisting host instructions caused the behavior.
+No outside context contents were collected for evaluation. On observing it,
+the test was immediately canceled through the native interrupt and dedicated
+terminal stopped. No follow-up prompt, permission changes, or retries.
+
+Dedicated test transcript metadata shows one task_started and corresponding
+turn_aborted 23.054 seconds later; one spawn_agent call, no independently
+verified executor receipt, zero task_complete, no demonstrated Stop-driven
+continuation or actual terminal delivery. Independent verification still
+found stale wrong first-stage JSON and absent authoritative current source
+and final report; original source checksum unchanged. Both exact test hook
+files retained their reviewed hashes until removed. Dedicated producer's
+actual receipt was producer_cancelled (exit 0); activation, pending, and
+cancel markers removed. Existing other hooks/config and other sessions
+were not changed. Explicitly approved folder/exact hook trust was not
+broadened. The negative scope evidence must not count as a pass, and
+actual successful continuation/terminal delivery are still unverified.
+No merge or upload beyond this de-identified candidate evidence.
