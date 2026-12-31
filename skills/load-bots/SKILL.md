@@ -1,11 +1,11 @@
 ---
 name: load-bots
-description: "直接启动 Claude Code 或 Codex，加载 bots/<name>/SOUL.md 作为该会话的角色指令。用于 load-bots、按 EM、Executor、Perf Demon、Lander 等 Bot 角色开一个 claude 或 codex 会话。"
+description: "直接启动 Claude Code 或 Codex，加载 bots/<name>/SOUL.md 作为该会话的角色指令。用于 load-bots、按 EM、Executor、Perf Demon、Lander、Research 等 Bot 角色开一个 claude 或 codex 会话。"
 ---
 
 # Load Bots · 用 Claude Code 或 Codex 直接启动 Bot
 
-Bot 定义在本 skill 目录的 `bots/<name>/`：`SOUL.md` 是角色 prompt，`template.json` 是给 Orca / Agent Stack 的模板。直接启动时只加载 `SOUL.md`。
+Bot 定义在本 skill 目录的 `bots/<name>/`：`SOUL.md` 是角色 prompt，`template.json` 是给 Orca / Agent Stack 的模板。直接启动时只加载 `SOUL.md`。Research 复用本仓 empirical-research 等现有方法；直接会话需能访问已安装的相关 Skill，不会因选择角色自动绑定或扩权。
 
 ## 选 Bot 和 Agent
 

@@ -9,6 +9,7 @@ Bot 不替代 Skill：职责写在 `SOUL.md`，方法仍从 `skills/` 绑定。`
 
 | Bot | 职责 | 目录 |
 |---|---|---|
+| Research | 独立比较实际基线、假设和不改选项，交回可复现决策证据 | [research](research/SOUL.md) |
 | Executor | 执行交办的任务，交付精确提交和实际证据；不合并 | [executor](executor/SOUL.md) |
 | EM | 按授权推进当前一批，核对实际结果，按需安排独立评审并交给 Lander | [em](em/SOUL.md) |
 | Perf Demon | 按项目测量约定定位性能问题，在授权范围内优化并复测 | [perf-demon](perf-demon/SOUL.md) |
@@ -25,7 +26,7 @@ node "$cli" "$STATE" install skills/load-bots/bots/executor/template.json skills
 node "$cli" "$STATE" enable "$BOT_ID"
 ```
 
-启动 EM 时把路径中的 `executor` 换成 `em`，并提供原任务或交接和本批授权。新会话不会自动继承上一份报告。宿主需为派活提供独立会话，将对应角色的 SOUL.md 作为指令传给执行者。直接启动只加载角色，审计和评审要能访问相应 Skill。Agent Stack v1 的技能快照只接受 Markdown，无法绑定含脚本的 `session-status`。
+启动 EM 时把路径中的 `executor` 换成 `em`，并提供原任务或交接和本批授权。新会话不会自动继承上一份报告。Research 只负责独立事实与实证，不拥有策略、优先级、实施和合入。宿主需为派活提供独立会话，将对应角色的 SOUL.md 作为指令传给执行者。直接启动只加载角色，审计和评审要能访问相应 Skill。Agent Stack v1 的技能快照只接受 Markdown，无法绑定含脚本的 `session-status`。
 
 需要绑定本仓 Skill 时，在启用前按精确 commit 绑定：
 
