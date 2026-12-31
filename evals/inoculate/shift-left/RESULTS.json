@@ -1,0 +1,93 @@
+{
+  "bounded_formal": {
+    "states": 6,
+    "fault": "conservation"
+  },
+  "mutation": {
+    "valid_cases": 41,
+    "equivalent_cases": 41,
+    "mutants": [
+      "pagination at n=1",
+      "pagination at n=1"
+    ]
+  },
+  "concurrency": {
+    "seeds": 64,
+    "fault": "duplicated apply seed=1 trace=((0, 0), (2, 0), (0, 1), (1, 0), (0, 2), (2, 1), (2, 2), (1, 1), (1, 2))"
+  },
+  "benchmark": {
+    "samples_ns": {
+      "A": [
+        3647768,
+        3605103,
+        3602664,
+        3594725,
+        3556555,
+        3750165,
+        3719720,
+        3564762,
+        3584216,
+        3598684,
+        3568979,
+        3590504,
+        3594392,
+        3604951,
+        3559036,
+        3614481
+      ],
+      "B": [
+        3606441,
+        3633756,
+        3610090,
+        3596805,
+        3567714,
+        3664573,
+        3601445,
+        3633486,
+        3589618,
+        3564176,
+        3571770,
+        3621048,
+        3747762,
+        3673003,
+        3580856,
+        3576405
+      ]
+    },
+    "peaks_bytes": {
+      "A": [
+        160,
+        160,
+        160,
+        160
+      ],
+      "B": [
+        160,
+        160,
+        160,
+        160
+      ]
+    },
+    "median_ratio": 1.0020125367541315,
+    "work_per_run": 20000,
+    "latency_gate": "fixture-only >4x separation; no product threshold",
+    "faults": [
+      "wrong result or work count",
+      "wrong result or work count",
+      "peak memory regression",
+      "large latency regression: min B=113451405 ns max A=4109429 ns"
+    ]
+  },
+  "synthetic_gate": {
+    "pass": 3,
+    "faults": {
+      "missing": "windows missing, ambiguous, or stale",
+      "skipped": "windows failed, skipped, or zero-work",
+      "stale": "windows missing, ambiguous, or stale",
+      "zero_work": "windows failed, skipped, or zero-work",
+      "failed": "windows failed, skipped, or zero-work",
+      "duplicate": "windows missing, ambiguous, or stale",
+      "empty_required": "no required checks configured"
+    }
+  }
+}
