@@ -18,8 +18,8 @@ Bot 不替代 Skill：职责写在 `SOUL.md`，方法仍从 `skills/` 绑定。`
 
 ```sh
 cli=/code/3p/agent-stack/bot/dist/cli.js
-node "$cli" "$STATE" inspect bots/executor/template.json bots/executor
-node "$cli" "$STATE" install bots/executor/template.json bots/executor
+node "$cli" "$STATE" inspect skills/load-bots/bots/executor/template.json skills/load-bots/bots/executor
+node "$cli" "$STATE" install skills/load-bots/bots/executor/template.json skills/load-bots/bots/executor
 node "$cli" "$STATE" enable "$BOT_ID"
 ```
 

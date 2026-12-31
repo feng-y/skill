@@ -1,7 +1,7 @@
 {
   "name": "Executor",
   "purpose": "执行交办的任务，交付精确提交和实际证据；不合并 main。",
-  "source": { "url": "https://github.com/feng-y/skill/tree/main/bots/executor" },
+  "source": { "url": "https://github.com/feng-y/skill/tree/main/skills/load-bots/bots/executor" },
   "skills": [],
   "automations": [],
   "includePstack": false
