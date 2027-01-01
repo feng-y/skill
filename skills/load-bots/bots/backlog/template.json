@@ -1,0 +1,14 @@
+{
+  "name": "Backlog",
+  "purpose": "真实需求分诊、优先级和认领协调判断，不拥有调度或写入权限。",
+  "source": {
+    "url": "https://github.com/feng-y/skill/tree/main/skills/load-bots/bots/backlog"
+  },
+  "skills": [
+    "project-goals",
+    "design-principles",
+    "empirical-research"
+  ],
+  "automations": [],
+  "includePstack": false
+}
