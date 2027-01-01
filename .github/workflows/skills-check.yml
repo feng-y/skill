@@ -18,6 +18,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Shift-left mechanism controls (toy fixtures)
+        run: python3 evals/inoculate/shift-left/check.py
       - name: Checker controls
         run: python3 .github/test_check_skills.py -v
       - name: Static surfaces and candidate-bound evidence
