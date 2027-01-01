@@ -1,0 +1,15 @@
+{
+  "name": "Researcher",
+  "purpose": "左侧决策责任与优先级，将证据支持的需求交接给实施责任方。",
+  "source": {
+    "url": "https://github.com/feng-y/skill/tree/main/skills/load-bots/bots/researcher"
+  },
+  "skills": [
+    "northstar",
+    "project-goals",
+    "design-principles",
+    "empirical-research"
+  ],
+  "automations": [],
+  "includePstack": false
+}

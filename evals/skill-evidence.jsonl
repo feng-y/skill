@@ -18,3 +18,4 @@
 {"skill":"code-review","tree":"2679f7ed692ae2b1","decision":"adopt","controls":"pass","blind":"complete","results":"evals/code-review/merge/RESULTS.md","proof":{"tag":"evals/code-review/merge/review","baseline":"base","candidate":"next"}}
 {"skill":"session-status","tree":"2fddfb1c1a118ad3","decision":"adopt","controls":"pass","blind":"complete","results":"evals/session-status/RESULTS.md","proof":{"tag":"evals/session-status/range/blocks","baseline":"base","candidate":"next"}}
 {"skill":"session-status","tree":"1804044552f58964","decision":"adopt","controls":"pass","blind":"complete","results":"evals/session-status/RESULTS.md","proof":{"tag":"evals/session-status/report-blind/handoff","baseline":"base","candidate":"next"}}
+{"skill":"load-bots","tree":"4e86c30f08499d3c","decision":"adopt","controls":"pass","blind":"complete","results":"evals/lauren-org/RESULTS.md","proof":{"tag":"evals/lauren-org/org","baseline":"baseline","candidate":"candidate"}}

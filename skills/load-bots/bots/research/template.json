@@ -1,0 +1,17 @@
+{
+  "name": "Research",
+  "purpose": "独立实证研究，给出真实基线、方案比较及可复现证据，不接管策略或交付。",
+  "source": {
+    "url": "https://github.com/feng-y/skill/tree/main/skills/load-bots/bots/research"
+  },
+  "skills": [
+    "empirical-research",
+    "project-goals",
+    "design-principles",
+    "verify",
+    "eval",
+    "beacon"
+  ],
+  "automations": [],
+  "includePstack": false
+}

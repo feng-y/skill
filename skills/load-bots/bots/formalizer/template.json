@@ -1,0 +1,15 @@
+{
+  "name": "Formalizer",
+  "purpose": "原意与已验证决定收敛为可执行 Goal、验收、必要依赖与交接。",
+  "source": {
+    "url": "https://github.com/feng-y/skill/tree/main/skills/load-bots/bots/formalizer"
+  },
+  "skills": [
+    "northstar",
+    "project-goals",
+    "design-principles",
+    "empirical-research"
+  ],
+  "automations": [],
+  "includePstack": false
+}
